@@ -6,15 +6,17 @@
 //! workspace checklist with "Workspaces added later", and its launch or
 //! connection with saved values (kept in the keychain). Changes apply to new
 //! sessions. See [`cosmo_core::mcp`].
+//!
+//! The Rust half of `ui/settings/mcp.js`: the pages' state and fields (saved
+//! values never enter the script), the store's work, a `snapshot` and an `act`.
 
 use crate::pages::report;
 use crate::state::AppState;
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::mcp::{self, McpServer, McpStore, Problem, agent_configs::{self, Discovered}, catalog, workspace_key};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{InputState, Textarea, TextareaState};
 use gpui_kit::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -24,15 +26,14 @@ enum View {
     Server(String),
 }
 
-/// The open server page's fields.
+/// The open server page's fields: what they start with.
 struct Page {
-    name: Entity<InputState>,
+    name: String,
     /// The command line, or the URL.
-    target: Entity<InputState>,
-    /// Saved values by name; an empty field keeps the saved value.
-    values: Vec<(String, Entity<InputState>)>,
-    new_key: Entity<InputState>,
-    new_value: Entity<InputState>,
+    target: String,
+    /// Values by name and what each field starts with (a saved value's
+    /// field starts empty: empty keeps the saved value).
+    values: Vec<(String, String)>,
 }
 
 pub struct McpSettings {
@@ -43,11 +44,37 @@ pub struct McpSettings {
     problems: HashMap<String, Problem>,
     discovered: Vec<Discovered>,
     repo: Vec<Discovered>,
-    paste: Entity<TextareaState>,
+    /// Bumped when the page's fields start again (a page opened, Cancel)
+    /// and when the pasted block clears (added).
+    page_rev: u64,
+    paste_rev: u64,
     page: Option<Page>,
     /// The "In your agents" row whose Move waits for a second click.
     confirm_move: Option<String>,
     busy: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum McpOp {
+    ShowAdd,
+    Back,
+    Refresh,
+    Open { id: String },
+    AddCustom { text: String },
+    AddEntry { id: String },
+    Save { name: String, target: String, values: HashMap<String, String> },
+    Cancel,
+    Remove,
+    Agent { key: String },
+    Workspace { key: String },
+    Later,
+    ValueRemove { key: String },
+    ValueAdd { key: String, value: String },
+    Copy { key: String },
+    AskMove { key: String },
+    MoveNo,
+    MoveYes { key: String },
 }
 
 /// `Claude Code, Codex`.
@@ -66,9 +93,8 @@ fn short_path(key: &str) -> String {
 }
 
 impl McpSettings {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let paste = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 8).placeholder(t("mcp.custom_placeholder")));
-        let mut this = Self { state, store: McpStore::user(), view: View::List, servers: vec![], problems: HashMap::new(), discovered: vec![], repo: vec![], paste, page: None, confirm_move: None, busy: false };
+    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        let mut this = Self { state, store: McpStore::user(), view: View::List, servers: vec![], problems: HashMap::new(), discovered: vec![], repo: vec![], page_rev: 0, paste_rev: 0, page: None, confirm_move: None, busy: false };
         this.reload(cx);
         this
     }
@@ -133,21 +159,11 @@ impl McpSettings {
         cx.notify();
     }
 
-    fn open(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn open(&mut self, id: String, cx: &mut Context<Self>) {
         let Some(s) = self.servers.iter().find(|s| s.id == id).cloned() else { return };
-        let input = |text: String, placeholder: String, masked: bool, window: &mut Window, cx: &mut Context<Self>| {
-            cx.new(|cx| {
-                let mut st = InputState::new(window, cx).placeholder(placeholder).masked(masked);
-                st.set_value(text, window, cx);
-                st
-            })
-        };
-        let name = input(s.name.clone(), t("mcp.name"), false, window, cx);
-        let target = input(s.detail(), if s.is_http() { t("mcp.url") } else { t("mcp.command") }, false, window, cx);
-        let values = s.saved_keys().iter().map(|k| (k.clone(), input(String::new(), t("mcp.value_saved"), true, window, cx))).collect();
-        let new_key = input(String::new(), t("mcp.new_key"), false, window, cx);
-        let new_value = input(String::new(), t("mcp.new_value"), true, window, cx);
-        self.page = Some(Page { name, target, values, new_key, new_value });
+        let values = s.saved_keys().iter().map(|k| (k.clone(), String::new())).collect();
+        self.page = Some(Page { name: s.name.clone(), target: s.detail(), values });
+        self.page_rev += 1;
         self.view = View::Server(id);
         cx.notify();
     }
@@ -160,8 +176,7 @@ impl McpSettings {
 
     // ---- Adding -------------------------------------------------------------
 
-    fn add_pasted(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.paste.read(cx).value().to_string();
+    fn add_pasted(&mut self, text: String, cx: &mut Context<Self>) {
         let drafts = match mcp::paste::parse(&text) {
             Ok(d) => d,
             Err(e) => {
@@ -169,7 +184,7 @@ impl McpSettings {
                 return;
             }
         };
-        self.paste.update(cx, |s, cx| s.set_value("", window, cx));
+        self.paste_rev += 1;
         self.view = View::List;
         self.apply(
             move |store| {
@@ -186,7 +201,7 @@ impl McpSettings {
     }
 
     /// Add from the catalogue; one that takes a token opens its page to fill it in.
-    fn add_entry(&mut self, entry: &'static catalog::Entry, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_entry(&mut self, entry: &'static catalog::Entry, cx: &mut Context<Self>) {
         let mut draft = entry.draft();
         draft.name = self.store.free_name(&draft.name);
         let res = self.store.add(&draft);
@@ -195,7 +210,7 @@ impl McpSettings {
         if let Some(s) = report(&self.state, res, msg, cx) {
             self.servers = self.store.list();
             if token {
-                self.open(s.id, window, cx);
+                self.open(s.id, cx);
                 return;
             }
         }
@@ -204,11 +219,11 @@ impl McpSettings {
 
     // ---- A server's page ----------------------------------------------------
 
-    fn save(&mut self, id: String, cx: &mut Context<Self>) {
+    fn save(&mut self, id: String, name: String, target: String, mut typed: HashMap<String, String>, cx: &mut Context<Self>) {
         let (Some(page), Some(s)) = (self.page.as_ref(), self.servers.iter().find(|s| s.id == id)) else { return };
-        let name = page.name.read(cx).value().trim().to_string();
-        let target = page.target.read(cx).value().trim().to_string();
-        let values: Vec<(String, String)> = page.values.iter().map(|(k, v)| (k.clone(), v.read(cx).value().to_string())).collect();
+        let name = name.trim().to_string();
+        let target = target.trim().to_string();
+        let values: Vec<(String, String)> = page.values.iter().map(|(k, v)| (k.clone(), typed.remove(k).unwrap_or_else(|| v.clone()))).collect();
         let kind = if s.is_http() {
             mcp::DraftKind::Http { url: target, headers: values }
         } else {
@@ -225,208 +240,50 @@ impl McpSettings {
         self.apply(move |store| store.update(&id, &draft), |s: &McpServer| Some(tf("mcp.saved", &[("name", &catalog::title(&s.name))])), cx);
     }
 
-    fn add_value(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_value(&mut self, key: String, value: String, cx: &mut Context<Self>) {
         let Some(page) = self.page.as_mut() else { return };
-        let key = page.new_key.read(cx).value().trim().to_string();
-        let value = page.new_value.read(cx).value().to_string();
+        let key = key.trim().to_string();
         if key.is_empty() {
             return;
         }
         page.values.retain(|(k, _)| *k != key);
-        let field = cx.new(|cx| {
-            let mut st = InputState::new(window, cx).masked(true).placeholder(t("mcp.value_saved"));
-            st.set_value(value, window, cx);
-            st
-        });
-        page.values.push((key, field));
-        page.new_key.update(cx, |s, cx| s.set_value("", window, cx));
-        page.new_value.update(cx, |s, cx| s.set_value("", window, cx));
+        page.values.push((key, value));
         cx.notify();
     }
 
-    fn server_page(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let Some(s) = self.servers.iter().find(|s| s.id == id).cloned() else {
-            return self.list_view(window, cx);
-        };
-        let Some(page) = self.page.as_ref() else { return self.list_view(window, cx) };
-        let group = |title: String, hint: Option<String>, body: Vec<AnyElement>, cx: &App| {
-            col().gap(px(8.)).child(section_label(title, cx)).when_some(hint, |c, h| c.child(muted(h, cx))).child(card(cx).p(px(12.)).gap(px(8.)).children(body))
-        };
-        // Agents.
-        let mut agents: Vec<AnyElement> = vec![];
-        for kind in mcp::agents() {
-            let Some(key) = mcp::agent_key(kind) else { continue };
-            let on = s.is_on_for_agent(key);
-            let sid = s.id.clone();
-            agents.push(
-                row()
-                    .gap(px(10.))
-                    .child(agent_glyph(kind, 16., cx))
-                    .child(div().flex_1().text_size(px(13.)).text_color(p.fg).child(kind.label()))
-                    .child(switch(SharedString::from(format!("mcp-agent-{key}")), on, cx).on_click(cx.listener(move |this, _, _, cx| {
-                        let sid = sid.clone();
-                        this.apply(move |st| st.set_agent(&sid, key, !on), |_| None, cx);
-                    })))
-                    .into_any_element(),
-            );
+    fn page_id(&self) -> Option<String> {
+        match &self.view {
+            View::Server(id) => Some(id.clone()),
+            _ => None,
         }
-        // Workspaces.
-        let known = self.known_workspaces(cx);
-        let mut spaces: Vec<AnyElement> = vec![];
-        if known.is_empty() {
-            spaces.push(muted(t("mcp.no_workspaces"), cx).into_any_element());
-        }
-        for (i, k) in known.iter().enumerate() {
-            let on = s.workspaces.is_on(Some(k));
-            let (sid, key) = (s.id.clone(), k.clone());
-            spaces.push(
-                row()
-                    .gap(px(10.))
-                    .child(ico(IconName::Folder, 14., p.fg3))
-                    .child(col().flex_1().min_w_0().child(div().text_size(px(13.)).text_color(p.fg).child(short_path(k))).child(div().text_size(px(11.5)).text_color(p.fg3).truncate().child(k.clone())))
-                    .child(switch(("mcp-ws", i), on, cx).on_click(cx.listener(move |this, _, _, cx| {
-                        let (sid, key) = (sid.clone(), key.clone());
-                        this.apply(move |st| st.set_workspace(&sid, &key, !on), |_| None, cx);
-                    })))
-                    .into_any_element(),
-            );
-        }
-        let later = s.workspaces.default_on;
-        let sid = s.id.clone();
-        spaces.push(
-            row()
-                .gap(px(10.))
-                .child(ico(IconName::FolderPlus, 14., p.fg3))
-                .child(div().flex_1().text_size(px(13.)).text_color(p.fg).child(t("mcp.later")))
-                .child(switch("mcp-ws-later", later, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    let (sid, known) = (sid.clone(), this.known_workspaces(cx));
-                    this.apply(move |st| st.set_later(&sid, !later, &known), |_| None, cx);
-                })))
-                .into_any_element(),
-        );
-        // Launch or connection.
-        let field_row = |label: String, el: AnyElement, cx: &App| row().gap(px(10.)).child(div().w(px(110.)).flex_none().text_size(px(12.5)).text_color(pal(cx).fg2).child(label)).child(div().flex_1().min_w_0().child(el)).into_any_element();
-        let mut launch: Vec<AnyElement> = vec![
-            field_row(t("mcp.name"), text_field(&page.name, is_focused(&page.name, window, cx), cx).into_any_element(), cx),
-            field_row(if s.is_http() { t("mcp.url") } else { t("mcp.command") }, text_field(&page.target, is_focused(&page.target, window, cx), cx).into_any_element(), cx),
-            div().pt(px(4.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(p.fg2).child(if s.is_http() { t("mcp.headers") } else { t("mcp.env") }).into_any_element(),
-        ];
-        for (i, (k, field)) in page.values.iter().enumerate() {
-            let key = k.clone();
-            launch.push(
-                row()
-                    .gap(px(10.))
-                    .child(div().w(px(110.)).flex_none().truncate().font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg).child(k.clone()))
-                    .child(div().flex_1().min_w_0().child(text_field(field, is_focused(field, window, cx), cx)))
-                    .child(icon_button(("mcp-val-x", i), IconName::X, t("common.remove"), cx).on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(pg) = this.page.as_mut() {
-                            pg.values.retain(|(kk, _)| *kk != key);
-                        }
-                        cx.notify();
-                    })))
-                    .into_any_element(),
-            );
-        }
-        launch.push(
-            row()
-                .gap(px(10.))
-                .child(div().w(px(110.)).flex_none().child(text_field(&page.new_key, is_focused(&page.new_key, window, cx), cx)))
-                .child(div().flex_1().min_w_0().child(text_field(&page.new_value, is_focused(&page.new_value, window, cx), cx)))
-                .child(btn("mcp-val-add", t("mcp.add_value"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, w, cx| this.add_value(w, cx))))
-                .into_any_element(),
-        );
-        launch.push(muted(t("mcp.values_hint"), cx).into_any_element());
-        let (save_id, cancel_id, remove_id) = (s.id.clone(), s.id.clone(), s.id.clone());
-        launch.push(
-            row()
-                .gap(px(8.))
-                .child(div().flex_1())
-                .child(btn("mcp-cancel", t("common.cancel"), Btn::Ghost, true, cx).on_click(cx.listener(move |this, _, w, cx| this.open(cancel_id.clone(), w, cx))))
-                .child(btn("mcp-save", t("mcp.save"), Btn::Primary, true, cx).on_click(cx.listener(move |this, _, _, cx| this.save(save_id.clone(), cx))))
-                .into_any_element(),
-        );
-        let title = catalog::title(&s.name);
-        let remote = s.is_http() && s.saved_keys().is_empty();
-        col()
-            .p(px(24.))
-            .gap(px(18.))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(btn_icon("mcp-back", IconName::ChevronLeft, t("settings.mcp"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.back(cx))))
-                    .child(div().flex_1())
-                    .child(btn("mcp-remove", t("mcp.remove"), Btn::Danger, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                        let id = remove_id.clone();
-                        this.view = View::List;
-                        this.page = None;
-                        this.apply(move |st| st.remove(&id), |s: &McpServer| Some(tf("mcp.removed", &[("name", &catalog::title(&s.name))])), cx);
-                    }))),
-            )
-            .child(
-                col()
-                    .gap(px(2.))
-                    .child(row().gap(px(8.)).child(ico(IconName::Server, 16., p.accent)).child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title)))
-                    .child(div().text_size(px(12.)).text_color(p.fg3).truncate().child(line_of(&s)))
-                    .when(remote, |c| c.child(muted(t("mcp.agent_signs_in"), cx))),
-            )
-            .child(group(t("mcp.agents"), Some(t("mcp.agents_hint")), agents, cx))
-            .child(group(t("mcp.workspaces"), None, spaces, cx))
-            .child(group(if s.is_http() { t("mcp.connection") } else { t("mcp.launch") }, None, launch, cx))
-            .into_any_element()
     }
 
-    // ---- Add page -------------------------------------------------------------
-
-    fn add_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let have: Vec<String> = self.servers.iter().map(|s| s.merge_key()).collect();
-        let mut sections: Vec<AnyElement> = vec![];
-        for cat in catalog::Category::ALL {
-            let entries: Vec<&'static catalog::Entry> = catalog::CATALOG.iter().filter(|e| e.category == cat).collect();
-            if entries.is_empty() {
-                continue;
-            }
-            let rows: Vec<AnyElement> = entries
-                .into_iter()
-                .map(|e| {
-                    let added = have.contains(&mcp::merge_key(&e.draft().endpoint()));
-                    row()
-                        .py(px(8.))
-                        .gap(px(10.))
-                        .child(col().flex_1().min_w_0().child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(e.name)).child(div().text_size(px(12.)).text_color(p.fg3).truncate().child(if e.token_header.is_some() {
-                            format!("{} · {}", e.line, t("mcp.token_note"))
-                        } else {
-                            e.line.to_string()
-                        })))
-                        .child(if added {
-                            tag(t("mcp.in_list"), Tone::Ok, cx).into_any_element()
-                        } else {
-                            btn(SharedString::from(format!("mcp-cat-{}", e.id)), t("mcp.add"), Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, w, cx| this.add_entry(e, w, cx))).into_any_element()
-                        })
-                        .into_any_element()
-                })
-                .collect();
-            sections.push(col().gap(px(4.)).child(section_label(t(cat.key()), cx)).child(card(cx).px(px(12.)).py(px(4.)).children(rows)).into_any_element());
-        }
-        col()
-            .p(px(24.))
-            .gap(px(16.))
-            .child(row().child(btn_icon("mcp-add-back", IconName::ChevronLeft, t("settings.mcp"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.back(cx)))))
-            .child(
-                col()
-                    .gap(px(8.))
-                    .child(section_label(t("mcp.custom"), cx))
-                    .child(muted(t("mcp.custom_hint"), cx))
-                    .child(div().rounded(px(6.)).bg(if p.dark { p.bg_sunk } else { p.sheet }).border_1().border_color(p.line_strong).child(Textarea::new(&self.paste)))
-                    .child(row().child(div().flex_1()).child(button("mcp-add-custom", t("mcp.add"), Some(IconName::Plus), true, cx).on_click(cx.listener(|this, _, w, cx| this.add_pasted(w, cx))))),
-            )
-            .child(col().gap(px(4.)).child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t("mcp.catalog"))).child(muted(t("mcp.sign_in_note"), cx)))
-            .children(sections)
-            .into_any_element()
+    fn server_snapshot(&self, s: &McpServer, cx: &App) -> Value {
+        let agents: Vec<Value> = mcp::agents()
+            .into_iter()
+            .filter_map(|kind| {
+                let key = mcp::agent_key(kind)?;
+                Some(json!({ "agent": kind.id(), "key": key, "label": kind.label(), "on": s.is_on_for_agent(key) }))
+            })
+            .collect();
+        let workspaces: Vec<Value> = self.known_workspaces(cx).into_iter().map(|k| json!({ "name": short_path(&k), "on": s.workspaces.is_on(Some(&k)), "key": k })).collect();
+        let page = self.page.as_ref();
+        let values: Vec<Value> = page.map(|p| p.values.iter().map(|(k, v)| json!({ "key": k, "value": v })).collect()).unwrap_or_default();
+        json!({
+            "id": s.id,
+            "title": catalog::title(&s.name),
+            "line": line_of(s),
+            "http": s.is_http(),
+            "remote": s.is_http() && s.saved_keys().is_empty(),
+            "agents": agents,
+            "workspaces": workspaces,
+            "later": s.workspaces.default_on,
+            "name": page.map(|p| p.name.clone()).unwrap_or_default(),
+            "target": page.map(|p| p.target.clone()).unwrap_or_default(),
+            "rev": self.page_rev,
+            "values": values,
+        })
     }
-
-    // ---- The list ---------------------------------------------------------------
 
     fn summary(&self, s: &McpServer) -> String {
         let all = mcp::agents();
@@ -447,131 +304,134 @@ impl McpSettings {
         }
     }
 
-    fn discovered_row(&self, i: usize, d: &Discovered, repo: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let confirming = self.confirm_move.as_deref() == Some(d.key.as_str());
+    fn discovered_snapshot(&self, d: &Discovered) -> Value {
         let mut where_ = tf("mcp.in_files", &[("agents", &agent_names(&d.agents))]);
         if !d.project_names.is_empty() {
             where_ = format!("{where_} · {}", tf("mcp.ws_only", &[("list", &d.project_names.iter().map(|k| short_path(k)).collect::<Vec<_>>().join(", "))]));
         }
-        let info = col()
-            .flex_1()
-            .min_w_0()
-            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(d.name.clone()))
-            .child(div().text_size(px(12.)).text_color(p.fg3).truncate().child(d.detail.clone()))
-            .when(!repo, |c| c.child(div().text_size(px(11.5)).text_color(p.fg3).truncate().child(where_)));
-        let mut r = row().gap(px(8.)).py(px(6.)).child(ico(IconName::Server, 14., p.fg3)).child(info);
-        if !repo {
-            let copy_row = d.clone();
-            r = r.child(btn(("mcp-copy", i), t("mcp.copy"), Btn::Ghost, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                let d = copy_row.clone();
-                this.confirm_move = None;
-                this.apply(move |st| agent_configs::copy(st, &d), |s: &McpServer| Some(tf("mcp.copied", &[("name", &catalog::title(&s.name))])), cx);
-            })));
-            if !d.removes_from.is_empty() {
-                let key = d.key.clone();
-                r = r.child(btn(("mcp-move", i), t("mcp.move"), Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    this.confirm_move = Some(key.clone());
-                    cx.notify();
-                })));
-            }
-        }
-        let mut c = col().child(r);
-        if confirming {
-            let d2 = d.clone();
-            c = c.child(
-                col()
-                    .gap(px(8.))
-                    .p(px(10.))
-                    .mb(px(6.))
-                    .rounded(px(8.))
-                    .bg(p.st_wait_soft)
-                    .child(div().text_size(px(12.)).line_height(px(18.)).text_color(p.st_wait_text).whitespace_normal().child(tf("mcp.move_confirm", &[("name", &d.name), ("agents", &agent_names(&d.removes_from))])))
-                    .child(
-                        row()
-                            .gap(px(8.))
-                            .child(div().flex_1())
-                            .child(btn(("mcp-move-no", i), t("common.cancel"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                                this.confirm_move = None;
-                                cx.notify();
-                            })))
-                            .child(btn(("mcp-move-yes", i), t("mcp.move"), Btn::Primary, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                                let d = d2.clone();
-                                this.confirm_move = None;
-                                this.apply(move |st| agent_configs::move_to(st, &d), |(s, _): &(McpServer, Vec<PathBuf>)| Some(tf("mcp.moved", &[("name", &catalog::title(&s.name))])), cx);
-                            }))),
-                    ),
-            );
-        }
-        c.into_any_element()
+        json!({
+            "key": d.key,
+            "name": d.name,
+            "detail": d.detail,
+            "where": where_,
+            "can_move": !d.removes_from.is_empty(),
+            "confirming": self.confirm_move.as_deref() == Some(d.key.as_str()),
+            "move_text": tf("mcp.move_confirm", &[("name", &d.name), ("agents", &agent_names(&d.removes_from))]),
+        })
     }
 
-    fn list_view(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let mut yours: Vec<AnyElement> = vec![];
-        for s in &self.servers {
-            let id = s.id.clone();
-            let problem = self.problems.get(&s.id).copied();
-            yours.push(
-                clickable(SharedString::from(format!("mcp-row-{}", s.id)), false, cx)
-                    .px(px(10.))
-                    .py(px(8.))
-                    .gap(px(10.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .child(ico(IconName::Server, 14., if problem.is_some() { p.warn } else { p.accent }))
-                    .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(row().gap(px(8.)).child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(catalog::title(&s.name))).when(problem == Some(Problem::CommandNotFound), |r| r.child(tag(t("mcp.command_not_found"), Tone::Err, cx))))
-                            .child(div().text_size(px(12.)).text_color(p.fg3).truncate().child(line_of(s)))
-                            .child(div().text_size(px(11.5)).text_color(p.fg3).truncate().child(self.summary(s))),
-                    )
-                    .child(ico(IconName::ChevronRight, 14., p.fg3))
-                    .on_click(cx.listener(move |this, _, w, cx| this.open(id.clone(), w, cx)))
-                    .into_any_element(),
-            );
-        }
-        let discovered: Vec<AnyElement> = self.discovered.clone().iter().enumerate().map(|(i, d)| self.discovered_row(i, d, false, cx)).collect();
-        let repo: Vec<AnyElement> = self.repo.clone().iter().enumerate().map(|(i, d)| self.discovered_row(1000 + i, d, true, cx)).collect();
-        col()
-            .p(px(24.))
-            .gap(px(16.))
-            .child(div().text_size(px(13.)).text_color(p.fg2).whitespace_normal().child(t("mcp.intro")))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(button("mcp-add", t("mcp.add_server"), Some(IconName::Plus), true, cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.view = View::Add;
-                        cx.notify();
-                    })))
-                    .child(div().flex_1())
-                    .when(self.busy, |r| r.child(busy(t("mcp.working"), cx)))
-                    .child(icon_button("mcp-refresh", IconName::RefreshCw, t("mcp.refresh"), cx).on_click(cx.listener(|this, _, _, cx| this.reload(cx)))),
-            )
-            .child(
-                col()
-                    .gap(px(6.))
-                    .child(section_label(t("mcp.yours"), cx))
-                    .child(if yours.is_empty() { muted(t("mcp.none"), cx).into_any_element() } else { card(cx).p(px(4.)).children(yours).into_any_element() }),
-            )
-            .when(!discovered.is_empty(), |c| c.child(col().gap(px(6.)).child(section_label(t("mcp.in_agents"), cx)).child(muted(t("mcp.in_agents_hint"), cx)).child(card(cx).px(px(12.)).py(px(4.)).children(discovered))))
-            .when(!repo.is_empty(), |c| c.child(col().gap(px(6.)).child(section_label(t("mcp.from_repo"), cx)).child(muted(t("mcp.from_repo_hint"), cx)).child(card(cx).px(px(12.)).py(px(4.)).children(repo))))
-            .into_any_element()
+    pub fn snapshot(&self, cx: &App) -> Value {
+        let server = self.page_id().and_then(|id| self.servers.iter().find(|s| s.id == id)).filter(|_| self.page.is_some()).map(|s| self.server_snapshot(s, cx));
+        let view = match (&self.view, &server) {
+            (View::Add, _) => "add",
+            (View::Server(_), Some(_)) => "server",
+            _ => "list",
+        };
+        let yours: Vec<Value> = self
+            .servers
+            .iter()
+            .map(|s| {
+                let problem = self.problems.get(&s.id).copied();
+                json!({ "id": s.id, "title": catalog::title(&s.name), "line": line_of(s), "summary": self.summary(s), "problem": problem.is_some(), "not_found": problem == Some(Problem::CommandNotFound) })
+            })
+            .collect();
+        let have: Vec<String> = self.servers.iter().map(|s| s.merge_key()).collect();
+        let catalog: Vec<Value> = catalog::Category::ALL
+            .into_iter()
+            .filter_map(|cat| {
+                let rows: Vec<Value> = catalog::CATALOG
+                    .iter()
+                    .filter(|e| e.category == cat)
+                    .map(|e| {
+                        json!({
+                            "id": e.id,
+                            "name": e.name,
+                            "line": if e.token_header.is_some() { format!("{} · {}", e.line, t("mcp.token_note")) } else { e.line.to_string() },
+                            "added": have.contains(&mcp::merge_key(&e.draft().endpoint())),
+                        })
+                    })
+                    .collect();
+                (!rows.is_empty()).then(|| json!({ "title": t(cat.key()), "rows": rows }))
+            })
+            .collect();
+        json!({
+            "view": view,
+            "busy": self.busy,
+            "paste_rev": self.paste_rev,
+            "yours": yours,
+            "discovered": self.discovered.iter().map(|d| self.discovered_snapshot(d)).collect::<Vec<_>>(),
+            "repo": self.repo.iter().map(|d| json!({ "name": d.name, "detail": d.detail })).collect::<Vec<_>>(),
+            "catalog": if view == "add" { catalog } else { vec![] },
+            "server": server,
+        })
     }
-}
 
-impl Render for McpSettings {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        match &self.view {
-            View::List => self.list_view(window, cx),
-            View::Add => self.add_view(cx),
-            View::Server(id) => {
-                let id = id.clone();
-                self.server_page(&id, window, cx)
+    pub fn act(&mut self, op: McpOp, cx: &mut Context<Self>) {
+        let sid = self.page_id();
+        match op {
+            McpOp::ShowAdd => self.view = View::Add,
+            McpOp::Back => self.back(cx),
+            McpOp::Refresh => self.reload(cx),
+            McpOp::Open { id } => self.open(id, cx),
+            McpOp::AddCustom { text } => self.add_pasted(text, cx),
+            McpOp::AddEntry { id } => {
+                if let Some(e) = catalog::CATALOG.iter().find(|e| e.id == id) {
+                    self.add_entry(e, cx);
+                }
+            }
+            McpOp::Save { name, target, values } => {
+                if let Some(id) = sid {
+                    self.save(id, name, target, values, cx);
+                }
+            }
+            // Cancel: the page shows the saved server again.
+            McpOp::Cancel => {
+                if let Some(id) = sid {
+                    self.open(id, cx);
+                }
+            }
+            McpOp::Remove => {
+                if let Some(id) = sid {
+                    self.view = View::List;
+                    self.page = None;
+                    self.apply(move |st| st.remove(&id), |s: &McpServer| Some(tf("mcp.removed", &[("name", &catalog::title(&s.name))])), cx);
+                }
+            }
+            McpOp::Agent { key } => {
+                let (Some(id), Some(key)) = (sid, mcp::agents().into_iter().filter_map(mcp::agent_key).find(|k| *k == key)) else { return };
+                let on = self.servers.iter().find(|s| s.id == id).is_some_and(|s| s.is_on_for_agent(key));
+                self.apply(move |st| st.set_agent(&id, key, !on), |_| None, cx);
+            }
+            McpOp::Workspace { key } => {
+                let Some(id) = sid else { return };
+                let on = self.servers.iter().find(|s| s.id == id).is_some_and(|s| s.workspaces.is_on(Some(&key)));
+                self.apply(move |st| st.set_workspace(&id, &key, !on), |_| None, cx);
+            }
+            McpOp::Later => {
+                let Some(id) = sid else { return };
+                let later = self.servers.iter().find(|s| s.id == id).is_some_and(|s| s.workspaces.default_on);
+                let known = self.known_workspaces(cx);
+                self.apply(move |st| st.set_later(&id, !later, &known), |_| None, cx);
+            }
+            McpOp::ValueRemove { key } => {
+                if let Some(pg) = self.page.as_mut() {
+                    pg.values.retain(|(k, _)| *k != key);
+                }
+            }
+            McpOp::ValueAdd { key, value } => self.add_value(key, value, cx),
+            McpOp::Copy { key } => {
+                let Some(d) = self.discovered.iter().find(|d| d.key == key).cloned() else { return };
+                self.confirm_move = None;
+                self.apply(move |st| agent_configs::copy(st, &d), |s: &McpServer| Some(tf("mcp.copied", &[("name", &catalog::title(&s.name))])), cx);
+            }
+            McpOp::AskMove { key } => self.confirm_move = Some(key),
+            McpOp::MoveNo => self.confirm_move = None,
+            McpOp::MoveYes { key } => {
+                let Some(d) = self.discovered.iter().find(|d| d.key == key).cloned() else { return };
+                self.confirm_move = None;
+                self.apply(move |st| agent_configs::move_to(st, &d), |(s, _): &(McpServer, Vec<PathBuf>)| Some(tf("mcp.moved", &[("name", &catalog::title(&s.name))])), cx);
             }
         }
+        cx.notify();
     }
 }

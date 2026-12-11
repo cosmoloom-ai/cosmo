@@ -351,7 +351,6 @@ pub fn on_quit(cx: &mut App) {
 /// Updates block in Settings → General (Settings › Updates).
 pub struct UpdatesSettings {
     state: Entity<AppState>,
-    pub query: String,
     _subs: Vec<Subscription>,
 }
 
@@ -361,7 +360,7 @@ impl UpdatesSettings {
         if let Some(u) = get(cx) {
             subs.push(cx.observe(&u, |_, _, cx| cx.notify()));
         }
-        Self { state, query: String::new(), _subs: subs }
+        Self { state, _subs: subs }
     }
 
     fn set(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut up::UpdatePrefs)) {
@@ -396,17 +395,72 @@ fn day(secs: i64) -> String {
     up::day(secs)
 }
 
-impl Render for UpdatesSettings {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let q = self.query.clone();
-        let prefs = self.state.read(cx).prefs.updates.clone();
-        let mode = segmented(cx).children([(UpdateMode::Off, "update.mode_off"), (UpdateMode::Check, "update.mode_check"), (UpdateMode::Auto, "update.mode_auto")].into_iter().map(|(m, key)| {
-            seg(SharedString::from(key), t(key), prefs.mode == m, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, |p| p.mode = m)))
-        }));
-        let channel = segmented(cx).children([(Channel::Stable, "update.channel_stable"), (Channel::Preview, "update.channel_preview")].into_iter().map(|(c, key)| {
-            seg(SharedString::from(key), t(key), prefs.channel == c, cx).on_click(cx.listener(move |this, _, _, cx| {
-                this.set(cx, |p| p.channel = c);
+/// What the Updates block of Settings › General asks (`ui/settings/general.js`).
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum UpdatesOp {
+    Mode { v: String },
+    Channel { v: String },
+    Delay { d: u32 },
+    Check,
+    Download,
+    Restart,
+    Skip,
+    Page,
+    Notes,
+}
+
+const MODES: [(UpdateMode, &str); 3] = [(UpdateMode::Off, "update.mode_off"), (UpdateMode::Check, "update.mode_check"), (UpdateMode::Auto, "update.mode_auto")];
+const CHANNELS: [(Channel, &str); 2] = [(Channel::Stable, "update.channel_stable"), (Channel::Preview, "update.channel_preview")];
+
+impl UpdatesSettings {
+    /// The block for the script: the version, where an update stands, the
+    /// actions that apply now, and the three choices.
+    pub fn snapshot(&self, cx: &App) -> serde_json::Value {
+        let prefs = &self.state.read(cx).prefs.updates;
+        let phase = get(cx).map(|u| u.read(cx).phase.clone()).unwrap_or(Phase::Unavailable);
+        let pick = |list: Vec<(String, String, bool)>| list.into_iter().map(|(id, label, on)| serde_json::json!({ "id": id, "label": label, "on": on })).collect::<Vec<_>>();
+        let delays = up::DELAY_DAYS
+            .iter()
+            .map(|&d| {
+                let label = match d {
+                    0 => t("update.delay_none"),
+                    1 => t("update.delay_day"),
+                    _ => tf("update.delay_days", &[("n", &d.to_string())]),
+                };
+                (d.to_string(), label, prefs.delay_days == d)
+            })
+            .collect();
+        serde_json::json!({
+            "version": tf("update.version", &[("version", up::CURRENT)]),
+            "status": self.status(cx),
+            "checking": phase == Phase::Checking,
+            "busy": matches!(phase, Phase::Checking | Phase::Downloading),
+            "next": match phase {
+                Phase::Available => Some("download"),
+                Phase::Ready => Some("restart"),
+                Phase::Held(_) => Some("skip"),
+                Phase::Manual => Some("page"),
+                _ => None,
+            },
+            "modes": pick(MODES.iter().map(|(m, k)| (k.to_string(), t(k), prefs.mode == *m)).collect()),
+            "channels": pick(CHANNELS.iter().map(|(c, k)| (k.to_string(), t(k), prefs.channel == *c)).collect()),
+            "delays": pick(delays),
+        })
+    }
+
+    pub fn act(&mut self, op: UpdatesOp, window: &mut Window, cx: &mut Context<Self>) {
+        match op {
+            UpdatesOp::Mode { v } => {
+                if let Some((m, _)) = MODES.iter().find(|(_, k)| *k == v) {
+                    let m = *m;
+                    self.set(cx, |p| p.mode = m);
+                }
+            }
+            UpdatesOp::Channel { v } => {
+                let Some((c, _)) = CHANNELS.iter().find(|(_, k)| *k == v) else { return };
+                let c = *c;
+                self.set(cx, |p| p.channel = c);
                 if let Some(u) = get(cx) {
                     u.update(cx, |u, cx| {
                         u.offer = None;
@@ -416,74 +470,37 @@ impl Render for UpdatesSettings {
                         cx.notify();
                     });
                 }
-            }))
-        }));
-        let delay = segmented(cx).children(up::DELAY_DAYS.iter().map(|&d| {
-            let label = match d {
-                0 => t("update.delay_none"),
-                1 => t("update.delay_day"),
-                _ => tf("update.delay_days", &[("n", &d.to_string())]),
-            };
-            seg(SharedString::from(format!("upd-delay-{d}")), label, prefs.delay_days == d, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, |p| p.delay_days = d)))
-        }));
-        let u = get(cx);
-        let phase = u.as_ref().map(|u| u.read(cx).phase.clone()).unwrap_or(Phase::Unavailable);
-        let busy = matches!(phase, Phase::Checking | Phase::Downloading);
-        let mut actions = row().gap(px(6.));
-        actions = actions.child(btn("upd-check", if phase == Phase::Checking { t("update.checking") } else { t("update.check_now") }, Btn::Secondary, true, cx).when(busy, |b| b.opacity(0.6)).on_click(cx.listener(|_, _, _, cx| {
-            if let Some(u) = get(cx) {
-                u.update(cx, |u, cx| u.check(true, cx));
             }
-        })));
-        match phase {
-            Phase::Available => {
-                actions = actions.child(btn("upd-download", t("update.download"), Btn::Primary, true, cx).on_click(cx.listener(|_, _, _, cx| {
-                    if let Some(u) = get(cx) {
-                        u.update(cx, |u, cx| u.download(cx));
-                    }
-                })));
+            UpdatesOp::Delay { d } => {
+                if up::DELAY_DAYS.contains(&d) {
+                    self.set(cx, |p| p.delay_days = d);
+                }
             }
-            Phase::Ready => {
-                actions = actions.child(btn("upd-restart", t("update.pill_restart"), Btn::Primary, true, cx).on_click(|_, window, cx| window.dispatch_action(Box::new(crate::RestartToUpdate), cx)));
+            UpdatesOp::Check => {
+                if let Some(u) = get(cx) {
+                    u.update(cx, |u, cx| u.check(true, cx));
+                }
             }
-            Phase::Held(_) => {
-                actions = actions.child(btn("upd-skip", t("update.skip_delay"), Btn::Secondary, true, cx).on_click(cx.listener(|_, _, _, cx| {
-                    if let Some(u) = get(cx) {
-                        u.update(cx, |u, cx| u.skip_delay(cx));
-                    }
-                })));
+            UpdatesOp::Download => {
+                if let Some(u) = get(cx) {
+                    u.update(cx, |u, cx| u.download(cx));
+                }
             }
-            Phase::Manual => {
-                actions = actions.child(btn("upd-page", t("update.open_page"), Btn::Primary, true, cx).on_click(cx.listener(|_, _, _, cx| {
-                    if let Some(u) = get(cx) {
-                        let page = u.read(cx).page();
-                        cx.open_url(&page);
-                    }
-                })));
+            UpdatesOp::Restart => window.dispatch_action(Box::new(crate::RestartToUpdate), cx),
+            UpdatesOp::Skip => {
+                if let Some(u) = get(cx) {
+                    u.update(cx, |u, cx| u.skip_delay(cx));
+                }
             }
-            _ => {}
+            UpdatesOp::Page => {
+                if let Some(u) = get(cx) {
+                    let page = u.read(cx).page();
+                    cx.open_url(&page);
+                }
+            }
+            UpdatesOp::Notes => window.dispatch_action(Box::new(crate::ShowWhatsNew), cx),
         }
-        actions = actions.child(btn("upd-notes", t("whats_new.open"), Btn::Ghost, true, cx).on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowWhatsNew), cx)));
-        let status = col()
-            .px(px(24.))
-            .py(px(12.))
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(p.line)
-            .child(
-                row()
-                    .gap(px(10.))
-                    .child(ico(IconName::Download, 14., p.fg3))
-                    .child(div().text_size(px(13.)).text_color(p.fg).child(tf("update.version", &[("version", up::CURRENT)])))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(p.fg3).child(self.status(cx))),
-            )
-            .child(actions);
-        let shown = |label: &str| q.trim().is_empty() || crate::overlays::settings_extra::matches(label, &q) || crate::overlays::settings_extra::matches(&t("update.title"), &q);
-        col()
-            .when(shown(&t("update.title")), |d| d.child(div().px(px(24.)).pt(px(18.)).pb(px(4.)).child(section_label(t("update.title"), cx))).child(status))
-            .children(crate::overlays::settings_extra::srow(t("update.mode"), mode, &q, cx))
-            .children(crate::overlays::settings_extra::srow(t("update.channel"), channel, &q, cx))
-            .children(crate::overlays::settings_extra::srow(t("update.delay"), delay, &q, cx))
+        cx.notify();
     }
 }
 

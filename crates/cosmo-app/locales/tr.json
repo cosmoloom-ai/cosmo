@@ -2066,5 +2066,6 @@
   "shortcut.word_wrap": "Satır kaydırmayı aç/kapat",
   "shortcut.copy_relative_path": "Göreli yolu kopyala",
   "shortcut.markdown_preview": "Markdown önizleme / kaynak",
-  "status.port_one": "1 port"
+  "status.port_one": "1 port",
+  "settings.no_match": "Eşleşen ayar yok."
 }
