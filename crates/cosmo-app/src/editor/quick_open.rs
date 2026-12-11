@@ -5,14 +5,12 @@
 //! files come as a second pass after the tracked matches; a stale search is
 //! dropped (a newer query wins).
 
-use gpui_kit::component::scroll::ScrollableElement as _;
-use crate::theme::pal;
-use crate::ui::*;
+use crate::i18n::t;
+use crate::ui::blocking;
 use cosmo_core::files;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
+use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -38,6 +36,7 @@ pub struct QuickOpenView {
 
 impl QuickOpenView {
     pub fn new(root: PathBuf, files: Arc<Vec<String>>, history: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::overlays::task_natives::register(cx);
         let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("quick_open.placeholder")));
         let subs = vec![cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| match ev {
             InputEvent::Change => this.refresh(cx),
@@ -106,103 +105,72 @@ impl QuickOpenView {
     }
 }
 
+/// What the script asks for (`emit("do", { op, ... })`).
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    Pick { ix: usize },
+    /// The keyboard's row (Up / Down).
+    Select { n: usize },
+    Close,
+}
+
+#[derive(Serialize)]
+struct Row {
+    path: String,
+    name: String,
+    dir: String,
+    /// Git-ignored (the second pass).
+    ignored: bool,
+}
+
+#[derive(Serialize)]
+struct Props {
+    rows: Vec<Row>,
+    selected: usize,
+}
+
+impl QuickOpenView {
+    fn handle(&mut self, msg: Msg, cx: &mut Context<Self>) {
+        match msg {
+            Msg::Pick { ix } => self.pick(ix, cx),
+            Msg::Select { n } => {
+                self.selected = n.min(self.results.len().saturating_sub(1));
+                cx.notify();
+            }
+            Msg::Close => cx.emit(QuickOpenEvent::Dismiss),
+        }
+    }
+
+    fn props(&self) -> Props {
+        let rows = self
+            .results
+            .iter()
+            .map(|(path, ignored)| {
+                let (dir, name) = match path.rsplit_once('/') {
+                    Some((d, n)) => (d.to_string(), n.to_string()),
+                    None => (String::new(), path.clone()),
+                };
+                Row { path: path.clone(), name, dir, ignored: *ignored }
+            })
+            .collect();
+        Props { rows, selected: self.selected.min(self.results.len().saturating_sub(1)) }
+    }
+}
+
 impl Render for QuickOpenView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let selected = self.selected.min(self.results.len().saturating_sub(1));
-        let mut list = col().py(px(4.));
-        let mut shown_ignored = false;
-        for (ix, (path, ignored)) in self.results.iter().enumerate() {
-            if *ignored && !shown_ignored {
-                shown_ignored = true;
-                list = list.child(div().px(px(20.)).pt(px(10.)).pb(px(4.)).child(section_label(t("quick_open.ignored"), cx)));
+        crate::overlays::task_natives::put("quick-open", &self.input);
+        let me = cx.entity().downgrade();
+        let surface = crate::jsui::surface("quick_open", "quick-open-surface").props(self.props()).on("do", move |v, _, cx| match serde_json::from_value::<Msg>(v) {
+            Ok(m) => {
+                let _ = me.update(cx, |this, cx| this.handle(m, cx));
             }
-            let (dir, name) = match path.rsplit_once('/') {
-                Some((d, n)) => (d.to_string(), n.to_string()),
-                None => (String::new(), path.clone()),
-            };
-            let sel = ix == selected;
-            list = list.child(
-                div()
-                    .id(("qo", ix))
-                    .h(px(32.))
-                    .mx(px(8.))
-                    .px(px(12.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.))
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .whitespace_nowrap()
-                    .when(sel, |d| d.bg(p.sel))
-                    .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
-                    .child(ico(IconName::File, 14., if *ignored { p.fg4 } else { p.fg3 }))
-                    .child(div().flex_none().text_size(px(13.)).text_color(if *ignored { p.fg3 } else { p.fg }).child(name))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(p.fg3).child(dir))
-                    .tooltip({
-                        let path = path.clone();
-                        move |window, cx| gpui_kit::component::tooltip::Tooltip::new(path.clone()).build(window, cx)
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.pick(ix, cx))),
-            );
-        }
-        if self.results.is_empty() {
-            list = list.child(div().px(px(20.)).py(px(16.)).text_size(px(13.)).text_color(p.fg3).child(t("quick_open.none")));
-        }
+            Err(e) => cosmo_core::store::log_warn(&format!("quick open: {e}")),
+        });
+        // A layer over the whole window (the script draws the scrim).
         let size = window.viewport_size();
         crate::ui::webview::note_cover();
-        deferred(
-            anchored().position(point(px(0.), px(0.))).child(crate::ui::motion::fade_in(
-                div()
-                    .w(size.width)
-                    .h(size.height)
-                    .bg(p.scrim)
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .occlude()
-                    .child(div().id("qo-scrim").absolute().inset_0().on_click(cx.listener(|_, _, _, cx| cx.emit(QuickOpenEvent::Dismiss))))
-                    .child(crate::ui::motion::enter(
-                        modal(cx)
-                            .id("quick-open")
-                            .mt(px(96.))
-                            .w(px(640.))
-                            .max_h(px(520.))
-                            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
-                                "escape" => cx.emit(QuickOpenEvent::Dismiss),
-                                "down" => {
-                                    this.selected = (this.selected + 1).min(this.results.len().saturating_sub(1));
-                                    cx.notify();
-                                }
-                                "up" => {
-                                    this.selected = this.selected.saturating_sub(1);
-                                    cx.notify();
-                                }
-                                _ => {}
-                            }))
-                            .child(
-                                row()
-                                    .h(px(52.))
-                                    .flex_none()
-                                    .px(px(16.))
-                                    .gap(px(12.))
-                                    .border_b_1()
-                                    .border_color(p.line)
-                                    .child(ico(IconName::Search, 16., p.fg3))
-                                    .child(div().flex_1().child(Input::new(&self.input).appearance(false).large()))
-                                    .child(kbd("Esc", cx)),
-                            )
-                            .child(div().id("qo-list").flex_1().min_h_0().overflow_y_scrollbar().child(list)),
-                        "quick-open-in",
-                        0.,
-                        -6.,
-                        crate::ui::motion::BASE,
-                    )),
-                "quick-open-scrim-in",
-                crate::ui::motion::QUICK,
-            )),
-        )
-        .with_priority(2)
+        deferred(anchored().position(point(px(0.), px(0.))).child(div().w(size.width).h(size.height).child(surface))).with_priority(2)
     }
 }
