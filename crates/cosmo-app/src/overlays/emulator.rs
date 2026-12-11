@@ -5,12 +5,13 @@
 //! attached to the workspace, so the agents' `cosmo emulator` commands use
 //! it. Nothing is installed: without adb the pane says so.
 
+use crate::i18n::t;
 use crate::state::AppState;
-use crate::theme::pal;
-use crate::ui::*;
+use crate::ui::blocking;
 use cosmo_core::emulator::{self as emu, Device, Platform};
-use gpui_kit::assets::IconName;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use serde::Serialize;
 use serde_json::json;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -58,6 +59,8 @@ pub fn png_size(b: &[u8]) -> Option<(u32, u32)> {
 
 impl EmulatorPane {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        crate::overlays::task_natives::register(cx);
+        register_screen(cx.entity().downgrade(), cx);
         let poll = cx.spawn(async move |this, cx| {
             loop {
                 if this.update(cx, |this, cx| this.capture(cx)).is_err() {
@@ -159,115 +162,137 @@ impl EmulatorPane {
         .detach();
     }
 
-    fn screen_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let Some((image, w, h)) = self.screen.clone() else {
-            let msg = match (&self.devices, &self.device) {
-                (None, _) => t("emulator.loading"),
-                (Some(_), None) if !self.adb => t("emulator.no_adb"),
-                (Some(_), None) => t("emulator.no_devices"),
-                _ => self.error.clone().unwrap_or_else(|| t("emulator.loading")),
-            };
-            return div().flex_1().child(empty(IconName::Smartphone, msg, "", cx)).into_any_element();
+    fn handle(&mut self, msg: Msg, cx: &mut Context<Self>) {
+        match msg {
+            Msg::Device { i } => {
+                if let Some(d) = self.devices.as_ref().and_then(|l| l.get(i)).cloned() {
+                    self.device = Some(d);
+                    self.screen = None;
+                    self.capture(cx);
+                }
+            }
+            Msg::Key { key } => {
+                let key = match key.as_str() {
+                    "back" => "back",
+                    "home" => "home",
+                    _ => "app_switch",
+                };
+                self.send("key", json!({ "key": key }), cx);
+            }
+            Msg::Rotate => {
+                self.landscape = !self.landscape;
+                let o = if self.landscape { "landscape_left" } else { "portrait" };
+                self.send("rotate", json!({ "orientation": o }), cx);
+            }
+            Msg::Attach => self.attach(cx),
+            Msg::Close => return cx.emit(EmulatorEvent::Close),
+        }
+        cx.notify();
+    }
+
+    fn props(&self) -> Props {
+        let msg = match (&self.devices, &self.device) {
+            (None, _) => t("emulator.loading"),
+            (Some(_), None) if !self.adb => t("emulator.no_adb"),
+            (Some(_), None) => t("emulator.no_devices"),
+            _ => self.error.clone().unwrap_or_else(|| t("emulator.loading")),
         };
-        // The screen at its aspect ratio, at most 520 px tall.
-        let height = 520f32;
-        let width = height * w as f32 / h.max(1) as f32;
-        let cell = self.bounds.clone();
-        let ios = self.device.as_ref().is_some_and(|d| d.platform == Platform::Ios);
-        div()
-            .flex_1()
-            .flex()
-            .justify_center()
-            .items_center()
-            .child(
-                div()
-                    .id("emu-screen")
-                    .relative()
-                    .w(px(width))
-                    .h(px(height))
-                    .rounded(px(12.))
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(p.line_strong)
-                    .when(!ios, |d| d.cursor_pointer())
-                    .child(img(image).size_full().object_fit(ObjectFit::Contain))
-                    .child(canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
-                    .when(!ios, |d| {
-                        d.on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(|this, ev: &MouseDownEvent, _, cx| {
-                                if let Some(b) = this.bounds.get() {
-                                    let x = f32::from(ev.position.x - b.origin.x) / f32::from(b.size.width);
-                                    let y = f32::from(ev.position.y - b.origin.y) / f32::from(b.size.height);
-                                    if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
-                                        this.send("tap", json!({ "x": x, "y": y }), cx);
-                                    }
-                                }
-                            }),
-                        )
-                    }),
-            )
-            .into_any_element()
+        Props {
+            devices: self
+                .devices
+                .clone()
+                .unwrap_or_default()
+                .into_iter()
+                .map(|d| DeviceProps { on: self.device.as_ref().is_some_and(|x| x.id == d.id), label: format!("{} \u{b7} {}", d.name, if d.platform == Platform::Ios { "iOS" } else { "Android" }) })
+                .collect(),
+            has_device: self.device.is_some(),
+            android: self.device.as_ref().is_some_and(|d| d.platform == Platform::Android),
+            error: self.error.clone(),
+            screen: self.screen.as_ref().map(|(_, w, h)| (*w, *h)),
+            msg,
+            vh: 0.,
+        }
     }
 }
 
-impl Render for EmulatorPane {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let mut picker = segmented(cx);
-        for (i, d) in self.devices.clone().unwrap_or_default().into_iter().enumerate() {
-            let on = self.device.as_ref().is_some_and(|x| x.id == d.id);
-            let label = format!("{} · {}", d.name, if d.platform == Platform::Ios { "iOS" } else { "Android" });
-            picker = picker.child(seg(("emu-dev", i), label, on, cx).on_click(cx.listener(move |this, _, _, cx| {
-                this.device = Some(d.clone());
-                this.screen = None;
-                this.capture(cx);
-                cx.notify();
-            })));
-        }
-        let android = self.device.as_ref().is_some_and(|d| d.platform == Platform::Android);
-        let controls = row()
-            .gap(px(6.))
-            .px(px(16.))
-            .py(px(8.))
-            .border_t_1()
-            .border_color(p.sheet_line)
-            .when(android, |r| {
-                r.child(btn_icon("emu-back", IconName::ArrowLeft, t("emulator.back"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| this.send("key", json!({ "key": "back" }), cx))))
-                    .child(btn_icon("emu-home", IconName::House, t("emulator.home"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| this.send("key", json!({ "key": "home" }), cx))))
-                    .child(btn_icon("emu-recents", IconName::LayoutGrid, t("emulator.recents"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| this.send("key", json!({ "key": "app_switch" }), cx))))
-                    .child(btn_icon("emu-rotate", IconName::RotateCw, t("emulator.rotate"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.landscape = !this.landscape;
-                        let o = if this.landscape { "landscape_left" } else { "portrait" };
-                        this.send("rotate", json!({ "orientation": o }), cx);
-                    })))
+/// What the pane's script asks for (`emit("do", { op, ... })`).
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    Device { i: usize },
+    Key { key: String },
+    Rotate,
+    Attach,
+    Close,
+}
+
+#[derive(Serialize)]
+struct DeviceProps {
+    label: String,
+    on: bool,
+}
+
+#[derive(Serialize)]
+struct Props {
+    devices: Vec<DeviceProps>,
+    has_device: bool,
+    android: bool,
+    error: Option<String>,
+    /// The last screenshot's size, when there is one.
+    screen: Option<(u32, u32)>,
+    /// What shows instead of a screen.
+    msg: String,
+    /// The window's height (the screen fits a short window).
+    vh: f32,
+}
+
+/// The device's screen (`emu_screen`): the last screenshot; a press on it
+/// taps there (Android).
+fn register_screen(me: WeakEntity<EmulatorPane>, cx: &mut App) {
+    crate::jsui::bridge::native(cx, "emu_screen", move |_, _, _, cx| {
+        let Some(this) = me.upgrade() else { return Empty.into_any_element() };
+        let (screen, cell, ios) = {
+            let p = this.read(cx);
+            (p.screen.clone(), p.bounds.clone(), p.device.as_ref().is_some_and(|d| d.platform == Platform::Ios))
+        };
+        let Some((image, _, _)) = screen else { return Empty.into_any_element() };
+        let me = me.clone();
+        div()
+            .id("emu-screen")
+            .relative()
+            .size_full()
+            .when(!ios, |d| d.cursor_pointer())
+            .child(img(image).size_full().object_fit(ObjectFit::Contain))
+            .child(canvas(move |b, _, _| cell.set(Some(b)), |_, _, _, _| {}).absolute().inset_0())
+            .when(!ios, |d| {
+                d.on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        if let Some(b) = this.bounds.get() {
+                            let x = f32::from(ev.position.x - b.origin.x) / f32::from(b.size.width);
+                            let y = f32::from(ev.position.y - b.origin.y) / f32::from(b.size.height);
+                            if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
+                                this.send("tap", json!({ "x": x, "y": y }), cx);
+                            }
+                        }
+                    });
+                })
             })
-            .when(!android && self.device.is_some(), |r| r.child(muted(t("emulator.ios_view"), cx)))
-            .child(div().flex_1())
-            .children(self.error.clone().map(|e| div().text_size(px(12.)).text_color(p.st_err).truncate().max_w(px(260.)).child(e)))
-            .when(self.device.is_some(), |r| r.child(btn("emu-attach", t("emulator.attach"), Btn::Primary, true, cx).on_click(cx.listener(|this, _, _, cx| this.attach(cx)))));
-        modal(cx)
-            .id("emulator")
-            .w(px(560.))
-            .h(px(720.))
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    cx.emit(EmulatorEvent::Close);
-                }
-            }))
-            .child(modal_header(
-                t("emulator.title"),
-                Some(ico(IconName::Smartphone, 16., p.accent_text).into_any_element()),
-                None,
-                icon_button_sized("emu-close", IconName::X, t("common.close"), 28., 14., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(EmulatorEvent::Close))),
-                cx,
-            ))
-            .child(div().id("emu-devices").flex_none().px(px(16.)).py(px(8.)).overflow_x_scroll().child(picker))
-            .child(self.screen_view(cx))
-            .child(controls)
-            .child(div().px(px(16.)).pb(px(8.)).child(muted(t("emulator.tap_hint"), cx)))
+            .into_any_element()
+    });
+}
+
+impl Render for EmulatorPane {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::overlays::task_natives::put_focus("emulator", &self.focus);
+        let mut props = self.props();
+        props.vh = f32::from(window.viewport_size().height).round();
+        let me = cx.entity().downgrade();
+        crate::jsui::surface("emulator", "emulator-surface").props(props).on("do", move |v, _, cx| match serde_json::from_value::<Msg>(v) {
+            Ok(m) => {
+                let _ = me.update(cx, |this, cx| this.handle(m, cx));
+            }
+            Err(e) => cosmo_core::store::log_warn(&format!("emulator: {e}")),
+        })
     }
 }
 
