@@ -296,7 +296,7 @@ export function notesShelf(view, cx, n, th) {
           col()
             .flex_1()
             .min_w_0()
-            .child(div().text_size(11).font_family(th.fonts.mono).text_color(p.fg3).truncate().child(it.place))
+            .child(withTip(div().text_size(11).font_family(th.fonts.mono).text_color(p.fg3).truncate().child(it.place), it.place))
             .when(!it.done, (d) => d.child(div().text_size(12).line_height("16px").text_color(p.fg).whitespace_normal().child(it.body)))
             .when(it.sent && !it.done, (d) => d.child(div().text_size(10).text_color(p.fg4).child(t("notes.sent_once")))),
         )
@@ -330,7 +330,7 @@ export function noteBox(view, d, th) {
     .border_1()
     .border_color(p.accent)
     .bg(p.raised)
-    .child(div().text_size(11).text_color(p.fg3).font_family(th.fonts.mono).truncate().child(d.place))
+    .child(withTip(div().text_size(11).text_color(p.fg3).font_family(th.fonts.mono).truncate().child(d.place), d.place))
     .child(field(view, "note-text", { value: d.text, rev: d.rev, placeholder: t("notes.placeholder"), multiline: true, rows: 2, max_rows: 6, autofocus: true, onChange: (text) => view.op("note_text", { text }), onEscape: () => view.op("note_cancel") }))
     .child(
       row()
@@ -361,7 +361,7 @@ export function prComposer(view, cx, c, th) {
         .text_color(p.fg)
         .cursor_pointer()
         .child(ico("git-branch", 13, p.fg3))
-        .child(div().flex_1().min_w_0().truncate().child(c.base))
+        .child(withTip(div().flex_1().min_w_0().truncate().child(c.base), c.base))
         .child(ico("chevron-down", 12, p.fg4))
         .on_click(() => guarded(view, "sc-base-menu", () => view.op("base_menu"))),
     )
@@ -376,7 +376,7 @@ export function prComposer(view, cx, c, th) {
       .text_size(12)
       .text_color(p.fg2)
       .child(checkBox(on, th))
-      .child(div().min_w_0().truncate().child(label))
+      .child(withTip(div().min_w_0().truncate().child(label), label))
       .on_click(() => view.op(opName));
   return div()
     .id("sc-composer")
