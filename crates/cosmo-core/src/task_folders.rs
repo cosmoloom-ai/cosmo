@@ -712,7 +712,7 @@ pub struct Removed {
 }
 
 fn dangerous_root(p: &Path) -> bool {
-    p.parent().is_none() || dirs::home_dir().is_some_and(|h| git::same_path(&h, p))
+    p.parent().is_none() || crate::home::dir().is_some_and(|h| git::same_path(&h, p))
 }
 
 /// Delete a task folder the user confirmed: every member worktree

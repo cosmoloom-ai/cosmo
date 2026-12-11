@@ -75,19 +75,25 @@ impl TrustEnv {
         self.var(name).map(PathBuf::from)
     }
 
-    /// The folder `~` stands for in the agent.
+    /// The folder `~` stands for in the agent: the one set for it, else
+    /// the user's ([`crate::home`], which a test run moves).
     fn home(&self) -> Option<PathBuf> {
-        let own = self.var_path(if cfg!(windows) { "USERPROFILE" } else { "HOME" });
-        own.or_else(|| if self.inherit { dirs::home_dir() } else { None })
+        let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        if let Some(v) = self.set.get(key).filter(|v| !v.trim().is_empty()) {
+            return Some(PathBuf::from(v));
+        }
+        if !self.inherit {
+            return None;
+        }
+        if crate::home::is_redirected() { crate::home::dir() } else { self.var_path(key).or_else(crate::home::dir) }
     }
 
     /// Every folder that might be the user's home.
     fn all_homes(&self) -> Vec<PathBuf> {
         let mut out: Vec<PathBuf> = ["HOME", "USERPROFILE"].iter().filter_map(|k| self.var_path(k)).collect();
-        if self.inherit
-            && let Some(h) = dirs::home_dir()
-        {
-            out.push(h);
+        if self.inherit {
+            out.extend(crate::home::dir());
+            out.extend(dirs::home_dir());
         }
         out
     }

@@ -31,6 +31,14 @@ fn settings_panes_open_their_controls_and_close() {
     let Some(_g) = setup() else { return };
     let root = repo();
     let tools = temp("cosmo-ui-tools");
+    // The MCP pane lists the servers in the agents' own settings under the
+    // tests' home, never the user's real ones: one server there, and the
+    // pane lists exactly that one.
+    let home = cosmo_core::home::dir().expect("the tests' home");
+    assert_eq!(home, PathBuf::from(std::env::var_os(cosmo_core::home::VAR).expect("moved")), "the tests' home is moved");
+    let gemini = home.join(".gemini");
+    std::fs::create_dir_all(&gemini).unwrap();
+    std::fs::write(gemini.join("settings.json"), r#"{"mcpServers":{"home-probe":{"command":"probe-server"}}}"#).unwrap();
     let mut ui = Ui::open(config(&fake_agent(&tools), &temp("cosmo-ui-wt")), &root);
     // The smallest window the app allows.
     ui.cx.simulate_resize(size(px(1000.), px(680.)));
@@ -47,7 +55,13 @@ fn settings_panes_open_their_controls_and_close() {
         ui.click(section);
         ui.wait(&format!("{section} to show `{shows}`"), 10, |ui| ui.bounds(shows).is_some());
         assert!(ui.bounds("jsui-error").is_none(), "{section} drew without an error");
+        if section == "settings.mcp" {
+            // Only the tests' home's server is found.
+            ui.wait("the server in the tests' home", 10, |ui| ui.bounds("mcp-copy-0").is_some());
+            assert!(ui.bounds("mcp-copy-1").is_none(), "no other agent settings were read");
+        }
     }
+    let _ = std::fs::remove_dir_all(&gemini);
     // Workspace cleanup: the pane's header names it; the pane does not
     // repeat its title under it (the Resource Manager's tab shows it).
     ui.click("settings.cleanup");

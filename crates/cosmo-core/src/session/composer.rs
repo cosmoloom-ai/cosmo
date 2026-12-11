@@ -234,7 +234,7 @@ pub struct Places {
 
 impl Places {
     pub fn user(cwd: &Path) -> Places {
-        let home = dirs::home_dir().unwrap_or_default();
+        let home = crate::home::dir_or_default();
         let codex = std::env::var_os("CODEX_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| home.join(".codex"));
         Places { claude: super::claude::config_dir(), codex, cwd: cwd.to_path_buf(), home }
     }

@@ -25,7 +25,7 @@ use std::time::{Duration, Instant};
 
 /// `~/.cosmo/worktrees`.
 pub fn default_base() -> PathBuf {
-    dirs::home_dir().unwrap_or_else(std::env::temp_dir).join(".cosmo").join("worktrees")
+    crate::home::dir().unwrap_or_else(std::env::temp_dir).join(".cosmo").join("worktrees")
 }
 
 /// FNV-1a: a stable short hash without a crypto dependency.

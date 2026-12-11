@@ -102,7 +102,7 @@ fn join(base: &Path, segments: &[&str]) -> PathBuf {
 
 /// The user's home folder.
 pub fn home() -> Option<PathBuf> {
-    dirs::home_dir()
+    crate::home::dir()
 }
 
 /// Where skills go. The shared folder always; Claude Code's folder in a

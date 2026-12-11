@@ -193,5 +193,5 @@ fn home_short(path: &std::path::Path) -> String {
 }
 
 fn dirs_home() -> Option<std::path::PathBuf> {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from)
+    cosmo_core::home::dir()
 }

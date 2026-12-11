@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub fn reader(ctx: ReaderContext) -> JsonlReader<Droid> {
-    JsonlReader::new(ctx, Droid::at(dirs::home_dir().unwrap_or_default().join(".factory")))
+    JsonlReader::new(ctx, Droid::at(crate::home::dir_or_default().join(".factory")))
 }
 
 pub struct Droid {

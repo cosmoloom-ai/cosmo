@@ -15,7 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub fn reader(ctx: ReaderContext) -> JsonlReader<Qoder> {
-    JsonlReader::new(ctx, Qoder { projects: dirs::home_dir().unwrap_or_default().join(".qoder").join("projects") })
+    JsonlReader::new(ctx, Qoder { projects: crate::home::dir_or_default().join(".qoder").join("projects") })
 }
 
 pub struct Qoder {

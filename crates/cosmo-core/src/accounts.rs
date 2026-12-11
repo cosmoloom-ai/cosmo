@@ -80,7 +80,7 @@ impl Provider {
             Provider::Codex => std::env::var_os("CODEX_HOME")
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from)
-                .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".codex")),
+                .unwrap_or_else(|| crate::home::dir_or_default().join(".codex")),
         }
     }
 
@@ -319,7 +319,7 @@ pub fn prepare_home(account: &Account, home: &Path, system_home: &Path) -> anyho
     if system_home.join("CLAUDE.md").is_file() && !memory.exists() {
         // The default memory is imported instead of copied, so edits
         // there reach every account.
-        let import = if same_dir(system_home, &dirs::home_dir().unwrap_or_default().join(".claude")) {
+        let import = if same_dir(system_home, &crate::home::dir_or_default().join(".claude")) {
             "@~/.claude/CLAUDE.md\n".to_string()
         } else {
             format!("@{}\n", system_home.join("CLAUDE.md").display().to_string().replace('\\', "/"))

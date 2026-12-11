@@ -213,8 +213,9 @@ impl TerminalSettings {
     }
 }
 
+/// The user's home folder ([`crate::home`]).
 pub fn home() -> Option<PathBuf> {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).filter(|p| !p.as_os_str().is_empty())
+    crate::home::dir().filter(|p| !p.as_os_str().is_empty())
 }
 
 /// `~` and `~/x` as the home folder.

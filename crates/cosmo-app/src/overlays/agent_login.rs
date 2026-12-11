@@ -278,7 +278,7 @@ pub fn status_text(s: &auth::AuthStatus) -> (String, Tone) {
 }
 
 fn dirs_home() -> Option<std::path::PathBuf> {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from)
+    cosmo_core::home::dir()
 }
 
 /// What the panel's script shows (`ui/surfaces/login.js`).

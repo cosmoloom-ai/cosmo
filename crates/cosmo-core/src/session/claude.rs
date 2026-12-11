@@ -33,7 +33,7 @@ pub fn config_dir() -> PathBuf {
     std::env::var_os("CLAUDE_CONFIG_DIR")
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".claude"))
+        .unwrap_or_else(|| crate::home::dir_or_default().join(".claude"))
 }
 
 /// Claude's project bucket name: every non-alphanumeric character becomes `-`.

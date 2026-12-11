@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 pub fn reader(ctx: ReaderContext) -> JsonlReader<Kimi> {
-    let home = std::env::var_os("KIMI_CODE_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".kimi-code"));
+    let home = std::env::var_os("KIMI_CODE_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| crate::home::dir_or_default().join(".kimi-code"));
     JsonlReader::new(ctx, Kimi::at(home))
 }
 

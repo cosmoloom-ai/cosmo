@@ -52,6 +52,7 @@ pub mod gh_actions;
 pub mod git;
 pub mod git_ops;
 pub mod groups;
+pub mod home;
 pub mod pane_api;
 pub mod perf;
 pub mod i18n;

@@ -970,7 +970,7 @@ fn parse_env_text(text: &str) -> std::collections::BTreeMap<String, String> {
 /// `C:\Users\me\.cosmo\worktrees` → `~/.cosmo/worktrees`.
 fn home_short(path: &std::path::Path) -> String {
     let full = path.display().to_string().replace('\\', "/");
-    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(|h| h.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string());
+    let home = cosmo_core::home::dir().map(|h| h.to_string_lossy().replace('\\', "/").trim_end_matches('/').to_string());
     match home {
         Some(h) if !h.is_empty() && full.to_lowercase().starts_with(&h.to_lowercase()) => format!("~{}", &full[h.len()..]),
         _ => full,

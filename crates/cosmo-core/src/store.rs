@@ -434,8 +434,16 @@ pub fn upsert_managed_block(path: &Path, body: &str) -> Result<()> {
 /// a workspace marker: without this every folder under the home directory
 /// that is not a workspace counted as one at `~`.
 pub fn find_workspace(cwd: &Path) -> PathBuf {
-    let global: Vec<PathBuf> = crate::worktrees::default_base().parent().map(Path::to_path_buf).into_iter().collect();
-    find_workspace_in(cwd, &global)
+    find_workspace_in(cwd, &own_folders())
+}
+
+/// Cosmo's own folders in the home: `~/.cosmo`, and the real home's too
+/// while a test run moves the home ([`crate::home`]): its temp folders are
+/// under the real home.
+fn own_folders() -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = crate::worktrees::default_base().parent().map(Path::to_path_buf).into_iter().collect();
+    v.extend(dirs::home_dir().map(|h| h.join(".cosmo")));
+    v
 }
 
 fn find_workspace_in(cwd: &Path, own: &[PathBuf]) -> PathBuf {
@@ -466,8 +474,8 @@ mod tests {
         fs::create_dir_all(global.join("worktrees")).unwrap();
         let loose = home.join("code").join("app");
         fs::create_dir_all(&loose).unwrap();
-        // The real `~/.cosmo` too: the temp folder may be under the home folder.
-        let own = [global.clone(), crate::worktrees::default_base().parent().unwrap().to_path_buf()];
+        // Cosmo's own folders too: the temp folder may be under the home folder.
+        let own: Vec<PathBuf> = std::iter::once(global.clone()).chain(own_folders()).collect();
         assert_eq!(find_workspace_in(&loose, &own), loose, "no workspace: the folder itself");
         let ws = home.join("code");
         fs::create_dir_all(ws.join(Store::DIR)).unwrap();
