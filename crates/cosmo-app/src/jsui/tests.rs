@@ -142,3 +142,99 @@ fn a_dev_folder_reloads_and_a_broken_save_keeps_the_last_good_view() {
     assert!(has(&mut v, "jsui-error"), "with the error over it");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// What the test surfaces report through `test.log`.
+fn log_action(v: &mut VisualTestContext) -> std::rc::Rc<std::cell::RefCell<Vec<String>>> {
+    let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+    let l = log.clone();
+    v.update(|_, cx| bridge::action(cx, "test.log", move |p: serde_json::Value, _, _| l.borrow_mut().push(p["text"].as_str().unwrap_or_default().to_string())));
+    log
+}
+
+const TIPS: &str = r#"
+import { div } from "gpui-kit";
+import { Surface } from "../lib/surface.js";
+import { hit, iconButton } from "../lib/kit.js";
+export default class Tips extends Surface {
+  render() {
+    const p = this.theme().colors;
+    return div()
+      .size_full()
+      .flex()
+      .flex_col()
+      .child(hit("tipped").size(50).on_hover((on) => this.act("test.log", { text: on ? "in" : "out" })).tooltip("Hello"))
+      .child(iconButton("tip-btn", "bell", "Bell", 28, 14, p));
+  }
+}
+"#;
+
+/// A script's `tooltip(text)` shows in Cosmo's window (which has not the
+/// runtime's window root), also on an element with its own `on_hover` (GPUI
+/// takes one hover listener per element: the two together used to stop the
+/// app).
+#[test]
+fn tooltips_show_and_live_with_on_hover() {
+    let dir = scripts(&[("tips", TIPS)]);
+    let (mut v, _) = open(&dir, vec!["tips"]);
+    assert!(has(&mut v, "tipped"), "the surface draws");
+    assert!(!has(&mut v, "jsui-error"));
+    assert!(!has(&mut v, "jsui-tooltip"));
+    let at = v.debug_bounds("tipped").unwrap().center();
+    v.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+    v.executor().advance_clock(std::time::Duration::from_millis(800));
+    assert!(has(&mut v, "jsui-tooltip"), "the tooltip is up");
+    assert!(!has(&mut v, "jsui-error"));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const FIELD: &str = r#"
+import { div } from "gpui-kit";
+import { Surface } from "../lib/surface.js";
+import { field } from "../lib/kit.js";
+export default class F extends Surface {
+  render() {
+    const c = this.state("count");
+    const log = (kind) => (v) => this.act("test.log", { text: `${kind}:${v}` });
+    return div().size_full().child(
+      field(this, "name", { id: "name-field", value: "abc", rev: c.n, autofocus: true, focus: c.n, placeholder: "Name", onChange: log("change"), onEnter: log("enter"), onEscape: log("escape") }),
+    );
+  }
+}
+"#;
+
+/// The `field` native: it takes the keyboard when it appears, reports
+/// what is typed, Enter and Escape to the script, and the script sets its
+/// text again by moving `rev`.
+#[test]
+fn a_field_takes_the_keyboard_and_reports_to_the_script() {
+    let dir = scripts(&[("field", FIELD)]);
+    let (mut v, counter) = open(&dir, vec!["field"]);
+    let log = log_action(&mut v);
+    assert!(has(&mut v, "name-field"), "the field draws with its selector");
+    assert!(!has(&mut v, "jsui-error"));
+    v.simulate_input("X");
+    v.run_until_parked();
+    assert_eq!(log.borrow().last().map(String::as_str), Some("change:abcX"), "typing reaches the script: {:?}", log.borrow());
+    frame(&mut v);
+    v.simulate_keystrokes("enter");
+    v.run_until_parked();
+    assert_eq!(log.borrow().last().map(String::as_str), Some("enter:abcX"));
+    assert_eq!(log.borrow().iter().filter(|l| l.starts_with("enter")).count(), 1, "one Enter, one event");
+    frame(&mut v);
+    v.simulate_keystrokes("escape");
+    v.run_until_parked();
+    assert_eq!(log.borrow().last().map(String::as_str), Some("escape:abcX"));
+    // A new `rev` sets the text again (and `focus` keeps the keyboard there).
+    v.update(|_, cx| {
+        counter.update(cx, |c, cx| {
+            c.n = 1;
+            cx.notify();
+        })
+    });
+    frame(&mut v);
+    frame(&mut v);
+    v.simulate_input("Y");
+    v.run_until_parked();
+    assert_eq!(log.borrow().last().map(String::as_str), Some("change:abcY"), "{:?}", log.borrow());
+    let _ = std::fs::remove_dir_all(dir);
+}

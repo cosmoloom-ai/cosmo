@@ -60,8 +60,10 @@ pub(crate) struct SurfaceEntry {
     deps: HashSet<&'static str>,
     /// Topics this surface watches (a change is sent as an event).
     watched: HashSet<&'static str>,
-    events: UnboundedSender<String>,
-    receiver: Arc<futures::lock::Mutex<UnboundedReceiver<String>>>,
+    /// What the script hears (`next_event`): a watched topic's name, or an
+    /// object a native posted (a text field's `change`, `enter`, ...).
+    events: UnboundedSender<HostValue>,
+    receiver: Arc<futures::lock::Mutex<UnboundedReceiver<HostValue>>>,
 }
 
 /// Counters for the perf notes (`stats()`).
@@ -165,7 +167,7 @@ pub fn changed(cx: &mut App, name: &'static str) {
             views.extend(s.view.as_ref().and_then(|v| v.upgrade()));
         }
         if s.watched.contains(name) {
-            let _ = s.events.unbounded_send(name.to_string());
+            let _ = s.events.unbounded_send(HostValue::Str(name.to_string()));
         }
     }
     for v in views {
@@ -235,6 +237,14 @@ pub(crate) fn new_surface(cx: &mut App, name: &'static str, window: AnyWindowHan
         },
     );
     sid
+}
+
+/// Send `event` to surface `sid`'s script (natives use it: a text field
+/// says it changed). The script's `Surface` hands it to the native's handler.
+pub(crate) fn post(cx: &mut App, sid: u64, event: HostValue) {
+    if let Some(s) = inner(cx).surfaces.borrow().get(&sid) {
+        let _ = s.events.unbounded_send(event);
+    }
 }
 
 pub(crate) fn drop_surface(cx: &mut App, sid: u64) {
@@ -337,7 +347,7 @@ export function act(sid: number, name: string, payload?: any): void;
 export function emit(sid: number, event: string, payload?: any): boolean;
 export function query(sid: number, name: string, payload?: any): any;
 export function watch(sid: number, topic: string): void;
-export function next_event(sid: number): Promise<string | null>;
+export function next_event(sid: number): Promise<string | Record<string, any> | null>;
 export function t(key: string, vars?: Record<string, string | number>): string;
 export function log(sid: number, message: string): void;
 export const Probe: { new: (id: string, props?: Record<string, any>) => import("gpui-kit").NativeElement };
@@ -375,7 +385,7 @@ pub(crate) fn host_module() -> HostModule {
             let rx = with_app(|cx| inner(cx).surfaces.borrow().get(&sid).map(|s| s.receiver.clone()).ok_or_else(|| HostError::new("no such surface")))?;
             Ok(async move {
                 let mut rx = rx.lock().await;
-                Ok(rx.next().await.map(HostValue::Str).unwrap_or(HostValue::Null))
+                Ok(rx.next().await.unwrap_or(HostValue::Null))
             })
         })
         .function("act", |args| {
