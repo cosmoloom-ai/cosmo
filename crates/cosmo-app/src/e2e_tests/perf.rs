@@ -186,6 +186,22 @@ fn perf_root() {
         overlay_mounts.push(format!("{name}{}:{open}+{}", if shown { "" } else { "(not shown)" }, mounts(&mut ui) - before - open));
     }
     let (idle2_avg, idle2_p95) = frames(&mut ui, 60, |_, _| {});
+    // A session with a card in its chat, its Changes panel and a toast:
+    // the deepest descriptions the window holds.
+    ui.new_task("Measure the depth [perm]", false);
+    ui.wait("the permission card", 60, |ui| {
+        let id = ui.runs().first().map(|r| r.id.clone()).unwrap_or_default();
+        ui.chat_ix(&id, |i| matches!(i, ChatItem::PermissionRequest { .. })).is_some()
+    });
+    let st = ui.state();
+    ui.cx.update(|_, cx| st.update(cx, |s, cx| {
+        s.prefs.changes_open = true;
+        s.toast(String::from("A notice over the page"), false);
+        cx.notify();
+    }));
+    ui.frame();
+    ui.frame();
+    note(&mut ui, &mut seen);
     eprintln!(
         "PERF-ROOT app_start_ms={start_ms:.1} start_mounts={start_mounts} idle_frame_ms={idle_avg:.2}/p95 {idle_p95:.2} \
          idle_after_ms={idle2_avg:.2}/p95 {idle2_p95:.2} total_mounts={} places=[{}] overlays(open+reopen)=[{}] mem_mb={:.1}",

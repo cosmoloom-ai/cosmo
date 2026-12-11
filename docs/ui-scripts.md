@@ -136,8 +136,10 @@ props and one `do` callback (`app/root.rs`). The script lays the window out: the
 (it slides when the sidebar hides or shows: its width runs between the page's 8 px gap and the
 sidebar's width, then the sidebar sizes it again so its edge drag works without the script), the
 strip, the sheet with the page (a new kind of place fades in, rising 6 px), the toasts, the status
-bar, the Inbox drawer and the bell panel; over them the floating terminal, the overlay layer,
-the confirm dialogs, an agent's sign-in, What's new, onboarding, a feature tip and the pet. With
+bar, the Inbox drawer and the bell panel, a feature tip centred over the page (it waits while
+a dialog, the drawer, the bell panel or a toast is in the way); over them the floating
+terminal, the overlay layer, the confirm dialogs, an agent's sign-in, What's new, onboarding
+and the pet. With
 no workspace open it draws the welcome screen (Open folder with its shortcut, recent folders).
 
 - **The open overlay is a topic**, `app.overlay` (`{ kind, top, closable, n }`, watched on
@@ -155,8 +157,9 @@ no workspace open it draws the welcome screen (Open folder with its shortcut, re
   is the script's), `onboarding`, `pet`.
 - **Nesting.** Script views drawn inside one another share gpui-shell's depth budget (65
   levels: each view counts its whole description's height plus one). The window's description
-  stays shallow (9 levels); a surface placed inside it starts below that. `perf_root` prints
-  every surface's height.
+  stays shallow (9 levels, toasts included); a surface placed inside it starts below that. The
+  deepest chain measured, window › Tabs › session with a card › Changes, takes 10 + 12 + 14 +
+  10 = 46. `perf_root` prints every surface's height.
 
 Script loads (debug build, `perf_root`): 5 at start before the window was a script (sidebar,
 strip, toasts, status bar, page; a feature tip made 6), 3 now (window, sidebar, page). A page
