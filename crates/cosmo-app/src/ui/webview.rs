@@ -41,6 +41,11 @@ impl Global for Registry {}
 thread_local! {
     /// Something is drawn over the window this frame.
     static COVERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// How many things were drawn over the window this frame and the last.
+    static COVERS: std::cell::Cell<(u32, u32)> = const { std::cell::Cell::new((0, 0)) };
+    /// Counts the frames in which more was drawn over the window than in
+    /// the one before (a dialog, a menu or a panel came up).
+    static COVER_GEN: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Where the menus and pickers open now are (laid out this frame).
     static MENUS: std::cell::RefCell<Vec<Bounds<Pixels>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -67,6 +72,21 @@ pub fn outside_menu(at: Point<Pixels>) -> bool {
 /// places its web view or [`end_frame`] runs.
 pub fn note_cover() {
     COVERED.with(|c| c.set(true));
+    COVERS.with(|c| {
+        let (now, before) = c.get();
+        if now + 1 > before {
+            COVER_GEN.with(|g| g.set(g.get() + 1));
+        }
+        c.set((now + 1, before));
+    });
+}
+
+/// Changes whenever something new comes up over the window (a dialog, a
+/// menu, a panel). A hover label that was waiting to show when it changed
+/// stays hidden: the element under the pointer is covered now (the label
+/// would sit over the dialog the click opened).
+pub fn cover_gen() -> u64 {
+    COVER_GEN.with(std::cell::Cell::get)
 }
 
 fn covered() -> bool {
@@ -78,6 +98,7 @@ fn covered() -> bool {
 /// hidden.
 pub fn begin_frame(allowed: bool, cx: &mut App) {
     COVERED.with(|c| c.set(false));
+    COVERS.with(|c| c.set((0, c.get().0)));
     MENUS.with(|m| m.borrow_mut().clear());
     let reg = cx.default_global::<Registry>();
     reg.allowed = allowed;

@@ -77,6 +77,10 @@ pub fn register(cx: &mut App) {
     // `{ key, text }`.
     bridge::native(cx, "tip", |p, _, _, _| {
         let tip = SharedString::from(text(p, "text"));
+        // What was over the window when the pointer came: a label that was
+        // still waiting to show when a dialog or menu came up (the click on
+        // this element opened it) stays hidden.
+        let covers = crate::ui::webview::cover_gen();
         div()
             .id(SharedString::from(format!("tip-{}", text(p, "key"))))
             .absolute()
@@ -85,7 +89,7 @@ pub fn register(cx: &mut App) {
                 d.tooltip(move |window, cx| {
                     // A menu is open elsewhere (this element's own context
                     // menu, say): the label would cover it.
-                    if crate::ui::webview::outside_menu(window.mouse_position()) {
+                    if crate::ui::webview::outside_menu(window.mouse_position()) || crate::ui::webview::cover_gen() != covers {
                         return cx.new(|_| NoTip).into();
                     }
                     let tip = tip.clone();
