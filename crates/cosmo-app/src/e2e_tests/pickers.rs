@@ -159,3 +159,28 @@ fn typed_text_reaches_the_dialogs() {
     ui.wait("the crew saved", 15, |_| cosmo_core::crew::load(&store).iter().any(|c| c.name == "Night shift"));
     assert!(ui.close());
 }
+
+#[test]
+fn quick_open_finds_and_opens_a_file() {
+    let Some(_g) = setup() else { return };
+    let root = repo();
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    std::fs::write(root.join("src").join("needle.rs"), "fn needle() {}\n").unwrap();
+    let tools = temp("cosmo-ui-tools");
+    let mut ui = Ui::open(config(&fake_agent(&tools), &temp("cosmo-ui-wt")), &root);
+    dispatch(&mut ui, Box::new(crate::editor::QuickOpen));
+    ui.wait("quick open", 15, |ui| ui.bounds("quick-open").is_some());
+    assert!(ui.bounds("jsui-error").is_none());
+    ui.type_text("needle");
+    ui.wait("the file found", 15, |ui| ui.bounds("qo-0").is_some());
+    ui.keys("enter");
+    ui.pump(300);
+    assert!(ui.bounds("quick-open").is_none(), "Enter opened the file and closed Quick Open");
+    // Again, and Escape closes it.
+    dispatch(&mut ui, Box::new(crate::editor::QuickOpen));
+    ui.wait("quick open again", 15, |ui| ui.bounds("quick-open").is_some());
+    ui.keys("escape");
+    ui.pump(200);
+    assert!(ui.bounds("quick-open").is_none());
+    assert!(ui.close());
+}

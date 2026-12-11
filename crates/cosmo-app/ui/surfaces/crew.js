@@ -90,6 +90,8 @@ export default class Crew extends Surface {
           .child(
             field(this, `crew-name-${s.generation}`, {
               look: "bare",
+              size: "large",
+              weight: SEMIBOLD,
               value: s.name,
               placeholder: t("crew.name_placeholder"),
               autofocus: s.generation === 0,
@@ -234,7 +236,7 @@ export default class Crew extends Surface {
           .text_size(13)
           .font_weight(SEMIBOLD)
           .text_color(p.fg)
-          .child(field(this, `crew-role-${this.props().generation}-${ix}`, { look: "bare", size: "small", value: seat.role, placeholder: t("crew.role_placeholder"), onChange: (text) => this.do("role", { ix, text }) }));
+          .child(field(this, `crew-role-${this.props().generation}-${ix}`, { look: "bare", size: "small", weight: SEMIBOLD, value: seat.role, placeholder: t("crew.role_placeholder"), onChange: (text) => this.do("role", { ix, text }) }));
     const agents = seat.agents.map((a) => ({ ...a, lead: () => agentGlyph(`sa-${ix}-${a.id}`, a.id, 14) }));
     const wsIcon = seat.worktree ? "git-branch" : "folder";
     const wsLabel = t(seat.worktree ? "crew.own_worktree" : "crew.shared");

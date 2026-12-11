@@ -324,7 +324,9 @@ impl Render for OnboardingFlow {
                 cx,
             )
         });
-        div().absolute().inset_0().child(surface).children(skip_ask)
+        // Over the whole window, sized as it (the script's scrim fills it).
+        let size = window.viewport_size();
+        div().absolute().top_0().left_0().w(size.width).h(size.height).child(surface).children(skip_ask)
     }
 }
 

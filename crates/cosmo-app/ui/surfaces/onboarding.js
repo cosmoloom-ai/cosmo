@@ -9,7 +9,7 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, QUICK, SEMIBOLD, btn, btnIcon, col, enter, hit, ico, modal, modalFooter, probe, row, seg, segmented, shield, tag } from "../lib/kit.js";
+import { BASE, QUICK, SEMIBOLD, btn, btnIcon, col, enter, fade, hit, ico, modal, modalFooter, probe, row, seg, segmented, shield, tag } from "../lib/kit.js";
 import { logo } from "../lib/shell.js";
 import { focusPoint, tip, toggle, view } from "../lib/tasks.js";
 
@@ -70,15 +70,15 @@ export default class Onboarding extends Surface {
       .child(modalFooter(left, right, p));
 
     return div()
-      .id("onboarding-scrim")
       .size_full()
-      .bg(p.scrim)
-      .flex()
-      .flex_col()
-      .items_center()
-      .child(shield("onboarding-shield"))
+      .relative()
       .child(Native.new("onboarding-cover", { kind: "cover" }))
-      .child(div().pt(90).child(enter(this, cx, card, "ob-in", 0, 8, QUICK * 2)));
+      // Nothing under the flow takes the mouse.
+      .child(shield("onboarding-shield"))
+      .child(fade(this, cx, probe(div().id("onboarding-scrim").absolute().inset_0().bg(p.scrim), "onboarding-scrim"), "ob-scrim-in", QUICK))
+      // The card is the column's item (a wrapper without a width would
+      // measure its text at the narrowest width).
+      .child(col().absolute().inset_0().items_center().child(enter(this, cx, card.mt(90), "ob-in", 0, 8, QUICK * 2)));
   }
 
   /** A big choice (Chat / Terminal, the themes). */
