@@ -19,7 +19,7 @@ import { div } from "gpui-kit";
 import { Scrollbar } from "gpui-base";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, QUICK, btn, col, empty, enter, fade, field, floatMenu, ico, iconButton, menuLabel, menuRow, menuSep, probe, row, shield, withAlpha } from "../lib/kit.js";
+import { BASE, QUICK, btn, col, empty, enter, fade, field, floatMenu, ico, iconButton, menuLabel, menuRow, menuSep, probe, row, shield, withAlpha, withTip } from "../lib/kit.js";
 import { view } from "../lib/tasks.js";
 import { placeHeader, terminal, titleText } from "../lib/work.js";
 
@@ -224,7 +224,7 @@ export default class Tabs extends Surface {
   landing(g, c, th, cx) {
     const p = th.colors;
     const rows = c.rows.map((r, i) =>
-      menuRow(`tab-landing-${i}`, r.icon, r.label, p, { trail: r.hint ? div().max_w(260).truncate().text_size(11).text_color(p.fg4).child(r.hint) : null })
+      menuRow(`tab-landing-${i}`, r.icon, r.label, p, { trail: r.hint ? withTip(div().max_w(260).truncate().text_size(11).text_color(p.fg4).child(r.hint), r.hint) : null })
         .when(i === c.sel, (d) => d.bg(p.hover))
         .on_click(() => this.do("pick", { group: g.id, i })),
     );

@@ -76,7 +76,7 @@ export default class TerminalPlace extends Surface {
     const lines = [detailLine("folder", s.cwd, null, p).tooltip(s.cwd)];
     if (s.agent) {
       const color = { working: p.accent_text, waiting: p.st_wait_text, error: p.st_err }[s.agent.status] ?? p.fg3;
-      lines.push(probe(row().id("term-agent"), "term-agent").gap(4).min_w_0().text_size(12).line_height("18px").text_color(color).whitespace_nowrap().child(statusDot(s.agent.status, p)).child(div().min_w_0().truncate().child(s.agent.text)));
+      lines.push(probe(row().id("term-agent"), "term-agent").gap(4).min_w_0().text_size(12).line_height("18px").text_color(color).whitespace_nowrap().child(statusDot(s.agent.status, p)).child(div().min_w_0().truncate().child(s.agent.text)).tooltip(s.agent.text));
     }
     const chips = s.images.length
       ? [

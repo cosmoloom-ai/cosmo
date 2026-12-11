@@ -19,7 +19,7 @@ import { div } from "gpui-kit";
 import { Scrollbar, v_virtual_list } from "gpui-base";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, MEDIUM, QUICK, SEMIBOLD, agentGlyph, btn, btnIcon, col, crewGlyph, empty, enter, fade, field, fieldText, float, floatMenu, ico, iconButton, kbd, labeled, layer, menuLabel, menuRow, menuSep, modal, probe, row, sectionLabel, seg, segmented, shield, statusDot } from "../lib/kit.js";
+import { BASE, MEDIUM, QUICK, SEMIBOLD, agentGlyph, btn, btnIcon, col, crewGlyph, empty, enter, fade, field, fieldText, float, floatMenu, ico, iconButton, kbd, labeled, layer, menuLabel, menuRow, menuSep, modal, probe, row, sectionLabel, seg, segmented, shield, statusDot, withTip } from "../lib/kit.js";
 import { view } from "../lib/tasks.js";
 import { strong, vsep } from "../lib/work.js";
 
@@ -171,6 +171,7 @@ export default class Code extends Surface {
         .child(ico(r.open ? "chevron-down" : "chevron-right", 12, p.fg4))
         .child(ico(r.open ? "folder-open" : "folder", 14, p.fg4))
         .child(div().min_w_0().truncate().child(r.name))
+        .tooltip(r.path)
         .on_click(() => this.do("dir", { path: r.path }))
         .on_mouse_down("right", menu);
     } else {
@@ -228,23 +229,21 @@ export default class Code extends Surface {
   bar(s, th, cx) {
     const p = th.colors;
     const b = s.bar;
-    // The file's name keeps its room; the folders before it give way first.
-    let crumb = row().gap(4).min_w_0().overflow_hidden().text_size(13).text_color(p.fg3).whitespace_nowrap().child(div().flex_shrink(1).min_w(0).truncate().child(b.root));
+    // The file's name keeps its room: the folders before it give way first
+    // (they shrink twenty times as fast), then the name is cut with an
+    // ellipsis (whole in the hover label).
+    let crumb = row().gap(4).min_w_0().overflow_hidden().text_size(13).text_color(p.fg3).whitespace_nowrap().child(div().flex_shrink(20).min_w(0).truncate().child(b.root));
     b.parts.forEach((part, i) => {
       crumb = crumb.child(ico("chevron-right", 12, p.fg4));
-      crumb = crumb.child(i + 1 === b.parts.length ? strong(part, p).flex_shrink(0).max_w(280).truncate() : div().flex_shrink(1).min_w(0).truncate().child(part));
+      crumb = crumb.child(i + 1 === b.parts.length ? strong(part, p).flex_shrink(1).min_w(0).max_w(280).truncate() : div().flex_shrink(20).min_w(0).truncate().child(part));
     });
     const more = s.more ? this.moreMenu(s.more, th, cx) : null;
-    return row()
-      .h(44)
+    // In a narrow viewer the controls move to a second line (on the right)
+    // rather than leave the path no room.
+    const controls = row()
       .flex_none()
-      .pl(s.in_session ? 8 : 16)
-      .pr(12)
+      .ml_auto()
       .gap(8)
-      .border_b_1()
-      .border_color(p.sheet_line)
-      .when(s.in_session, (d) => d.child(iconButton("cv-chat", "message-square", t("session.chat"), 28, 14, p, () => this.do("chat"))))
-      .child(div().flex_1().min_w_0().child(crumb.tooltip(b.full)))
       .when(b.md !== null && b.md !== undefined, (d) =>
         d.child(
           segmented(p)
@@ -285,6 +284,27 @@ export default class Code extends Surface {
       )
       .child(iconButton("cv-ext", "external-link", t("code.open_external"), 28, 14, p, () => this.do("external")))
       .child(col().child(iconButton("cv-more", "ellipsis", t("code.more"), 28, 14, p, () => this.do("more"))).when(!!more, (d) => d.child(more)));
+    return row()
+      .min_h(44)
+      .flex_none()
+      .flex_wrap()
+      .pl(s.in_session ? 8 : 16)
+      .pr(12)
+      .py(4)
+      .gap_x(8)
+      .gap_y(2)
+      .border_b_1()
+      .border_color(p.sheet_line)
+      .child(
+        row()
+          .flex_1()
+          .min_w(200)
+          .h(36)
+          .gap(8)
+          .when(s.in_session, (d) => d.child(iconButton("cv-chat", "message-square", t("session.chat"), 28, 14, p, () => this.do("chat"))))
+          .child(div().flex_1().min_w_0().child(crumb.tooltip(b.full))),
+      )
+      .child(row().h(36).flex_none().ml_auto().child(controls));
   }
 
   moreMenu(m, th, cx) {
@@ -319,7 +339,7 @@ export default class Code extends Surface {
       .border_b_1()
       .border_color(p.sheet_line)
       .child(ico("triangle-alert", 14, p.st_wait_text))
-      .child(div().flex_1().min_w_0().truncate().text_size(13).text_color(p.st_wait_text).child(t("code.changed_on_disk")))
+      .child(withTip(div().flex_1().min_w_0().truncate().text_size(13).text_color(p.st_wait_text).child(t("code.changed_on_disk")), t("code.changed_on_disk")))
       .child(btn("cv-cmp", comparing ? t("code.hide_compare") : t("code.compare"), "ghost", true, th).on_click(() => this.do("banner", { action: 0 })))
       .child(btn("cv-reload", t("code.reload"), "ghost", true, th).on_click(() => this.do("banner", { action: 1 })))
       .child(btn("cv-keep", t("code.keep"), "ghost", true, th).on_click(() => this.do("banner", { action: 2 })))
@@ -401,6 +421,8 @@ export default class Code extends Surface {
     const toc = b.toc.length
       ? probe(div().id("md-toc"), "md-toc")
           .w(220)
+          // A narrow viewer keeps most of its width for the text.
+          .max_w("34%")
           .h_full()
           .flex_none()
           .border_l_1()
@@ -532,9 +554,9 @@ export default class Code extends Surface {
           .when(b.delim_menu, (d) => d.child(floatMenu(this, cx, "csv-delim-m", delims, 180, th, () => this.do("csv_menus_close"), { priority: 3 }))),
       )
       .child(div().flex_1())
-      .when(!!b.sel_label, (d) => d.child(div().min_w_0().flex_shrink(1).truncate().text_color(p.fg4).child(b.sel_label)))
-      .when(b.sorted, (d) => d.child(div().min_w_0().flex_shrink(1).truncate().text_color(p.fg4).child(t("csv.inspection_only"))))
-      .when(!!b.preview, (d) => d.child(div().min_w_0().flex_shrink(1).truncate().child(b.preview)));
+      .when(!!b.sel_label, (d) => d.child(withTip(div().min_w_0().flex_shrink(1).truncate().text_color(p.fg4).child(b.sel_label), b.sel_label)))
+      .when(b.sorted, (d) => d.child(withTip(div().min_w_0().flex_shrink(1).truncate().text_color(p.fg4).child(t("csv.inspection_only")), t("csv.inspection_only"))))
+      .when(!!b.preview, (d) => d.child(withTip(div().min_w_0().flex_shrink(1).truncate().child(b.preview), b.preview)));
     return col().flex_1().min_h_0().child(toolbar).child(div().flex_1().min_h_0().child(this.native("code_csv")));
   }
 
@@ -623,7 +645,7 @@ export default class Code extends Surface {
           .text_size(12)
           .text_color(p.fg3)
           .child(ico("file-text", 12, p.fg3))
-          .child(div().min_w_0().truncate().font_family(th.fonts.mono).text_size(11).child(sd.label))
+          .child(withTip(div().min_w_0().truncate().font_family(th.fonts.mono).text_size(11).child(sd.label), sd.label))
           .child(div().flex_1())
           .child(kbd("Esc", th)),
       )
@@ -668,6 +690,7 @@ export default class Code extends Surface {
           .when(!r.current, (d) => d.hover((s) => s.bg(p.hover)))
           .child(statusDot(r.status, p))
           .child(div().flex_1().min_w_0().truncate().child(r.title))
+          .tooltip(r.title)
           .child(agentGlyph(r.agent, 14, `to-${r.id}`))
           .on_click(() => this.do("send_to", { run: r.id, note: note() })),
       );
@@ -691,6 +714,7 @@ export default class Code extends Surface {
           .hover((s) => s.bg(p.hover))
           .child(crewGlyph(c.id, 14, `to-crew-${c.id}`))
           .child(div().flex_1().min_w_0().truncate().child(c.name))
+          .tooltip(c.name)
           .on_click(() => this.do("send_crew", { crew: c.id, note: note() })),
       );
     }
