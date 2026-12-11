@@ -5,14 +5,10 @@
 //! it is installed, else Cosmo's walker (`cosmo_core::search`); typing
 //! restarts the search and cancels the one in flight.
 
-use gpui_kit::component::scroll::ScrollableElement as _;
-use crate::theme::pal;
-use crate::ui::*;
+use crate::ui::{blocking, split_path, t, tf};
 use cosmo_core::search::{self, Found, Options};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
+use serde::Serialize;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -28,9 +24,14 @@ impl EventEmitter<SearchEvent> for SearchPanel {}
 
 pub struct SearchPanel {
     root: PathBuf,
-    query: Entity<InputState>,
-    include: Entity<InputState>,
-    exclude: Entity<InputState>,
+    /// The query and the globs as typed (the script's fields report them).
+    query: String,
+    include: String,
+    exclude: String,
+    /// Set the query field's text again (a seed) when this moves on.
+    query_rev: u64,
+    /// Give the query field the keyboard when this moves on.
+    focus_n: u64,
     case: bool,
     word: bool,
     regex: bool,
@@ -38,39 +39,49 @@ pub struct SearchPanel {
     /// Find in Folder: the folder searched (`""` = everything).
     scope: String,
     found: Found,
+    /// Moves on whenever the results or their folds change (the script
+    /// reads the rows again then).
+    rows_rev: u64,
     error: Option<String>,
     running: bool,
     collapsed: HashSet<String>,
     cancel: Arc<AtomicBool>,
     generation: u64,
-    _subs: Vec<Subscription>,
 }
 
 impl SearchPanel {
-    pub fn new(root: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(t("search.placeholder")));
-        let include = cx.new(|cx| InputState::new(window, cx).placeholder(t("search.include")));
-        let exclude = cx.new(|cx| InputState::new(window, cx).placeholder(t("search.exclude")));
-        let mut subs = vec![];
-        for input in [&query, &include, &exclude] {
-            subs.push(cx.subscribe_in(input, window, |this, _, ev: &InputEvent, _, cx| match ev {
-                InputEvent::Change => this.run_soon(cx),
-                InputEvent::PressEnter { .. } => this.run(cx),
-                _ => {}
-            }));
+    pub fn new(root: PathBuf, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
+        Self {
+            root,
+            query: String::new(),
+            include: String::new(),
+            exclude: String::new(),
+            query_rev: 0,
+            focus_n: 0,
+            case: false,
+            word: false,
+            regex: false,
+            filters: false,
+            scope: String::new(),
+            found: Found::default(),
+            rows_rev: 0,
+            error: None,
+            running: false,
+            collapsed: HashSet::new(),
+            cancel: Arc::new(AtomicBool::new(false)),
+            generation: 0,
         }
-        Self { root, query, include, exclude, case: false, word: false, regex: false, filters: false, scope: String::new(), found: Found::default(), error: None, running: false, collapsed: HashSet::new(), cancel: Arc::new(AtomicBool::new(false)), generation: 0, _subs: subs }
     }
 
     /// Point the search at a folder (`""` = the whole checkout) and focus it,
     /// seeded with `seed` when given (the editor's selection).
-    pub fn start(&mut self, scope: String, seed: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn start(&mut self, scope: String, seed: Option<String>, _window: &mut Window, cx: &mut Context<Self>) {
         self.scope = scope;
         if let Some(s) = seed.filter(|s| !s.is_empty() && !s.contains('\n')) {
-            self.query.update(cx, |q, cx| q.set_value(s, window, cx));
+            self.query = s;
+            self.query_rev += 1;
         }
-        let h = self.query.read(cx).focus_handle(cx);
-        window.focus(&h, cx);
+        self.focus_n += 1;
         self.run(cx);
     }
 
@@ -78,8 +89,8 @@ impl SearchPanel {
         self.root = root;
     }
 
-    fn options(&self, cx: &App) -> Options {
-        Options { case_sensitive: self.case, whole_word: self.word, regex: self.regex, include: self.include.read(cx).value().to_string(), exclude: self.exclude.read(cx).value().to_string() }
+    fn options(&self) -> Options {
+        Options { case_sensitive: self.case, whole_word: self.word, regex: self.regex, include: self.include.clone(), exclude: self.exclude.clone() }
     }
 
     /// Debounced while typing.
@@ -103,15 +114,16 @@ impl SearchPanel {
         self.cancel = cancel.clone();
         self.generation += 1;
         let g = self.generation;
-        let q = self.query.read(cx).value().to_string();
+        let q = self.query.clone();
         if q.is_empty() {
             self.found = Found::default();
+            self.rows_rev += 1;
             self.error = None;
             self.running = false;
             cx.notify();
             return;
         }
-        let (root, scope, opts) = (self.root.clone(), self.scope.clone(), self.options(cx));
+        let (root, scope, opts) = (self.root.clone(), self.scope.clone(), self.options());
         self.running = true;
         cx.notify();
         let job = blocking(cx, move || search::search(&root, &scope, &q, &opts, search::MAX_RESULTS, &cancel));
@@ -133,6 +145,7 @@ impl SearchPanel {
                     }
                     None => {}
                 }
+                this.rows_rev += 1;
                 cx.notify();
             });
         })
@@ -148,83 +161,67 @@ impl SearchPanel {
         self.run(cx);
     }
 
-    fn toggle_button(&self, id: &'static str, label: &'static str, tip: String, on: bool, which: u8, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        div()
-            .id(id)
-            .h(px(22.))
-            .min_w(px(22.))
-            .px(px(4.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(4.))
-            .cursor_pointer()
-            .font_family(crate::fonts::MONO)
-            .text_size(px(11.))
-            .when(on, |d| d.bg(p.accent_soft).text_color(p.accent_text))
-            .when(!on, |d| d.text_color(p.fg3).hover(|s| s.bg(p.hover)))
-            .child(label)
-            .tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx))
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle(which, cx)))
-            .into_any_element()
+    /// The result rows as the script lists them: a file, then its matches
+    /// (unless folded), the match cut into before / match / after.
+    fn rows(&self) -> Vec<Row> {
+        let mut out = Vec::new();
+        for f in &self.found.files {
+            let open = !self.collapsed.contains(&f.path);
+            let (dir, name) = split_path(&f.path);
+            out.push(Row::File { path: f.path.clone(), name, dir, n: f.matches.len(), open });
+            if !open {
+                continue;
+            }
+            for m in &f.matches {
+                let text = &m.text;
+                let lead = (text.len() - text.trim_start().len()).min(m.start);
+                let (start, end) = (m.start.min(text.len()), m.end.min(text.len()));
+                let col = text[..start].chars().count() as u32 + 1;
+                out.push(Row::Match { path: f.path.clone(), line: m.line, col, pre: text[lead..start].to_string(), hit: text[start..end].to_string(), post: text[end..].to_string() });
+            }
+        }
+        out
     }
 
-    fn input_box(&self, state: &Entity<InputState>, window: &Window, cx: &App) -> Div {
-        let p = pal(cx);
-        let focused = state.read(cx).focus_handle(cx).is_focused(window);
-        row()
-            .h(px(28.))
-            .px(px(4.))
-            .rounded(px(6.))
-            .bg(if p.dark { p.bg_sunk } else { p.sheet })
-            .shadow(if focused { p.focus_ring() } else { p.ring(p.line_strong) })
-            .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false).small()))
+    fn handle(&mut self, m: Msg, cx: &mut Context<Self>) {
+        match m {
+            Msg::Query { text } => {
+                self.query = text;
+                self.run_soon(cx);
+            }
+            Msg::Include { text } => {
+                self.include = text;
+                self.run_soon(cx);
+            }
+            Msg::Exclude { text } => {
+                self.exclude = text;
+                self.run_soon(cx);
+            }
+            Msg::Run => self.run(cx),
+            Msg::Toggle { which } => self.toggle(which, cx),
+            Msg::Filters => self.filters = !self.filters,
+            Msg::AllFiles => {
+                self.scope.clear();
+                self.run(cx);
+            }
+            Msg::Fold { path } => {
+                if !self.collapsed.remove(&path) {
+                    self.collapsed.insert(path);
+                }
+                self.rows_rev += 1;
+            }
+            Msg::Open { path, line, col } => cx.emit(SearchEvent::Open(path, line, col)),
+            Msg::Close => cx.emit(SearchEvent::Close),
+        }
+        cx.notify();
     }
-}
 
-impl Render for SearchPanel {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let head = row()
-            .h(px(36.))
-            .flex_none()
-            .px(px(10.))
-            .gap(px(6.))
-            .child(div().flex_1().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg2).child(t("search.title")))
-            .child(icon_button_sized("se-filters", IconName::Ellipsis, t("search.filters"), 24., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                this.filters = !this.filters;
-                cx.notify();
-            })))
-            .child(icon_button_sized("se-close", IconName::Close, t("search.back"), 24., 14., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(SearchEvent::Close))));
-        let toggles = row()
-            .gap(px(2.))
-            .child(self.toggle_button("se-case", "Aa", t("search.case"), self.case, 0, cx))
-            .child(self.toggle_button("se-word", "ab", t("search.word"), self.word, 1, cx))
-            .child(self.toggle_button("se-regex", ".*", t("search.regex"), self.regex, 2, cx));
-        let mut controls = col().px(px(10.)).gap(px(6.)).child(row().gap(px(4.)).child(div().flex_1().min_w_0().child(self.input_box(&self.query, window, cx))).child(toggles));
-        if !self.scope.is_empty() {
-            controls = controls.child(
-                row()
-                    .gap(px(6.))
-                    .text_size(px(12.))
-                    .text_color(p.fg3)
-                    .child(ico(IconName::Folder, 12., p.fg3))
-                    .child(div().flex_1().min_w_0().truncate().child(tf("search.in_folder", &[("folder", &self.scope)])))
-                    .child(icon_button_sized("se-scope-x", IconName::Close, t("search.all_files"), 20., 12., cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.scope.clear();
-                        this.run(cx);
-                    }))),
-            );
-        }
-        if self.filters {
-            controls = controls.child(self.input_box(&self.include, window, cx)).child(self.input_box(&self.exclude, window, cx));
-        }
+    fn props(&self, cx: &App) -> Props {
         let status = if let Some(e) = &self.error {
-            Some(div().text_color(p.st_err).child(e.clone()))
+            Some(Status { error: true, text: e.clone() })
         } else if self.running {
-            Some(div().child(t("search.searching")))
-        } else if !self.query.read(cx).value().is_empty() {
+            Some(Status { error: false, text: t("search.searching") })
+        } else if !self.query.is_empty() {
             let n = self.found.total.to_string();
             let f = self.found.files.len().to_string();
             let mut s = tf("search.count", &[("n", &n), ("files", &f)]);
@@ -232,80 +229,109 @@ impl Render for SearchPanel {
                 s.push_str(" \u{b7} ");
                 s.push_str(&t("search.truncated"));
             }
-            Some(div().child(s))
+            Some(Status { error: false, text: s })
         } else {
             None
         };
-        let mut list = col().py(px(4.));
-        for (fi, f) in self.found.files.iter().enumerate() {
-            let open = !self.collapsed.contains(&f.path);
-            let (dir, name) = split_path(&f.path);
-            let key = f.path.clone();
-            list = list.child(
-                div()
-                    .id(("sf", fi))
-                    .h(px(26.))
-                    .px(px(8.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(6.))
-                    .cursor_pointer()
-                    .whitespace_nowrap()
-                    .hover(|s| s.bg(p.hover))
-                    .child(ico(if open { IconName::ChevronDown } else { IconName::ChevronRight }, 12., p.fg4))
-                    .child(div().flex_none().text_size(px(13.)).text_color(p.fg).child(name))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(11.)).text_color(p.fg3).child(dir))
-                    .child(div().text_size(px(11.)).text_color(p.fg3).child(f.matches.len().to_string()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.collapsed.remove(&key) {
-                            this.collapsed.insert(key.clone());
-                        }
-                        cx.notify();
-                    })),
-            );
-            if !open {
-                continue;
-            }
-            for (mi, m) in f.matches.iter().enumerate() {
-                let (path, line, col) = (f.path.clone(), m.line, m.text[..m.start].chars().count() as u32 + 1);
-                let hl = vec![(m.start..m.end, HighlightStyle { background_color: Some(crate::theme::alpha(p.st_wait, 0.35)), font_weight: Some(FontWeight::SEMIBOLD), ..Default::default() })];
-                let text = m.text.clone();
-                let lead = text.len() - text.trim_start().len();
-                let (text, hl) = if lead > 0 && lead <= m.start { (text[lead..].to_string(), vec![(m.start - lead..m.end - lead, hl[0].1)]) } else { (text, hl) };
-                list = list.child(
-                    div()
-                        .id(SharedString::from(format!("sm-{fi}-{mi}")))
-                        .h(px(24.))
-                        .pl(px(28.))
-                        .pr(px(8.))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(8.))
-                        .cursor_pointer()
-                        .whitespace_nowrap()
-                        .overflow_hidden()
-                        .hover(|s| s.bg(p.hover))
-                        .child(div().flex_none().w(px(28.)).text_right().font_family(crate::fonts::MONO).text_size(px(11.)).text_color(p.fg4).child(m.line.to_string()))
-                        .child(div().flex_1().min_w_0().truncate().font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg2).child(StyledText::new(text).with_highlights(hl)))
-                        .on_click(cx.listener(move |_, _, _, cx| cx.emit(SearchEvent::Open(path.clone(), line, col)))),
-                );
-            }
+        let _ = cx;
+        Props {
+            owner: 0,
+            query: self.query.clone(),
+            query_rev: self.query_rev,
+            focus_n: self.focus_n,
+            case: self.case,
+            word: self.word,
+            regex: self.regex,
+            filters: self.filters,
+            scope: (!self.scope.is_empty()).then(|| tf("search.in_folder", &[("folder", &self.scope)])),
+            status,
+            rows_rev: self.rows_rev,
         }
-        col()
-            .id("search-panel")
-            .size_full()
-            .key_context("FileSearch")
-            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    cx.emit(SearchEvent::Close);
-                    cx.stop_propagation();
-                }
-            }))
-            .child(head)
-            .child(controls)
-            .children(status.map(|s| div().px(px(12.)).pt(px(6.)).text_size(px(12.)).text_color(p.fg3).child(s)))
-            .child(div().id("search-results").flex_1().min_h_0().overflow_y_scrollbar().child(list))
+    }
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Row {
+    File { path: String, name: String, dir: String, n: usize, open: bool },
+    Match { path: String, line: u32, col: u32, pre: String, hit: String, post: String },
+}
+
+#[derive(Serialize)]
+struct Status {
+    error: bool,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct Props {
+    owner: u64,
+    query: String,
+    query_rev: u64,
+    focus_n: u64,
+    case: bool,
+    word: bool,
+    regex: bool,
+    filters: bool,
+    scope: Option<String>,
+    status: Option<Status>,
+    rows_rev: u64,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    Query { text: String },
+    Include { text: String },
+    Exclude { text: String },
+    Run,
+    Toggle { which: u8 },
+    Filters,
+    AllFiles,
+    Fold { path: String },
+    Open { path: String, line: u32, col: u32 },
+    Close,
+}
+
+thread_local! {
+    static PANELS: std::cell::RefCell<std::collections::HashMap<u64, WeakEntity<SearchPanel>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+#[derive(serde::Deserialize)]
+struct RowsArg {
+    owner: u64,
+}
+
+struct Registered;
+impl Global for Registered {}
+
+/// `search.rows` ({ owner }): a panel's result rows (asked again when
+/// `rows_rev` moves on, so a long list is not copied every frame).
+fn register(cx: &mut App) {
+    if cx.has_global::<Registered>() {
+        return;
+    }
+    cx.set_global(Registered);
+    crate::jsui::bridge::query(cx, "search.rows", |a: RowsArg, cx| PANELS.with(|m| m.borrow().get(&a.owner).and_then(|w| w.upgrade())).map(|p| p.read(cx).rows()).unwrap_or_default());
+}
+
+impl Render for SearchPanel {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        register(cx);
+        let owner = cx.entity_id().as_u64();
+        PANELS.with(|m| {
+            let mut m = m.borrow_mut();
+            m.retain(|_, w| w.upgrade().is_some());
+            m.insert(owner, cx.entity().downgrade());
+        });
+        let mut props = self.props(cx);
+        props.owner = owner;
+        let me = cx.entity().downgrade();
+        crate::jsui::surface("file_search", SharedString::from(format!("file-search-{owner}"))).props(props).on("do", move |v, _, cx| match serde_json::from_value::<Msg>(v) {
+            Ok(m) => {
+                let _ = me.update(cx, |this, cx| this.handle(m, cx));
+            }
+            Err(e) => cosmo_core::store::log_warn(&format!("search: {e}")),
+        })
     }
 }
