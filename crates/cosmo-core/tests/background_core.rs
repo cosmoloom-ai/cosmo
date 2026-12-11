@@ -4,6 +4,8 @@
 //! temp folder (never the user's core); the programs are fake (a shell, a
 //! batch/sh script), never a real agent.
 
+mod common;
+
 use cosmo_core::config::AppConfig;
 use cosmo_core::crew::Seat;
 use cosmo_core::orchestrator::{Orchestrator, RunSpec, RunState};
@@ -23,6 +25,7 @@ static SERIAL: Mutex<()> = Mutex::new(());
 fn isolate() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        common::redirect_temp();
         let home = std::env::temp_dir().join(cosmo_core::model::new_id("cosmo-bg-home"));
         std::fs::create_dir_all(&home).unwrap();
         // SAFETY: set once, before this process starts any program.
@@ -105,8 +108,8 @@ fn terminals_keep_running_and_attach_again() {
 
     term::quit_completely();
     term::set_background(false, None);
-    std::fs::remove_dir_all(&root).ok();
-    std::fs::remove_dir_all(&dir).ok();
+    common::remove(&root);
+    common::remove(&dir);
 }
 
 #[test]
@@ -179,8 +182,8 @@ fn agents_keep_running_and_attach_again() {
 
     term::quit_completely();
     term::set_background(false, None);
-    std::fs::remove_dir_all(&root).ok();
-    std::fs::remove_dir_all(&dir).ok();
+    common::remove(&root);
+    common::remove(&dir);
 }
 
 #[test]
@@ -212,5 +215,5 @@ fn restarted_terminals_show_their_saved_screen() {
     assert!(!ws.store.runs_dir().join("terminal-history").exists());
     drop(t);
     drop(shells);
-    std::fs::remove_dir_all(&root).ok();
+    common::remove(&root);
 }

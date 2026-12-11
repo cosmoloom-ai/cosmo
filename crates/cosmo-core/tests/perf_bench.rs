@@ -2,6 +2,8 @@
 //! `cargo test -p cosmo-core --test perf_bench -- --ignored --nocapture`).
 //! Ignored by default: they measure, they do not check.
 
+mod common;
+
 use cosmo_core::session::{Chat, ChatItem};
 use std::path::Path;
 use std::time::Instant;
@@ -51,6 +53,7 @@ fn chat_clone_and_save() {
 #[test]
 #[ignore]
 fn path_checks() {
+    common::redirect_temp();
     let dir = std::env::temp_dir();
     let sub = dir.join("cosmo-bench-sub");
     std::fs::create_dir_all(&sub).unwrap();
@@ -70,6 +73,7 @@ fn path_checks() {
 #[test]
 #[ignore]
 fn process_spawns() {
+    common::redirect_temp();
     let root = std::env::temp_dir().join(cosmo_core::model::new_id("cosmo-bench-repo"));
     std::fs::create_dir_all(&root).unwrap();
     let git = |args: &[&str]| cosmo_core::process::run("git", args, &root).unwrap();

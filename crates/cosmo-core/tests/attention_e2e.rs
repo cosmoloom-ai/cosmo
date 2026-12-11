@@ -3,6 +3,8 @@
 //! unseen" with a "finished" notice until the user opens it (done
 //! state, see `cosmo_core::attention`). The fake agents run in a real PTY.
 
+mod common;
+
 use cosmo_core::attention::{self, Level, NoticeKind};
 use cosmo_core::config::AppConfig;
 use cosmo_core::crew::Seat;
@@ -16,6 +18,7 @@ use std::time::{Duration, Instant};
 fn isolate() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        common::redirect_temp();
         let home = std::env::temp_dir().join(cosmo_core::model::new_id("cosmo-att-home"));
         std::fs::create_dir_all(&home).unwrap();
         // SAFETY: set once, before this process starts any agent.
@@ -111,5 +114,5 @@ fn finished_in_the_background_is_unseen_until_opened() {
     assert!(runs.iter().all(|r| !r.unseen));
     assert_eq!(attention::rollup(&runs), Some(Level::Done));
     drop(orch);
-    std::fs::remove_dir_all(root).ok();
+    common::remove(root);
 }

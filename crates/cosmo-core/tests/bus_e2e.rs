@@ -2,6 +2,8 @@
 //! CLI, waits, gets the answer from the Inbox, and reports back. The fake
 //! agents run in a real PTY, like every agent run.
 
+mod common;
+
 use cosmo_core::config::AppConfig;
 use cosmo_core::crew::Seat;
 use cosmo_core::inbox::{self, InboxKind, InboxState};
@@ -17,6 +19,7 @@ use std::time::{Duration, Instant};
 fn isolate() {
     static ONCE: std::sync::Once = std::sync::Once::new();
     ONCE.call_once(|| {
+        common::redirect_temp();
         let home = std::env::temp_dir().join(cosmo_core::model::new_id("cosmo-e2e-home"));
         std::fs::create_dir_all(&home).unwrap();
         // SAFETY: set once, before this process starts any agent.
@@ -111,7 +114,7 @@ fn agent_asks_user_and_reports() {
         assert!(Instant::now() < deadline, "timed out:\n{}", orch.log(&run).join("\n"));
         std::thread::sleep(Duration::from_millis(200));
     }
-    std::fs::remove_dir_all(root).ok();
+    common::remove(root);
 }
 
 #[test]
@@ -179,7 +182,7 @@ fn leader_spawns_helper_and_receives_report() {
         assert!(Instant::now() < deadline, "timed out:\n{}", orch.log(&lead).join("\n"));
         std::thread::sleep(Duration::from_millis(200));
     }
-    std::fs::remove_dir_all(root).ok();
+    common::remove(root);
 }
 
 #[test]
@@ -234,7 +237,7 @@ fn worktree_lifecycle() {
     cosmo_core::process::run("git", &["add", "-A"], &wt2).unwrap();
     cosmo_core::process::run("git", &["commit", "-qm", "work"], &wt2).unwrap();
     assert_eq!(git::delete_worktree(&root, &wt2, "cosmo/t-2", false).unwrap(), git::Deleted { branch_kept: true });
-    std::fs::remove_dir_all(&root).ok();
+    common::remove(&root);
 }
 
 /// A fake agent script in a new temp workspace; `None` when the CLI is not built.
@@ -327,7 +330,7 @@ fn permission_request_round_trip_through_the_hook() {
     let item = inbox::load(&ws.store).into_iter().find(|i| i.id == item.id).unwrap();
     assert_eq!(item.state, InboxState::Answered, "inbox and chat clear together");
     drop(orch);
-    std::fs::remove_dir_all(root).ok();
+    common::remove(root);
 }
 
 /// Sessions are saved, come back after a restart, and a follow-up to a
@@ -381,7 +384,7 @@ fn sessions_persist_and_resume() {
     orch.stop(&run);
     assert!(!orch.wants_reopen(&run));
     drop(orch);
-    std::fs::remove_dir_all(root).ok();
+    common::remove(root);
 }
 
 /// Whether an agent's argument line carries `text`: as it is or, for a
@@ -436,7 +439,7 @@ fn quitting_mid_run_resumes_on_the_next_start() {
     assert!(second.contains("--resume") && second.contains(&session), "{second}");
     assert!(orch.runs()[0].state.is_live());
     drop(orch);
-    std::fs::remove_dir_all(root).ok();
+    common::remove(root);
 }
 
 /// On Windows an npm `.cmd` shim runs as the `node` + script behind it, so
@@ -493,7 +496,7 @@ fn npm_shim_arguments_reach_node_unchanged() {
     let argv: Vec<String> = serde_json::from_str(&std::fs::read_to_string(pkg.join("argv.json")).unwrap()).unwrap();
     assert_eq!(argv, vec!["--flag".to_string(), text]);
     assert!(!dir.join("pwned.txt").exists());
-    std::fs::remove_dir_all(&dir).ok();
+    common::remove(&dir);
 }
 
 /// Stopping a run ends the whole process tree: a grandchild started through
@@ -532,7 +535,7 @@ fn stop_kills_the_process_tree() {
         std::thread::sleep(Duration::from_millis(200));
     }
     drop(orch);
-    std::fs::remove_dir_all(root).ok();
+    common::remove(root);
 }
 
 /// A crew's `max_parallel` caps how many members work at once, also while
@@ -564,7 +567,7 @@ fn crew_limit_caps_parallel_members_while_the_leader_waits() {
     });
     assert_eq!(most, 1, "max_parallel = 1 means one member at a time");
     drop(orch);
-    std::fs::remove_dir_all(root).ok();
+    common::remove(root);
 }
 
 /// A fake Claude that first shows a folder-trust-like menu (like Claude's
@@ -730,5 +733,5 @@ fn messages_wait_until_the_agent_is_ready() {
     assert!(orch.chat(&run).unwrap().queued.is_empty());
     orch.stop(&run);
     drop(orch);
-    std::fs::remove_dir_all(root).ok();
+    common::remove(root);
 }

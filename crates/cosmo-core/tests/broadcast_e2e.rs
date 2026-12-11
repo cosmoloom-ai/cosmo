@@ -2,6 +2,8 @@
 //! once each agent is ready) and leaves finished sessions alone. The fake
 //! agents run in real PTYs; no real agent CLI is started.
 
+mod common;
+
 use cosmo_core::config::AppConfig;
 use cosmo_core::crew::Seat;
 use cosmo_core::orchestrator::{Orchestrator, RunSpec, RunState};
@@ -19,6 +21,7 @@ fn broadcast_reaches_every_live_session_and_no_finished_one() {
         eprintln!("skipping: build cosmo-cli first (cargo build -p cosmo-cli)");
         return;
     };
+    common::redirect_temp();
     let home = std::env::temp_dir().join(cosmo_core::model::new_id("cosmo-bc-home"));
     let root = std::env::temp_dir().join(cosmo_core::model::new_id("cosmo-bc"));
     std::fs::create_dir_all(&root).unwrap();
@@ -83,5 +86,5 @@ fn broadcast_reaches_every_live_session_and_no_finished_one() {
     assert_eq!(state, RunState::Stopped, "and was not resumed");
     assert!(typed(&finished).is_empty());
     drop(orch);
-    std::fs::remove_dir_all(root).ok();
+    common::remove(root);
 }
