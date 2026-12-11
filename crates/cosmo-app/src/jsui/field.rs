@@ -14,8 +14,9 @@
 //!   `rows`/`max_rows` (it grows between them) and `submit_on_enter`;
 //! * `escape` — the script handles Escape: it goes no further;
 //! * `look` "bare" — text only (`size` "large" / "small", or `text_size`
-//!   and `weight` for a title); `prefix` — a leading icon in the framed
-//!   look ("search", "pencil").
+//!   and `weight` for a title; several lines also take `line_height`: a
+//!   document-like editor, the Plan's intent); `prefix` — a leading icon in
+//!   the framed look ("search", "pencil").
 
 use super::bridge;
 use super::values::{to_host, to_json};
@@ -249,6 +250,12 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
                     .child(div().flex_1().min_w_0().child(gpui_kit::component::input::Input::new(s).appearance(false).small())),
                 None => crate::ui::text_field(s, focused, cx).h(h),
             }
+        }
+        // Several lines, text only: `text_size` (13) and `line_height` (20).
+        Edit::Area(s) if text(p, "look") == "bare" => {
+            let size = px(num(p, "text_size").filter(|n| *n > 0.).unwrap_or(13.));
+            let line = px(num(p, "line_height").filter(|n| *n > 0.).unwrap_or(20.));
+            div().w_full().min_w_0().text_size(size).line_height(line).child(Textarea::new(s).appearance(false).text_size(size))
         }
         Edit::Area(s) => div()
             .flex()

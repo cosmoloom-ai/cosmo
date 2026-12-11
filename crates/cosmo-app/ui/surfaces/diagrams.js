@@ -173,7 +173,7 @@ export default class Diagrams extends Surface {
     }
     const bar = this.floating(row().w(520).max_w_full().h(44).pl(12).pr(6).gap(8).rounded(12).shadow(th.shadows.composer), p, th)
       .child(ico("sparkles", 15, p.fg3))
-      .child(div().flex_1().min_w_0().child(field(this, key, { placeholder: a.placeholder, bare: true, onEnter: () => send() })))
+      .child(div().flex_1().min_w_0().child(field(this, key, { placeholder: a.placeholder, look: "bare", onEnter: () => send() })))
       .child(target)
       .child(
         hit("ask-send")
@@ -278,7 +278,7 @@ export default class Diagrams extends Surface {
     const key = `src-${src.n}`;
     return col()
       .size_full()
-      .child(hit("source").flex_1().min_h_0().overflow_y_scrollbar().child(div().p(16).font_family(th.fonts.mono).child(field(this, key, { value: src.text, multiline: true, rows: 20, max_rows: 400, bare: true, size: 12, line_height: 18 }))))
+      .child(hit("source").flex_1().min_h_0().overflow_y_scrollbar().child(div().p(16).font_family(th.fonts.mono).child(field(this, key, { value: src.text, multiline: true, rows: 20, max_rows: 400, look: "bare", text_size: 12, line_height: 18 }))))
       .child(
         row()
           .flex_none()
@@ -362,7 +362,7 @@ export default class Diagrams extends Surface {
           .border_color(p.line_strong)
           .p(4)
           .font_family(th.fonts.mono)
-          .child(field(this, pasteKey, { value: c.paste, placeholder: t("diagrams.paste_placeholder"), multiline: true, rows: 6, max_rows: 16, bare: true, size: 12, line_height: 18, onChange: (text) => this.emit("paste", { text }) })),
+          .child(field(this, pasteKey, { value: c.paste, placeholder: t("diagrams.paste_placeholder"), multiline: true, rows: 6, max_rows: 16, look: "bare", text_size: 12, line_height: 18, onChange: (text) => this.emit("paste", { text }) })),
       )
       .child(
         row()
