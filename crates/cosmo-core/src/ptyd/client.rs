@@ -324,9 +324,11 @@ impl Inner {
 }
 
 /// Windows: the core runs from its own copy of the program, in
-/// `<dir>/bin`, so the app's file is never locked by it (an update or a
-/// new build replaces it while agents keep running). Copies no core runs
-/// any more are removed.
+/// `<dir>/bin` (`cosmo-core-<size>-<mtime>.exe`, one per build), so it never
+/// holds the install: an update or a new build replaces the app's files
+/// while agents keep running, and the installer, which stops programs
+/// named like the app, leaves it alone. The program needs nothing beside
+/// it. Copies no core runs any more are removed.
 #[cfg(windows)]
 fn stable_copy(dir: &Path, program: &Path) -> PathBuf {
     let Ok(meta) = std::fs::metadata(program) else { return program.to_path_buf() };
@@ -388,5 +390,57 @@ fn spawn_core(dir: &Path, program: &Path) -> Result<std::process::Child> {
             });
         }
         cmd.spawn().with_context(|| format!("could not start {}", program.display()))
+    }
+}
+
+#[cfg(all(test, windows))]
+mod core_copy_tests {
+    use super::stable_copy;
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::path::{Path, PathBuf};
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).map(|rd| rd.flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect()).unwrap_or_default();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn the_core_runs_from_its_own_copy_outside_the_install() {
+        let root = std::env::temp_dir().join(format!("cosmo-core-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (install, dir) = (root.join("install"), root.join("ptyd"));
+        std::fs::create_dir_all(&install).unwrap();
+        let program = install.join("cosmo-desktop.exe");
+        std::fs::write(&program, "version one").unwrap();
+
+        // Copied once into <dir>/bin, then reused.
+        let first = stable_copy(&dir, &program);
+        assert_eq!(first.parent(), Some(dir.join("bin").as_path()));
+        assert!(first.file_name().unwrap().to_string_lossy().starts_with("cosmo-core-"));
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "version one");
+        assert_eq!(stable_copy(&dir, &program), first);
+        assert_eq!(names(&dir.join("bin")).len(), 1);
+
+        // While a core runs from it (held open without sharing), an update
+        // makes a new copy and the old one stays.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&first).unwrap();
+        std::fs::write(&program, "version two, longer").unwrap();
+        let second = stable_copy(&dir, &program);
+        assert_ne!(second, first);
+        assert_eq!(std::fs::read_to_string(&second).unwrap(), "version two, longer");
+        assert_eq!(names(&dir.join("bin")).len(), 2);
+        // The install's own program is free: it can be replaced.
+        std::fs::write(&program, "version three, longer still").unwrap();
+
+        // Once no core runs from the old copies, the next start removes them.
+        drop(held);
+        let third = stable_copy(&dir, &program);
+        assert_eq!(names(&dir.join("bin")), [third.file_name().unwrap().to_string_lossy().to_string()]);
+
+        // No program to copy: the program itself.
+        let missing = PathBuf::from(&root).join("nope.exe");
+        assert_eq!(stable_copy(&dir, &missing), missing);
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
