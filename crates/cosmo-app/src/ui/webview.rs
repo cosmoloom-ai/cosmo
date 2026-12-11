@@ -81,6 +81,12 @@ pub fn note_cover() {
     });
 }
 
+/// Something was drawn over the window in the frame before this one (a
+/// dialog, a menu, a layer of a page such as Quick Open).
+pub fn covered_last_frame() -> bool {
+    COVERS.with(|c| c.get().1 > 0)
+}
+
 /// Changes whenever something new comes up over the window (a dialog, a
 /// menu, a panel). A hover label that was waiting to show when it changed
 /// stays hidden: the element under the pointer is covered now (the label
@@ -115,8 +121,13 @@ pub fn begin_frame(allowed: bool, cx: &mut App) {
 /// view: when something was drawn over the window this frame, every web
 /// view hides (a page whose view did not lay out again this frame
 /// included).
-pub fn end_frame(cx: &App) {
+pub fn end_frame(window: &Window, cx: &App) {
     if !covered() {
+        // The last thing over the window went: one more frame, so what
+        // waits for a clear window (the feature tip) comes back.
+        if covered_last_frame() {
+            window.request_animation_frame();
+        }
         return;
     }
     if let Some(reg) = cx.try_global::<Registry>() {

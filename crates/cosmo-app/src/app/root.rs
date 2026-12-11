@@ -263,8 +263,10 @@ impl CosmoApp {
         let anim = self.side_anim.map(|toggle| SideAnim { toggle, opening: !self.sidebar_hidden, width: self.sidebar.read(cx).width(cx) });
         let status = show_status.then(|| self.status.update(cx, |b, cx| b.props(cx)));
         // The tip waits while anything is over the page (a dialog, the
-        // Inbox drawer, the bell panel) or a toast shows where it would.
-        let clear = self.overlay.is_none() && self.onboarding.is_none() && self.whats_new.is_none() && !self.inbox && self.bell.is_none() && self.needs.is_empty() && self.state.read(cx).toast.is_none();
+        // Inbox drawer, the bell panel, a page's own layer such as Quick
+        // Open, a menu) or a toast shows where it would.
+        let clear = !crate::ui::webview::covered_last_frame()
+            && self.overlay.is_none() && self.onboarding.is_none() && self.whats_new.is_none() && !self.inbox && self.bell.is_none() && self.needs.is_empty() && self.state.read(cx).toast.is_none();
         let tip = crate::tips::props(&self.state, has_ws && clear, cx);
         RootProps {
             has_ws,
@@ -389,7 +391,9 @@ impl CosmoApp {
             "onboarding" => self.onboarding.clone().map(|v| v.into_any_element()),
             // Pet companion (Settings › Appearance › Pet).
             "pet" => {
-                let show = self.has_ws(cx) && self.overlay.is_none();
+                // Not while a dialog, a menu, a layer, the Inbox or the bell panel is
+                // over the window.
+                let show = self.has_ws(cx) && self.overlay.is_none() && self.onboarding.is_none() && self.whats_new.is_none() && !self.inbox && self.bell.is_none() && !crate::ui::webview::covered_last_frame();
                 crate::pet::overlay(&self.state, show, cx)
             }
             _ => None,

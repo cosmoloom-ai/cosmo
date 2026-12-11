@@ -2124,7 +2124,7 @@ impl Render for CosmoApp {
             .line_height(px(20.))
             .child(root)
             // Last: web views hide if anything above was drawn over the window.
-            .child(canvas(|_, _, cx| crate::ui::webview::end_frame(cx), |_, _, _, _| {}).absolute().size_0())
+            .child(canvas(|_, window, cx| crate::ui::webview::end_frame(window, cx), |_, _, _, _| {}).absolute().size_0())
     }
 }
 
