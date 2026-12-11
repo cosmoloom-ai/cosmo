@@ -1,10 +1,11 @@
 // A feature tip: one small card at a time about a feature that is easy to
-// miss, bottom centre over the page (clear of the sidebar and the toasts),
-// dismissed for good with "Got it".
+// miss, bottom centre over the page (clear of the sidebar), dismissed for
+// good with "Got it".
 //
-// Placed by `tips::card` while a tip is left. Props: { id, title, body,
-// keys } (keys: the shortcut the tip names, or null; id "": hidden while
-// something is over the page). Callbacks: ok({ id }).
+// A part of the window's script (`surfaces/app.js`), drawn in the sheet
+// while a tip is left. Props (`tips::props`): { id, title, body, keys }
+// (keys: the shortcut the tip names, or null; id "": hidden while something
+// is over the page or a toast shows). Callbacks: ok({ id }).
 
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
@@ -41,6 +42,6 @@ export default class Tip extends Surface {
       .child(div().text_size(12).line_height("18px").text_color(p.fg2).whitespace_normal().child(body))
       .child(row().child(div().flex_1()).child(btn("tip-ok", t("tips.got_it"), "secondary", true, th).on_click(() => this.emit("ok", { id }))));
     // A new tip rises into place.
-    return div().absolute().left_0().right_0().bottom(44).flex().justify_center().child(enter(this, cx, div().child(card), `tip-in-${id}`, 0, 8, BASE));
+    return div().absolute().left_0().right_0().bottom(16).flex().justify_center().child(enter(this, cx, div().child(card), `tip-in-${id}`, 0, 8, BASE));
   }
 }

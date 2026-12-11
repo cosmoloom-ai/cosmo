@@ -235,8 +235,8 @@ impl CosmoApp {
         let anim = self.side_anim.map(|toggle| SideAnim { toggle, opening: !self.sidebar_hidden, width: self.sidebar.read(cx).width(cx) });
         let status = show_status.then(|| self.status.update(cx, |b, cx| b.props(cx)));
         // The tip waits while anything is over the page (a dialog, the
-        // Inbox drawer, the bell panel).
-        let clear = self.overlay.is_none() && self.onboarding.is_none() && self.whats_new.is_none() && !self.inbox && self.bell.is_none();
+        // Inbox drawer, the bell panel) or a toast shows where it would.
+        let clear = self.overlay.is_none() && self.onboarding.is_none() && self.whats_new.is_none() && !self.inbox && self.bell.is_none() && self.needs.is_empty() && self.state.read(cx).toast.is_none();
         let tip = crate::tips::props(&self.state, has_ws && clear, cx);
         RootProps {
             has_ws,

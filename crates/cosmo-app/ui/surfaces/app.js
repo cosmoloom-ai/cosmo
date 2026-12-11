@@ -8,7 +8,7 @@
 //   the Inbox drawer and the bell panel over the right side,
 //   the floating terminal, the overlay layer (scrim + dialog, both
 //   animated in), confirm dialogs, an agent's sign-in, What's new,
-//   onboarding, a feature tip and the pet, in that order.
+//   onboarding and the pet, in that order; a feature tip over the page.
 //
 // With no workspace open: the welcome screen (Open folder, recent folders).
 //
@@ -69,8 +69,6 @@ export default class App extends Surface {
       .child(view("login"))
       .when(!!s.whats_new, (d) => d.child(this.whatsNew(th, s.whats_new)))
       .child(view("onboarding"))
-      // Feature tips, one at a time, when nothing else is in the way.
-      .when(!!s.tip, (d) => d.child(this.tip.render(cx)))
       .child(view("pet"));
   }
 
@@ -87,6 +85,9 @@ export default class App extends Surface {
       .shadow(th.shadows.sheet)
       .overflow_hidden()
       .child(this.page(cx, s.place_motion))
+      // Feature tips, one at a time, centred over the page when nothing
+      // else is in the way.
+      .when(!!s.tip, (d) => d.child(this.tip.render(cx)))
       .child(this.toasts.render(cx));
     const page = col()
       .flex_1()
