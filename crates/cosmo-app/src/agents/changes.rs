@@ -15,13 +15,16 @@ mod conflicts;
 mod diffview;
 mod files;
 mod members;
+mod model;
+mod natives;
 mod notes;
+mod ops;
 mod pr;
 mod recipes;
 mod scm;
 
-use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::base::ElementExt as _;
+use crate::jsui;
 use crate::state::AppState;
 use crate::theme::pal;
 use crate::ui::*;
@@ -29,7 +32,6 @@ use cosmo_core::events::Domain;
 use cosmo_core::git::{self, DiffLine, FileChange, numstat, since_for};
 use cosmo_core::git_ops::{self, LineTotals};
 use diffview::{DiffOpts, ImageMode, ImagePair};
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
@@ -64,6 +66,8 @@ type ImageBytes = (Option<Vec<u8>>, Option<Vec<u8>>, ImageFormat);
 
 pub struct ChangesPanel {
     state: Entity<AppState>,
+    /// The number the script and the natives know this panel by.
+    p: u64,
     scm: scm::Scm,
     pr: pr::PrState,
     run: Option<String>,
@@ -103,7 +107,9 @@ pub struct ChangesPanel {
     notes: Vec<cosmo_core::review_notes::Note>,
     /// A note being written: file, line, the line's text.
     note_draft: Option<(String, u32, String)>,
-    note_input: Entity<gpui_kit::component::input::TextareaState>,
+    /// The note as typed, and a count that moves when Rust empties it.
+    note_text: String,
+    note_rev: u64,
     notes_menu: bool,
     loading: bool,
     loaded_at: Option<Instant>,
@@ -174,10 +180,16 @@ impl ChangesPanel {
                 this.reload_soon(cx);
             }
         });
-        let scm = scm::Scm::new(window, cx);
-        let pr = pr::PrState::new(window, cx);
-        let mut this = Self {
+        let _ = window;
+        let scm = scm::Scm::new();
+        let pr = pr::PrState::new();
+        natives::register(cx);
+        let p = super::natives::next_id();
+        let me = cx.entity().downgrade();
+        natives::add_panel(cx, p, me);
+        let this = Self {
             state,
+            p,
             scm,
             pr,
             run: None,
@@ -208,7 +220,8 @@ impl ChangesPanel {
             recipes: None,
             notes: vec![],
             note_draft: None,
-            note_input: cx.new(|cx| gpui_kit::component::input::TextareaState::new(window, cx).auto_grow(2, 6).placeholder(t("notes.placeholder"))),
+            note_text: String::new(),
+            note_rev: 0,
             notes_menu: false,
             loading: false,
             loaded_at: None,
@@ -221,8 +234,6 @@ impl ChangesPanel {
             members: None,
             _subs: vec![sub],
         };
-        let watch = scm::watch_inputs(&this, cx);
-        this._subs.push(watch);
         // PR checks are polled while a pull request is shown (K4).
         Self::poll_checks(cx);
         this
@@ -412,7 +423,7 @@ impl ChangesPanel {
         self.compare.clone().or_else(|| self.since.clone())
     }
 
-    fn select(&mut self, path: String, cx: &mut Context<Self>) {
+    pub(super) fn select(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(cwd) = self.cwd.clone() else { return };
         let Some(change) = self.change_of(&path) else { return };
         self.selected = Some(path);
@@ -446,77 +457,43 @@ impl ChangesPanel {
 
 impl Render for ChangesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let (added, removed) = self.totals();
-        let pr_chip = self.pr_chip(cx);
-        let header = row()
-            .h(px(40.))
-            .flex_none()
-            .pl(px(16.))
-            .pr(px(8.))
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(p.sheet_line)
-            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t("changes.title")))
-            .child(nums(added, removed, cx))
-            .child(div().flex_1())
-            .children(pr_chip)
-            .child(icon_button_sized("ch-tree", if self.tree { IconName::List } else { IconName::FolderTree }, if self.tree { t("sc.view_list") } else { t("sc.view_tree") }, 28., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                this.tree = !this.tree;
-                cx.notify();
-            })))
-            .child(icon_button_sized("ch-refresh", IconName::RefreshCw, t("common.refresh"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                this.reload(cx);
-                this.load_pr(true, cx);
-            })))
-            .when(!self.wide, |d| d.child(icon_button_sized("ch-open", IconName::ExternalLink, t("session.open_code"), 28., 14., cx).on_click(cx.listener(move |this, _, _, cx| {
-                let path = this.selected.clone().unwrap_or_default();
-                cx.emit(ChangesEvent::Open(path));
-            })))
-            .child(icon_button_sized("ch-close", IconName::X, format!("{} · Ctrl \\", t("common.close")), 28., 14., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(ChangesEvent::Close)))));
-        let empty_list = self.files.is_empty() && self.status.is_empty();
-        let body: AnyElement = if empty_list {
-            let msg = if self.loading { t("git.loading_changes") } else { t("changes.none") };
-            div().flex_1().child(empty(IconName::GitCommitHorizontal, msg, "", cx)).into_any_element()
-        } else {
-            let files = self.files_view(cx);
-            if self.wide {
-                div().id("ch-files").flex_1().min_h_0().overflow_y_scrollbar().child(files).into_any_element()
-            } else {
-                col()
-                    .flex_1()
-                    .min_h_0()
-                    .child(div().id("ch-files").max_h(px(260.)).flex_none().overflow_y_scrollbar().border_b_1().border_color(p.sheet_line).child(files))
-                    .child(self.diff_view(cx))
-                    .into_any_element()
+        let props = self.model(window, cx);
+        let me = cx.entity().downgrade();
+        let surface = jsui::surface("changes", ("changes-surface", self.p as usize)).props(props).on("op", move |p, window, cx| match serde_json::from_value::<ops::Op>(p) {
+            Ok(op) => {
+                let _ = me.update(cx, |this, cx| this.op(op, window, cx));
             }
-        };
-        let tabs = self.tabs(cx);
-        let members_bar = self.members_bar(cx);
-        let body = if let Some(all) = self.members_overview(cx) {
-            all
-        } else if self.scm.tab == scm::Tab::Pr && self.scm.pr_detail.is_some() {
-            self.pr_view(cx)
-        } else if let Some(composer) = self.composer_view(cx) {
-            composer
-        } else {
-            col().flex_1().min_h_0().children(self.commit_area(cx)).children(self.conflict_row(cx)).children(self.refs_view(cx)).children(self.notes_shelf(cx)).child(body).into_any_element()
-        };
-        let overlays = (self.ask_view(window, cx).or_else(|| self.recipes_view(window, cx)), self.ctx_menu(cx));
-        if self.wide {
-            let showing_pr = self.scm.tab == scm::Tab::Pr && self.scm.pr_detail.is_some();
-            let diff: AnyElement = if showing_pr {
-                self.pr_side(cx)
-            } else if empty_list {
-                div().into_any_element()
-            } else {
-                div().flex_1().min_w_0().h_full().flex().flex_col().child(self.diff_view(cx)).into_any_element()
+            Err(e) => cosmo_core::store::log_warn(&format!("changes script: {e}")),
+        });
+        // Its text is its own: a press here clears the window's text
+        // selection (the chat's) and a drag starts none there.
+        let frame = if self.wide { div().size_full() } else { div().h_full().flex_none() };
+        // What the panel asks before doing: the app's own confirmation.
+        let ask = self.ask.as_ref().map(|ask| {
+            let (title, body, action) = match ask {
+                Ask::Discard(path) => (t("sc.discard_title"), tf("sc.discard_body", &[("path", path)]), t("sc.discard")),
+                Ask::AmendPushed => (t("sc.amend_title"), t("sc.amend_pushed_body"), t("sc.amend")),
+                Ask::ClosePr(n) => (tf("pr.close_title", &[("n", &n.to_string())]), t("pr.close_body"), t("pr.close")),
             };
-            let left = col().w(px(380.)).h_full().flex_none().border_r_1().border_color(p.sheet_line).child(header).children(members_bar).children(tabs).child(body);
-            return row().size_full().items_start().bg(p.sheet).child(left).child(diff).children(overlays.0).children(overlays.1).children(self.conflicts_view(window, cx)).keep_text_selection("changes-keep-selection").on_mouse_down(MouseButton::Left, |_, window, cx| gpui_kit::base::TextSelection::clear(window, cx)).debug_selector(|| "changes-panel".into()).into_any_element();
-        }
-        // Its text is its own (the diff draws it): a press here clears the
-        // window's text selection (the chat's) and a drag starts none there.
-        col().w(px(336.)).h_full().flex_none().border_l_1().border_color(p.sheet_line).bg(p.sheet).child(header).children(members_bar).children(tabs).child(body).children(overlays.0).children(overlays.1).children(self.conflicts_view(window, cx)).keep_text_selection("changes-keep-selection").on_mouse_down(MouseButton::Left, |_, window, cx| gpui_kit::base::TextSelection::clear(window, cx)).debug_selector(|| "changes-panel".into()).into_any_element()
+            let (cancel, ok) = (cx.entity().downgrade(), cx.entity().downgrade());
+            crate::ui::confirm::confirm_dialog(
+                crate::ui::confirm::Confirm { title, body, action, danger: true },
+                move |_, window, cx| {
+                    let _ = cancel.update(cx, |this, cx| this.op(ops::Op::AskCancel, window, cx));
+                },
+                move |_, window, cx| {
+                    let _ = ok.update(cx, |this, cx| this.op(ops::Op::AskOk, window, cx));
+                },
+                window,
+                cx,
+            )
+        });
+        frame
+            .flex()
+            .child(surface)
+            .children(ask)
+            .keep_text_selection("changes-keep-selection")
+            .on_mouse_down(MouseButton::Left, |_, window, cx| gpui_kit::base::TextSelection::clear(window, cx))
+            .debug_selector(|| "changes-panel".into())
     }
 }
