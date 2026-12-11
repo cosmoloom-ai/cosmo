@@ -1088,6 +1088,8 @@
   "settings.mcp": "MCP servers",
   "mcp.intro": "Add a server once and every new agent session on this computer gets it: Claude Code, Codex, OpenCode, Copilot and Amp. Changes apply to new sessions; a running agent keeps the servers it started with.",
   "mcp.add_server": "Add a server",
+  "mcp.cosmo_server": "Cosmo's own server",
+  "mcp.cosmo_server_hint": "Every new session of Claude Code, Codex, OpenCode, Copilot and Amp gets `cosmo mcp serve`: tools to use this app (workspaces, terminals, agents, opening files, notices) and the workspace's tasks, memory, requirements, manifest rules, diagrams and questions to you.",
   "mcp.refresh": "Refresh",
   "mcp.working": "Saving…",
   "mcp.yours": "Yours",

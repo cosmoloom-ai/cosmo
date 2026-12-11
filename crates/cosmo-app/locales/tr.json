@@ -1088,6 +1088,8 @@
   "settings.mcp": "MCP sunucuları",
   "mcp.intro": "Bir sunucuyu bir kez ekleyin, bu bilgisayardaki her yeni ajan oturumu onu alsın: Claude Code, Codex, OpenCode, Copilot ve Amp. Değişiklikler yeni oturumlarda uygulanır; çalışan bir ajan başladığı sunucuları korur.",
   "mcp.add_server": "Sunucu ekle",
+  "mcp.cosmo_server": "Cosmo'nun kendi sunucusu",
+  "mcp.cosmo_server_hint": "Claude Code, Codex, OpenCode, Copilot ve Amp'in her yeni oturumu `cosmo mcp serve` sunucusunu alır: bu uygulamayı kullanacak araçlar (çalışma alanları, terminaller, ajanlar, dosya açma, bildirimler) ve çalışma alanının görevleri, belleği, gereksinimleri, manifest kuralları, diyagramları ve size soru sorma.",
   "mcp.refresh": "Yenile",
   "mcp.working": "Kaydediliyor…",
   "mcp.yours": "Sizinkiler",

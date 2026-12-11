@@ -5,7 +5,8 @@
 //! `claude mcp add` lines). A server's page has a switch per agent, the
 //! workspace checklist with "Workspaces added later", and its launch or
 //! connection with saved values (kept in the keychain). Changes apply to new
-//! sessions. See [`cosmo_core::mcp`].
+//! sessions. Above the list, a switch hands Cosmo's own server (`cosmo mcp
+//! serve`) to every new session. See [`cosmo_core::mcp`].
 //!
 //! The Rust half of `ui/settings/mcp.js`: the pages' state and fields (saved
 //! values never enter the script), the store's work, a `snapshot` and an `act`.
@@ -75,6 +76,8 @@ pub enum McpOp {
     AskMove { key: String },
     MoveNo,
     MoveYes { key: String },
+    /// The switch for Cosmo's own server (`cosmo mcp serve`).
+    CosmoServer,
 }
 
 /// `Claude Code, Codex`.
@@ -357,6 +360,7 @@ impl McpSettings {
         json!({
             "view": view,
             "busy": self.busy,
+            "cosmo_server": self.state.read(cx).config.cosmo_mcp_server,
             "paste_rev": self.paste_rev,
             "yours": yours,
             "discovered": self.discovered.iter().map(|d| self.discovered_snapshot(d)).collect::<Vec<_>>(),
@@ -426,6 +430,12 @@ impl McpSettings {
             }
             McpOp::AskMove { key } => self.confirm_move = Some(key),
             McpOp::MoveNo => self.confirm_move = None,
+            // A setting of the app, not a server of the list: new sessions follow it.
+            McpOp::CosmoServer => self.state.update(cx, |s, cx| {
+                s.config.cosmo_mcp_server = !s.config.cosmo_mcp_server;
+                s.save_config();
+                cx.notify();
+            }),
             McpOp::MoveYes { key } => {
                 let Some(d) = self.discovered.iter().find(|d| d.key == key).cloned() else { return };
                 self.confirm_move = None;
