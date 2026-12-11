@@ -1,16 +1,17 @@
-//! Notification history (persistent bell, ``): every
+//! Notification history (the persistent bell): every
 //! "needs you", "finished" and failure notice of every workspace, newest
 //! first, kept in `notifications.json` in the config folder (the last 200).
 //! The bell in the strip shows how many are unread; its panel lists them,
 //! a click jumps to the session (and marks it read), right-click (or the
 //! dot) marks one unread again. Opening a session marks its notices read.
+//!
+//! The bell is drawn by the strip script (`ui/surfaces/strip.js`), the
+//! panel by `ui/surfaces/bell_panel.js`; Rust keeps the history, the
+//! `notices` topic and the `notices.*` actions.
 
-use gpui_kit::component::scroll::ScrollableElement as _;
 use crate::i18n::t;
-use crate::theme::pal;
-use crate::ui::*;
+use crate::jsui::bridge;
 use cosmo_core::config::AppConfig;
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -142,183 +143,126 @@ pub enum PanelEvent {
 
 impl EventEmitter<PanelEvent> for NoticePanel {}
 
-/// The bell's panel.
+/// One notice, ready to show (the `notices` topic).
+#[derive(Serialize, PartialEq)]
+struct Row {
+    id: String,
+    /// The status dot: "waiting", "unseen", "error" or "done".
+    status: &'static str,
+    title: String,
+    sub: String,
+    unread: bool,
+    age: String,
+}
+
+#[derive(Serialize, PartialEq)]
+struct Snapshot {
+    /// The newest 60.
+    entries: Vec<Row>,
+}
+
+fn snapshot(h: &History) -> Snapshot {
+    let now = cosmo_core::model::now();
+    let entries = h
+        .entries
+        .iter()
+        .take(60)
+        .map(|e| Row {
+            id: e.id.clone(),
+            status: match e.kind {
+                NoticeKind::NeedsYou => "waiting",
+                NoticeKind::Finished => "unseen",
+                NoticeKind::Failed => "error",
+                NoticeKind::Info => "done",
+            },
+            title: e.title.clone(),
+            sub: e.sub.clone(),
+            unread: e.unread,
+            age: age(e.at, now),
+        })
+        .collect();
+    Snapshot { entries }
+}
+
+#[derive(Deserialize)]
+struct Mark {
+    id: String,
+    unread: bool,
+}
+
+/// Publish the `notices` topic and the `notices.*` actions.
+fn register(history: &Entity<History>, cx: &mut App) {
+    let h = history.clone();
+    bridge::topic(cx, "notices", move |cx| snapshot(h.read(cx)));
+    bridge::watch(cx, "notices", history);
+    let h = history.clone();
+    bridge::action(cx, "notices.read", move |m: Mark, _, cx| {
+        h.update(cx, |h, cx| {
+            h.set_unread(&m.id, m.unread);
+            cx.notify();
+        });
+    });
+    let h = history.clone();
+    bridge::action(cx, "notices.all_read", move |(): (), _, cx| {
+        h.update(cx, |h, cx| {
+            h.mark_all_read();
+            cx.notify();
+        });
+    });
+    let h = history.clone();
+    bridge::action(cx, "notices.clear", move |(): (), _, cx| {
+        h.update(cx, |h, cx| {
+            h.clear();
+            cx.notify();
+        });
+    });
+}
+
+/// The bell's panel (`ui/surfaces/bell_panel.js`).
 pub struct NoticePanel {
     history: Entity<History>,
-    focus: FocusHandle,
-    _sub: Subscription,
+    /// Keeps the ages ("3 min ago") current while the panel is open.
+    _ages: Task<()>,
 }
 
 impl NoticePanel {
     pub fn new(history: Entity<History>, cx: &mut Context<Self>) -> Self {
-        let sub = cx.observe(&history, |_, _, cx| cx.notify());
-        Self { history, focus: cx.focus_handle(), _sub: sub }
+        register(&history, cx);
+        let ages = cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_secs(20)).await;
+                if this.update(cx, |_, cx| bridge::changed(cx, "notices")).is_err() {
+                    break;
+                }
+            }
+        });
+        Self { history, _ages: ages }
     }
+}
 
-    pub fn focus_target(&self) -> FocusHandle {
-        self.focus.clone()
-    }
+#[derive(Deserialize)]
+struct Jump {
+    id: String,
 }
 
 impl Render for NoticePanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let now = cosmo_core::model::now();
         // Never past the window's bottom edge (it opens 44 px down).
         let max_h = (f32::from(window.viewport_size().height) - 60.).clamp(160., 520.);
-        let entries = self.history.read(cx).entries.clone();
-        let history = self.history.clone();
-        let rows: Vec<AnyElement> = entries
-            .iter()
-            .take(60)
-            .enumerate()
-            .map(|(i, e)| {
-                let (id, id2, root, run) = (e.id.clone(), e.id.clone(), e.root.clone(), e.run_id.clone());
-                let (h1, h2, h3) = (history.clone(), history.clone(), history.clone());
-                let dot = match e.kind {
-                    NoticeKind::NeedsYou => Status::Waiting,
-                    NoticeKind::Finished => Status::Unseen,
-                    NoticeKind::Failed => Status::Error,
-                    NoticeKind::Info => Status::Done,
-                };
-                let unread = e.unread;
-                row()
-                    .id(("notice", i))
-                    .items_start()
-                    .gap(px(10.))
-                    .px(px(12.))
-                    .py(px(9.))
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.hover))
-                    .when(unread, |d| d.bg(p.accent_soft))
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        h1.update(cx, |h, cx| {
-                            h.set_unread(&id, false);
-                            cx.notify();
-                        });
-                        if let Some(r) = root.clone() {
-                            cx.emit(PanelEvent::Jump(r, run.clone()));
-                        }
-                    }))
-                    // Cut short: the whole text on hover.
-                    .when(e.title.len() + e.sub.len() > 90, |d| {
-                        let full = if e.sub.is_empty() { e.title.clone() } else { format!("{}\n{}", e.title, e.sub) };
-                        d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(full.clone()).build(w, cx))
-                    })
-                    // Right-click › Mark unread.
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |_, _, _, cx| {
-                            h2.update(cx, |h, cx| {
-                                h.set_unread(&id2, true);
-                                cx.notify();
-                            });
-                        }),
-                    )
-                    .child(div().flex_none().pt(px(4.)).child(status_dot(dot, cx)))
-                    .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_size(px(13.)).line_height(px(19.)).text_color(p.fg).when(unread, |d| d.font_weight(FontWeight::SEMIBOLD)).whitespace_normal().line_clamp(2).text_ellipsis().child(e.title.clone()))
-                            .when(!e.sub.is_empty(), |d| d.child(div().text_size(px(12.)).line_height(px(17.)).text_color(p.fg3).whitespace_normal().line_clamp(3).text_ellipsis().child(e.sub.clone())))
-                            .child(div().text_size(px(11.)).text_color(p.fg4).child(age(e.at, now))),
-                    )
-                    .child({
-                        let id3 = e.id.clone();
-                        icon_button_sized(("notice-read", i), if unread { IconName::CircleCheck } else { IconName::Circle }, t(if unread { "notices.mark_read" } else { "notices.mark_unread" }), 24., 12., cx).on_click(cx.listener(
-                            move |_, _, _, cx| {
-                                cx.stop_propagation();
-                                h3.update(cx, |h, cx| {
-                                    h.set_unread(&id3, !unread);
-                                    cx.notify();
-                                });
-                            },
-                        ))
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        let empty = rows.is_empty();
-        let (ha, hb) = (self.history.clone(), self.history.clone());
-        col()
-            .id("notice-panel")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    cx.emit(PanelEvent::Close);
+        let (me, me2, history) = (cx.entity().downgrade(), cx.entity().downgrade(), self.history.clone());
+        crate::jsui::surface("bell_panel", "bell-panel")
+            .props(serde_json::json!({ "max_h": max_h }))
+            .on("jump", move |p, _, cx| {
+                let Ok(j) = serde_json::from_value::<Jump>(p) else { return };
+                let target = history.read(cx).entries.iter().find(|e| e.id == j.id).and_then(|e| Some((e.root.clone()?, e.run_id.clone())));
+                if let Some((root, run)) = target {
+                    let _ = me.update(cx, |_, cx| cx.emit(PanelEvent::Jump(root, run)));
                 }
-            }))
-            .w(px(380.))
-            .max_h(px(max_h))
-            .overflow_hidden()
-            .bg(p.raised)
-            .rounded(px(12.))
-            .shadow(p.pop_shadow())
-            .occlude()
-            .child(
-                row()
-                    .h(px(44.))
-                    .flex_none()
-                    .px(px(14.))
-                    .gap(px(6.))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(div().flex_1().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t("notices.title")))
-                    .child(btn("notices-all-read", t("notices.all_read"), Btn::Ghost, true, cx).on_click(cx.listener(move |_, _, _, cx| {
-                        ha.update(cx, |h, cx| {
-                            h.mark_all_read();
-                            cx.notify();
-                        })
-                    })))
-                    .child(icon_button_sized("notices-clear", IconName::Trash, t("notices.clear"), 26., 13., cx).on_click(cx.listener(move |_, _, _, cx| {
-                        hb.update(cx, |h, cx| {
-                            h.clear();
-                            cx.notify();
-                        })
-                    })))
-                    .child(icon_button_sized("notices-close", IconName::X, t("common.close"), 26., 13., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(PanelEvent::Close)))),
-            )
-            .child(
-                div()
-                    .id("notice-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .p(px(6.))
-                    .when(empty, |d| d.child(div().p(px(20.)).text_size(px(13.)).text_color(p.fg3).child(t("notices.empty"))))
-                    .children(rows),
-            )
+            })
+            .on("close", move |_, _, cx| {
+                let _ = me2.update(cx, |_, cx| cx.emit(PanelEvent::Close));
+            })
     }
-}
-
-/// The bell in the strip, with the unread count.
-pub fn bell(unread: usize, open: bool, cx: &App) -> Stateful<Div> {
-    let p = pal(cx);
-    div()
-        .relative()
-        .child(icon_button_sized("bell", IconName::Bell, t("notices.title"), 28., 14., cx).when(open, |d| d.bg(p.active)))
-        .when(unread > 0, |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top(px(1.))
-                    .right(px(0.))
-                    .min_w(px(15.))
-                    .h(px(15.))
-                    .px(px(3.))
-                    .rounded_full()
-                    .bg(p.count_bg)
-                    .text_color(p.count_fg)
-                    .text_size(px(10.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(if unread > 99 { "99+".to_string() } else { unread.to_string() }),
-            )
-        })
-        .id("bell-wrap")
 }
 
 #[cfg(test)]

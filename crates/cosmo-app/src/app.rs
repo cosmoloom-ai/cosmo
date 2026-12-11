@@ -1480,8 +1480,7 @@ impl CosmoApp {
             window.focus(&this.focus_handle, cx);
             cx.notify();
         }));
-        let h = v.read(cx).focus_target();
-        window.focus(&h, cx);
+        // The script takes the keyboard when it opens.
         self.bell = Some(v);
         cx.notify();
     }
@@ -2177,7 +2176,7 @@ impl Render for CosmoApp {
                 .children(toasts);
             // The Inbox slides in from the right edge.
             let show_status = self.state.read(cx).prefs.status_bar;
-            let bell_panel = self.bell.clone().map(|b| div().absolute().top(px(44.)).right(px(56.)).child(motion::enter(div().child(b), "bell-in", 0., -6., motion::BASE)));
+            let bell_panel = self.bell.clone().map(|b| div().absolute().top(px(44.)).right(px(56.)).child(b));
             let me = cx.entity().downgrade();
             let drawer = self.inbox.then(|| {
                 div().absolute().top(px(40.)).right(px(8.)).bottom(px(8.)).child(crate::jsui::surface("inbox", "inbox").on("close", move |_, window, cx| {
