@@ -97,6 +97,16 @@ edits a diagram; the script lays its tool strip, zoom pill and ask bar over it),
 web view's area) and `git_diff`. Long lists are virtual (`uniform_list`: Activity, Git history) and
 come from topics (`activity`, `history`, `git`) so they are built once per change, not per frame.
 
+The work places are surfaces as well: `terminal_place` (the Terminal place: header, split panes,
+pane menus, rename in place), `tabs` (the Tabs place: groups, tab strips, the empty group's landing,
+the Ctrl+Tab switcher), `floating_terminal`, `code` (the code viewer: file tree, bar, banner, status
+line, Markdown contents, the table's toolbar, the send box, the formatter dialog), `file_search`
+(Search in files) and `notebook`. Their Rust views stay the controllers (files, saving, shells,
+layouts, keys) with one `do` callback; the pieces they share are in `ui/lib/work.js`. Long lists do
+not travel in props every frame: the file tree's rows come from the `code.tree` query and Search's
+results from `search.rows`, asked again only when the props' fingerprint (`tree_sig`, `rows_rev`)
+moves on, and both lists are virtual.
+
 A surface that takes the keyboard when it opens (`keymap`, `ports`, `bell_panel`, `crash`)
 makes its focus handle in `setup` and focuses it there; its Rust call site gives the app its focus
 back when it closes.
@@ -145,6 +155,21 @@ Manager, the agent picker inside onboarding) and `task_float` (a menu or picker 
 under its trigger, or over it). The board registers `board_card`, `board_lane`, `board_lanes` and
 `board_resize` (drag a card to a lane, resize the lanes without re-rendering the script); the
 emulator pane `emu_screen` (the device's screen, a press taps there).
+
+The work places register what paints itself or owns keys. `terminal` (`ui/terminal.rs`, shared:
+any surface places a terminal view Rust registered with `ui::terminal::put(key, &view)`; drawing,
+keys, the find bar, copy mode, menus and inline images are the view's own). The Terminal place
+(`places/terminal.rs`): `term_frame` (its key context and actions, the pointer while a divider
+drags), `term_split` (a split's children with draggable dividers, sized from the live layout so a
+drag does not re-render the script), `term_grip` and `term_drop` (drag a pane by its grip onto
+another; the drop zone shows). The Tabs place (`places/tabs.rs`): `tabs_frame`, `tab_split`,
+`tab_group` (a press focuses the group), `tab_drag`, `tab_end` and `tab_body` (tab drag and drop
+with the same zones); a tab's content is `terminal` or `task_view`. The code viewer
+(`agents/code.rs`): `code_frame` (focus, keys, editor actions), `code_editor`, `code_markdown`,
+`code_image`, `code_diff`, `code_csv` (the table's grid and its cell editor), `pdf` (a PDF's text,
+page by page, selectable), `code_confirm`, `code_layer` (a full-window layer), `tree_drag` and
+`tree_root` (move entries, take files from the system). Notebooks (`editor/notebook_view.rs`):
+`nb_frame`, `notebook_cell` (a cell's editor or drawn source) and `nb_outputs`.
 
 ## Tooltips and text fields
 
