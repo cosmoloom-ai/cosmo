@@ -644,6 +644,7 @@ pub fn dropdown(id: impl Into<ElementId>, label: impl Into<SharedString>, lead: 
 
 /// Floating menu placed under the element that precedes it in a column.
 /// `on_close` fires on a click outside the menu.
+#[allow(dead_code)] // No Rust view uses it now; the Rust kit goes with the last of them.
 pub fn menu(items: Vec<AnyElement>, on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static, cx: &App) -> impl IntoElement {
     menu_w(items, 200., on_close, cx)
 }

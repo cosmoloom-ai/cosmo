@@ -12,14 +12,12 @@
 //! narrows to one project (a chip; Tab again moves on, Backspace on an
 //! empty query clears it).
 
-use gpui_kit::component::scroll::ScrollableElement as _;
+use crate::i18n::{t, tf};
 use crate::state::{AppState, GitView, HubTab, Place, ProjectView};
 use crate::theme::pal;
-use crate::ui::*;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
+use crate::ui::Status;
 use gpui_kit::*;
+use serde::Serialize;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug)]
@@ -166,7 +164,8 @@ impl Group {
 }
 
 enum Lead {
-    Icon(IconName),
+    /// A Lucide icon's name.
+    Icon(&'static str),
     Status(Status),
 }
 
@@ -194,7 +193,10 @@ impl Entry {
 }
 
 pub struct Palette {
-    input: Entity<InputState>,
+    /// The query as typed (the script's field reports it).
+    query: String,
+    /// What the app focuses when the palette opens (the field takes over).
+    focus: FocusHandle,
     entries: Vec<Entry>,
     selected: usize,
     /// Worktree Jump Palette (Ctrl+Shift+J).
@@ -202,34 +204,25 @@ pub struct Palette {
     /// Jump mode: Tab's project filter (root, name).
     scope: Option<(PathBuf, String)>,
     projects: Vec<(PathBuf, String)>,
-    _subs: Vec<Subscription>,
 }
 
 impl Palette {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("palette.placeholder")));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::PressEnter { .. } => this.pick(cx),
-            InputEvent::Change => {
-                this.selected = 0;
-                cx.notify();
-            }
-            _ => {}
-        });
+    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::overlays::task_natives::register(cx);
         let s = state.read(cx);
         let has_ws = s.ws.is_some();
         let mut e = Vec::new();
         if has_ws {
-            e.push(Entry::new(Group::Suggested, Lead::Icon(IconName::Plus), t("task.new"), "Ctrl N", true, Command::NewTask));
-            e.push(Entry::new(Group::Suggested, Lead::Icon(IconName::SquareTerminal), t("session.new"), "Ctrl Shift T", true, Command::NewSession));
-            e.push(Entry::new(Group::Suggested, Lead::Icon(IconName::GitBranch), t("sidebar.new_worktree"), "Ctrl Shift N", true, Command::NewWorktree));
-            e.push(Entry::new(Group::Suggested, Lead::Icon(IconName::SquareTerminal), t("term.new"), "Ctrl Shift `", true, Command::NewTerminal));
-            e.push(Entry::new(Group::Suggested, Lead::Icon(IconName::Users), t("crew.new"), "", false, Command::NewCrew));
-            e.push(Entry::new(Group::Suggested, Lead::Icon(IconName::Shapes), t("diagrams.new"), "", false, Command::NewDiagram));
+            e.push(Entry::new(Group::Suggested, Lead::Icon("plus"), t("task.new"), "Ctrl N", true, Command::NewTask));
+            e.push(Entry::new(Group::Suggested, Lead::Icon("square-terminal"), t("session.new"), "Ctrl Shift T", true, Command::NewSession));
+            e.push(Entry::new(Group::Suggested, Lead::Icon("git-branch"), t("sidebar.new_worktree"), "Ctrl Shift N", true, Command::NewWorktree));
+            e.push(Entry::new(Group::Suggested, Lead::Icon("square-terminal"), t("term.new"), "Ctrl Shift `", true, Command::NewTerminal));
+            e.push(Entry::new(Group::Suggested, Lead::Icon("users"), t("crew.new"), "", false, Command::NewCrew));
+            e.push(Entry::new(Group::Suggested, Lead::Icon("shapes"), t("diagrams.new"), "", false, Command::NewDiagram));
         }
         // The session on screen can be removed from here too (keyboard users).
         if let Some(r) = s.selected_run.as_ref().and_then(|id| s.runs.iter().find(|r| &r.id == id)) {
-            let mut entry = Entry::new(Group::Suggested, Lead::Icon(IconName::Trash), t("remove.action"), "", false, Command::RemoveRun(r.id.clone()));
+            let mut entry = Entry::new(Group::Suggested, Lead::Icon("trash"), t("remove.action"), "", false, Command::RemoveRun(r.id.clone()));
             entry.detail = r.title.clone();
             e.push(entry);
         }
@@ -249,91 +242,83 @@ impl Palette {
             });
         }
         for sh in s.shells.as_ref().map(|x| x.list()).unwrap_or_default() {
-            let mut entry = Entry::new(Group::Agents, Lead::Icon(IconName::SquareTerminal), crate::places::terminal::shell_name(&sh.entry), "", false, Command::Shell(sh.id().to_string()));
+            let mut entry = Entry::new(Group::Agents, Lead::Icon("square-terminal"), crate::places::terminal::shell_name(&sh.entry), "", false, Command::Shell(sh.id().to_string()));
             entry.detail = sh.entry.cwd.display().to_string();
             e.push(entry);
         }
         if has_ws {
             for (v, key, ic) in [
-                (HubTab::Sessions, "hub.sessions", IconName::MessageSquare),
-                (HubTab::Tasks, "hub.tasks", IconName::ListChecks),
-                (HubTab::Activity, "hub.activity", IconName::Activity),
-                (HubTab::Crews, "hub.crews", IconName::Users),
-                (HubTab::Catalog, "hub.catalog", IconName::Bot),
-                (HubTab::History, "hub.history", IconName::Clock),
-                (HubTab::Usage, "hub.usage", IconName::Gauge),
-                (HubTab::Automations, "hub.automations", IconName::Clock),
+                (HubTab::Sessions, "hub.sessions", "message-square"),
+                (HubTab::Tasks, "hub.tasks", "list-checks"),
+                (HubTab::Activity, "hub.activity", "activity"),
+                (HubTab::Crews, "hub.crews", "users"),
+                (HubTab::Catalog, "hub.catalog", "bot"),
+                (HubTab::History, "hub.history", "clock"),
+                (HubTab::Usage, "hub.usage", "gauge"),
+                (HubTab::Automations, "hub.automations", "clock"),
             ] {
                 e.push(Entry::new(Group::GoTo, Lead::Icon(ic), t(key), &t("nav.agents"), false, Command::Go(Place::Hub(v))));
             }
             for v in ProjectView::ALL {
-                e.push(Entry::new(Group::GoTo, Lead::Icon(v.icon()), t(v.key()), &t("nav.project"), false, Command::Go(Place::Project(v))));
+                e.push(Entry::new(Group::GoTo, Lead::Icon(project_icon(v)), t(v.key()), &t("nav.project"), false, Command::Go(Place::Project(v))));
             }
             for (v, key, ic) in [
-                (GitView::Changes, "changes.title", IconName::GitCompare),
-                (GitView::History, "git.history", IconName::GitCommitHorizontal),
-                (GitView::Pulls, "git.pulls", IconName::GitPullRequest),
-                (GitView::Issues, "git.issues", IconName::CircleDot),
-                (GitView::Ci, "git.ci", IconName::Play),
+                (GitView::Changes, "changes.title", "git-compare"),
+                (GitView::History, "git.history", "git-commit-horizontal"),
+                (GitView::Pulls, "git.pulls", "git-pull-request"),
+                (GitView::Issues, "git.issues", "circle-dot"),
+                (GitView::Ci, "git.ci", "play"),
             ] {
                 e.push(Entry::new(Group::GoTo, Lead::Icon(ic), t(key), &t("nav.git"), false, Command::Go(Place::Git(v))));
             }
-            e.push(Entry::new(Group::GoTo, Lead::Icon(IconName::Inbox), t("nav.inbox"), "Ctrl I", true, Command::Inbox));
+            e.push(Entry::new(Group::GoTo, Lead::Icon("inbox"), t("nav.inbox"), "Ctrl I", true, Command::Inbox));
         }
         let dark = pal(cx).dark;
-        e.push(Entry::new(Group::GoTo, Lead::Icon(if dark { IconName::Sun } else { IconName::Moon }), t(if dark { "palette.light_theme" } else { "palette.dark_theme" }), "Ctrl Shift L", true, Command::ToggleTheme));
-        e.push(Entry::new(Group::GoTo, Lead::Icon(IconName::Settings), t("nav.settings"), "Ctrl ,", true, Command::Settings));
-        e.push(Entry::new(Group::GoTo, Lead::Icon(IconName::Keyboard), t("keymap.title"), &format!("{} /", crate::keymap::modifier()), true, Command::Keymap));
+        e.push(Entry::new(Group::GoTo, Lead::Icon(if dark { "sun" } else { "moon" }), t(if dark { "palette.light_theme" } else { "palette.dark_theme" }), "Ctrl Shift L", true, Command::ToggleTheme));
+        e.push(Entry::new(Group::GoTo, Lead::Icon("settings"), t("nav.settings"), "Ctrl ,", true, Command::Settings));
+        e.push(Entry::new(Group::GoTo, Lead::Icon("keyboard"), t("keymap.title"), &format!("{} /", crate::keymap::modifier()), true, Command::Keymap));
         // Plugin actions and panes, by title (the plugin's name after).
         let home = cosmo_core::user_plugins::Home::user();
         for a in cosmo_core::plugin_runtime::runnable_actions(&home) {
-            let mut entry = Entry::new(Group::Plugins, Lead::Icon(IconName::Puzzle), a.action.title.clone(), "", false, Command::PluginAction(a.qualified_id()));
+            let mut entry = Entry::new(Group::Plugins, Lead::Icon("puzzle"), a.action.title.clone(), "", false, Command::PluginAction(a.qualified_id()));
             entry.detail = a.plugin_name.clone();
             e.push(entry);
         }
         for pane in cosmo_core::plugin_runtime::panes(&home) {
-            let mut entry = Entry::new(Group::Plugins, Lead::Icon(IconName::SquareTerminal), tf("palette.plugin_pane", &[("title", &pane.pane.title)]), "", false, Command::PluginPane(pane.plugin_id.clone(), pane.pane.id.clone()));
+            let mut entry = Entry::new(Group::Plugins, Lead::Icon("square-terminal"), tf("palette.plugin_pane", &[("title", &pane.pane.title)]), "", false, Command::PluginPane(pane.plugin_id.clone(), pane.pane.id.clone()));
             entry.detail = pane.plugin_name.clone();
             e.push(entry);
         }
         // Open workspaces first (a pick switches to it), then recent folders
         // that are not open, then Add workspace.
         for w in s.open_list().into_iter().filter(|w| !w.active) {
-            let mut entry = Entry::new(Group::Workspaces, Lead::Icon(IconName::Layers), tf("palette.switch_ws", &[("name", &w.ws.name())]), "", false, Command::Switch(w.root().to_path_buf()));
+            let mut entry = Entry::new(Group::Workspaces, Lead::Icon("layers"), tf("palette.switch_ws", &[("name", &w.ws.name())]), "", false, Command::Switch(w.root().to_path_buf()));
             entry.detail = w.root().display().to_string();
             e.push(entry);
         }
         for path in s.config.recent.iter().filter(|p| !s.is_open(p)) {
             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let mut entry = Entry::new(Group::Workspaces, Lead::Icon(IconName::Folder), name, "", false, Command::OpenRecent(path.clone()));
+            let mut entry = Entry::new(Group::Workspaces, Lead::Icon("folder"), name, "", false, Command::OpenRecent(path.clone()));
             entry.detail = path.display().to_string();
             e.push(entry);
         }
-        e.push(Entry::new(Group::Workspaces, Lead::Icon(IconName::FolderPlus), t("ws.add"), "Ctrl O", true, Command::OpenFolder));
+        e.push(Entry::new(Group::Workspaces, Lead::Icon("folder-plus"), t("ws.add"), "Ctrl O", true, Command::OpenFolder));
         if has_ws {
-            e.push(Entry::new(Group::Workspaces, Lead::Icon(IconName::LogOut), t("palette.close_ws"), "", false, Command::CloseWorkspace));
+            e.push(Entry::new(Group::Workspaces, Lead::Icon("log-out"), t("palette.close_ws"), "", false, Command::CloseWorkspace));
         }
         // Palette: every command and its key, as bound now
         // (pane keys work only inside a terminal, so they stay in the keymap).
         for k in crate::keymap::entries().into_iter().filter(|k| k.context.is_none()) {
             let keys = crate::keymap::effective(&k);
             let hint = if keys.is_empty() { String::new() } else { crate::keymap::shown(&keys) };
-            e.push(Entry::new(Group::Commands, Lead::Icon(IconName::Zap), t(k.label), &hint, !hint.is_empty(), Command::Action(k.id)));
+            e.push(Entry::new(Group::Commands, Lead::Icon("zap"), t(k.label), &hint, !hint.is_empty(), Command::Action(k.id)));
         }
-        Self { input, entries: e, selected: 0, jump: false, scope: None, projects: vec![], _subs: vec![sub] }
+        Self { query: String::new(), focus: cx.focus_handle(), entries: e, selected: 0, jump: false, scope: None, projects: vec![] }
     }
 
     /// Worktree Jump Palette with the goto rows (see the module docs).
-    pub fn jump(state: Entity<AppState>, data: Vec<JumpData>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("jump.placeholder")));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::PressEnter { .. } => this.pick(cx),
-            InputEvent::Change => {
-                this.selected = 0;
-                cx.notify();
-            }
-            _ => {}
-        });
+    pub fn jump(state: Entity<AppState>, data: Vec<JumpData>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::overlays::task_natives::register(cx);
         let s = state.read(cx);
         let list = s.open_list();
         let name_of = |root: &std::path::Path| data.iter().find(|d| cosmo_core::git::same_path(&d.root, root)).map(|d| d.name.clone()).unwrap_or_default();
@@ -360,7 +345,7 @@ impl Palette {
                 sessions.push((rank, r.started, entry));
             }
             for sh in w.shells.map(|x| x.list()).unwrap_or_default() {
-                let mut entry = Entry::new(Group::Sessions, Lead::Icon(IconName::SquareTerminal), crate::places::terminal::shell_name(&sh.entry), "", false, Command::Jump(Jump::Shell(w.root().to_path_buf(), sh.id().to_string())));
+                let mut entry = Entry::new(Group::Sessions, Lead::Icon("square-terminal"), crate::places::terminal::shell_name(&sh.entry), "", false, Command::Jump(Jump::Shell(w.root().to_path_buf(), sh.id().to_string())));
                 entry.detail = format!("{ws_name} \u{b7} {}", sh.entry.cwd.display());
                 entry.root = Some(w.root().to_path_buf());
                 entry.recent = true;
@@ -387,7 +372,7 @@ impl Palette {
             for wt in &d.worktrees {
                 let m = d.meta.get(&wt.path);
                 let name = cosmo_core::worktree_meta::display_name(&m, wt.branch.as_deref(), &wt.path);
-                let mut entry = Entry::new(Group::Worktrees, Lead::Icon(IconName::GitBranch), format!("{}/{name}", d.name), "", false, Command::Jump(Jump::Worktree(d.root.clone(), wt.path.clone())));
+                let mut entry = Entry::new(Group::Worktrees, Lead::Icon("git-branch"), format!("{}/{name}", d.name), "", false, Command::Jump(Jump::Worktree(d.root.clone(), wt.path.clone())));
                 let branch = wt.branch.clone().unwrap_or_default();
                 // The shortcode words of an emoji name (🚀 → rocket) are searchable too.
                 let words = cosmo_core::worktree_create::branch_from_name(&name);
@@ -404,7 +389,7 @@ impl Palette {
         wts.sort_by_key(|w| std::cmp::Reverse(w.0));
         for (i, (at, mut entry)) in wts.into_iter().enumerate() {
             if at > 0 && i < 8 {
-                let mut recent = Entry::new(Group::RecentWorktrees, Lead::Icon(IconName::GitBranch), entry.label.clone(), "", false, entry.cmd.clone());
+                let mut recent = Entry::new(Group::RecentWorktrees, Lead::Icon("git-branch"), entry.label.clone(), "", false, entry.cmd.clone());
                 recent.detail = entry.detail.clone();
                 recent.root = entry.root.clone();
                 recent.recent = true;
@@ -414,15 +399,15 @@ impl Palette {
             e.push(entry);
         }
         let projects = data.iter().map(|d| (d.root.clone(), d.name.clone())).collect();
-        Self { input, entries: e, selected: 0, jump: true, scope: None, projects, _subs: vec![sub] }
+        Self { query: String::new(), focus: cx.focus_handle(), entries: e, selected: 0, jump: true, scope: None, projects }
     }
 
-    pub fn input_focus(&self, cx: &App) -> FocusHandle {
-        self.input.read(cx).focus_handle(cx)
+    pub fn input_focus(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
     }
 
-    fn matches(&self, cx: &App) -> Vec<usize> {
-        let q = self.input.read(cx).value().to_lowercase();
+    fn matches(&self) -> Vec<usize> {
+        let q = self.query.to_lowercase();
         let q = q.trim();
         if self.jump {
             return self.jump_matches(q);
@@ -460,17 +445,17 @@ impl Palette {
     }
 
     fn pick(&mut self, cx: &mut Context<Self>) {
-        let m = self.matches(cx);
+        let m = self.matches();
         if let Some(&ix) = m.get(self.selected.min(m.len().saturating_sub(1))) {
-            let cmd = self.command_at(ix, cx);
+            let cmd = self.command_at(ix);
             cx.emit(PaletteEvent::Pick(cmd));
         }
     }
 
-    fn command_at(&self, ix: usize, cx: &App) -> Command {
+    fn command_at(&self, ix: usize) -> Command {
         match self.entries.get(ix) {
             Some(e) => e.cmd.clone(),
-            None => Command::Jump(Jump::Create(self.input.read(cx).value().trim().to_string())),
+            None => Command::Jump(Jump::Create(self.query.trim().to_string())),
         }
     }
 
@@ -485,153 +470,172 @@ impl Palette {
     }
 }
 
+/// A project view's icon (Lucide name; `ProjectView::icon`).
+fn project_icon(v: ProjectView) -> &'static str {
+    match v {
+        ProjectView::Plan => "list-checks",
+        ProjectView::Diagrams => "shapes",
+        ProjectView::Screens => "monitor",
+        ProjectView::Code => "file-code",
+        ProjectView::Manifest => "file-text",
+        ProjectView::Memory => "book-open",
+        ProjectView::Skills => "puzzle",
+    }
+}
+
 /// Every character of `q` appears in `s` in order.
 pub fn fuzzy(s: &str, q: &str) -> bool {
     let mut it = s.chars();
     q.chars().filter(|c| !c.is_whitespace()).all(|c| it.any(|x| x == c))
 }
 
-impl Render for Palette {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let m = self.matches(cx);
+impl Palette {
+    fn handle(&mut self, msg: Msg, cx: &mut Context<Self>) {
+        match msg {
+            Msg::Pick { ix } => {
+                let cmd = self.command_at(ix.unwrap_or(self.entries.len()));
+                cx.emit(PaletteEvent::Pick(cmd));
+            }
+            Msg::Select { n } => {
+                self.selected = n;
+                cx.notify();
+            }
+            // Jump mode: Tab moves the project filter on.
+            Msg::Tab => {
+                if self.jump {
+                    self.next_scope();
+                    cx.notify();
+                }
+            }
+            // Backspace on an empty query clears the project filter.
+            Msg::Backspace => {
+                if self.jump && self.scope.is_some() && self.query.is_empty() {
+                    self.scope = None;
+                    cx.notify();
+                }
+            }
+            // Ctrl+1..6 (Cmd on macOS): the recent rows.
+            Msg::Recent { n } => {
+                if self.jump
+                    && let Some(e) = self.entries.iter().filter(|e| e.group == Group::Recent).nth(n.saturating_sub(1))
+                {
+                    cx.emit(PaletteEvent::Pick(e.cmd.clone()));
+                }
+            }
+            Msg::Close => cx.emit(PaletteEvent::Dismiss),
+            Msg::Query { text } => {
+                self.query = text;
+                self.selected = 0;
+                cx.notify();
+            }
+            Msg::Enter => self.pick(cx),
+        }
+    }
+
+    fn props(&self) -> Props {
+        let m = self.matches();
         let selected = self.selected.min(m.len().saturating_sub(1));
-        let mut list = col().py(px(4.));
+        let mut rows = vec![];
         let mut last: Option<Group> = None;
-        for (row_ix, &ix) in m.iter().enumerate() {
-            // Jump mode's Create worktree row (no entry behind it).
+        for (n, &ix) in m.iter().enumerate() {
             let Some(e) = self.entries.get(ix) else {
-                let sel = row_ix == selected;
-                let q = self.input.read(cx).value().trim().to_string();
+                // Jump mode's Create worktree row (no entry behind it).
                 if last != Some(Group::Create) {
-                    list = list.child(div().px(px(12.)).pt(px(12.)).pb(px(4.)).child(section_label(t(Group::Create.key()), cx)));
+                    rows.push(Row::Head { label: t(Group::Create.key()) });
                     last = Some(Group::Create);
                 }
-                list = list.child(
-                    div()
-                        .id("pal-create")
-                        .h(px(36.))
-                        .mx(px(8.))
-                        .px(px(12.))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(12.))
-                        .rounded(px(8.))
-                        .cursor_pointer()
-                        .when(sel, |d| d.bg(p.sel))
-                        .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
-                        .child(div().w(px(16.)).flex_none().flex().justify_center().child(ico(IconName::Plus, 16., p.fg2)))
-                        .child(div().text_size(px(13.)).text_color(p.fg).child(tf("jump.create", &[("name", &q)])))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            let cmd = this.command_at(ix, cx);
-                            cx.emit(PaletteEvent::Pick(cmd));
-                        })),
-                );
+                let q = self.query.trim().to_string();
+                rows.push(Row::Item { n, ix: None, key: "pal-create".into(), label: tf("jump.create", &[("name", &q)]), detail: String::new(), hint: String::new(), kbd: false, icon: "plus", status: None, glyph: None });
                 continue;
             };
             if last != Some(e.group) {
-                list = list.child(div().px(px(12.)).pt(px(12.)).pb(px(4.)).child(section_label(t(e.group.key()), cx)));
+                rows.push(Row::Head { label: t(e.group.key()) });
                 last = Some(e.group);
             }
-            let sel = row_ix == selected;
-            let lead = match &e.lead {
-                Lead::Icon(n) => ico(*n, 16., p.fg2).into_any_element(),
-                Lead::Status(s) => status_dot(*s, cx).into_any_element(),
+            let (icon, status) = match &e.lead {
+                Lead::Icon(n) => (*n, None),
+                Lead::Status(s) => ("", Some(crate::overlays::task_natives::status_name(*s))),
             };
-            list = list.child(
-                div()
-                    .id(("pal", ix))
-                    .h(px(36.))
-                    .mx(px(8.))
-                    .px(px(12.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(12.))
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .whitespace_nowrap()
-                    .when(sel, |d| d.bg(p.sel))
-                    .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
-                    .child(div().w(px(16.)).flex_none().flex().justify_center().child(lead))
-                    .child(row().flex_1().min_w_0().gap(px(6.)).child(div().flex_none().text_size(px(13.)).text_color(p.fg).child(e.label.clone())).child(div().truncate().text_size(px(12.)).text_color(p.fg3).child(e.detail.clone())))
-                    .when_some(e.glyph, |d, k| d.child(agent_glyph(k, 16., cx)))
-                    .when(!e.hint.is_empty(), |d| if e.kbd { d.child(kbd(e.hint.clone(), cx)) } else { d.child(div().text_size(px(12.)).text_color(p.fg3).child(e.hint.clone())) })
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let cmd = this.command_at(ix, cx);
-                        cx.emit(PaletteEvent::Pick(cmd));
-                    })),
-            );
+            rows.push(Row::Item {
+                n,
+                ix: Some(ix),
+                key: format!("pal-{ix}"),
+                label: e.label.clone(),
+                detail: e.detail.clone(),
+                hint: e.hint.clone(),
+                kbd: e.kbd,
+                icon,
+                status,
+                glyph: e.glyph.map(|k| k.id().to_string()),
+            });
         }
-        if m.is_empty() {
-            list = list.child(div().px(px(20.)).py(px(16.)).text_size(px(13.)).text_color(p.fg3).child(t("palette.no_results")));
-        }
-        modal(cx)
-            .id("palette")
-            .w(px(640.))
-            .max_h(px(520.))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| match ev.keystroke.key.as_str() {
-                "escape" => cx.emit(PaletteEvent::Dismiss),
-                // Jump mode: Tab moves the project filter on.
-                "tab" if this.jump => {
-                    this.next_scope();
-                    cx.stop_propagation();
-                    cx.notify();
-                }
-                "backspace" if this.jump && this.scope.is_some() && this.input.read(cx).value().is_empty() => {
-                    this.scope = None;
-                    cx.notify();
-                }
-                // Ctrl+1..6 (Cmd on macOS): the recent rows.
-                d if this.jump && (ev.keystroke.modifiers.control || ev.keystroke.modifiers.platform) && d.len() == 1 && ("1"..="6").contains(&d) => {
-                    let n: usize = d.parse().unwrap_or(1);
-                    if let Some(e) = this.entries.iter().filter(|e| e.group == Group::Recent).nth(n - 1) {
-                        cx.emit(PaletteEvent::Pick(e.cmd.clone()));
-                    }
-                    cx.stop_propagation();
-                }
-                "down" => {
-                    this.selected += 1;
-                    cx.notify();
-                }
-                "up" => {
-                    this.selected = this.selected.saturating_sub(1);
-                    cx.notify();
-                }
-                _ => {}
-            }))
-            .child(
-                row()
-                    .h(px(56.))
-                    .flex_none()
-                    .px(px(16.))
-                    .gap(px(12.))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(ico(IconName::Search, 16., p.fg3))
-                    .when_some(self.scope.clone(), |d, (_, name)| {
-                        d.child(row().flex_none().h(px(22.)).px(px(8.)).gap(px(4.)).rounded(px(11.)).bg(p.hover).text_size(px(12.)).text_color(p.fg2).child(ico(IconName::Layers, 12., p.fg3)).child(name))
-                    })
-                    .child(div().flex_1().child(Input::new(&self.input).appearance(false).large()))
-                    .when(self.jump, |d| d.child(div().flex_none().text_size(px(11.)).text_color(p.fg3).child(t("jump.tab_hint"))))
-                    .child(kbd("Esc", cx)),
-            )
-            .child(div().id("palette-list").flex_1().min_h_0().overflow_y_scrollbar().child(list))
-            .child(
-                row()
-                    .h(px(40.))
-                    .flex_none()
-                    .px(px(16.))
-                    .gap(px(16.))
-                    .border_t_1()
-                    .border_color(p.line)
-                    .text_size(px(12.))
-                    .text_color(p.fg3)
-                    .child(row().gap(px(4.)).child(kbd("\u{2191}", cx)).child(kbd("\u{2193}", cx)))
-                    .child(row().gap(px(6.)).child(kbd("\u{21b5}", cx)).child(t("palette.open")))
-                    .child(row().gap(px(6.)).child(kbd("Esc", cx)).child(t("common.close"))),
-            )
+        Props { jump: self.jump, placeholder: t(if self.jump { "jump.placeholder" } else { "palette.placeholder" }), scope: self.scope.as_ref().map(|(_, n)| n.clone()), count: m.len(), selected, rows }
+    }
+}
+
+/// What the palette's script asks for (`emit("do", { op, ... })`).
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    /// An entry (`None`: jump mode's Create worktree row).
+    Pick { ix: Option<usize> },
+    /// The keyboard's row (Up / Down), among the matches.
+    Select { n: usize },
+    Tab,
+    Backspace,
+    Recent { n: usize },
+    Close,
+    Query { text: String },
+    /// Enter in the query: the keyboard's row.
+    Enter,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Row {
+    Head {
+        label: String,
+    },
+    Item {
+        /// Its place among the matches (the keyboard's row).
+        n: usize,
+        ix: Option<usize>,
+        /// Its selector.
+        key: String,
+        label: String,
+        detail: String,
+        hint: String,
+        /// `hint` is a shortcut.
+        kbd: bool,
+        icon: &'static str,
+        status: Option<&'static str>,
+        /// An agent's logo after the label.
+        glyph: Option<String>,
+    },
+}
+
+#[derive(Serialize)]
+struct Props {
+    jump: bool,
+    placeholder: String,
+    /// Jump mode's project filter.
+    scope: Option<String>,
+    /// How many matches.
+    count: usize,
+    selected: usize,
+    rows: Vec<Row>,
+}
+
+impl Render for Palette {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::overlays::task_natives::put_focus("palette", &self.focus);
+        let me = cx.entity().downgrade();
+        crate::jsui::surface("palette", "palette-surface").props(self.props()).on("do", move |v, _, cx| match serde_json::from_value::<Msg>(v) {
+            Ok(m) => {
+                let _ = me.update(cx, |this, cx| this.handle(m, cx));
+            }
+            Err(e) => cosmo_core::store::log_warn(&format!("palette: {e}")),
+        })
     }
 }
 

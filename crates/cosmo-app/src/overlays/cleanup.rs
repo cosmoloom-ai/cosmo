@@ -9,16 +9,14 @@
 //! are `cosmo_core::cleanup`; the app runs them hourly once one is on
 //! ([`start_scheduler`]).
 
-use gpui_kit::component::scroll::ScrollableElement as _;
 use crate::i18n::{t, tf};
 use crate::state::AppState;
-use crate::theme::pal;
-use crate::ui::*;
+use crate::ui::{Confirm, blocking, confirm_dialog};
 use cosmo_core::cleanup::{self, Evaluation, KeepWhen, Live, PreviewRow, ProjectPolicy, Rules, Settings, Trigger};
 use cosmo_core::model::ago;
 use cosmo_core::store::Store;
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
+use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -152,7 +150,8 @@ pub fn verdict(e: &Evaluation) -> (bool, String) {
 }
 
 impl CleanupSettings {
-    pub fn new(state: Entity<AppState>, _cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        crate::overlays::task_natives::register(cx);
         let s = Settings::load();
         Self { state, rules: s.rules, runs: s.runs, preview: None, busy: None, ask: None, open_run: None, query: String::new() }
     }
@@ -261,105 +260,123 @@ impl CleanupSettings {
         .detach();
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn rule_row(&self, id: &'static str, title: String, hint: String, on: bool, days: Option<u32>, cx: &mut Context<Self>, toggle: fn(&mut Rules), step: Option<fn(&mut Rules, i32)>) -> AnyElement {
-        let p = pal(cx);
-        // Settings search: a rule that does not match is left out.
+    /// A rule row, or `None` when the settings search leaves it out.
+    fn rule(&self, id: &'static str, title: String, hint: String, on: bool, days: Option<u32>) -> Option<RuleProps> {
         if !self.query.trim().is_empty() && !super::settings_extra::matches(&format!("{title} {hint}"), &self.query) {
-            return div().into_any_element();
+            return None;
         }
-        let mut r = row().py(px(8.)).gap(px(12.)).child(col().flex_1().min_w_0().child(div().text_size(px(13.)).text_color(p.fg).child(title)).child(muted(hint, cx)));
-        if let (Some(d), Some(step)) = (days, step) {
-            r = r.child(
-                row()
-                    .gap(px(4.))
-                    .child(icon_button_sized((id, 1usize), IconName::Minus, t("cleanup.fewer_days"), 24., 12., cx).on_click(cx.listener(move |this, _, _, cx| this.change_rules(|r| step(r, -1), cx))))
-                    .child(div().min_w(px(56.)).text_center().text_size(px(12.)).text_color(p.fg2).child(tf("cleanup.days", &[("n", &d.to_string())])))
-                    .child(icon_button_sized((id, 2usize), IconName::Plus, t("cleanup.more_days"), 24., 12., cx).on_click(cx.listener(move |this, _, _, cx| this.change_rules(|r| step(r, 1), cx)))),
-            );
-        }
-        r.child(switch((id, 0usize), on, cx).on_click(cx.listener(move |this, _, _, cx| this.change_rules(toggle, cx)))).into_any_element()
+        Some(RuleProps { id, title, hint, on, days: days.map(|d| tf("cleanup.days", &[("n", &d.to_string())])) })
     }
 
-    fn preview_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let Some(rows) = &self.preview else {
-            return muted(t("cleanup.preview_hint"), cx).into_any_element();
-        };
-        if rows.is_empty() {
-            return muted(t("cleanup.no_worktrees"), cx).into_any_element();
-        }
-        let deleting = rows.iter().filter(|(_, r)| r.evaluation.deletes()).count();
-        let mut c = col().gap(px(2.)).child(div().pb(px(4.)).text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(p.fg2).child(tf("cleanup.preview_summary", &[("n", &deleting.to_string()), ("total", &rows.len().to_string())])));
-        for (project, r) in rows.iter().filter(|(_, r)| !r.candidate.is_main) {
-            let (del, why) = verdict(&r.evaluation);
-            c = c.child(
-                row()
-                    .h(px(28.))
-                    .gap(px(8.))
-                    .text_size(px(12.))
-                    .child(ico(if del { IconName::Trash } else { IconName::Shield }, 13., if del { p.st_err } else { p.fg3 }))
-                    .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(format!("{project} / {}", r.candidate.name)))
-                    .child(div().text_color(p.fg3).child(r.candidate.size.map(cleanup::human_size).unwrap_or_default()))
-                    .child(div().w(px(220.)).truncate().text_color(if del { p.st_err } else { p.fg3 }).child(why)),
-            );
-        }
-        c.into_any_element()
+    fn props(&self, cx: &App) -> Props {
+        let r = self.rules;
+        let project = self.state.read(cx).ws.as_ref().filter(|w| w.is_git()).map(|w| ProjectProps { title: tf("cleanup.project_rules", &[("project", &w.name())]), off: cleanup::project_policy(&w.store) == ProjectPolicy::Off });
+        let rules = [
+            self.rule("cl-merged", t("cleanup.rule_merged"), t("cleanup.rule_merged_hint"), r.merged.enabled, None),
+            self.rule("cl-unchanged", t("cleanup.rule_unchanged"), t("cleanup.rule_unchanged_hint"), r.unchanged.enabled, Some(r.unchanged.after_days)),
+            self.rule("cl-inactive", t("cleanup.rule_inactive"), t("cleanup.rule_inactive_hint"), r.inactive.enabled, Some(r.inactive.after_days)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let preview = self.preview.as_ref().map(|rows| PreviewProps {
+            summary: tf("cleanup.preview_summary", &[("n", &rows.iter().filter(|(_, r)| r.evaluation.deletes()).count().to_string()), ("total", &rows.len().to_string())]),
+            rows: rows
+                .iter()
+                .filter(|(_, r)| !r.candidate.is_main)
+                .map(|(project, r)| {
+                    let (del, why) = verdict(&r.evaluation);
+                    PreviewRowProps { del, name: format!("{project} / {}", r.candidate.name), size: r.candidate.size.map(cleanup::human_size).unwrap_or_default(), why }
+                })
+                .collect(),
+            empty: rows.is_empty(),
+        });
+        let runs = self
+            .runs
+            .iter()
+            .map(|r| {
+                let open = self.open_run.as_deref() == Some(r.id.as_str());
+                let project = r.root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                RunProps {
+                    id: r.id.clone(),
+                    title: format!(
+                        "{project} \u{b7} {}",
+                        t(match r.trigger {
+                            Trigger::Startup => "cleanup.trigger_startup",
+                            Trigger::Hourly => "cleanup.trigger_hourly",
+                            Trigger::RunNow => "cleanup.trigger_run_now",
+                            Trigger::Cli => "cleanup.trigger_cli",
+                        })
+                    ),
+                    counts: tf("cleanup.run_counts", &[("removed", &r.removed.to_string()), ("kept", &r.kept.to_string()), ("failed", &r.failed.to_string())]),
+                    size: cleanup::human_size(r.freed),
+                    ago: ago(r.finished as i64),
+                    open,
+                    rows: if !open {
+                        vec![]
+                    } else {
+                        r.rows
+                            .iter()
+                            .map(|row_| {
+                                let (icon, err, mut why) = match row_.outcome {
+                                    cleanup::Outcome::Removed => ("trash", true, row_.reason.map(|x| t(x.key())).unwrap_or_default()),
+                                    cleanup::Outcome::Failed => ("circle-x", true, row_.error.clone().unwrap_or_default()),
+                                    cleanup::Outcome::Kept => ("shield", false, row_.keep_cause.map(|x| t(x.key())).unwrap_or_default()),
+                                };
+                                if row_.kept_on_recheck {
+                                    why = format!("{why} ({})", t("cleanup.kept_on_recheck"));
+                                }
+                                if let Some(b) = &row_.branch_kept {
+                                    why = format!("{why} \u{b7} {}", tf("cleanup.branch_kept", &[("branch", b)]));
+                                }
+                                RunRowProps { icon, err, name: row_.name.clone(), why }
+                            })
+                            .collect()
+                    },
+                }
+            })
+            .collect();
+        Props { rules, keep_any: r.keep_when == KeepWhen::AnyLocalFiles, project, busy: self.busy.map(t), any_enabled: r.any_enabled(), preview, runs }
     }
 
-    fn activity_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        if self.runs.is_empty() {
-            return muted(t("cleanup.no_runs"), cx).into_any_element();
-        }
-        let mut c = col().gap(px(2.));
-        for (i, r) in self.runs.iter().enumerate() {
-            let open = self.open_run.as_deref() == Some(r.id.as_str());
-            let id = r.id.clone();
-            let project = r.root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            c = c.child(
-                clickable(("cl-run", i), open, cx)
-                    .h(px(30.))
-                    .px(px(6.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.))
-                    .text_size(px(12.))
-                    .child(ico(if open { IconName::ChevronDown } else { IconName::ChevronRight }, 12., p.fg3))
-                    .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(format!("{project} \u{b7} {}", t(match r.trigger {
-                        Trigger::Startup => "cleanup.trigger_startup",
-                        Trigger::Hourly => "cleanup.trigger_hourly",
-                        Trigger::RunNow => "cleanup.trigger_run_now",
-                        Trigger::Cli => "cleanup.trigger_cli",
-                    }))))
-                    .child(div().text_color(p.fg2).child(tf("cleanup.run_counts", &[("removed", &r.removed.to_string()), ("kept", &r.kept.to_string()), ("failed", &r.failed.to_string())])))
-                    .child(div().text_color(p.fg3).child(cleanup::human_size(r.freed)))
-                    .child(div().w(px(36.)).text_right().text_color(p.fg3).child(ago(r.finished as i64)))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.open_run = if this.open_run.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
-                        cx.notify();
-                    })),
-            );
-            if open {
-                for row_ in &r.rows {
-                    let (icon, color, why) = match row_.outcome {
-                        cleanup::Outcome::Removed => (IconName::Trash, p.st_err, row_.reason.map(|x| t(x.key())).unwrap_or_default()),
-                        cleanup::Outcome::Failed => (IconName::CircleX, p.st_err, row_.error.clone().unwrap_or_default()),
-                        cleanup::Outcome::Kept => (IconName::Shield, p.fg3, row_.keep_cause.map(|x| t(x.key())).unwrap_or_default()),
-                    };
-                    let mut why = why;
-                    if row_.kept_on_recheck {
-                        why = format!("{why} ({})", t("cleanup.kept_on_recheck"));
-                    }
-                    if let Some(b) = &row_.branch_kept {
-                        why = format!("{why} \u{b7} {}", tf("cleanup.branch_kept", &[("branch", b)]));
-                    }
-                    c = c.child(row().h(px(24.)).pl(px(26.)).gap(px(8.)).text_size(px(11.)).child(ico(icon, 12., color)).child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(row_.name.clone())).child(div().max_w(px(320.)).truncate().text_color(p.fg3).child(why)));
+    fn handle(&mut self, msg: Msg, cx: &mut Context<Self>) {
+        match msg {
+            Msg::Toggle { rule } => match rule.as_str() {
+                "cl-merged" => self.change_rules(|r| r.merged.enabled = !r.merged.enabled, cx),
+                "cl-unchanged" => self.change_rules(|r| r.unchanged.enabled = !r.unchanged.enabled, cx),
+                "cl-inactive" => self.change_rules(|r| r.inactive.enabled = !r.inactive.enabled, cx),
+                _ => {}
+            },
+            Msg::Days { rule, d } => {
+                let d = d.signum();
+                let (lo, hi) = (cleanup::MIN_DAYS as i32, cleanup::MAX_DAYS as i32);
+                match rule.as_str() {
+                    "cl-unchanged" => self.change_rules(|r| r.unchanged.after_days = (r.unchanged.after_days as i32 + d).clamp(lo, hi) as u32, cx),
+                    "cl-inactive" => self.change_rules(|r| r.inactive.after_days = (r.inactive.after_days as i32 + d * if r.inactive.after_days >= 7 { 7 } else { 1 }).clamp(lo, hi) as u32, cx),
+                    _ => {}
                 }
             }
+            Msg::Keep { any } => self.change_rules(|r| r.keep_when = if any { KeepWhen::AnyLocalFiles } else { KeepWhen::Uncommitted }, cx),
+            Msg::Project { off } => {
+                if let Some(store) = self.state.read(cx).ws.as_ref().filter(|w| w.is_git()).map(|w| w.store.clone())
+                    && let Err(e) = cleanup::set_project_policy(&store, if off { ProjectPolicy::Off } else { ProjectPolicy::Global })
+                {
+                    self.toast(format!("{e:#}"), true, cx);
+                }
+                self.preview = None;
+                cx.notify();
+            }
+            Msg::Preview => self.make_preview(false, cx),
+            Msg::Run => {
+                if self.rules.any_enabled() {
+                    self.make_preview(true, cx);
+                }
+            }
+            Msg::OpenRun { id } => {
+                self.open_run = if self.open_run.as_deref() == Some(id.as_str()) { None } else { Some(id) };
+                cx.notify();
+            }
         }
-        c.into_any_element()
     }
 
     fn ask_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -388,86 +405,90 @@ impl CleanupSettings {
     }
 }
 
+/// What the pane's script asks for (`emit("do", { op, ... })`).
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    Toggle { rule: String },
+    Days { rule: String, d: i32 },
+    Keep { any: bool },
+    Project { off: bool },
+    Preview,
+    Run,
+    OpenRun { id: String },
+}
+
+#[derive(Serialize)]
+struct RuleProps {
+    /// Also the selectors' stem (`<id>-0` the switch, `-1` fewer, `-2` more days).
+    id: &'static str,
+    title: String,
+    hint: String,
+    on: bool,
+    days: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ProjectProps {
+    title: String,
+    off: bool,
+}
+
+#[derive(Serialize)]
+struct PreviewRowProps {
+    del: bool,
+    name: String,
+    size: String,
+    why: String,
+}
+
+#[derive(Serialize)]
+struct PreviewProps {
+    summary: String,
+    rows: Vec<PreviewRowProps>,
+    /// No worktree to judge at all.
+    empty: bool,
+}
+
+#[derive(Serialize)]
+struct RunRowProps {
+    icon: &'static str,
+    err: bool,
+    name: String,
+    why: String,
+}
+
+#[derive(Serialize)]
+struct RunProps {
+    id: String,
+    title: String,
+    counts: String,
+    size: String,
+    ago: String,
+    open: bool,
+    rows: Vec<RunRowProps>,
+}
+
+#[derive(Serialize)]
+struct Props {
+    rules: Vec<RuleProps>,
+    keep_any: bool,
+    project: Option<ProjectProps>,
+    busy: Option<String>,
+    any_enabled: bool,
+    preview: Option<PreviewProps>,
+    runs: Vec<RunProps>,
+}
+
 impl Render for CleanupSettings {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let r = self.rules;
-        let project = self.state.read(cx).ws.as_ref().filter(|w| w.is_git()).map(|w| (w.name(), w.store.clone()));
-        let policy = project.as_ref().map(|(_, s)| cleanup::project_policy(s));
-        let busy = self.busy;
-        let mut c = col().gap(px(4.)).p(px(20.));
-        c = c.child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t("cleanup.title")));
-        c = c.child(muted(t("cleanup.intro"), cx));
-        c = c.child(div().pt(px(12.)).child(section_label(t("cleanup.rules"), cx)));
-        c = c.child(self.rule_row("cl-merged", t("cleanup.rule_merged"), t("cleanup.rule_merged_hint"), r.merged.enabled, None, cx, |r| r.merged.enabled = !r.merged.enabled, None));
-        c = c.child(self.rule_row(
-            "cl-unchanged",
-            t("cleanup.rule_unchanged"),
-            t("cleanup.rule_unchanged_hint"),
-            r.unchanged.enabled,
-            Some(r.unchanged.after_days),
-            cx,
-            |r| r.unchanged.enabled = !r.unchanged.enabled,
-            Some(|r, d| r.unchanged.after_days = (r.unchanged.after_days as i32 + d).clamp(cleanup::MIN_DAYS as i32, cleanup::MAX_DAYS as i32) as u32),
-        ));
-        c = c.child(self.rule_row(
-            "cl-inactive",
-            t("cleanup.rule_inactive"),
-            t("cleanup.rule_inactive_hint"),
-            r.inactive.enabled,
-            Some(r.inactive.after_days),
-            cx,
-            |r| r.inactive.enabled = !r.inactive.enabled,
-            Some(|r, d| r.inactive.after_days = (r.inactive.after_days as i32 + d * if r.inactive.after_days >= 7 { 7 } else { 1 }).clamp(cleanup::MIN_DAYS as i32, cleanup::MAX_DAYS as i32) as u32),
-        ));
-        // What protects local files.
-        let keep = segmented(cx)
-            .child(seg("cl-keep-any", t("cleanup.keep_any_local"), r.keep_when == KeepWhen::AnyLocalFiles, cx).on_click(cx.listener(|this, _, _, cx| this.change_rules(|r| r.keep_when = KeepWhen::AnyLocalFiles, cx))))
-            .child(seg("cl-keep-unc", t("cleanup.keep_when_uncommitted"), r.keep_when == KeepWhen::Uncommitted, cx).on_click(cx.listener(|this, _, _, cx| this.change_rules(|r| r.keep_when = KeepWhen::Uncommitted, cx))));
-        c = c.child(row().py(px(8.)).gap(px(12.)).child(col().flex_1().child(div().text_size(px(13.)).text_color(p.fg).child(t("cleanup.keep_when"))).child(muted(t("cleanup.keep_when_hint"), cx))).child(keep));
-        if let (Some((name, store)), Some(policy)) = (project, policy) {
-            let off = policy == ProjectPolicy::Off;
-            let s2 = store.clone();
-            c = c.child(
-                row()
-                    .py(px(8.))
-                    .gap(px(12.))
-                    .child(col().flex_1().child(div().text_size(px(13.)).text_color(p.fg).child(tf("cleanup.project_rules", &[("project", &name)]))).child(muted(t("cleanup.project_rules_hint"), cx)))
-                    .child(
-                        segmented(cx)
-                            .child(seg("cl-proj-global", t("cleanup.project_global"), !off, cx).on_click(cx.listener(move |this, _, _, cx| {
-                                if let Err(e) = cleanup::set_project_policy(&store, ProjectPolicy::Global) {
-                                    this.toast(format!("{e:#}"), true, cx);
-                                }
-                                this.preview = None;
-                                cx.notify();
-                            })))
-                            .child(seg("cl-proj-off", t("cleanup.project_off"), off, cx).on_click(cx.listener(move |this, _, _, cx| {
-                                if let Err(e) = cleanup::set_project_policy(&s2, ProjectPolicy::Off) {
-                                    this.toast(format!("{e:#}"), true, cx);
-                                }
-                                this.preview = None;
-                                cx.notify();
-                            }))),
-                    ),
-            );
-        }
-        c = c.child(
-            row()
-                .pt(px(14.))
-                .gap(px(8.))
-                .child(div().flex_1().child(section_label(t("cleanup.preview"), cx)))
-                .when_some(busy, |d, b| d.child(div().text_size(px(12.)).text_color(p.fg3).child(t(b))))
-                .child(btn_icon("cl-preview", IconName::Eye, t("cleanup.preview_action"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| this.make_preview(false, cx))))
-                .child(btn_icon("cl-run", IconName::Play, t("cleanup.run_now"), Btn::Primary, true, cx).when(!r.any_enabled(), |d| d.opacity(0.5)).on_click(cx.listener(move |this, _, _, cx| {
-                    if this.rules.any_enabled() {
-                        this.make_preview(true, cx);
-                    }
-                }))),
-        );
-        c = c.child(self.preview_view(cx));
-        c = c.child(div().pt(px(14.)).child(section_label(t("cleanup.activity"), cx)));
-        c = c.child(self.activity_view(cx));
-        div().id("cleanup-settings").size_full().overflow_y_scrollbar().child(c).children(self.ask_view(window, cx))
+        let me = cx.entity().downgrade();
+        let pane = crate::jsui::surface("cleanup", "cleanup-surface").props(self.props(cx)).on("do", move |v, _, cx| match serde_json::from_value::<Msg>(v) {
+            Ok(m) => {
+                let _ = me.update(cx, |this, cx| this.handle(m, cx));
+            }
+            Err(e) => cosmo_core::store::log_warn(&format!("cleanup: {e}")),
+        });
+        div().id("cleanup-settings").size_full().child(pane).children(self.ask_view(window, cx))
     }
 }

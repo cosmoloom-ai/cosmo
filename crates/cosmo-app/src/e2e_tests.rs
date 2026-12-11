@@ -1261,6 +1261,7 @@ mod control;
 mod design;
 mod look;
 mod perf;
+mod pickers;
 mod review;
 mod sign_in;
 mod source_control;

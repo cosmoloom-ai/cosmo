@@ -19,5 +19,6 @@ pub mod repo_trust;
 pub mod resources;
 pub mod settings;
 pub mod settings_extra;
+pub mod task_natives;
 pub mod terminal_settings;
 pub mod worktree;
