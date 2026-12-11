@@ -4,7 +4,8 @@
 # (installer formats through cargo-packager): NSIS on Windows, a DMG per architecture on macOS, AppImage
 # and .deb on Linux, plus the bare app as cosmo-<target>.tar.gz for in-app
 # updates and the debug symbols. Then one job publishes everything to a
-# GitHub release: created as a draft, filled, and only then published, with
+# GitHub release: created as a draft, filled, and only then published (one
+# `gh release create` with all files), with
 # latest.json (update manifest) among the files, so nobody sees a
 # version whose files aren't there yet.
 #
@@ -134,35 +135,32 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      # The draft first: its generated notes go into latest.json, which the
-      # app shows once after updating (release notes). A tag with a
-      # prerelease part (v0.3.0-rc.1) is a prerelease: only the app's preview
-      # channel takes it (update.channel), and it never becomes "latest".
-      - name: Draft the release
+      # Notes first: they go into latest.json, which the app shows once
+      # after updating (release notes). A tag with a prerelease part
+      # (v0.3.0-rc.1) is a prerelease: only the app's preview channel takes
+      # it (update.channel), and it never becomes "latest".
+      - name: Release notes
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
-        run: |
-          pre=""
-          case "$TAG" in *-*) pre="--prerelease" ;; esac
-          gh release create "$TAG" --repo "$REPO" --draft $pre --verify-tag --title "Cosmo ${TAG#v}" --generate-notes
-          gh release view "$TAG" --repo "$REPO" --json body -q .body > "$RUNNER_TEMP/notes.md"
+        run: gh api "repos/$REPO/releases/generate-notes" -f tag_name="$TAG" --jq .body > "$RUNNER_TEMP/notes.md"
       - name: Update manifest and checksums
         env:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: python3 packaging/release-manifest.py dist "${TAG#v}" "https://github.com/$REPO/releases/download/$TAG" "$RUNNER_TEMP/notes.md"
+      # One command creates the release with every file: gh makes it a draft,
+      # uploads the files to that draft by its id and publishes it only after
+      # the last upload, so releases/latest/download/latest.json always names
+      # files that exist. (Looking a fresh draft up by its tag is not
+      # reliable: drafts have no tag yet, so view/upload/edit by tag can
+      # answer "release not found".)
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
-          gh release upload "$TAG" --repo "$REPO" dist/*
-          # Published only once every file is there: releases/latest/download/latest.json
-          # then always names files that exist.
-          case "$TAG" in
-            *-*) gh release edit "$TAG" --repo "$REPO" --draft=false --prerelease ;;
-            *) gh release edit "$TAG" --repo "$REPO" --draft=false --latest ;;
-          esac
+          case "$TAG" in *-*) kind="--prerelease" ;; *) kind="--latest" ;; esac
+          gh release create "$TAG" dist/* --repo "$REPO" $kind --verify-tag --title "Cosmo ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md"
