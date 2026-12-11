@@ -279,6 +279,7 @@ impl Updater {
                     Some(Ok(Some(ready))) => {
                         let v = ready.version.clone();
                         u.ready = Some(ready);
+                        u.apply_failed = None;
                         u.phase = Phase::Ready;
                         u.toast(tf("update.ready_toast", &[("version", &v)]), false, cx);
                     }
