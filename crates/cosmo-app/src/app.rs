@@ -1826,53 +1826,6 @@ impl CosmoApp {
         }
     }
 
-    /// Crash report dialog: the last run crashed; copy the local
-    /// report for a GitHub issue, or open its folder. Nothing is uploaded.
-    fn crash_dialog(&self, path: PathBuf, text: String, cx: &Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let first = text.lines().find(|l| l.starts_with("panic:")).unwrap_or_default().to_string();
-        overlay(cx)
-            .child(div().id("crash-scrim").absolute().inset_0())
-            .child(
-                div().pt(px(140.)).child(
-                    modal(cx)
-                        .id("crash")
-                        .w(px(520.))
-                        .child(modal_header(
-                            t("crash.title"),
-                            Some(ico(IconName::TriangleAlert, 16., p.st_err).into_any_element()),
-                            None,
-                            icon_button_sized("crash-close", IconName::X, t("common.close"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                                crate::crash::dismiss();
-                                this.crash = None;
-                                cx.notify();
-                            })),
-                            cx,
-                        ))
-                        .child(col().px(px(20.)).py(px(14.)).gap(px(10.)).child(div().text_size(px(13.)).text_color(p.fg2).child(t("crash.body"))).child(code(first, cx)))
-                        .child(modal_footer(
-                            btn("crash-folder", t("crash.show_file"), Btn::Ghost, false, cx).on_click(move |_, _, cx| crate::ui::system::reveal(&path, cx)),
-                            row()
-                                .gap(px(8.))
-                                .child(btn("crash-dismiss", t("crash.dismiss"), Btn::Secondary, false, cx).on_click(cx.listener(|this, _, _, cx| {
-                                    crate::crash::dismiss();
-                                    this.crash = None;
-                                    cx.notify();
-                                })))
-                                .child(btn("crash-copy", t("crash.copy"), Btn::Primary, false, cx).on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                                    this.state.update(cx, |s, cx| {
-                                        s.toast(t("crash.copied"), false);
-                                        cx.notify();
-                                    });
-                                }))),
-                            cx,
-                        )),
-                ),
-            )
-            .into_any_element()
-    }
-
     // ---- places ------------------------------------------------------------
 
     /// A file a terminal link named: in the code viewer at its line when it
@@ -2280,7 +2233,22 @@ impl Render for CosmoApp {
         let trust_ask = self.trust_queue.first().cloned().and_then(|(root, code, n)| self.trust_dialog(root, code, n, window, cx));
         let quit_ask = self.quit_ask.map(|quit| self.quit_dialog(quit, window, cx));
         let quit_all_ask = self.quit_all_ask.then(|| self.quit_all_dialog(window, cx));
-        let crash_ask = self.crash.clone().map(|(path, text)| self.crash_dialog(path, text, cx));
+        let me = cx.entity().downgrade();
+        let crash_ask = self.crash.clone().map(|(path, text)| {
+            crate::crash::dialog(
+                path,
+                text,
+                self.state.clone(),
+                move |window, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.crash = None;
+                        window.focus(&this.focus_handle, cx);
+                        cx.notify();
+                    });
+                },
+                window,
+            )
+        });
         div()
             .id("cosmo-root")
             .track_focus(&self.focus_handle)
