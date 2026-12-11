@@ -10,7 +10,8 @@ import { Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { col, field, ico, modal, probe, row, sectionLabel, statusDot } from "../lib/kit.js";
-import { agentGlyph, focusPoint, kbd } from "../lib/tasks.js";
+import { agentGlyph, focusPoint } from "../lib/tasks.js";
+import { kbd } from "../lib/shell.js";
 
 const HEAD = 32;
 const ROW = 36;

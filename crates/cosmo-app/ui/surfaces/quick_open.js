@@ -11,7 +11,8 @@ import { Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { BASE, QUICK, enter, fade, field, ico, modal, probe, row, sectionLabel, shield } from "../lib/kit.js";
-import { focusPoint, kbd } from "../lib/tasks.js";
+import { focusPoint } from "../lib/tasks.js";
+import { kbd } from "../lib/shell.js";
 
 const HEAD = 30;
 const ROW = 32;

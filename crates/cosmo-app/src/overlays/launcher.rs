@@ -269,9 +269,9 @@ impl Launcher {
             }
             Msg::Move { down } => self.step(down, cx),
             Msg::Install { url } => cx.open_url(&url),
-            Msg::Start => return self.start(cx),
-            Msg::Attach => return self.attach(window, cx),
-            Msg::Close => return cx.emit(LauncherEvent::Done),
+            Msg::Start => self.start(cx),
+            Msg::Attach => self.attach(window, cx),
+            Msg::Close => cx.emit(LauncherEvent::Done),
             Msg::Text { text } => {
                 self.text = text;
                 cx.notify();

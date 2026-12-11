@@ -244,25 +244,6 @@ export function muted(text, p) {
   return div().text_size(12).line_height("17px").text_color(p.fg3).whitespace_normal().child(text);
 }
 
-/** A keyboard hint (`ui::kbd`). */
-export function kbd(text, th) {
-  const p = th.colors;
-  return row()
-    .h(18)
-    .px(5)
-    .rounded(4)
-    .flex_none()
-    .text_size(11)
-    .line_height("16px")
-    .font_weight(MEDIUM)
-    .text_color(p.fg3)
-    .whitespace_nowrap()
-    .when(!th.dark, (d) => d.bg(p.sheet))
-    .border_1()
-    .border_color(p.line_strong)
-    .child(text);
-}
-
 /** An agent's logo (native). */
 export function agentGlyph(key, agent, size) {
   return Native.new(`ag-${key}`, { kind: "agent_glyph", agent, size });

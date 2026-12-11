@@ -67,7 +67,7 @@ Cosmo mark, keyboard hints, count badges, modal headers) are in `ui/lib/shell.js
 
 Settings (`settings`) is one surface whose sections are pane modules in `ui/settings/` (General,
 Agents with Accounts, Skills and Plugins, MCP servers, Integrations, Machines, Repositories,
-Project, Notifications, Appearance, Terminal, Shortcuts); Workspace cleanup is a Rust view the
+Project, Notifications, Appearance, Terminal, Shortcuts); Workspace cleanup is the `cleanup` surface (below) the
 pane places. `overlays/settings.rs` is the controller: the section, the search, each pane's Rust
 state and work; every pane is a topic (`set.<pane>`) and one action (`set.<pane>` with an `op`).
 Text the user types comes to Rust in those actions; Rust sets fields again with a value and a
@@ -75,6 +75,15 @@ counter (`rev`). The form controls the panes share (settings row, switch, segmen
 select and its menu, stepper, colour swatch, cut text with its hover label) are in
 `ui/lib/forms.js`. The agent sign-in panel (`login`) is a surface around a Rust terminal (the
 `login_terminal` native).
+
+The task overlays and pickers are scripts too: `launcher` (New task / New session), `worktree`
+(New worktree), `crew` (the crew editor), `board` (Workspace Board), `resources` (Resource
+Manager), `cleanup` (Settings › Workspace Cleanup, also inside the Resource Manager), `emulator`,
+`onboarding`, `agent_picker`, `palette` (command and jump palette) and `quick_open`. Their Rust
+views stay the controllers (state, git, saving): each `render` returns the surface with its props
+and one `do` callback whose payload names the operation (`{ op: "start" }`). Menus that open under
+their trigger, selects, switches and steppers they share are in `ui/lib/tasks.js`. The palette and
+Quick Open lists are virtual (`v_virtual_list`) and keep the keyboard's row in view.
 
 A surface that takes the keyboard when it opens (`keymap`, `ports`, `bell_panel`, `crash`)
 makes its focus handle in `setup` and focuses it there; its Rust call site gives the app its focus
@@ -116,6 +125,14 @@ without re-rendering the script), `side_drag` (drag source and drop target aroun
 the resize edges and corner, Escape, and the keyboard when the field that had it goes away),
 `set_view` (a Rust view inside a pane), `set_float` (a select's menu over the window) and
 `set_busy` (working dots).
+
+The task overlays (`overlays/task_natives.rs`) add `task_focus` (a dialog's focus handle: what the
+app focuses when it opens, before its text field is drawn, and where the keyboard goes when a field
+goes), `task_view` (a Rust view inside a script: the Workspace Cleanup pane inside the Resource
+Manager, the agent picker inside onboarding) and `task_float` (a menu or picker in a layer just
+under its trigger, or over it). The board registers `board_card`, `board_lane`, `board_lanes` and
+`board_resize` (drag a card to a lane, resize the lanes without re-rendering the script); the
+emulator pane `emu_screen` (the device's screen, a press taps there).
 
 ## Tooltips and text fields
 
