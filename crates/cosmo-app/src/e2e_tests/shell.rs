@@ -156,3 +156,40 @@ fn the_pet_and_the_crash_report() {
     assert!(ui.bounds("crash").is_none(), "Escape dismisses it");
     assert!(ui.close());
 }
+
+/// The sidebar's text fields and tooltips (the shared `field` and `tip`
+/// natives): an icon button's tooltip shows under the pointer; the filter
+/// takes the keyboard as it opens and Escape closes it; Rename puts a field
+/// with the name selected in the row, typing replaces it and Enter keeps it.
+#[test]
+fn sidebar_fields_take_the_keyboard_and_tooltips_show() {
+    let Some(_g) = setup() else { return };
+    let mut ui = open_app();
+    let root = ui.open_roots().0[0].display().to_string();
+
+    let b = ui.bounds("side-collapse").expect("the hide button");
+    ui.cx.simulate_mouse_move(b.center(), None, Modifiers::none());
+    ui.pump(800);
+    assert!(ui.bounds("jsui-tooltip").is_some(), "its tooltip is up");
+
+    ui.click("side-find");
+    ui.pump(100);
+    assert!(ui.bounds("side-filter-field").is_some(), "the filter opens");
+    ui.type_text("zz");
+    ui.keys("escape");
+    ui.pump(100);
+    assert!(ui.bounds("side-filter-field").is_none(), "Escape closes it");
+
+    ui.right_click("ws-row-0");
+    ui.click("ws-m-rename");
+    ui.pump(100);
+    assert!(ui.bounds("side-rename-field").is_some(), "the rename field is in the row");
+    ui.type_text("Shop");
+    ui.keys("enter");
+    ui.pump(200);
+    assert!(ui.bounds("side-rename-field").is_none(), "Enter closes it");
+    let name = ui.read(|s| s.prefs.sidebar.ws_names.get(&root).cloned());
+    assert_eq!(name.as_deref(), Some("Shop"), "the typed name replaced the selected one");
+    assert!(ui.bounds("jsui-error").is_none());
+    assert!(ui.close());
+}

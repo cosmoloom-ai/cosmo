@@ -44,7 +44,6 @@ use cosmo_core::orchestrator::RunInfo;
 use cosmo_core::worktree_create::{self as wtc, Job, JobState};
 use cosmo_core::worktree_meta::{self, Meta, MetaFile, Origin, SetupPolicy};
 use cosmo_core::worktrees::{self, Removal, WorktreeCache, WorktreeInfo};
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -131,6 +130,28 @@ impl RenameTarget {
     }
 }
 
+/// An inline rename in progress. The field is the script's (kit `field`):
+/// its text comes back with `side.rename_text`.
+struct RenameEdit {
+    target: RenameTarget,
+    /// Which rename this is (the field's key: a new rename, a new field).
+    n: u64,
+    text: String,
+    /// Bumped when Rust sets the text (a picked suggestion) / wants the
+    /// keyboard back in the field.
+    set: u64,
+    focus: u64,
+}
+
+/// The Linked work dialog: workspace root, worktree, the URL field's text
+/// (and its `set` counter: cleared after an add).
+struct LinksEdit {
+    root: PathBuf,
+    wt: PathBuf,
+    text: String,
+    set: u64,
+}
+
 /// Dragging a workspace row (reorder).
 #[derive(Clone)]
 struct WsDrag {
@@ -166,8 +187,9 @@ pub struct Sidebar {
     /// Folded rows: a workspace root, root + worktree path, or `kids|` +
     /// that (a parent's children). Saved in the preferences.
     folded: HashSet<String>,
-    /// The header's text filter (shown while `filtering`).
-    filter: Entity<InputState>,
+    /// The header's text filter (shown while `filtering`; the field is the
+    /// script's, its text comes back with `side.filter_text`).
+    filter: String,
     filtering: bool,
     /// Asking before deleting worktrees.
     delete_ask: Option<DeleteAsk>,
@@ -186,7 +208,8 @@ pub struct Sidebar {
     shown: std::cell::RefCell<Vec<(PathBuf, String)>>,
     /// The worktree under the pointer (Ctrl+Shift+Backspace deletes it).
     hovered: Option<(PathBuf, PathBuf)>,
-    rename: Option<(RenameTarget, Entity<InputState>)>,
+    rename: Option<RenameEdit>,
+    renames: u64,
     /// A suggestion took the click: the rename field gets the focus back.
     refocus: bool,
     /// Each workspace's logo file, looked for once (repo icons).
@@ -200,8 +223,8 @@ pub struct Sidebar {
     prs: std::sync::Arc<std::sync::Mutex<HashMap<PathBuf, HashMap<String, wtc::CardPr>>>>,
     /// Linked work items per worktree key, per workspace (card links).
     refs: HashMap<PathBuf, HashMap<String, Vec<cosmo_core::work_items::Reference>>>,
-    /// The Linked work dialog: (workspace root, worktree path, URL field).
-    links: Option<(PathBuf, PathBuf, Entity<InputState>)>,
+    /// The Linked work dialog.
+    links: Option<LinksEdit>,
     /// The cosmo command is on PATH (the setup guide's last step), checked
     /// in the background now and then.
     cli_ok: bool,
@@ -214,16 +237,10 @@ pub struct Sidebar {
 }
 
 impl Sidebar {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&state, |this, _, cx| {
             this.maybe_refresh(cx);
             cx.notify();
-        });
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(t("side.filter_placeholder")));
-        let fsub = cx.subscribe(&filter, |_, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change) {
-                cx.notify();
-            }
         });
         // Picks up refreshes as they land; ahead/behind and dirty counts
         // also move without app events, so refresh every few seconds.
@@ -282,7 +299,7 @@ impl Sidebar {
         let mut this = Self {
             state,
             folded,
-            filter,
+            filter: String::new(),
             filtering: false,
             delete_ask: None,
             kept: None,
@@ -294,6 +311,7 @@ impl Sidebar {
             shown: Default::default(),
             hovered: None,
             rename: None,
+            renames: 0,
             refocus: false,
             logos: Default::default(),
             editors: vec![],
@@ -304,7 +322,7 @@ impl Sidebar {
             links: None,
             focus: cx.focus_handle(),
             _tasks: vec![poll, find],
-            _subs: vec![sub, fsub],
+            _subs: vec![sub],
         };
         this.maybe_refresh(cx);
         this
@@ -378,16 +396,22 @@ impl Sidebar {
         self.prs.lock().ok()?.get(root)?.get(branch?).cloned()
     }
 
-    fn add_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((root, wt, input)) = self.links.clone() else { return };
-        let urls: Vec<String> = input.read(cx).value().split_whitespace().map(str::to_string).collect();
+    fn add_link(&mut self, cx: &mut Context<Self>) {
+        let Some(l) = self.links.as_ref() else { return };
+        let (root, wt) = (l.root.clone(), l.wt.clone());
+        let urls: Vec<String> = l.text.split_whitespace().map(str::to_string).collect();
         if urls.is_empty() {
             return;
         }
         if let Some(store) = self.store_of(&root, cx) {
             match cosmo_core::work_items::add(&store, &wt, &urls) {
                 Ok(0) => self.toast(t("side.link_bad"), true, cx),
-                Ok(_) => input.update(cx, |s, cx| s.set_value("", window, cx)),
+                Ok(_) => {
+                    if let Some(l) = self.links.as_mut() {
+                        l.text.clear();
+                        l.set += 1;
+                    }
+                }
                 Err(e) => self.toast(format!("{e:#}"), true, cx),
             }
         }
@@ -397,16 +421,9 @@ impl Sidebar {
 
     /// Edit Worktree Details › Linked work: the worktree's links with
     /// Remove, and a field to paste another URL.
-    fn open_links(&mut self, root: PathBuf, wt: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("side.link_placeholder")));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, window, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. }) {
-                this.add_link(window, cx);
-            }
-        });
-        self._subs.push(sub);
-        input.update(cx, |s, cx| s.focus(window, cx));
-        self.links = Some((root, wt, input));
+    fn open_links(&mut self, root: PathBuf, wt: PathBuf, cx: &mut Context<Self>) {
+        // The script's field takes the keyboard when it appears.
+        self.links = Some(LinksEdit { root, wt, text: String::new(), set: 0 });
         cx.notify();
     }
 
@@ -851,8 +868,8 @@ impl Sidebar {
     }
 
     /// The text filter's query (lower case; empty when not filtering).
-    fn query(&self, cx: &App) -> String {
-        if self.filtering { self.filter.read(cx).value().trim().to_lowercase() } else { String::new() }
+    fn query(&self) -> String {
+        if self.filtering { self.filter.trim().to_lowercase() } else { String::new() }
     }
 
     /// The worktrees of a workspace in tree order (main, pinned, the rest;
@@ -861,7 +878,7 @@ impl Sidebar {
         let all = self.worktrees(&w.root);
         let meta = self.meta_of(&w.root);
         let prefs = self.prefs(cx);
-        let query = self.query(cx);
+        let query = self.query();
         let busy = |wt: &WorktreeInfo| w.runs.iter().any(|r| cosmo_core::git::inside(&r.cwd, &wt.path) && !wt.is_main) || w.shells.iter().any(|s| same_path(&s.cwd, &wt.path) && !wt.is_main);
         let live = |wt: &WorktreeInfo| {
             w.runs.iter().any(|r| r.state.is_live() && (same_path(&r.cwd, &wt.path) || (!wt.is_main && cosmo_core::git::inside(&r.cwd, &wt.path)))) || w.shells.iter().any(|s| same_path(&s.cwd, &wt.path))
@@ -940,43 +957,35 @@ impl Sidebar {
 
     // ---- inline rename ---------------------------------------------------------
 
-    /// Start an inline rename with `text` selected.
-    fn start_rename(&mut self, target: RenameTarget, text: String, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
-        let sub = cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, window, cx| match ev {
-            InputEvent::PressEnter { .. } => this.commit_rename(window, cx),
-            // Leaving the field keeps the name, unless the focus came
-            // straight back (a shortcode suggestion was picked).
-            InputEvent::Blur => {
-                let input = input.clone();
-                cx.spawn_in(window, async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_millis(200)).await;
-                    let _ = this.update_in(cx, |this, window, cx| {
-                        let same = this.rename.as_ref().is_some_and(|(_, i)| *i == input);
-                        if same && !this.refocus {
-                            this.commit_rename(window, cx);
-                        }
-                        this.refocus = false;
-                    });
-                })
-                .detach();
-            }
-            InputEvent::Change => cx.notify(),
-            _ => {}
-        });
-        input.update(cx, |s, cx| {
-            s.focus(window, cx);
-            s.select_all(window, cx);
-        });
-        self._subs.push(sub);
-        self.rename = Some((target, input));
+    /// Start an inline rename with `text` selected (the script's field
+    /// takes the keyboard when it appears).
+    fn start_rename(&mut self, target: RenameTarget, text: String, cx: &mut Context<Self>) {
+        self.renames += 1;
+        self.rename = Some(RenameEdit { target, n: self.renames, text, set: 0, focus: 0 });
         cx.notify();
     }
 
-    fn commit_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((target, input)) = self.rename.take() else { return };
-        let had_focus = input.read(cx).focus_handle(cx).is_focused(window);
-        let text = wtc::expand_shortcodes(input.read(cx).value().trim());
+    /// The field lost the keyboard: that keeps the name, unless the focus
+    /// comes straight back (a shortcode suggestion was picked).
+    fn rename_blur(&mut self, n: u64, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(Duration::from_millis(200)).await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let same = this.rename.as_ref().is_some_and(|r| r.n == n);
+                if same && !this.refocus {
+                    this.commit_rename(false, window, cx);
+                }
+                this.refocus = false;
+            });
+        })
+        .detach();
+    }
+
+    /// Save the rename. `keyboard`: Enter in the field, so the keyboard
+    /// stays in the app (after a click elsewhere it is there already).
+    fn commit_rename(&mut self, keyboard: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(RenameEdit { target, text, .. }) = self.rename.take() else { return };
+        let text = wtc::expand_shortcodes(text.trim());
         match target {
             // Cleared: back to the branch's name.
             RenameTarget::Worktree(root, wt) => self.edit_meta(&root, &wt, cx, |m| m.name = Some(text).filter(|n| !n.is_empty())),
@@ -1009,8 +1018,7 @@ impl Sidebar {
                 }
             }),
         }
-        // Enter: the keyboard stays in the app (a click elsewhere took it already).
-        if had_focus {
+        if keyboard {
             self.give_back_focus(window, cx);
         }
         cx.notify();
@@ -1022,16 +1030,14 @@ impl Sidebar {
         }
     }
 
-    /// A `:shortcode` suggestion was picked: it replaces what was typed.
-    fn pick_shortcode(&mut self, emoji: String, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((_, input)) = self.rename.as_ref() {
-            let v = input.read(cx).value().to_string();
-            let cut = v.rfind(':').unwrap_or(v.len());
-            let next = format!("{}{}", &v[..cut], emoji);
-            input.update(cx, |s, cx| {
-                s.set_value(next, window, cx);
-                s.focus(window, cx);
-            });
+    /// A `:shortcode` suggestion was picked: it replaces what was typed, and
+    /// the field gets the keyboard back.
+    fn pick_shortcode(&mut self, emoji: String, cx: &mut Context<Self>) {
+        if let Some(r) = self.rename.as_mut() {
+            let cut = r.text.rfind(':').unwrap_or(r.text.len());
+            r.text = format!("{}{}", &r.text[..cut], emoji);
+            r.set += 1;
+            r.focus += 1;
         }
         cx.notify();
     }
@@ -1043,10 +1049,9 @@ impl Sidebar {
     /// The header's text filter: shown and focused, or hidden and cleared.
     fn set_filtering(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.filtering = on;
-        if on {
-            self.filter.update(cx, |s, cx| s.focus(window, cx));
-        } else {
-            self.filter.update(cx, |s, cx| s.set_value("", window, cx));
+        // On: the script's field appears and takes the keyboard.
+        if !on {
+            self.filter.clear();
             self.give_back_focus(window, cx);
         }
         cx.notify();
@@ -1190,6 +1195,12 @@ struct Text {
     text: String,
 }
 
+/// Which rename (`side.rename_blur`).
+#[derive(Deserialize)]
+struct Num {
+    n: u64,
+}
+
 #[derive(Deserialize)]
 struct Flag {
     on: bool,
@@ -1266,6 +1277,10 @@ fn register(me: &WeakEntity<Sidebar>, cx: &mut App) {
     on(cx, me, "side.fold", |this, p: Key, _, cx| this.toggle(p.key, cx));
     on(cx, me, "side.fold_all", |this, p: Flag, _, cx| this.fold_all(p.on, cx));
     on(cx, me, "side.filter", |this, p: Flag, window, cx| this.set_filtering(p.on, window, cx));
+    on(cx, me, "side.filter_text", |this, p: Text, _, cx| {
+        this.filter = p.text;
+        cx.notify();
+    });
     on(cx, me, "side.hide", |this, p: Key, _, cx| {
         this.set_prefs(cx, |s| {
             if s.hide.contains(&p.key) {
@@ -1448,10 +1463,15 @@ fn register(me: &WeakEntity<Sidebar>, cx: &mut App) {
 
     // Linked work.
     on(cx, me, "side.links", |this, p: At, window, cx| match p.path {
-        Some(path) => this.open_links(p.root, path, window, cx),
+        Some(path) => this.open_links(p.root, path, cx),
         None => this.close_links(window, cx),
     });
-    on(cx, me, "side.link_add", |this, _: serde_json::Value, window, cx| this.add_link(window, cx));
+    on(cx, me, "side.link_text", |this, p: Text, _, _| {
+        if let Some(l) = this.links.as_mut() {
+            l.text = p.text;
+        }
+    });
+    on(cx, me, "side.link_add", |this, _: serde_json::Value, _, cx| this.add_link(cx));
     on(cx, me, "side.link_remove", |this, p: At, _, cx| {
         if let (Some(store), Some(path)) = (this.store_of(&p.root, cx), p.path) {
             let _ = cosmo_core::work_items::remove(&store, &path, &p.id.unwrap_or_default());
@@ -1461,16 +1481,26 @@ fn register(me: &WeakEntity<Sidebar>, cx: &mut App) {
     });
 
     // Rename.
-    on(cx, me, "side.rename", |this, p: Rename, window, cx| {
+    on(cx, me, "side.rename", |this, p: Rename, _, cx| {
         let target = match p.kind.as_str() {
             "wt" => RenameTarget::Worktree(p.root, p.path),
             "ws" => RenameTarget::Workspace(p.root),
             "icon" => RenameTarget::WorkspaceIcon(p.root),
             _ => RenameTarget::Agent(p.id),
         };
-        this.start_rename(target, p.text, window, cx);
+        this.start_rename(target, p.text, cx);
     });
-    on(cx, me, "side.shortcode", |this, p: Text, window, cx| this.pick_shortcode(p.text, window, cx));
+    // The script's rename field: what is typed, Enter, Escape, leaving it.
+    on(cx, me, "side.rename_text", |this, p: Text, _, cx| {
+        if let Some(r) = this.rename.as_mut() {
+            r.text = p.text;
+            cx.notify();
+        }
+    });
+    on(cx, me, "side.rename_commit", |this, _: serde_json::Value, window, cx| this.commit_rename(true, window, cx));
+    on(cx, me, "side.rename_cancel", |this, _: serde_json::Value, window, cx| this.cancel_rename(window, cx));
+    on(cx, me, "side.rename_blur", |this, p: Num, window, cx| this.rename_blur(p.n, window, cx));
+    on(cx, me, "side.shortcode", |this, p: Text, _, cx| this.pick_shortcode(p.text, cx));
     on(cx, me, "side.shortcode_press", |this, _: serde_json::Value, _, _| this.refocus = true);
 
     // Kept branches, background creations.
