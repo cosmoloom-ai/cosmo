@@ -1,6 +1,7 @@
 //! The Project views that keep their own logic: Diagrams, Screens,
 //! Manifest (standards), Memory and Skills. Each renders inside the sheet.
 
+mod ask;
 pub mod diagrams;
 pub mod memory;
 pub mod screens;

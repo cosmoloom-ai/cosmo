@@ -11,8 +11,9 @@
 import { Native, t } from "cosmo";
 import { div } from "gpui-kit";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, chip, col, dots, field, fieldText, hit, ico, iconButton, kbd, labeled, menuLabel, menuRow, menuSep, muted, row, sectionLabel, seg, shield, statusDot, tag } from "../lib/kit.js";
+import { MEDIUM, SEMIBOLD, btn, btnIcon, busy, chip, col, field, fieldText, hit, ico, iconButton, kbd, labeled, menuLabel, menuRow, menuSep, muted, row, sectionLabel, seg, shield, tag } from "../lib/kit.js";
 import { grid, panelHeader, pick, select, toggleMenu, viewMenu } from "../lib/places.js";
+import { askBar, batchList } from "../lib/ask.js";
 
 export default class Diagrams extends Surface {
   setup() {
@@ -145,53 +146,7 @@ export default class Diagrams extends Surface {
   }
 
   askBar(a, th, cx) {
-    const p = th.colors;
-    const key = `ask-${a.n}`;
-    const send = (target) => this.emit("ask", { text: fieldText(this, key), target: target ?? a.target });
-    let target = col().child(
-      hit("ask-target")
-        .h(28)
-        .px(6)
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(4)
-        .rounded(6)
-        .cursor_pointer()
-        .hover((d) => d.bg(p.hover))
-        .child(agentGlyph(a.agent, 16))
-        .child(ico("chevron-down", 11, p.fg4))
-        .on_click((_e, cx) => toggleMenu(this, "ask", cx)),
-    );
-    if (this.menu === "ask") {
-      const items = [menuLabel(t("diagrams.ask_to"), p)]
-        .concat(a.runs.map((r) => menuRow(`ask-${r.id}`, null, r.title, th.colors, { selected: a.target === `run:${r.id}`, lead: agentGlyph(r.agent, 14) }).on_click(pick(this, () => send(`run:${r.id}`)))))
-        .concat([
-          menuSep(p),
-          menuRow("ask-new", null, t("task.new"), th.colors, { selected: a.target === "new", lead: ico("plus", 14, p.fg3) }).on_click(pick(this, () => send("new"))),
-          menuRow("ask-quick", null, t("diagrams.ask_quick"), th.colors, { selected: a.target === "quick", lead: ico("zap", 14, p.fg3) }).on_click(pick(this, () => send("quick"))),
-        ]);
-      target = target.child(viewMenu(this, cx, "ask", items, 260, th));
-    }
-    const bar = this.floating(row().w(520).max_w_full().h(44).pl(12).pr(6).gap(8).rounded(12).shadow(th.shadows.composer), p, th)
-      .child(ico("sparkles", 15, p.fg3))
-      .child(div().flex_1().min_w_0().child(field(this, key, { placeholder: a.placeholder, look: "bare", onEnter: () => send() })))
-      .child(target)
-      .child(
-        hit("ask-send")
-          .size(30)
-          .flex()
-          .flex_none()
-          .items_center()
-          .justify_center()
-          .rounded(8)
-          .bg(p.accent)
-          .cursor_pointer()
-          .hover((d) => d.bg(p.accent_hover))
-          .child(ico("arrow-up", 15, p.accent_fg))
-          .on_click(() => send()),
-      );
-    return div().flex_1().min_w(300).flex().justify_center().child(bar);
+    return askBar(this, a, th, cx);
   }
 
   inspector(ins, th, cx) {
@@ -380,41 +335,7 @@ export default class Diagrams extends Surface {
   }
 
   batch(b, th) {
-    const p = th.colors;
-    const head = row()
-      .gap(8)
-      .child(div().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(b.title))
-      .child(muted(b.progress, p))
-      .child(div().flex_1())
-      .when(b.can_cancel, (d) => d.child(btn("batch-cancel", t("diagrams.cancel_rest"), "ghost", true, th).on_click(() => this.emit("batch_cancel"))))
-      .when(!b.running, (d) => d.child(btn("batch-close", t("common.close"), "secondary", true, th).on_click(() => this.emit("batch_close"))));
-    const rows = b.items.map((it, i) => {
-      const mark = it.state === "generating" ? dots(`batch-${i}`) : statusDot(it.status, p);
-      return div()
-        .id(`batch-item-${i}`)
-        .p(12)
-        .rounded(8)
-        .bg(p.sheet)
-        .border_1()
-        .border_color(p.line)
-        .when(!!it.open, (d) => d.cursor_pointer().hover((x) => x.bg(p.hover)).on_click(() => this.emit("open", { key: it.open })))
-        .child(
-          row()
-            .gap(10)
-            .items_start()
-            .child(ico(it.icon, 16, p.fg3))
-            .child(
-              col()
-                .flex_1()
-                .min_w_0()
-                .gap(2)
-                .child(div().text_size(13).font_weight(MEDIUM).text_color(p.fg).child(it.label))
-                .when(!!it.error, (d) => d.child(div().text_size(12).line_height("18px").text_color(p.st_err).whitespace_normal().child(it.error))),
-            )
-            .child(hit(`batch-${it.state}-${i}`).flex().flex_row().items_center().gap(6).flex_none().text_size(12).text_color(p[it.color] ?? p.fg2).child(mark).child(it.state_label)),
-        );
-    });
-    return hit("batch").size_full().overflow_y_scrollbar().child(col().max_w(640).w_full().mx_auto().p(28).gap(12).child(head).child(col().gap(8).children(rows)));
+    return batchList(this, b, th);
   }
 }
 

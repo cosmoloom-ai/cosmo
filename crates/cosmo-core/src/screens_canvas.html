@@ -15,11 +15,15 @@
   .frame { position: absolute; }
   /* The selected screen (the one being moved) is on top of the others. */
   .frame.selected { z-index: 2; }
-  .head { position: absolute; left: 0; bottom: 100%; padding-bottom: 8px; display: flex; gap: 8px; align-items: baseline;
+  .head { position: absolute; left: 0; bottom: 100%; padding-bottom: 8px; display: flex; gap: 8px; align-items: center;
     white-space: nowrap; overflow: hidden; cursor: grab; transform-origin: 0 100%; }
   .title { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
   .device { flex: none; color: var(--accent); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .head.narrow .device { display: none; }
+  .open { all: unset; flex: none; width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px;
+    color: var(--muted); cursor: pointer; }
+  .open:hover { background: var(--line); color: var(--fg); }
+  .open svg { width: 14px; height: 14px; }
   .body { position: relative; border-radius: 14px; overflow: hidden; background: #fff;
     box-shadow: 0 0 0 1px var(--line), 0 18px 50px rgba(0,0,0,.45); }
   .frame.mobile .body { border-radius: 28px; }
@@ -28,53 +32,160 @@
   iframe { display: block; border: 0; background: #fff; }
   /* While the canvas pans or a frame moves, the pages must not take the pointer. */
   #stage.busy iframe { pointer-events: none; }
-  #bar { position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 2px; padding: 4px;
+  /* A web screen sits in a browser window: its address bar is above the page. */
+  .browser { height: 36px; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: #eef0f3;
+    border-bottom: 1px solid #d9dde3; color: #5b6470; font-size: 12px; }
+  .browser .dots { display: flex; gap: 6px; flex: none; }
+  .browser .dots i { width: 11px; height: 11px; border-radius: 50%; background: #d3d7dd; display: block; }
+  .browser .dots i:nth-child(1) { background: #ff5f57; } .browser .dots i:nth-child(2) { background: #febc2e; } .browser .dots i:nth-child(3) { background: #28c840; }
+  .browser .nav { display: flex; gap: 2px; flex: none; }
+  .browser .nav button { all: unset; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; color: #5b6470; cursor: pointer; }
+  .browser .nav button:hover { background: #dde1e6; }
+  .browser .nav button[disabled] { opacity: .35; cursor: default; background: none; }
+  .browser .nav svg { width: 14px; height: 14px; }
+  .browser .url { flex: 1; min-width: 0; height: 24px; border-radius: 7px; background: #fff; border: 1px solid #d9dde3; display: flex;
+    align-items: center; gap: 6px; padding: 0 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .browser .url svg { width: 12px; height: 12px; flex: none; color: #8b939c; }
+  /* A screen being designed or changed. */
+  .frame.ghost .body { background: transparent; border: 2px dashed var(--accent); box-shadow: none; }
+  .working { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.35); color: #fff;
+    font-size: 22px; font-weight: 600; pointer-events: none; }
+  .frame.ghost .working { background: transparent; color: var(--muted); }
+  .working span { display: flex; align-items: center; gap: 12px; }
+  .spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid currentColor; border-right-color: transparent;
+    animation: spin .8s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .bar { position: absolute; display: flex; align-items: center; gap: 2px; padding: 4px;
     background: var(--chrome); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
-  #bar button { all: unset; min-width: 30px; height: 28px; padding: 0 6px; display: grid; place-items: center;
+  #bar { left: 16px; bottom: 16px; }
+  .bar button { all: unset; min-width: 30px; height: 28px; padding: 0 6px; display: grid; place-items: center;
     border-radius: 7px; color: var(--fg); cursor: pointer; font-size: 14px; }
-  #bar button:hover { background: var(--line); }
-  #zoom { min-width: 48px; text-align: center; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
-  #hint { position: absolute; right: 16px; bottom: 20px; color: var(--muted); font-size: 12px; }
+  .bar button:hover { background: var(--line); }
+  .bar svg { width: 15px; height: 15px; }
+  .sep { width: 1px; height: 18px; margin: 0 2px; background: var(--line); }
+  #zoom { min-width: 52px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #hint { position: absolute; right: 16px; bottom: 20px; left: 300px; text-align: right; color: var(--muted); font-size: 12px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
   @media (max-width: 860px) { #hint { display: none; } }
   #empty { position: absolute; inset: 0; display: none; place-items: center; color: var(--muted); }
+
+  /* Full screen: one screen at a time, live, at its device's size. */
+  #full { position: absolute; inset: 0; display: none; flex-direction: column; background: var(--bg); z-index: 10; }
+  body.full #full { display: flex; }
+  body.full #bar, body.full #hint { display: none; }
+  #ftop { flex: none; height: 52px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border-bottom: 1px solid var(--line);
+    background: var(--chrome); min-width: 0; }
+  #ftop button.icon { all: unset; width: 30px; height: 30px; display: grid; place-items: center; border-radius: 7px; color: var(--fg); cursor: pointer; flex: none; }
+  #ftop button.icon:hover { background: var(--line); }
+  #ftop button.icon[disabled] { opacity: .35; cursor: default; background: none; }
+  #ftop svg { width: 16px; height: 16px; }
+  #ftitle { font-weight: 600; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #fdevice { flex: none; color: var(--accent); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .grow { flex: 1; min-width: 8px; }
+  .seg { display: flex; flex: none; padding: 2px; gap: 2px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
+  .seg button { all: unset; height: 24px; padding: 0 10px; border-radius: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+  .seg button:hover { color: var(--fg); }
+  .seg button.on { background: var(--line); color: var(--fg); }
+  .switch { display: flex; align-items: center; gap: 8px; flex: none; cursor: pointer; font-size: 12px; color: var(--fg); white-space: nowrap; }
+  .switch input { display: none; }
+  .switch .track { width: 30px; height: 18px; border-radius: 9px; background: var(--line); position: relative; transition: background .15s; flex: none; }
+  .switch .track::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .switch input:checked + .track { background: var(--accent); }
+  .switch input:checked + .track::after { left: 14px; }
+  #legend { display: none; gap: 10px; flex: none; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  body.hot #legend { display: flex; }
+  #legend span { display: flex; align-items: center; gap: 5px; }
+  #legend i { width: 10px; height: 10px; border-radius: 3px; display: block; }
+  #fstage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; overflow: hidden; }
+  #fbox { position: relative; }
+  #fdev { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: #fff; overflow: hidden; border-radius: 12px;
+    box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgba(0,0,0,.5); }
+  #fdev.mobile { border-radius: 36px; box-shadow: 0 0 0 10px #0b0c0e, 0 0 0 11px var(--line), 0 24px 60px rgba(0,0,0,.5); }
+  #fdev.tablet { border-radius: 24px; box-shadow: 0 0 0 12px #0b0c0e, 0 0 0 13px var(--line), 0 24px 60px rgba(0,0,0,.5); }
+  #fscale { position: absolute; right: 14px; bottom: 12px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #toast { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px;
+    background: var(--chrome); border: 1px solid var(--line); color: var(--fg); font-size: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.35);
+    opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
+  #toast.show { opacity: 1; }
+  @media (max-width: 760px) { #legend, #fdevice { display: none !important; } }
 </style>
 </head>
 <body>
 <div id="stage"><div id="world"></div></div>
-<div id="bar">
-  <button id="out" title="Zoom out">−</button><span id="zoom">100%</span><button id="in" title="Zoom in">+</button>
-  <button id="fit" title="Fit to view">⤢</button>
+<div id="bar" class="bar">
+  <button id="out"></button><button id="zoom">100%</button><button id="in"></button>
+  <span class="sep"></span><button id="fit"></button>
 </div>
 <div id="hint"></div>
 <div id="empty"></div>
+<div id="full">
+  <div id="ftop">
+    <button class="icon" id="fclose"></button>
+    <button class="icon" id="fback"></button><button class="icon" id="ffwd"></button>
+    <span id="ftitle"></span><span id="fdevice"></span>
+    <span class="grow"></span>
+    <div class="seg" id="fdevices"></div>
+    <label class="switch" id="fhot"><input type="checkbox" id="fhotbox"><span class="track"></span><span id="fhotlabel"></span></label>
+    <div id="legend"><span><i id="lnav"></i><b id="lnavt" style="font-weight:500"></b></span><span><i id="lact"></i><b id="lactt" style="font-weight:500"></b></span></div>
+  </div>
+  <div id="fstage"><div id="fbox"><div id="fdev"></div></div><div id="fscale"></div></div>
+</div>
+<div id="toast"></div>
 <script>
 "use strict";
-// Screens on an infinite canvas, each a live page at its device's size.
+// Screens on an infinite canvas, each a live page at its device's size,
+// and a full-screen view that runs one screen as a clickable prototype.
 // Data comes inline (`DATA`) and, inside Cosmo, from `cosmo.update(data)`;
-// Cosmo hears selections and moves through `window.ipc`.
+// Cosmo hears selections, moves and the full-screen view through
+// `window.ipc`. The screens are served from the same origin, so the page
+// reaches into them (links between screens, the clickable areas, the
+// wheel); opened as files in a browser they may be closed to it, and then
+// they simply run on their own.
 const DATA = /*COSMO_DATA*/null;
-const GAP = 120, MIN_Z = 0.05, MAX_Z = 2;
+const GAP = 120, MIN_Z = 0.05, MAX_Z = 4, BROWSER_H = 36;
+// What the clickable areas are drawn in: a link to another screen, and anything else that reacts.
+const HOT_NAV = "#d946ef", HOT_ACT = "#f59e0b";
+const ICON = {
+  minus: '<path d="M5 12h14"/>', plus: '<path d="M12 5v14M5 12h14"/>', fit: '<path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/>',
+  expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>', reload: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
+};
+const svg = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`;
+const DEFAULT_LABELS = {
+  zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Fit to view", actual: "Actual size (100%)", fullscreen: "Full screen",
+  close: "Close full screen (Esc)", hotspots: "Show clickable areas", hotNav: "Opens a screen", hotAction: "Interactive",
+  back: "Back", forward: "Forward", reload: "Reload", missing: "There is no screen “{name}” yet", generating: "Designing…", revising: "Changing…",
+};
 const stage = document.getElementById("stage"), world = document.getElementById("world");
-const zoomLabel = document.getElementById("zoom");
+const $ = (id) => document.getElementById(id);
 let data = { screens: [] }, view = { x: 40, y: 80, z: 0.5 }, selected = null;
 // Fitted to the screens until the user pans or zooms (a resize refits then).
 let auto = true;
-const frames = new Map();
+const frames = new Map(), ghosts = new Map();
 
 const send = (msg) => { if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(JSON.stringify(msg)); };
 const clampZ = (z) => Math.min(MAX_Z, Math.max(MIN_Z, z));
+const label = (k) => (data.labels && data.labels[k]) || DEFAULT_LABELS[k] || "";
+const extraH = (s) => (s.device === "web" ? BROWSER_H : 0);
+const byName = (name) => data.screens.find((s) => s.name === name);
+
+/** The document of a screen's frame, when the page may reach it. */
+function docOf(frame) {
+  try { return frame.contentDocument || null; } catch (_) { return null; }
+}
 
 function apply() {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
   // Titles keep their size on screen at any zoom, no wider than their screen.
-  for (const f of frames.values()) {
+  for (const f of [...frames.values(), ...ghosts.values()]) {
     if (!f.s) continue;
     const width = f.s.w * view.z;
     f.head.style.transform = `scale(${1 / view.z})`;
     f.head.style.maxWidth = width + "px";
     f.head.classList.toggle("narrow", width < 160);
   }
-  zoomLabel.textContent = Math.round(view.z * 100) + "%";
+  $("zoom").textContent = Math.round(view.z * 100) + "%";
   stage.style.backgroundSize = `${22 * view.z}px ${22 * view.z}px`;
   stage.style.backgroundPosition = `${view.x}px ${view.y}px`;
 }
@@ -89,22 +200,53 @@ function place(screens) {
   return given;
 }
 
-function build(s) {
+function browserBar(withNav) {
+  const bar = document.createElement("div");
+  bar.className = "browser";
+  bar.innerHTML = `<span class="dots"><i></i><i></i><i></i></span>` +
+    (withNav ? `<span class="nav"><button data-go="back">${svg("left")}</button><button data-go="fwd">${svg("right")}</button><button data-go="reload">${svg("reload")}</button></span>` : "") +
+    `<span class="url">${svg("lock")}<span class="addr"></span></span>`;
+  return bar;
+}
+
+function build(s, ghost) {
   const el = document.createElement("div");
-  el.className = "frame" + (s.device === "mobile" ? " mobile" : "");
+  el.className = "frame";
   const head = document.createElement("div");
   head.className = "head";
   head.innerHTML = `<span class="title"></span><span class="device"></span>`;
   const body = document.createElement("div");
   body.className = "body";
-  const frame = document.createElement("iframe");
-  body.appendChild(frame);
   el.append(head, body);
   world.appendChild(el);
-  const f = { el, head, body, frame, s: null };
+  const f = { el, head, body, frame: null, bar: null, s: null, ghost };
+  if (ghost) {
+    body.innerHTML = `<div class="working"><span><i class="spin"></i><b></b></span></div>`;
+    return f;
+  }
+  const open = document.createElement("button");
+  open.className = "open";
+  open.innerHTML = svg("expand");
+  open.addEventListener("pointerdown", (e) => e.stopPropagation());
+  open.addEventListener("click", (e) => { e.stopPropagation(); fullscreen(f.s.name); });
+  head.appendChild(open);
+  f.open = open;
+  const frame = document.createElement("iframe");
+  body.appendChild(frame);
+  f.frame = frame;
+  frame.addEventListener("load", () => wireCanvasFrame(f));
   head.addEventListener("pointerdown", (e) => startMove(e, f));
-  head.addEventListener("dblclick", () => focusOn(f.s));
+  head.addEventListener("dblclick", () => fullscreen(f.s.name));
   return f;
+}
+
+/** Make the device look right: a web screen gets a browser bar. */
+function dress(f, s) {
+  const web = s.device === "web";
+  if (web && !f.bar) { f.bar = browserBar(false); f.body.insertBefore(f.bar, f.body.firstChild); }
+  if (!web && f.bar) { f.bar.remove(); f.bar = null; }
+  if (f.bar) f.bar.querySelector(".addr").textContent = `${s.name}.html`;
+  f.el.classList.toggle("mobile", s.device === "mobile");
 }
 
 function render() {
@@ -113,31 +255,78 @@ function render() {
   if (given.length) send({ type: "layout", places: given });
   for (const s of data.screens) {
     seen.add(s.name);
-    const f = frames.get(s.name) || build(s);
+    const f = frames.get(s.name) || build(s, false);
     frames.set(s.name, f);
     const src = `${encodeURIComponent(s.name)}.html?v=${s.v}`;
     if (f.frame.getAttribute("src") !== src) f.frame.setAttribute("src", src);
     f.s = s;
+    dress(f, s);
     f.head.querySelector(".title").textContent = s.title;
     f.head.querySelector(".device").textContent = s.deviceLabel;
+    f.open.title = label("fullscreen");
     f.el.style.left = s.x + "px";
     f.el.style.top = s.y + "px";
     f.frame.style.width = s.w + "px";
     f.frame.style.height = s.h + "px";
     f.el.classList.toggle("selected", s.name === selected);
+    // A screen an agent is changing right now.
+    let working = f.body.querySelector(".working");
+    if (data.busy === s.name && !working) {
+      working = document.createElement("div");
+      working.className = "working";
+      working.innerHTML = `<span><i class="spin"></i><b></b></span>`;
+      f.body.appendChild(working);
+    }
+    if (data.busy !== s.name && working) working.remove();
+    if (working) working.querySelector("b").textContent = label("revising");
   }
   for (const [name, f] of frames) if (!seen.has(name)) { f.el.remove(); frames.delete(name); }
-  const empty = document.getElementById("empty");
-  empty.style.display = data.screens.length ? "none" : "grid";
-  empty.textContent = (data.labels && data.labels.empty) || "";
-  document.getElementById("hint").textContent = (data.labels && data.labels.hint) || "";
+  renderGhosts();
+  const empty = $("empty");
+  const none = !data.screens.length && !(data.pending || []).length;
+  empty.style.display = none ? "grid" : "none";
+  empty.textContent = label("empty");
+  $("hint").textContent = label("hint");
+  $("out").title = label("zoomOut");
+  $("in").title = label("zoomIn");
+  $("fit").title = label("fit");
+  $("zoom").title = label("actual");
   if (auto) fit();
   apply();
+  if (full.name) {
+    // The screen on show went away (deleted): back to the canvas.
+    if (!byName(full.name)) fullscreen(null);
+    else showFull(false);
+  }
+}
+
+/** Screens being designed: dashed frames where they will land. */
+function renderGhosts() {
+  const pending = data.pending || [];
+  let x = 0;
+  for (const s of data.screens) x = Math.max(x, s.x + s.w + GAP);
+  const seen = new Set();
+  for (const p of pending) {
+    seen.add(p.key);
+    const f = ghosts.get(p.key) || build(p, true);
+    ghosts.set(p.key, f);
+    f.s = { ...p, x, y: 0 };
+    x += p.w + GAP;
+    f.el.classList.add("ghost");
+    f.head.querySelector(".title").textContent = p.title;
+    f.head.querySelector(".device").textContent = p.deviceLabel || "";
+    f.el.style.left = f.s.x + "px";
+    f.el.style.top = "0px";
+    f.body.style.width = p.w + "px";
+    f.body.style.height = p.h + extraH(p) + "px";
+    f.body.querySelector("b").textContent = label("generating");
+  }
+  for (const [key, f] of ghosts) if (!seen.has(key)) { f.el.remove(); ghosts.delete(key); }
 }
 
 function bounds(list) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const s of list) { x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y - 40); x1 = Math.max(x1, s.x + s.w); y1 = Math.max(y1, s.y + s.h); }
+  for (const s of list) { x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y - 40); x1 = Math.max(x1, s.x + s.w); y1 = Math.max(y1, s.y + s.h + extraH(s)); }
   return { x0, y0, x1, y1 };
 }
 
@@ -151,7 +340,8 @@ function frameTo(list, maxZ) {
   view.y = pad + (h - (b.y1 - b.y0) * view.z) / 2 - b.y0 * view.z;
   apply();
 }
-const fit = () => frameTo(data.screens, 1);
+const everything = () => [...data.screens, ...[...ghosts.values()].map((g) => g.s)];
+const fit = () => frameTo(everything(), 1);
 const focusOn = (s) => { if (s) { auto = false; frameTo([s], 1); } };
 
 function zoomAt(z, cx, cy) {
@@ -162,6 +352,7 @@ function zoomAt(z, cx, cy) {
   view.z = z;
   apply();
 }
+const zoomCenter = (z) => zoomAt(z, stage.clientWidth / 2, stage.clientHeight / 2);
 
 function select(name, notify) {
   selected = name;
@@ -196,14 +387,56 @@ function startMove(e, f) {
   window.addEventListener("pointerup", up);
 }
 
-// Panning: drag the empty canvas (or hold Space, or use the middle button).
+// ---- the wheel: zoom at the pointer; Shift + wheel pans --------------------
+
+/** A wheel step as pixels (lines and pages are bigger steps). */
+function wheelPx(e, d) {
+  const k = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? 400 : 1;
+  return d * k;
+}
+
+/** A wheel at (x, y) on the stage: zoom there (Ctrl/⌘ and a trackpad pinch
+ *  too), or pan with Shift. */
+function wheel(e, x, y) {
+  if (full.name) return;
+  e.preventDefault();
+  if (e.shiftKey && !(e.ctrlKey || e.metaKey)) {
+    auto = false;
+    // Shift turns a mouse wheel's vertical turn sideways on some systems; take both.
+    view.x -= wheelPx(e, e.deltaX || e.deltaY);
+    view.y -= e.deltaX ? wheelPx(e, e.deltaY) : 0;
+    apply();
+    return;
+  }
+  const d = Math.max(-60, Math.min(60, wheelPx(e, e.deltaY)));
+  // A pinch reports small steps: let it zoom a little faster.
+  zoomAt(view.z * Math.exp(-d * (e.ctrlKey ? 0.01 : 0.004)), x, y);
+}
+stage.addEventListener("wheel", (e) => wheel(e, e.clientX, e.clientY), { passive: false });
+
+// Safari's web view reports a trackpad pinch as gesture events.
+let pinch = null;
+window.addEventListener("gesturestart", (e) => { if (full.name) return; e.preventDefault(); pinch = { z: view.z, x: e.clientX, y: e.clientY }; });
+window.addEventListener("gesturechange", (e) => { if (!pinch) return; e.preventDefault(); zoomAt(pinch.z * e.scale, pinch.x, pinch.y); });
+window.addEventListener("gestureend", (e) => { if (pinch) e.preventDefault(); pinch = null; });
+
+// ---- panning: drag the empty canvas (or hold Space, or the middle button) ---
+
 let space = false;
-window.addEventListener("keydown", (e) => {
+window.addEventListener("keydown", (e) => key(e));
+function key(e) {
+  if (full.name) {
+    if (e.key === "Escape") { e.preventDefault(); fullscreen(null); }
+    return;
+  }
   if (e.code === "Space" && e.target === document.body) { space = true; e.preventDefault(); }
-  if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+")) { e.preventDefault(); zoomAt(view.z * 1.2, stage.clientWidth / 2, stage.clientHeight / 2); }
-  if ((e.ctrlKey || e.metaKey) && e.key === "-") { e.preventDefault(); zoomAt(view.z / 1.2, stage.clientWidth / 2, stage.clientHeight / 2); }
-  if ((e.ctrlKey || e.metaKey) && e.key === "0") { e.preventDefault(); auto = true; fit(); }
-});
+  const mod = e.ctrlKey || e.metaKey;
+  if (mod && (e.key === "=" || e.key === "+")) { e.preventDefault(); zoomCenter(view.z * 1.2); }
+  if (mod && e.key === "-") { e.preventDefault(); zoomCenter(view.z / 1.2); }
+  if (mod && e.key === "0") { e.preventDefault(); auto = true; fit(); }
+  if (mod && e.key === "1") { e.preventDefault(); zoomCenter(1); }
+  if (!mod && (e.key === "f" || e.key === "F") && selected && e.target === document.body) { e.preventDefault(); fullscreen(selected); }
+}
 window.addEventListener("keyup", (e) => { if (e.code === "Space") space = false; });
 stage.addEventListener("pointerdown", (e) => {
   const onEmpty = e.target === stage || e.target === world;
@@ -221,17 +454,326 @@ stage.addEventListener("pointerdown", (e) => {
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
 });
-// Wheel pans; Ctrl/Cmd + wheel (and a trackpad pinch) zooms at the pointer.
-stage.addEventListener("wheel", (e) => {
-  e.preventDefault();
-  if (e.ctrlKey || e.metaKey) zoomAt(view.z * Math.exp(-e.deltaY * 0.0025), e.clientX, e.clientY);
-  else { auto = false; view.x -= e.deltaX; view.y -= e.deltaY; apply(); }
-}, { passive: false });
-window.addEventListener("resize", () => (auto ? fit() : apply()));
+window.addEventListener("resize", () => { if (full.name) showFull(false); else if (auto) fit(); else apply(); });
 
-document.getElementById("in").onclick = () => zoomAt(view.z * 1.25, stage.clientWidth / 2, stage.clientHeight / 2);
-document.getElementById("out").onclick = () => zoomAt(view.z / 1.25, stage.clientWidth / 2, stage.clientHeight / 2);
-document.getElementById("fit").onclick = () => { auto = true; fit(); };
+$("out").innerHTML = svg("minus");
+$("in").innerHTML = svg("plus");
+$("fit").innerHTML = svg("fit");
+$("in").onclick = () => zoomCenter(view.z * 1.25);
+$("out").onclick = () => zoomCenter(view.z / 1.25);
+$("zoom").onclick = () => zoomCenter(1);
+$("fit").onclick = () => { auto = true; fit(); };
+
+// ---- links between screens -------------------------------------------------
+
+/** The screen a link or `data-screen` names (`checkout.html`, `/checkout`,
+ *  `data-screen="checkout"`), known or not; `null` for anything else. */
+function linkTarget(el) {
+  if (!el || !el.closest) return null;
+  const ds = el.closest("[data-screen]");
+  if (ds) return (ds.getAttribute("data-screen") || "").trim().replace(/\.html$/i, "").toLowerCase() || null;
+  const a = el.closest("a[href]");
+  return a ? hrefTarget(a.getAttribute("href")) : null;
+}
+
+function hrefTarget(href) {
+  if (!href) return null;
+  href = href.trim();
+  if (href.startsWith("#") || /^(javascript|mailto|tel|data):/i.test(href)) return null;
+  const path = href.split(/[?#]/)[0].replace(/\/+$/, "");
+  const m = /(?:^|\/)([A-Za-z0-9_-]+)\.html?$/.exec(path);
+  if (m) return m[1].toLowerCase();
+  // A route without the file (`/checkout`) counts when a screen has its name.
+  const last = path.split("/").pop();
+  return last && /^[a-z0-9-]+$/i.test(last) && byName(last.toLowerCase()) ? last.toLowerCase() : null;
+}
+
+/** The element a click landed on, as an element. */
+const elementOf = (t) => (t && t.nodeType === 1 ? t : t && t.parentElement) || null;
+
+/** A screen's page on the canvas: the wheel zooms the canvas, a press selects
+ *  the screen, a link to another screen brings that one into view. */
+function wireCanvasFrame(f) {
+  const doc = docOf(f.frame);
+  if (!doc) return;
+  doc.addEventListener("wheel", (e) => {
+    // Alt + wheel scrolls the page itself.
+    if (e.altKey) return;
+    const r = f.frame.getBoundingClientRect();
+    wheel(e, r.left + e.clientX * view.z, r.top + e.clientY * view.z);
+  }, { passive: false });
+  doc.addEventListener("gesturestart", (e) => e.preventDefault());
+  doc.addEventListener("pointerdown", () => { if (selected !== f.s.name) select(f.s.name, true); }, true);
+  doc.addEventListener("click", (e) => {
+    const el = elementOf(e.target);
+    const to = linkTarget(el);
+    const a = el && el.closest && el.closest("a[href]");
+    if (to) {
+      e.preventDefault();
+      if (byName(to)) { select(to, true); focusOn(byName(to)); }
+      else toast(label("missing").replace("{name}", to));
+    } else if (a && !isLocal(a.getAttribute("href"))) e.preventDefault();
+  }, true);
+  doc.addEventListener("submit", (e) => formSubmit(e, (to) => { select(to, true); focusOn(byName(to)); }), true);
+  doc.addEventListener("keydown", (e) => { if (e.key === "Escape") key(e); });
+}
+
+/** An in-page link (`#section`, `javascript:`) does its own thing. */
+const isLocal = (href) => !href || href.trim().startsWith("#") || /^javascript:/i.test(href.trim());
+
+/** A form that submits to another screen goes there; one that would leave
+ *  the prototype stays. */
+function formSubmit(e, go) {
+  const form = e.target;
+  const action = form.getAttribute && form.getAttribute("action");
+  const to = hrefTarget(action);
+  if (to) {
+    e.preventDefault();
+    if (byName(to)) go(to);
+    else toast(label("missing").replace("{name}", to));
+  } else if (action && !isLocal(action)) e.preventDefault();
+}
+
+let toastTimer = 0;
+function toast(text) {
+  const t = $("toast");
+  t.textContent = text;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 2200);
+}
+
+// ---- full screen: one screen as a clickable prototype ------------------------
+
+const full = { name: null, v: null, history: [], at: -1, device: null, hot: false, frame: null, bar: null, observer: null };
+
+/** Open a screen full screen (`null` closes it). */
+function fullscreen(name) {
+  if (name && !byName(name)) return;
+  if (!name) {
+    full.name = null;
+    full.history = [];
+    full.at = -1;
+    full.device = null;
+    full.v = null;
+    document.body.classList.remove("full");
+    if (full.observer) full.observer.disconnect();
+    $("fdev").innerHTML = "";
+    full.frame = full.bar = null;
+    send({ type: "fullscreen", name: null });
+    apply();
+    return;
+  }
+  if (selected !== name) select(name, true);
+  full.history = [name];
+  full.at = 0;
+  go(name, false);
+}
+
+/** Show `name` in the full-screen view (`push`: as a step in its history). */
+function go(name, push) {
+  if (push) {
+    full.history = full.history.slice(0, full.at + 1);
+    full.history.push(name);
+    full.at = full.history.length - 1;
+  }
+  full.name = name;
+  document.body.classList.add("full");
+  showFull(true);
+  send({ type: "fullscreen", name });
+}
+
+function step(by) {
+  const at = full.at + by;
+  if (at < 0 || at >= full.history.length) return;
+  full.at = at;
+  full.name = full.history[at];
+  showFull(true);
+  send({ type: "fullscreen", name: full.name });
+}
+
+/** Lay the full-screen view out (`load`: load the screen's page again). */
+function showFull(load) {
+  const s = byName(full.name);
+  if (!s) return;
+  const dev = (data.devices || []).find((d) => d.id === (full.device || s.device)) || { id: s.device, w: s.w, h: s.h };
+  $("ftitle").textContent = s.title;
+  $("fdevice").textContent = s.deviceLabel;
+  $("fback").disabled = full.at <= 0;
+  $("ffwd").disabled = full.at >= full.history.length - 1;
+  $("fclose").title = label("close");
+  $("fback").title = label("back");
+  $("ffwd").title = label("forward");
+  $("fhotlabel").textContent = label("hotspots");
+  $("lnavt").textContent = label("hotNav");
+  $("lactt").textContent = label("hotAction");
+  const seg = $("fdevices");
+  seg.innerHTML = "";
+  for (const d of data.devices || []) {
+    const b = document.createElement("button");
+    b.textContent = d.label;
+    b.title = `${d.w}×${d.h}`;
+    b.className = d.id === dev.id ? "on" : "";
+    b.onclick = () => { full.device = d.id === s.device ? null : d.id; showFull(false); };
+    seg.appendChild(b);
+  }
+  const box = $("fdev");
+  box.className = dev.id;
+  const web = dev.id === "web";
+  if (web && !full.bar) {
+    full.bar = browserBar(true);
+    box.insertBefore(full.bar, box.firstChild);
+    full.bar.querySelector('[data-go="back"]').onclick = () => step(-1);
+    full.bar.querySelector('[data-go="fwd"]').onclick = () => step(1);
+    full.bar.querySelector('[data-go="reload"]').onclick = () => showFull(true);
+    full.bar.querySelector('[data-go="back"]').title = label("back");
+    full.bar.querySelector('[data-go="fwd"]').title = label("forward");
+    full.bar.querySelector('[data-go="reload"]').title = label("reload");
+  }
+  if (!web && full.bar) { full.bar.remove(); full.bar = null; }
+  if (full.bar) {
+    full.bar.querySelector(".addr").textContent = `${s.name}.html`;
+    full.bar.querySelector('[data-go="back"]').disabled = full.at <= 0;
+    full.bar.querySelector('[data-go="fwd"]').disabled = full.at >= full.history.length - 1;
+  }
+  if (!full.frame) {
+    full.frame = document.createElement("iframe");
+    full.frame.addEventListener("load", wireFullFrame);
+    box.appendChild(full.frame);
+  }
+  full.frame.style.width = dev.w + "px";
+  full.frame.style.height = dev.h + "px";
+  // A new page, or the screen on show was changed (an agent revised it).
+  if (load || full.v !== s.v) full.frame.setAttribute("src", `${encodeURIComponent(s.name)}.html?v=${s.v}&full=${Date.now()}`);
+  full.v = s.v;
+  // Fit the device in the view, never larger than its real size.
+  const area = $("fstage");
+  const w = dev.w, h = dev.h + (web ? BROWSER_H : 0), pad = dev.id === "mobile" || dev.id === "tablet" ? 64 : 40;
+  const z = Math.min(1, (area.clientWidth - pad) / w, (area.clientHeight - pad) / h);
+  box.style.width = w + "px";
+  box.style.height = h + "px";
+  box.style.transform = `scale(${z})`;
+  $("fbox").style.width = w * z + "px";
+  $("fbox").style.height = h * z + "px";
+  $("fscale").textContent = z < 0.995 ? Math.round(z * 100) + "%" : "";
+}
+
+/** The full-screen page loaded: follow its links, mark what can be clicked. */
+function wireFullFrame() {
+  const doc = docOf(full.frame);
+  if (!doc) return;
+  // The page moved itself to another screen (`location.href = …`): show that one.
+  try {
+    const m = /\/([a-z0-9-]+)\.html$/i.exec(full.frame.contentWindow.location.pathname);
+    if (m && m[1] !== full.name && byName(m[1])) {
+      full.history = full.history.slice(0, full.at + 1);
+      full.history.push(m[1]);
+      full.at = full.history.length - 1;
+      full.name = m[1];
+      full.v = byName(m[1]).v;
+      showFull(false);
+      send({ type: "fullscreen", name: full.name });
+    }
+  } catch (_) { /* not reachable */ }
+  doc.addEventListener("click", (e) => {
+    const el = elementOf(e.target);
+    const to = linkTarget(el);
+    const a = el && el.closest && el.closest("a[href]");
+    if (to) {
+      e.preventDefault();
+      if (byName(to)) go(to, true);
+      else toast(label("missing").replace("{name}", to));
+    } else if (a && !isLocal(a.getAttribute("href"))) e.preventDefault();
+    else if (!full.hot && !interactive(el)) flash(doc);
+  }, true);
+  doc.addEventListener("submit", (e) => formSubmit(e, (to) => go(to, true)), true);
+  doc.addEventListener("keydown", (e) => { if (e.key === "Escape") key(e); });
+  if (full.observer) full.observer.disconnect();
+  let pending = 0;
+  full.observer = new MutationObserver(() => {
+    if (!full.hot || pending) return;
+    // The page changed (a tab, a dialog): mark again, once per burst.
+    pending = setTimeout(() => { pending = 0; mark(doc, true); }, 150);
+  });
+  if (doc.body) full.observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
+  mark(doc, full.hot);
+}
+
+// What counts as clickable: links, controls, ARIA widgets, handlers, and
+// what the page draws with a pointer cursor.
+const HOT = 'a[href],button,input:not([type="hidden"]),select,textarea,summary,label[for],[onclick],[role="button"],[role="link"],[role="tab"],' +
+  '[role="menuitem"],[role="checkbox"],[role="radio"],[role="switch"],[role="option"],[data-screen],[contenteditable="true"],[tabindex]:not([tabindex="-1"])';
+
+function interactive(el) {
+  if (!el || !el.closest) return false;
+  if (el.closest(HOT)) return true;
+  const win = el.ownerDocument.defaultView;
+  return !!win && win.getComputedStyle(el).cursor === "pointer";
+}
+
+function hotStyle(doc) {
+  if (doc.getElementById("cosmo-hot-style")) return;
+  const st = doc.createElement("style");
+  st.id = "cosmo-hot-style";
+  // Drawn inside each element (a negative offset), so a clipping parent
+  // cannot hide it; the tint is a layer over the element's own background.
+  st.textContent = `
+[data-cosmo-hot]{outline:2px solid ${HOT_ACT}!important;outline-offset:-2px!important;background-image:linear-gradient(${HOT_ACT}26,${HOT_ACT}26)!important}
+[data-cosmo-hot="nav"]{outline-color:${HOT_NAV}!important;background-image:linear-gradient(${HOT_NAV}2e,${HOT_NAV}2e)!important}`;
+  (doc.head || doc.documentElement).appendChild(st);
+}
+
+/** Mark the clickable areas of `doc` (or clear them). */
+function mark(doc, on) {
+  if (!doc || !doc.documentElement) return;
+  for (const el of doc.querySelectorAll("[data-cosmo-hot]")) el.removeAttribute("data-cosmo-hot");
+  if (!on) return;
+  hotStyle(doc);
+  const found = new Set(doc.querySelectorAll(HOT));
+  const win = doc.defaultView;
+  const all = doc.body ? doc.body.getElementsByTagName("*") : [];
+  // A pointer cursor marks the outermost element that has it (its children inherit it).
+  if (win && all.length < 5000) {
+    for (const el of all) {
+      if (found.has(el)) continue;
+      if (win.getComputedStyle(el).cursor === "pointer" && !(el.parentElement && win.getComputedStyle(el.parentElement).cursor === "pointer")) found.add(el);
+    }
+  }
+  for (const el of found) {
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 || r.height < 2) continue;
+    // Inside a marked link or button, the parts are not marked again.
+    const outer = el.parentElement && el.parentElement.closest("[data-cosmo-hot]");
+    if (outer) continue;
+    el.setAttribute("data-cosmo-hot", linkTarget(el) ? "nav" : "act");
+  }
+}
+
+/** A click on nothing clickable shows where one could click, for a moment. */
+let flashTimer = 0;
+function flash(doc) {
+  mark(doc, true);
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { if (!full.hot) mark(doc, false); }, 700);
+}
+
+function setHot(on) {
+  full.hot = on;
+  $("fhotbox").checked = on;
+  document.body.classList.toggle("hot", on);
+  mark(docOf(full.frame), on);
+  send({ type: "hotspots", on });
+}
+
+$("fclose").innerHTML = svg("x");
+$("fback").innerHTML = svg("left");
+$("ffwd").innerHTML = svg("right");
+$("fclose").onclick = () => fullscreen(null);
+$("fback").onclick = () => step(-1);
+$("ffwd").onclick = () => step(1);
+$("fhotbox").addEventListener("change", (e) => setHot(e.target.checked));
+$("lnav").style.background = HOT_NAV;
+$("lact").style.background = HOT_ACT;
 
 function setTheme(t) {
   if (!t) return;
@@ -243,13 +785,22 @@ window.cosmo = {
     data = next;
     setTheme(next.theme);
     if (next.selected !== undefined) selected = next.selected;
+    if (next.hotspots !== undefined && next.hotspots !== full.hot) {
+      full.hot = !!next.hotspots;
+      $("fhotbox").checked = full.hot;
+      document.body.classList.toggle("hot", full.hot);
+    }
     render();
   },
   select(name) { select(name, false); },
-  focus(name) { focusOn(data.screens.find((s) => s.name === name)); },
+  focus(name) { focusOn(byName(name)); },
+  fullscreen(name) { fullscreen(name); },
   fit,
 };
 if (DATA) window.cosmo.update(DATA);
+// Opened in a browser as `canvas.html#full=<name>`: that screen full screen.
+const asked = /^#full=([a-z0-9-]+)$/.exec(location.hash);
+if (asked) fullscreen(asked[1]);
 send({ type: "ready" });
 </script>
 </body>

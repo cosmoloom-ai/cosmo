@@ -108,7 +108,9 @@ Rust view inside a page: Project's open view, Git's Changes, a tab of the Agents
 goes back to when a dialog closes) and `place_tabs` (a page's tabs, `tabStrip` in `places.js`: the
 kit's segmented box scrolling sideways in a narrow page, the chosen tab always in sight). Heavy views stay native: `diagram_canvas` (paints and
 edits a diagram; the script lays its tool strip, zoom pill and ask bar over it), `screens_canvas` (the
-web view's area) and `git_diff`. Long lists are virtual (`uniform_list`: Activity, Git history) and
+web view's area; Screens has the same ask bar under it) and `git_diff`. The ask bar and the
+progress list of a "Generate" that makes several things are shared: `ui/lib/ask.js`, with
+`pages/ask.rs` on the Rust side. Long lists are virtual (`uniform_list`: Activity, Git history) and
 come from topics (`activity`, `history`, `git`) so they are built once per change, not per frame.
 
 The work places are surfaces as well: `terminal_place` (the Terminal place: header, split panes,

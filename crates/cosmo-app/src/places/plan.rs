@@ -1109,14 +1109,16 @@ fn design_summary(store: &cosmo_core::store::Store) -> String {
             lines.push(format!("- {}", cosmo_core::i18n::t(s.key())));
         }
     }
-    if lines.is_empty() {
+    let design = if lines.is_empty() {
         String::new()
     } else {
         format!(
             "\n## Design that exists\nRead it before planning (diagrams in .cosmo/diagrams and diagrams/, contracts in contracts/, screens in .cosmo/ui, documents in docs/):\n{}\n",
             lines.join("\n")
         )
-    }
+    };
+    // UI tasks name the screens they implement, to be built 1:1.
+    design + &cosmo_core::screens::tasks_note(store)
 }
 
 impl Render for PlanView {

@@ -857,12 +857,16 @@ Do not plan tests for trivial code.",
     format!("{task}\n\n{}\n\nReturn ONLY the {format}, no commentary.{revise}\n\n## Project\n{context}\n", code_note(from_code))
 }
 
-fn screen_plan_prompt(from_code: bool, context: &str) -> String {
+fn screen_plan_prompt(from_code: bool, context: &str, device: Device) -> String {
     format!(
         "List the key screens of this product's user interface (at most 6), one per main user task.\n{}\n\n\
-Return ONLY a JSON array, no prose:\n[{{\"title\":\"Sign in\",\"description\":\"what the screen shows and does\",\"device\":\"desktop\"|\"mobile\"}}]\n\
+Return ONLY a JSON array, no prose:\n[{{\"title\":\"Sign in\",\"description\":\"what the screen shows and does\",\"device\":\"{}\"}}]\n\
+`device` is where the screen runs: \"web\" (a site or web app in a browser), \"desktop\" (a desktop application), \
+\"tablet\" or \"mobile\" (a phone app); the product's platform is {} unless the project says otherwise.\n\
 If the product has no user interface, return [].\n\n## Project\n{context}\n",
-        code_note(from_code)
+        code_note(from_code),
+        device.id(),
+        device.id()
     )
 }
 
@@ -871,8 +875,14 @@ struct PlannedScreen {
     title: String,
     #[serde(default)]
     description: String,
-    #[serde(default)]
-    device: Device,
+    /// Missing or unknown: the workspace's own platform.
+    #[serde(default, deserialize_with = "lenient_device")]
+    device: Option<Device>,
+}
+
+fn lenient_device<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Device>, D::Error> {
+    let v = Option::<String>::deserialize(d)?;
+    Ok(v.and_then(|id| Device::from_id(id.trim().to_ascii_lowercase().as_str())))
 }
 
 /// Run one job (blocking). Returns follow-up jobs (screen plans expand into screens).
@@ -913,7 +923,8 @@ pub fn run_job(store: &Store, root: &Path, settings: &ProviderSettings, job: &Jo
             Ok(vec![])
         }
         JobKind::ScreenPlan => {
-            let planned: Vec<PlannedScreen> = serde_json::from_value(extract_json_array(&ask(&screen_plan_prompt(job.from_code, &context))?)?)?;
+            let platform = screens::default_device(store);
+            let planned: Vec<PlannedScreen> = serde_json::from_value(extract_json_array(&ask(&screen_plan_prompt(job.from_code, &context, platform))?)?)?;
             Ok(planned
                 .into_iter()
                 .filter(|p| !p.title.trim().is_empty())
@@ -921,16 +932,19 @@ pub fn run_job(store: &Store, root: &Path, settings: &ProviderSettings, job: &Jo
                 .map(|p| Job {
                     step: job.step,
                     title: p.title.clone(),
-                    kind: JobKind::Screen { title: p.title, description: p.description, device: p.device },
+                    kind: JobKind::Screen { title: p.title, description: p.description, device: p.device.unwrap_or(platform) },
                     from_code: job.from_code,
                 })
                 .collect())
         }
         JobKind::Screen { title, description, device } => {
-            let name = crate::model::slug(title);
+            // A screen made before names kept Turkish letters is revised, not doubled.
+            let old = crate::model::slug(title);
+            let name = if screens::html_path(store, &old).exists() { old } else { screens::name_for(title) };
             let existing = std::fs::read_to_string(screens::html_path(store, &name)).ok();
             let what = if job.from_code { format!("{title}: recreate this screen faithfully from the code. {description}") } else { format!("{title}: {description}") };
-            let html = screens::extract_html(&ask(&screens::prompt(&what, *device, &context, existing.as_deref()))?)?;
+            let others: Vec<_> = screens::list(store).into_iter().filter(|s| s.name != name).collect();
+            let html = screens::extract_html(&ask(&screens::prompt(&what, *device, &context, existing.as_deref(), &others))?)?;
             screens::save(store, screens::Screen { name, title: title.clone(), prompt: description.clone(), device: *device, ..Default::default() }, &html)?;
             Ok(vec![])
         }
