@@ -580,6 +580,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// A listing started ahead is what the next `list` answers, unless the
+    /// repository changed meanwhile; then git is asked again.
+    #[test]
+    fn a_prefetched_list_is_used_only_while_the_repository_is_unchanged() {
+        let root = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-prefetch"));
+        std::fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "-q", "-b", "main"]);
+        git_ok(&root, &["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "one"]);
+        prefetch(&root);
+        assert!(prefetched().lock().unwrap().contains_key(&root), "started");
+        assert_eq!(list(&root).len(), 1);
+        assert!(!prefetched().lock().unwrap().contains_key(&root), "taken by the list");
+        prefetch(&root);
+        let wt = root.with_extension("wt");
+        git_ok(&root, &["worktree", "add", "-q", "-b", "side", &wt.display().to_string()]);
+        assert_eq!(list(&root).len(), 2, "a worktree added after the prefetch started is listed");
+        prefetch(&root.join("not-a-repo"));
+        assert!(!prefetched().lock().unwrap().contains_key(&root.join("not-a-repo")), "only a repository's top folder");
+        let _ = std::fs::remove_dir_all(&wt);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// A delete that git only got part way through (the checkout's `.git`
     /// file already gone) finishes: the rest of the folder goes, and git
     /// forgets the worktree.
