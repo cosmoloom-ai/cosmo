@@ -7,6 +7,7 @@ pub mod agents;
 pub mod automations;
 
 pub mod git;
+pub mod natives;
 pub mod plan;
 pub mod popout;
 pub mod project;

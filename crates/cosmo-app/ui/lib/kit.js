@@ -90,7 +90,8 @@ export function withTip(el, text) {
  *   on the field's box, for the UI tests);
  * - `look: "bare"`: text only, for a dialog's title or query line (`size`
  *   "large" | "small", or `text_size` and `weight`: the text style around a
- *   native does not reach into it); `prefix`: a leading icon in the framed
+ *   native does not reach into it; several lines also take `line_height`,
+ *   px); `prefix`: a leading icon in the framed
  *   look ("search", "pencil");
  * - `multiline` with `rows` (3) and `max_rows` (it grows between them),
  *   `submit_on_enter`;
@@ -131,6 +132,7 @@ export function field(view, key, opts = {}) {
     size: opts.size ?? "",
     text_size: opts.text_size ?? 0,
     weight: opts.weight ?? 0,
+    line_height: opts.line_height ?? 0,
     prefix: opts.prefix ?? "",
   });
   return opts.id ? probe(div().w_full().relative(), opts.id).child(el) : el;

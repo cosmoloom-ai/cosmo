@@ -7,18 +7,23 @@
 //! without duplicates. Selecting a requirement highlights its tasks and the
 //! other way round. A folder with code and no plan offers "Analyse this
 //! project" in place — never a popup.
+//!
+//! Drawn by the UI script `ui/surfaces/plan.js`; this entity is its
+//! controller. The text fields (intent, answers, a requirement's text and
+//! acceptance, a new requirement) are the script's: what is typed comes back
+//! with `text`/`answer`, and is saved when the field is left, as before.
 
-use gpui_kit::component::scroll::ScrollableElement as _;
+use super::natives::{self, on};
+use crate::jsui;
 use crate::state::{AppState, Place};
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::model::ago;
 use cosmo_core::pipeline::{self, Fresh, Interview, Job, Need, PipelineState, Priority, ProjectType, ReqKind, Requirement, Step};
 use cosmo_core::tasks::{self, Task, TaskStatus};
 use cosmo_core::{manifest, providers};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::VecDeque;
 
 /// Requests the Project place handles (it owns the diagrams page).
@@ -32,37 +37,33 @@ enum View {
     Step(Step),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Menu {
-    None,
-    More,
-    Steps,
-    ProjectType,
-}
-
 pub struct PlanView {
     state: Entity<AppState>,
     view: View,
-    intent: Entity<TextareaState>,
-    /// Text to put into the intent editor at the next render (needs a window).
+    /// The intent field's text, its `rev` (bumped when Rust sets it) and
+    /// whether it has the keyboard (a change on disk waits until it is left).
+    intent: String,
+    intent_rev: u64,
+    intent_focused: bool,
+    /// Text to put into the intent editor at the next render.
     pending_intent: Option<String>,
     reqs: Vec<Requirement>,
     tasks: Vec<Task>,
     pstate: PipelineState,
     ptype: ProjectType,
     interview: Interview,
-    answers: Vec<Entity<InputState>>,
-    answer_subs: Vec<Subscription>,
+    /// Bumped when another interview arrives (its answer fields start over).
+    interview_n: u64,
     selected_req: Option<String>,
     selected_task: Option<String>,
-    req_text: Entity<TextareaState>,
-    req_acc: Entity<TextareaState>,
-    /// Load the selected requirement into the editors at the next render.
-    load_req: bool,
-    new_req: Entity<InputState>,
+    /// The open requirement's text and acceptance as edited (the script's
+    /// fields; `req_n` starts them again for another requirement).
+    req_text: String,
+    req_acc: String,
+    req_n: u64,
     adding: bool,
+    adding_n: u64,
     busy: Option<SharedString>,
-    menu: Menu,
     /// Asking whether to remove a step that has work in it.
     removing: Option<Step>,
     offer: bool,
@@ -82,14 +83,18 @@ fn priority_level(p: Priority) -> u8 {
     }
 }
 
-fn step_icon(s: Step) -> IconName {
+fn step_icon(s: Step) -> &'static str {
     match s {
-        Step::Architecture => IconName::Shapes,
-        Step::Database => IconName::Database,
-        Step::Api => IconName::Plug,
-        Step::UiDesign => IconName::Monitor,
-        Step::Documents => IconName::FileText,
+        Step::Architecture => "shapes",
+        Step::Database => "database",
+        Step::Api => "plug",
+        Step::UiDesign => "monitor",
+        Step::Documents => "file-text",
     }
+}
+
+fn step_of(key: &str) -> Option<Step> {
+    Step::ALL.into_iter().find(|s| format!("{s:?}") == key)
 }
 
 fn step_from_env(name: &str) -> Option<Step> {
@@ -103,80 +108,38 @@ fn step_from_env(name: &str) -> Option<Step> {
     })
 }
 
-/// A 16 px checkbox drawn like the design's controls.
-fn check_box(on: bool, cx: &App) -> Div {
-    let p = pal(cx);
-    div()
-        .size(px(16.))
-        .flex_none()
-        .rounded(px(4.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(on, |d| d.bg(p.accent).child(ico(IconName::Check, 11., p.accent_fg)))
-        .when(!on, |d| d.border_1().border_color(p.line_strong).when(!p.dark, |d| d.bg(p.sheet)))
-}
-
 impl PlanView {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let text = state.read(cx).ws.as_ref().map(|w| pipeline::intent(&w.store)).unwrap_or_default();
-        let intent = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 40).placeholder(t("flow.intent_placeholder")).default_value(text));
-        let new_req = cx.new(|cx| InputState::new(window, cx).placeholder(t("flow.add_req")));
-        let req_text = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12).placeholder(t("flow.req_text_placeholder")));
-        let req_acc = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12).placeholder(t("flow.acceptance_placeholder")));
-        let subs = vec![
-            cx.observe(&state, |this, state, cx| {
-                if state.read(cx).revision != this.rev {
-                    this.reload(cx);
-                }
-            }),
-            cx.subscribe(&intent, |this, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Blur) {
-                    this.save_intent(cx);
-                }
-            }),
-            cx.subscribe(&req_text, |this, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Blur) {
-                    this.save_req_edits(cx);
-                }
-            }),
-            cx.subscribe(&req_acc, |this, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Blur) {
-                    this.save_req_edits(cx);
-                }
-            }),
-            cx.subscribe_in(&new_req, window, |this, _, ev: &InputEvent, window, cx| match ev {
-                InputEvent::PressEnter { .. } => this.add_req(window, cx),
-                InputEvent::Blur => {
-                    this.adding = false;
-                    cx.notify();
-                }
-                _ => {}
-            }),
-        ];
+    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        natives::ensure(cx);
+        let intent = state.read(cx).ws.as_ref().map(|w| pipeline::intent(&w.store)).unwrap_or_default();
+        let subs = vec![cx.observe(&state, |this, state, cx| {
+            if state.read(cx).revision != this.rev {
+                this.reload(cx);
+            }
+        })];
         // Developer aid for screenshots: open a step page directly.
         let view = std::env::var("COSMO_PLAN_VIEW").ok().and_then(|v| step_from_env(&v)).map(View::Step).unwrap_or(View::Flow);
         let mut this = Self {
             state,
             view,
             intent,
+            intent_rev: 0,
+            intent_focused: false,
             pending_intent: None,
             reqs: vec![],
             tasks: vec![],
             pstate: PipelineState::default(),
             ptype: ProjectType::default(),
             interview: Interview::default(),
-            answers: vec![],
-            answer_subs: vec![],
+            interview_n: 0,
             selected_req: None,
             selected_task: None,
-            req_text,
-            req_acc,
-            load_req: false,
-            new_req,
+            req_text: String::new(),
+            req_acc: String::new(),
+            req_n: 0,
             adding: false,
+            adding_n: 0,
             busy: None,
-            menu: Menu::None,
             removing: None,
             offer: false,
             analyse_diagrams: false,
@@ -199,11 +162,11 @@ impl PlanView {
             let interview = pipeline::interview(&w.store);
             if interview != self.interview {
                 self.interview = interview;
-                self.answers.clear();
+                self.interview_n += 1;
             }
             // The intent changed on disk (an agent, the analysis): show it.
             let disk = pipeline::intent(&w.store);
-            if disk != self.intent.read(cx).value().as_ref() && self.pending_intent.is_none() {
+            if disk != self.intent && self.pending_intent.is_none() {
                 self.pending_intent = Some(disk);
             }
             if self.selected_req.as_ref().is_some_and(|id| !self.reqs.iter().any(|r| &r.id == id)) {
@@ -232,7 +195,7 @@ impl PlanView {
     }
 
     fn save_intent(&mut self, cx: &mut Context<Self>) {
-        let text = self.intent.read(cx).value().to_string();
+        let text = self.intent.clone();
         if let Some(w) = self.state.read(cx).ws.clone()
             && pipeline::intent(&w.store) != text
         {
@@ -257,13 +220,9 @@ impl PlanView {
     }
 
     fn save_req_edits(&mut self, cx: &mut Context<Self>) {
-        // The editors still hold the previous requirement until the next render.
-        if self.load_req {
-            return;
-        }
         let Some(id) = self.selected_req.clone() else { return };
-        let text = self.req_text.read(cx).value().trim().to_string();
-        let acc = self.req_acc.read(cx).value().trim().to_string();
+        let text = self.req_text.trim().to_string();
+        let acc = self.req_acc.trim().to_string();
         if self.reqs.iter().any(|r| r.id == id && (r.text != text || r.acceptance != acc)) && !text.is_empty() {
             self.change_reqs(
                 |all| {
@@ -291,8 +250,10 @@ impl PlanView {
     fn select_req(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         self.save_req_edits(cx);
         self.selected_task = None;
+        let r = id.as_ref().and_then(|id| self.reqs.iter().find(|r| &r.id == id)).cloned().unwrap_or_default();
+        (self.req_text, self.req_acc) = (r.text, r.acceptance);
+        self.req_n += 1;
         self.selected_req = id;
-        self.load_req = true;
         cx.notify();
     }
 
@@ -301,8 +262,8 @@ impl PlanView {
         self.change_reqs(|all| all.retain(|r| r.id != id), cx);
     }
 
-    fn add_req(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.new_req.read(cx).value().trim().to_string();
+    fn add_req(&mut self, text: String, cx: &mut Context<Self>) {
+        let text = text.trim().to_string();
         if text.is_empty() {
             return;
         }
@@ -314,7 +275,6 @@ impl PlanView {
             },
             cx,
         );
-        self.new_req.update(cx, |s, cx| s.set_value("", window, cx));
     }
 
     fn toast(&self, res: anyhow::Result<String>, cx: &mut Context<Self>) {
@@ -342,7 +302,6 @@ impl PlanView {
         }
         let settings = self.state.read(cx).config.oneshot_provider();
         self.busy = Some(label.into());
-        self.menu = Menu::None;
         cx.notify();
         let task = blocking(cx, move || work(w, settings));
         cx.spawn(async move |this, cx| {
@@ -365,7 +324,7 @@ impl PlanView {
     /// Start the interview: the model asks a few clarifying questions.
     fn ask_questions(&mut self, cx: &mut Context<Self>) {
         self.save_intent(cx);
-        let idea = self.intent.read(cx).value().trim().to_string();
+        let idea = self.intent.trim().to_string();
         if idea.is_empty() {
             self.toast(Err(anyhow::anyhow!(t("flow.intent_empty"))), cx);
             return;
@@ -389,8 +348,8 @@ impl PlanView {
     }
 
     fn collect_answers(&mut self, cx: &mut Context<Self>) {
-        for (q, a) in self.interview.questions.iter_mut().zip(&self.answers) {
-            q.answer = a.read(cx).value().trim().to_string();
+        for q in self.interview.questions.iter_mut() {
+            q.answer = q.answer.trim().to_string();
         }
         if let Some(w) = self.state.read(cx).ws.clone() {
             let _ = pipeline::save_interview(&w.store, &self.interview);
@@ -415,7 +374,7 @@ impl PlanView {
                 Ok(text) => {
                     this.pending_intent = Some(text.trim().to_string());
                     this.interview = Interview::default();
-                    this.answers.clear();
+                    this.interview_n += 1;
                 }
                 Err(e) => this.toast(Err(e), cx),
             },
@@ -428,7 +387,7 @@ impl PlanView {
             let _ = pipeline::clear_interview(&w.store);
         }
         self.interview = Interview::default();
-        self.answers.clear();
+        self.interview_n += 1;
         cx.notify();
     }
 
@@ -437,7 +396,7 @@ impl PlanView {
     /// Requirements from the intent (new or updated; ids are kept).
     fn derive(&mut self, cx: &mut Context<Self>) {
         self.save_intent(cx);
-        let text = self.intent.read(cx).value().to_string();
+        let text = self.intent.clone();
         if text.trim().is_empty() {
             self.toast(Err(anyhow::anyhow!(t("flow.intent_empty"))), cx);
             return;
@@ -529,7 +488,6 @@ impl PlanView {
     fn set_step_enabled(&mut self, step: Step, on: bool, cx: &mut Context<Self>) {
         let Some(w) = self.state.read(cx).ws.clone() else { return };
         let _ = pipeline::update_state(&w.store, |s| s.steps.entry(step).or_default().enabled = on);
-        self.menu = Menu::None;
         self.view = if on {
             View::Step(step)
         } else if self.view == View::Step(step) {
@@ -554,7 +512,6 @@ impl PlanView {
     fn remove_step(&mut self, step: Step, cx: &mut Context<Self>) {
         if self.step_has_work(step, cx) {
             self.removing = Some(step);
-            self.menu = Menu::None;
             cx.notify();
         } else {
             self.set_step_enabled(step, false, cx);
@@ -576,7 +533,6 @@ impl PlanView {
     fn set_project_type(&mut self, t: ProjectType, cx: &mut Context<Self>) {
         let Some(w) = self.state.read(cx).ws.clone() else { return };
         self.ptype = t;
-        self.menu = Menu::None;
         // Recommended picks follow the type until the user picks by hand.
         let _ = pipeline::update_state(&w.store, |s| {
             s.project_type = Some(t);
@@ -605,7 +561,6 @@ impl PlanView {
             return;
         }
         let settings = self.state.read(cx).config.oneshot_provider();
-        self.menu = Menu::None;
         cx.spawn(async move |this, cx| {
             let mut queue: VecDeque<Job> = jobs.into();
             let (mut made, mut errors) = (0usize, Vec::<String>::new());
@@ -697,679 +652,455 @@ impl PlanView {
         cx.notify();
     }
 
-    // ---- rendering -----------------------------------------------------------
+    // ---- what the script draws ---------------------------------------------
 
-    fn column(title: String, count: Option<usize>, action: Option<AnyElement>, body: AnyElement, width: Option<f32>, cx: &App) -> Div {
-        let p = pal(cx);
-        let mut c = col().h_full().min_w_0();
-        c = match width {
-            Some(w) => c.w(px(w)).flex_none().border_r_1().border_color(p.sheet_line),
-            None => c.flex_1(),
-        };
-        c.child(
-            row()
-                .h(px(44.))
-                .flex_none()
-                .pl(px(20.))
-                .pr(px(12.))
-                .gap(px(8.))
-                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title))
-                .when_some(count, |d, n| d.child(div().text_size(px(13.)).text_color(p.fg3).child(n.to_string())))
-                .child(div().flex_1())
-                .children(action),
-        )
-        .child(div().flex_1().min_h_0().child(body))
-    }
-
-    fn update_chip(id: &'static str, cx: &mut Context<Self>, on_click: impl Fn(&mut Self, &mut Context<Self>) + 'static) -> AnyElement {
-        chip(id, t("plan.update"), Some(IconName::RefreshCw), ChipKind::Outline, cx)
-            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t("plan.update_hint")).build(w, cx))
-            .on_click(cx.listener(move |this, _, _, cx| on_click(this, cx)))
-            .into_any_element()
-    }
-
-    fn stepper(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let has_intent = !self.intent.read(cx).value().trim().is_empty();
+    fn stepper(&self, cx: &App) -> Vec<StepSnap> {
+        let has_intent = !self.intent.trim().is_empty();
         let ws = self.state.read(cx).ws.clone();
-        // (label, icon, done, number, view, needs update)
-        let mut steps: Vec<(String, Option<IconName>, bool, String, View, bool)> =
-            vec![(t("flow.step_intent"), None, has_intent, "1".into(), View::Flow, false), (t("flow.step_reqs"), None, !self.reqs.is_empty(), "2".into(), View::Flow, false)];
+        let flow = |label: String, done: bool, num: &str, is_tasks: bool| StepSnap { label, icon: None, done, num: num.into(), view: "flow".into(), stale: false, active: false, removable: None, is_tasks };
+        let mut steps = vec![flow(t("flow.step_intent"), has_intent, "1", false), flow(t("flow.step_reqs"), !self.reqs.is_empty(), "2", false)];
         for s in self.pstate.enabled() {
             let stale = ws.as_ref().is_some_and(|w| pipeline::step_fresh(&w.store, &self.pstate, s) == Fresh::Update);
-            steps.push((t(s.key()), Some(step_icon(s)), self.pstate.step(s).ran_at > 0, String::new(), View::Step(s), stale));
+            steps.push(StepSnap {
+                label: t(s.key()),
+                icon: Some(step_icon(s)),
+                done: self.pstate.step(s).ran_at > 0,
+                num: String::new(),
+                view: format!("{s:?}"),
+                stale,
+                active: self.view == View::Step(s),
+                removable: Some(format!("{s:?}")),
+                is_tasks: false,
+            });
         }
-        steps.push((t("flow.step_tasks"), None, !self.tasks.is_empty(), "3".into(), View::Flow, false));
+        steps.push(flow(t("flow.step_tasks"), !self.tasks.is_empty(), "3", true));
         let current_flow = if !has_intent { 0 } else if self.reqs.is_empty() { 1 } else { steps.len() - 1 };
-        let mut r = row().gap(px(4.)).min_w_0();
-        let n = steps.len();
-        for (i, (label, icon, done, num, view, stale)) in steps.into_iter().enumerate() {
-            if i > 0 {
-                r = r.child(div().px(px(4.)).child(ico(IconName::ChevronRight, 12., p.fg4)));
-            }
-            if i == n - 1 {
-                // "+" between the design steps and Tasks adds an optional step.
-                r = r.child(
-                    col()
-                        .child(icon_button_sized("add-step", IconName::Plus, t("plan.add_step"), 24., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                            this.menu = if this.menu == Menu::Steps { Menu::None } else { Menu::Steps };
-                            cx.notify();
-                        })))
-                        .when(self.menu == Menu::Steps, |d| d.child(self.steps_menu(cx))),
-                );
-                r = r.child(div().px(px(4.)).child(ico(IconName::ChevronRight, 12., p.fg4)));
-            }
-            let active = match (self.view, view) {
-                (View::Step(a), View::Step(b)) => a == b,
-                (View::Flow, View::Flow) => i == current_flow,
-                _ => false,
-            };
-            let is_tasks = i == n - 1;
-            // Optional steps can be removed; Intent, Requirements and Tasks cannot.
-            let remove = match view {
-                View::Step(s) => Some(
-                    div().when(!active, |d| d.invisible().group_hover("plan-step", |st| st.visible())).child(
-                        icon_button_sized(SharedString::from(format!("rm-step-{s:?}")), IconName::X, t("plan.remove_step"), 16., 11., cx).on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.remove_step(s, cx);
-                        })),
-                    ),
-                ),
-                View::Flow => None,
-            };
-            let mark = if done && !active && !is_tasks {
-                div().size(px(18.)).rounded_full().bg(p.accent).flex().items_center().justify_center().child(ico(IconName::Check, 11., p.accent_fg)).into_any_element()
-            } else if let Some(ic) = icon {
-                div().size(px(18.)).flex().items_center().justify_center().child(ico(ic, 13., if active { p.accent_text } else { p.fg3 })).into_any_element()
-            } else {
-                div()
-                    .size(px(18.))
-                    .rounded_full()
-                    .bg(if active { p.seg_on } else { p.bg_sunk })
-                    .border_1()
-                    .border_color(p.line_strong)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_size(px(11.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.fg2)
-                    .child(num)
-                    .into_any_element()
-            };
-            r = r.child(
-                hit(("step", i))
-                    .h(px(28.))
-                    .px(px(8.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(8.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .when(active, |d| d.bg(p.active))
-                    .when(!active, |d| d.hover(|s| s.bg(p.hover)))
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(if active { p.fg } else { p.fg2 })
-                    .whitespace_nowrap()
-                    .child(mark)
-                    .child(label)
-                    .when(stale, |d| d.child(dot(p.st_wait, 6.)))
-                    .when_some(remove, |d, x| d.group("plan-step").pr(px(4.)).child(x))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.view = view;
-                        cx.notify();
-                    })),
-            );
+        if self.view == View::Flow {
+            steps[current_flow].active = true;
         }
-        r.into_any_element()
+        steps
     }
 
-    fn steps_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let mut items = vec![menu_label(t("plan.optional_steps"), cx)];
-        for s in Step::ALL {
-            let on = self.pstate.step(s).enabled;
-            items.push(
-                menu_row(SharedString::from(format!("sm-{s:?}")), Some(ico(step_icon(s), 14., p.fg3).into_any_element()), t(s.key()), None, on, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_step_enabled(s, !on, cx)))
-                    .into_any_element(),
-            );
+    fn intent_snap(&self) -> IntentSnap {
+        IntentSnap {
+            text: self.intent.clone(),
+            rev: self.intent_rev,
+            has_intent: !self.intent.trim().is_empty(),
+            offer: self.offer,
+            analyse_diagrams: self.analyse_diagrams,
+            analyse_ui: self.analyse_ui,
+            interviewing: !self.interview.questions.is_empty(),
+            idea: self.interview.idea.clone(),
+            n: self.interview_n,
+            questions: self.interview.questions.iter().map(|q| QuestionSnap { question: q.question.clone(), hint: q.suggestion.clone(), answer: q.answer.clone() }).collect(),
         }
-        menu_w(
-            items,
-            240.,
-            cx.listener(|this, _, _, cx| {
-                this.menu = Menu::None;
-                cx.notify();
-            }),
-            cx,
-        )
-        .into_any_element()
     }
 
-    fn analysis_card(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let opt = |id: &'static str, label: String, on: bool, cx: &mut Context<Self>, f: fn(&mut Self)| {
-            div()
-                .id(id)
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(8.))
-                .py(px(3.))
-                .cursor_pointer()
-                .text_size(px(12.5))
-                .text_color(p.fg2)
-                .child(check_box(on, cx))
-                .child(div().flex_1().min_w_0().child(label))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    f(this);
-                    cx.notify();
-                }))
-        };
-        div()
-            .mx(px(12.))
-            .mb(px(12.))
-            .p(px(14.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(p.line)
-            .bg(p.bg_sunk)
-            .child(
-                col()
-                    .gap(px(8.))
-                    .child(row().gap(px(8.)).child(ico(IconName::ScanSearch, 14., p.accent_text)).child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t("plan.analyse_title"))))
-                    .child(muted(t("plan.analyse_hint"), cx))
-                    .child(
-                        col()
-                            .child(opt("an-diagrams", t("plan.analyse_diagrams"), self.analyse_diagrams, cx, |this| this.analyse_diagrams = !this.analyse_diagrams))
-                            .child(opt("an-ui", t("plan.analyse_ui"), self.analyse_ui, cx, |this| this.analyse_ui = !this.analyse_ui)),
-                    )
-                    .child(
-                        row()
-                            .gap(px(8.))
-                            .pt(px(2.))
-                            .child(btn("analyse", t("plan.analyse"), Btn::Primary, true, cx).on_click(cx.listener(|this, _, _, cx| this.analyse(cx))))
-                            .child(btn("not-now", t("plan.not_now"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.dismiss_offer(cx)))),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn intent_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let has_intent = !self.intent.read(cx).value().trim().is_empty();
-        let interviewing = !self.interview.questions.is_empty();
-        if interviewing && self.answers.len() != self.interview.questions.len() {
-            self.answer_subs.clear();
-            self.answers = self
-                .interview
-                .questions
-                .iter()
-                .map(|q| {
-                    let (hint, answer) = (q.suggestion.clone(), q.answer.clone());
-                    cx.new(|cx| InputState::new(window, cx).placeholder(hint).default_value(answer))
-                })
-                .collect();
-            for a in &self.answers {
-                self.answer_subs.push(cx.subscribe(a, |this, _, ev: &InputEvent, cx| {
-                    if matches!(ev, InputEvent::Blur) {
-                        this.collect_answers(cx);
-                    }
-                }));
-            }
-        }
-        let mut body = col().pb(px(16.));
-        if self.offer && !interviewing {
-            body = body.child(self.analysis_card(cx));
-        }
-        if interviewing {
-            let mut qs = col().px(px(20.)).gap(px(14.)).child(div().text_size(px(12.5)).line_height(px(19.)).text_color(p.fg3).child(self.interview.idea.clone()));
-            for (i, (q, a)) in self.interview.questions.iter().zip(&self.answers).enumerate() {
-                let focused = is_focused(a, window, cx);
-                qs = qs.child(
-                    col()
-                        .id(("q", i))
-                        .gap(px(6.))
-                        .child(div().text_size(px(13.)).line_height(px(19.)).text_color(p.fg).font_weight(FontWeight::MEDIUM).child(q.question.clone()))
-                        .child(text_field(a, focused, cx)),
-                );
-            }
-            qs = qs.child(
-                row()
-                    .gap(px(8.))
-                    .pt(px(4.))
-                    .child(btn_icon("write-intent", IconName::Sparkles, t("plan.write_intent"), Btn::Primary, true, cx).on_click(cx.listener(|this, _, _, cx| this.write_intent(cx))))
-                    .child(btn("skip-int", t("plan.skip_questions"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.skip_interview(cx)))),
-            );
-            body = body.child(qs);
-        } else {
-            body = body.child(hit("intent-text").px(px(12.)).text_size(px(14.)).line_height(px(22.)).child(Textarea::new(&self.intent).appearance(false)));
-            if self.busy.is_none() {
-                body = body.child(
-                    row().px(px(20.)).pt(px(8.)).gap(px(8.)).child(
-                        btn_icon("ask-q", IconName::MessageCircleQuestionMark, t(if has_intent { "plan.refine" } else { "plan.ask_questions" }), if has_intent { Btn::Ghost } else { Btn::Secondary }, true, cx)
-                            .on_click(cx.listener(|this, _, _, cx| this.ask_questions(cx))),
-                    ),
-                );
-            }
-        }
-        div().id("intent").size_full().overflow_y_scrollbar().child(body).into_any_element()
-    }
-
-    fn req_editor(&self, r: &Requirement, linked: usize, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let id = r.id.clone();
-        let kinds = ReqKind::ALL.iter().fold(segmented(cx), |s, &k| {
-            let id = id.clone();
-            s.child(seg(SharedString::from(format!("k-{k:?}")), t(k.key()), r.kind == k, cx).on_click(cx.listener(move |this, _, _, cx| this.edit_req(&id, |r| r.kind = k, cx))))
-        });
-        let prios = Priority::ALL.iter().fold(segmented(cx), |s, &pr| {
-            let id = id.clone();
-            s.child(seg(SharedString::from(format!("p-{pr:?}")), t(pr.key()), r.priority == pr, cx).on_click(cx.listener(move |this, _, _, cx| this.edit_req(&id, |r| r.priority = pr, cx))))
-        });
-        let del_id = id.clone();
-        col()
-            .gap(px(10.))
-            .pt(px(4.))
-            .child(div().text_size(px(13.)).line_height(px(20.)).text_color(p.fg).child(Textarea::new(&self.req_text).appearance(false)))
-            .child(section_label(t("flow.acceptance"), cx))
-            .child(div().text_size(px(12.5)).line_height(px(19.)).text_color(p.fg2).child(Textarea::new(&self.req_acc).appearance(false)))
-            .child(kinds)
-            .child(prios)
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(code(r.id.clone(), cx))
-                    .child(muted(tf("flow.linked_tasks", &[("n", &linked.to_string())]), cx))
-                    .child(div().flex_1())
-                    .child(icon_button_sized("del-req", IconName::Trash, t("common.delete"), 24., 13., cx).on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.delete_req(del_id.clone(), cx);
-                    }))),
-            )
-            .into_any_element()
-    }
-
-    fn reqs_body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        if self.reqs.is_empty() && !self.adding {
-            return col()
-                .size_full()
-                .items_center()
-                .pt(px(48.))
-                .px(px(24.))
-                .gap(px(12.))
-                .child(div().text_size(px(13.)).text_color(p.fg3).child(t("flow.no_reqs")))
-                .child(btn("derive", t("plan.derive"), Btn::Primary, false, cx).on_click(cx.listener(|this, _, _, cx| this.derive(cx))))
-                .into_any_element();
-        }
-        if self.load_req {
-            self.load_req = false;
-            let r = self.selected_req.as_ref().and_then(|id| self.reqs.iter().find(|r| &r.id == id)).cloned().unwrap_or_default();
-            self.req_text.update(cx, |s, cx| s.set_value(r.text, window, cx));
-            self.req_acc.update(cx, |s, cx| s.set_value(r.acceptance, window, cx));
-        }
+    fn reqs_snap(&self, cx: &App) -> ReqsSnap {
+        let ws = self.state.read(cx).ws.clone();
+        let fresh = ws.as_ref().map(|w| pipeline::requirements_fresh(&w.store, &self.pstate)).unwrap_or(Fresh::New);
         let linked: Vec<String> = self.selected_task.as_ref().and_then(|id| self.tasks.iter().find(|t| &t.id == id)).map(|t| t.requirements.clone()).unwrap_or_default();
         let uncovered = if self.tasks.is_empty() { vec![] } else { pipeline::uncovered(&self.reqs, &self.tasks) };
-        let mut list = col().px(px(8.)).pb(px(12.)).gap(px(2.));
-        for (i, r) in self.reqs.clone().iter().enumerate() {
-            let open = self.selected_req.as_deref() == Some(&r.id);
-            let sel = open || linked.contains(&r.id);
-            let id = r.id.clone();
-            let n_tasks = self.tasks.iter().filter(|t| t.requirements.contains(&r.id)).count();
-            let head = row()
-                .items_start()
-                .gap(px(12.))
-                .child(div().w(px(52.)).flex_none().child(badge(t(r.priority.key()), priority_level(r.priority), cx)))
-                .when(!open, |d| {
-                    d.child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(13.))
-                            .line_height(px(20.))
-                            .text_color(if r.priority == Priority::Wont { p.fg3 } else { p.fg })
-                            .whitespace_normal()
-                            .child(r.text.clone()),
-                    )
-                    .when(uncovered.contains(&r.id), |d| {
-                        d.child(div().id(("unc", i)).pt(px(7.)).child(dot(p.st_wait, 6.)).tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t("flow.no_task")).build(w, cx)))
-                    })
-                })
-                .when(open, |d| d.child(div().flex_1().text_size(px(12.)).text_color(p.fg3).pt(px(2.)).child(t(r.kind.key()))));
-            list = list.child(
-                div()
-                    .id(("req", i))
-                    .px(px(12.))
-                    .py(px(8.))
-                    .rounded(px(8.))
-                    .cursor_pointer()
-                    .when(sel, |d| d.bg(p.sel))
-                    .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
-                    .child(hit(("req-head", i)).child(head).on_click(cx.listener(move |this, _, _, cx| {
-                        let next = if this.selected_req.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
-                        this.select_req(next, cx);
-                    })))
-                    .when(open, |d| d.child(self.req_editor(r, n_tasks, cx))),
-            );
-        }
-        if self.adding {
-            list = list.child(div().px(px(4.)).pt(px(4.)).child(text_field(&self.new_req, true, cx)));
-        }
-        div().id("reqs").size_full().overflow_y_scrollbar().child(list).into_any_element()
-    }
-
-    fn task_row(&self, i: usize, task: &Task, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let running = self.running(task, cx);
-        let status = match (running, task.status) {
-            (Some(s), _) => s,
-            (None, TaskStatus::Done) => Status::Done,
-            (None, TaskStatus::Review) => Status::Waiting,
-            (None, TaskStatus::Doing) => Status::Working,
-            (None, TaskStatus::Todo) => Status::Idle,
-        };
-        let linked = self.selected_req.as_ref().is_some_and(|r| task.requirements.contains(r));
-        let sel = self.selected_task.as_deref() == Some(&task.id);
-        let ready = task.status == TaskStatus::Todo && running.is_none();
-        let run = self.state.read(cx).runs.iter().find(|r| r.task_id.as_deref() == Some(&task.id)).cloned();
-        let branch = run.as_ref().and_then(|r| r.branch.clone());
-        let glyph = run.as_ref().map(|r| agent_glyph(r.agent, 16., cx)).or_else(|| task.agent.as_ref().map(|a| agent_glyph(a.agent, 16., cx)));
-        let id = task.id.clone();
-        let id2 = task.id.clone();
-        div()
-            .id(("task", i))
-            .h(px(40.))
-            .px(px(12.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(12.))
-            .rounded(px(8.))
-            .relative()
-            .cursor_pointer()
-            .group("task")
-            .when(sel, |d| d.bg(p.sel))
-            .when(!sel, |d| d.hover(|s| s.bg(p.hover)))
-            .when(linked, |d| d.child(div().debug_selector(move || format!("linked-{i}")).absolute().left(px(-8.)).top(px(6.)).bottom(px(6.)).w(px(2.)).rounded(px(1.)).bg(p.accent)))
-            .child(status_dot(status, cx))
-            .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(if task.status == TaskStatus::Done { p.fg2 } else { p.fg }).child(task.title.clone()))
-            .when_some(branch, |d, b| d.child(div().text_size(px(12.)).text_color(p.fg3).child(b)))
-            .when(ready, |d| {
-                d.child(
-                    div().invisible().group_hover("task", |s| s.visible()).when(sel, |d| d.visible()).child(
-                        btn_icon(("run-task", i), IconName::Play, t("tasks.run"), Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.run_tasks(vec![id2.clone()], cx);
-                        })),
-                    ),
-                )
+        let rows = self
+            .reqs
+            .iter()
+            .map(|r| {
+                let open = self.selected_req.as_deref() == Some(&r.id);
+                ReqSnap {
+                    id: r.id.clone(),
+                    priority: t(r.priority.key()),
+                    level: priority_level(r.priority),
+                    text: r.text.clone(),
+                    wont: r.priority == Priority::Wont,
+                    open,
+                    sel: open || linked.contains(&r.id),
+                    uncovered: uncovered.contains(&r.id),
+                    kind: t(r.kind.key()),
+                }
             })
-            .children(glyph)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.save_req_edits(cx);
-                this.selected_req = None;
-                this.selected_task = if this.selected_task.as_deref() == Some(id.as_str()) { None } else { Some(id.clone()) };
-                cx.notify();
-            }))
-            .into_any_element()
+            .collect();
+        let editor = self.selected_req.as_ref().and_then(|id| self.reqs.iter().find(|r| &r.id == id)).map(|r| ReqEditor {
+            id: r.id.clone(),
+            n: self.req_n,
+            text: self.req_text.clone(),
+            acceptance: self.req_acc.clone(),
+            kind: ReqKind::ALL.iter().position(|k| *k == r.kind).unwrap_or(0),
+            priority: Priority::ALL.iter().position(|k| *k == r.priority).unwrap_or(0),
+            linked: self.tasks.iter().filter(|t| t.requirements.contains(&r.id)).count(),
+        });
+        ReqsSnap {
+            update: fresh == Fresh::Update,
+            rows,
+            editor,
+            kinds: ReqKind::ALL.iter().map(|k| Labeled { key: format!("{k:?}"), label: t(k.key()) }).collect(),
+            prios: Priority::ALL.iter().map(|k| Labeled { key: format!("{k:?}"), label: t(k.key()) }).collect(),
+            adding: self.adding,
+            adding_n: self.adding_n,
+        }
     }
 
-    fn tasks_body(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        if self.tasks.is_empty() {
-            return col()
-                .size_full()
-                .items_center()
-                .pt(px(48.))
-                .gap(px(12.))
-                .child(div().text_size(px(13.)).text_color(p.fg3).child(t("tasks.empty")))
-                .when(!self.reqs.is_empty(), |d| d.child(btn("gen", t("flow.generate_tasks"), Btn::Primary, false, cx).on_click(cx.listener(|this, _, _, cx| this.generate(cx)))))
-                .into_any_element();
-        }
-        let groups = [("plan.in_progress", vec![TaskStatus::Doing, TaskStatus::Review]), ("plan.ready", vec![TaskStatus::Todo]), ("plan.done", vec![TaskStatus::Done])];
-        let mut list = col().pl(px(16.)).pr(px(12.)).pb(px(12.));
-        let uncovered = pipeline::uncovered(&self.reqs, &self.tasks).len();
-        if uncovered > 0 {
-            list = list.child(
-                row()
-                    .px(px(12.))
-                    .pb(px(6.))
-                    .gap(px(8.))
-                    .child(dot(p.st_wait, 6.))
-                    .child(muted(tf("flow.uncovered", &[("n", &uncovered.to_string())]), cx))
-                    .when(self.busy.is_none(), |d| d.child(btn("cover", t("flow.cover"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.generate(cx))))),
-            );
-        }
+    fn ready(&self, cx: &App) -> Vec<String> {
+        self.tasks.iter().filter(|t| t.status == TaskStatus::Todo && self.running(t, cx).is_none()).map(|t| t.id.clone()).collect()
+    }
+
+    fn tasks_snap(&self, cx: &App) -> TasksSnap {
+        let ws = self.state.read(cx).ws.clone();
+        let fresh = ws.as_ref().map(|w| pipeline::tasks_fresh(&w.store, &self.pstate)).unwrap_or(Fresh::New);
+        let runs = &self.state.read(cx).runs;
+        let groups_def = [("plan.in_progress", vec![TaskStatus::Doing, TaskStatus::Review]), ("plan.ready", vec![TaskStatus::Todo]), ("plan.done", vec![TaskStatus::Done])];
         let mut ix = 0;
-        for (key, statuses) in groups {
-            let items: Vec<Task> = self.tasks.iter().filter(|t| statuses.contains(&t.status)).cloned().collect();
-            if items.is_empty() {
-                continue;
-            }
-            list = list.child(div().px(px(12.)).pt(px(8.)).pb(px(4.)).child(section_label(t(key), cx)));
-            for task in &items {
-                list = list.child(self.task_row(ix, task, cx));
+        let mut groups = vec![];
+        for (key, statuses) in groups_def {
+            let mut rows = vec![];
+            for task in self.tasks.iter().filter(|t| statuses.contains(&t.status)) {
+                let running = self.running(task, cx);
+                let status = match (running, task.status) {
+                    (Some(s), _) => s,
+                    (None, TaskStatus::Done) => Status::Done,
+                    (None, TaskStatus::Review) => Status::Waiting,
+                    (None, TaskStatus::Doing) => Status::Working,
+                    (None, TaskStatus::Todo) => Status::Idle,
+                };
+                let run = runs.iter().find(|r| r.task_id.as_deref() == Some(&task.id));
+                rows.push(TaskSnap {
+                    i: ix,
+                    id: task.id.clone(),
+                    title: task.title.clone(),
+                    status: natives::status_key(status),
+                    done: task.status == TaskStatus::Done,
+                    linked: self.selected_req.as_ref().is_some_and(|r| task.requirements.contains(r)),
+                    sel: self.selected_task.as_deref() == Some(&task.id),
+                    ready: task.status == TaskStatus::Todo && running.is_none(),
+                    branch: run.and_then(|r| r.branch.clone()),
+                    agent: run.map(|r| r.agent.id().to_string()).or_else(|| task.agent.as_ref().map(|a| a.agent.id().to_string())),
+                });
                 ix += 1;
             }
+            if !rows.is_empty() {
+                groups.push(TaskGroup { label: t(key), rows });
+            }
         }
-        div().id("tasks").size_full().overflow_y_scrollbar().child(list).into_any_element()
+        TasksSnap { count: self.tasks.len(), update: fresh == Fresh::Update, n_ready: self.ready(cx).len(), uncovered: pipeline::uncovered(&self.reqs, &self.tasks).len(), groups }
     }
 
-    fn flow(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let ws = self.state.read(cx).ws.clone();
-        let reqs_fresh = ws.as_ref().map(|w| pipeline::requirements_fresh(&w.store, &self.pstate)).unwrap_or(Fresh::New);
-        let tasks_fresh = ws.as_ref().map(|w| pipeline::tasks_fresh(&w.store, &self.pstate)).unwrap_or(Fresh::New);
-        let ready: Vec<String> = self.tasks.iter().filter(|t| t.status == TaskStatus::Todo && self.running(t, cx).is_none()).map(|t| t.id.clone()).collect();
-        let n_ready = ready.len();
-        let intent_body = self.intent_body(window, cx);
-        let intent = Self::column(t("flow.step_intent"), None, None, intent_body, Some(280.), cx);
-        let idle = self.busy.is_none();
-        let mut req_actions = row().gap(px(4.));
-        if idle && reqs_fresh == Fresh::Update {
-            req_actions = req_actions.child(Self::update_chip("reqs-update", cx, |this, cx| this.derive(cx)));
-        }
-        req_actions = req_actions.child(icon_button_sized("req-add", IconName::Plus, t("flow.add_req"), 24., 14., cx).on_click(cx.listener(|this, _, window, cx| {
-            this.adding = true;
-            let h = this.new_req.read(cx).focus_handle(cx);
-            window.focus(&h, cx);
-            cx.notify();
-        })));
-        let reqs_body = self.reqs_body(window, cx);
-        let reqs = Self::column(t("flow.step_reqs"), Some(self.reqs.len()), Some(req_actions.into_any_element()), reqs_body, Some(312.), cx);
-        let mut task_actions = row().gap(px(6.));
-        if idle && tasks_fresh == Fresh::Update {
-            task_actions = task_actions.child(Self::update_chip("tasks-update", cx, |this, cx| this.generate(cx)));
-        }
-        if n_ready > 0 {
-            task_actions = task_actions.child(
-                btn_icon("run-ready", IconName::Play, tf("plan.run_n", &[("n", &n_ready.to_string())]), Btn::Primary, true, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| this.run_tasks(ready.clone(), cx))),
-            );
-        }
-        let tasks_body = self.tasks_body(cx);
-        let tasks = Self::column(t("flow.step_tasks"), Some(self.tasks.len()), Some(task_actions.into_any_element()), tasks_body, None, cx);
-        row().flex_1().min_h_0().items_start().child(intent).child(reqs).child(tasks).into_any_element()
-    }
-
-    fn option_card(&self, step: Step, id: &'static str, need: Need, on: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let ws = self.state.read(cx).ws.clone();
-        let output = ws.as_ref().and_then(|w| pipeline::option_output(&w.store, id));
-        let open = output.map(|o| {
-            chip(SharedString::from(format!("open-{id}")), t("plan.open"), Some(IconName::ExternalLink), ChipKind::Ghost, cx)
-                .on_click(cx.listener(move |_, _, _, cx| {
-                    cx.stop_propagation();
-                    match &o {
-                        pipeline::Output::Diagram(key) => cx.emit(PlanEvent::OpenDiagram(key.clone())),
-                        pipeline::Output::File(path) => crate::ui::system::open(path, cx),
-                    }
-                }))
-                .into_any_element()
-        });
-        div()
-            .id(SharedString::from(format!("opt-{id}")))
-            .p(px(12.))
-            .rounded(px(8.))
-            .border_1()
-            .border_color(if on { p.line_strong } else { p.line })
-            .when(on, |d| d.bg(p.card))
-            .cursor_pointer()
-            .hover(|s| s.bg(p.hover))
-            .child(
-                row()
-                    .items_start()
-                    .gap(px(10.))
-                    .child(div().pt(px(1.)).child(check_box(on, cx)))
-                    .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(2.))
-                            .child(
-                                row()
-                                    .gap(px(6.))
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(if need == Need::Unusual { p.fg2 } else { p.fg }).child(pipeline::option_label(id)))
-
-                            )
-                            .child(div().text_size(px(12.)).line_height(px(17.)).text_color(p.fg3).child(pipeline::option_desc(id))),
-                    )
-                    .children(open),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| this.toggle_pick(step, id, cx)))
-            .into_any_element()
-    }
-
-    fn step_page(&mut self, step: Step, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
+    fn step_snap(&self, step: Step, cx: &App) -> StepPage {
         let ws = self.state.read(cx).ws.clone();
         let st = self.pstate.step(step);
         let fresh = ws.as_ref().map(|w| pipeline::step_fresh(&w.store, &self.pstate, step)).unwrap_or(Fresh::New);
         let picks = self.pstate.picks(step, self.ptype);
         let options = pipeline::step_options(step, self.ptype);
-        let idle = self.busy.is_none();
-        let no_reqs = self.reqs.is_empty();
-        let run_label = if fresh == Fresh::New { t("plan.run_step") } else { t("plan.update") };
-        let status = match fresh {
-            Fresh::New => t("plan.not_run"),
-            Fresh::UpToDate => tf("plan.ran_ago", &[("ago", &ago(st.ran_at))]),
-            Fresh::Update => t("plan.sources_changed"),
-        };
-        let header = row()
-            .gap(px(10.))
-            .items_start()
-            .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(4.))
-                    .child(row().gap(px(8.)).child(ico(step_icon(step), 16., p.accent_text)).child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t(step.key()))))
-                    .child(muted(t(&format!("{}.desc", step.key())), cx)),
-            )
-            .when(idle, |d| {
-                d.child(btn_icon("run-step", if fresh == Fresh::New { IconName::Play } else { IconName::RefreshCw }, run_label, Btn::Primary, false, cx).on_click(cx.listener(move |this, _, _, cx| this.run_step(step, false, cx))))
-            });
-        let type_picker = (step == Step::Architecture).then(|| {
-            row()
-                .gap(px(10.))
-                .child(div().text_size(px(12.5)).text_color(p.fg2).child(t("plan.project_type")))
-                .child(
-                    col()
-                        .w(px(220.))
-                        .child(select("ptype", t(self.ptype.key()), None, self.menu == Menu::ProjectType, cx).on_click(cx.listener(|this, _, _, cx| {
-                            this.menu = if this.menu == Menu::ProjectType { Menu::None } else { Menu::ProjectType };
-                            cx.notify();
-                        })))
-                        .when(self.menu == Menu::ProjectType, |d| {
-                            let items = ProjectType::ALL
-                                .iter()
-                                .map(|&pt| menu_item(SharedString::from(format!("pt-{pt:?}")), t(pt.key()), pt == self.ptype, cx).on_click(cx.listener(move |this, _, _, cx| this.set_project_type(pt, cx))).into_any_element())
-                                .collect();
-                            d.child(menu_w(
-                                items,
-                                220.,
-                                cx.listener(|this, _, _, cx| {
-                                    this.menu = Menu::None;
-                                    cx.notify();
-                                }),
-                                cx,
-                            ))
-                        }),
-                )
-                .child(muted(t("plan.project_type_hint"), cx))
-        });
-        // Recommended for this kind of project first, the rest below.
-        let mut groups = col().gap(px(16.));
+        let mut groups = vec![];
         for (rec, key) in [(true, "plan.recommended_for"), (false, "plan.more_items")] {
-            let items: Vec<_> = options.iter().filter(|o| (o.need == Need::Recommended) == rec).collect();
+            let items: Vec<OptionSnap> = options
+                .iter()
+                .filter(|o| (o.need == Need::Recommended) == rec)
+                .map(|o| OptionSnap {
+                    id: o.id,
+                    label: pipeline::option_label(o.id).to_string(),
+                    desc: pipeline::option_desc(o.id).to_string(),
+                    on: picks.iter().any(|p| p == o.id),
+                    unusual: o.need == Need::Unusual,
+                    output: ws.as_ref().is_some_and(|w| pipeline::option_output(&w.store, o.id).is_some()),
+                })
+                .collect();
             if items.is_empty() {
                 continue;
             }
             let label = if rec && step == Step::Architecture { tf(key, &[("type", &t(self.ptype.key()))]) } else if rec { t(&format!("{}.items", step.key())) } else { t(key) };
-            let mut grid = div().grid().grid_cols(2).gap(px(8.));
-            for o in items {
-                grid = grid.child(self.option_card(step, o.id, o.need, picks.iter().any(|p| p == o.id), cx));
-            }
-            groups = groups.child(col().gap(px(8.)).child(section_label(label, cx)).child(grid));
+            groups.push(OptionGroup { label, options: items });
         }
-        let footer = row()
-            .gap(px(8.))
-            .child(dot(if fresh == Fresh::Update { p.st_wait } else if fresh == Fresh::UpToDate { p.st_done } else { p.st_idle }, 6.))
-            .child(muted(status, cx))
-            .when(no_reqs, |d| d.child(muted(t("plan.step_needs_reqs"), cx)));
-        let body = col()
-            .max_w(px(880.))
-            .w_full()
-            .mx_auto()
-            .p(px(24.))
-            .gap(px(16.))
-            .child(header)
-            .children(type_picker)
-            .child(groups)
-            .child(footer);
-        div().id("step-page").flex_1().min_h_0().overflow_y_scrollbar().child(body).into_any_element()
+        StepPage {
+            key: format!("{step:?}"),
+            icon: step_icon(step),
+            title: t(step.key()),
+            desc: t(&format!("{}.desc", step.key())),
+            idle: self.busy.is_none(),
+            run_label: if fresh == Fresh::New { t("plan.run_step") } else { t("plan.update") },
+            fresh: match fresh {
+                Fresh::New => "new",
+                Fresh::UpToDate => "up_to_date",
+                Fresh::Update => "update",
+            },
+            status: match fresh {
+                Fresh::New => t("plan.not_run"),
+                Fresh::UpToDate => tf("plan.ran_ago", &[("ago", &ago(st.ran_at))]),
+                Fresh::Update => t("plan.sources_changed"),
+            },
+            no_reqs: self.reqs.is_empty(),
+            ptype: (step == Step::Architecture).then(|| ProjectTypeSnap {
+                label: t(self.ptype.key()),
+                options: ProjectType::ALL.iter().map(|&pt| Choice { key: format!("{pt:?}"), label: t(pt.key()), on: pt == self.ptype }).collect(),
+            }),
+            groups,
+        }
     }
 
-    fn more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let item = |id: &'static str, icon: IconName, label: String, cx: &mut Context<Self>, f: fn(&mut Self, &mut Context<Self>)| {
-            menu_row(id, Some(ico(icon, 14., p.fg3).into_any_element()), label, None, false, cx)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.menu = Menu::None;
-                    f(this, cx);
-                }))
-                .into_any_element()
-        };
-        let mut items = vec![
-            item("pm-ask", IconName::MessageCircleQuestionMark, t("plan.ask_questions"), cx, |this, cx| this.ask_questions(cx)),
-            item("pm-derive", IconName::Sparkles, t("plan.derive"), cx, |this, cx| this.derive(cx)),
-            item("pm-gen", IconName::ListChecks, t("flow.generate_tasks"), cx, |this, cx| this.generate(cx)),
-        ];
-        if !self.offer {
-            items.push(menu_sep(cx));
-            items.push(item("pm-analyse", IconName::ScanSearch, t("plan.analyse"), cx, |this, cx| {
-                this.offer = true;
-                this.view = View::Flow;
-                cx.notify();
-            }));
+    /// "Open" on an option: its diagram (Project opens it) or its file.
+    fn open_output(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(w) = self.state.read(cx).ws.clone() else { return };
+        // The option ids are the pipeline's own (`&'static str`).
+        let Some(id) = Step::ALL.iter().flat_map(|s| pipeline::step_options(*s, self.ptype)).map(|o| o.id).find(|o| *o == id) else { return };
+        match pipeline::option_output(&w.store, id) {
+            Some(pipeline::Output::Diagram(key)) => cx.emit(PlanEvent::OpenDiagram(key)),
+            Some(pipeline::Output::File(path)) => crate::ui::system::open(&path, cx),
+            None => {}
         }
-        menu_w(
-            items,
-            240.,
-            cx.listener(|this, _, _, cx| {
-                this.menu = Menu::None;
-                cx.notify();
-            }),
-            cx,
-        )
-        .into_any_element()
+    }
+
+    fn props(&self, cx: &App) -> Props {
+        Props {
+            view: match self.view {
+                View::Flow => "flow".into(),
+                View::Step(s) => format!("{s:?}"),
+            },
+            busy: self.busy.as_ref().map(|b| b.to_string()),
+            stepper: self.stepper(cx),
+            steps_menu: Step::ALL.iter().map(|&s| StepMenu { key: format!("{s:?}"), label: t(s.key()), icon: step_icon(s), on: self.pstate.step(s).enabled }).collect(),
+            intent: self.intent_snap(),
+            reqs: self.reqs_snap(cx),
+            tasks: self.tasks_snap(cx),
+            step: match self.view {
+                View::Step(s) => Some(self.step_snap(s, cx)),
+                View::Flow => None,
+            },
+        }
     }
 }
 
-/// What the optional steps produced, for the task prompt.
+#[derive(Serialize)]
+struct StepSnap {
+    label: String,
+    icon: Option<&'static str>,
+    done: bool,
+    num: String,
+    view: String,
+    stale: bool,
+    active: bool,
+    removable: Option<String>,
+    is_tasks: bool,
+}
+
+#[derive(Serialize)]
+struct StepMenu {
+    key: String,
+    label: String,
+    icon: &'static str,
+    on: bool,
+}
+
+#[derive(Serialize)]
+struct QuestionSnap {
+    question: String,
+    hint: String,
+    answer: String,
+}
+
+#[derive(Serialize)]
+struct IntentSnap {
+    text: String,
+    rev: u64,
+    has_intent: bool,
+    offer: bool,
+    analyse_diagrams: bool,
+    analyse_ui: bool,
+    interviewing: bool,
+    idea: String,
+    n: u64,
+    questions: Vec<QuestionSnap>,
+}
+
+#[derive(Serialize)]
+struct ReqSnap {
+    id: String,
+    priority: String,
+    level: u8,
+    text: String,
+    wont: bool,
+    open: bool,
+    sel: bool,
+    uncovered: bool,
+    kind: String,
+}
+
+#[derive(Serialize)]
+struct ReqEditor {
+    id: String,
+    n: u64,
+    text: String,
+    acceptance: String,
+    kind: usize,
+    priority: usize,
+    linked: usize,
+}
+
+#[derive(Serialize)]
+struct Labeled {
+    key: String,
+    label: String,
+}
+
+#[derive(Serialize)]
+struct ReqsSnap {
+    update: bool,
+    rows: Vec<ReqSnap>,
+    editor: Option<ReqEditor>,
+    kinds: Vec<Labeled>,
+    prios: Vec<Labeled>,
+    adding: bool,
+    adding_n: u64,
+}
+
+#[derive(Serialize)]
+struct TaskSnap {
+    i: usize,
+    id: String,
+    title: String,
+    status: &'static str,
+    done: bool,
+    linked: bool,
+    sel: bool,
+    ready: bool,
+    branch: Option<String>,
+    agent: Option<String>,
+}
+
+#[derive(Serialize)]
+struct TaskGroup {
+    label: String,
+    rows: Vec<TaskSnap>,
+}
+
+#[derive(Serialize)]
+struct TasksSnap {
+    count: usize,
+    update: bool,
+    n_ready: usize,
+    uncovered: usize,
+    groups: Vec<TaskGroup>,
+}
+
+#[derive(Serialize)]
+struct OptionSnap {
+    id: &'static str,
+    label: String,
+    desc: String,
+    on: bool,
+    unusual: bool,
+    output: bool,
+}
+
+#[derive(Serialize)]
+struct OptionGroup {
+    label: String,
+    options: Vec<OptionSnap>,
+}
+
+#[derive(Serialize)]
+struct Choice {
+    key: String,
+    label: String,
+    on: bool,
+}
+
+#[derive(Serialize)]
+struct ProjectTypeSnap {
+    label: String,
+    options: Vec<Choice>,
+}
+
+#[derive(Serialize)]
+struct StepPage {
+    key: String,
+    icon: &'static str,
+    title: String,
+    desc: String,
+    idle: bool,
+    run_label: String,
+    fresh: &'static str,
+    status: String,
+    no_reqs: bool,
+    ptype: Option<ProjectTypeSnap>,
+    groups: Vec<OptionGroup>,
+}
+
+#[derive(Serialize)]
+struct Props {
+    view: String,
+    busy: Option<String>,
+    stepper: Vec<StepSnap>,
+    steps_menu: Vec<StepMenu>,
+    intent: IntentSnap,
+    reqs: ReqsSnap,
+    tasks: TasksSnap,
+    step: Option<StepPage>,
+}
+
+#[derive(Deserialize)]
+struct ViewArg {
+    view: String,
+}
+
+#[derive(Deserialize)]
+struct StepArg {
+    step: String,
+}
+
+#[derive(Deserialize)]
+struct StepOn {
+    step: String,
+    on: bool,
+}
+
+#[derive(Deserialize)]
+struct TextArg {
+    which: String,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct Answer {
+    i: usize,
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct On {
+    on: bool,
+}
+
+#[derive(Deserialize)]
+struct IdOpt {
+    id: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Id {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct IdIx {
+    id: String,
+    i: usize,
+}
+
+#[derive(Deserialize)]
+struct Key {
+    key: String,
+}
+
+#[derive(Deserialize)]
+struct Pick {
+    step: String,
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct AddReq {
+    text: String,
+}
+
+// What the optional steps produced, for the task prompt.
 fn design_summary(store: &cosmo_core::store::Store) -> String {
     let st = pipeline::state(store);
     let mut lines = vec![];
@@ -1390,12 +1121,11 @@ fn design_summary(store: &cosmo_core::store::Store) -> String {
 
 impl Render for PlanView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        if let Some(text) = self.pending_intent.take() {
-            let focused = self.intent.read(cx).focus_handle(cx).is_focused(window);
-            if !focused {
-                self.intent.update(cx, |s, cx| s.set_value(text, window, cx));
-            }
+        if !self.intent_focused
+            && let Some(text) = self.pending_intent.take()
+        {
+            self.intent = text;
+            self.intent_rev += 1;
         }
         if let View::Step(s) = self.view
             && !self.pstate.step(s).enabled
@@ -1403,34 +1133,113 @@ impl Render for PlanView {
         {
             self.view = View::Flow;
         }
-        let stepper = self.stepper(cx);
-        let header = row()
-            .h(px(48.))
-            .flex_none()
-            .pl(px(16.))
-            .pr(px(12.))
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(p.sheet_line)
-            .child(div().flex_1().min_w_0().overflow_hidden().child(stepper))
-            .when_some(self.busy.clone(), |d, b| d.child(busy(b, cx)))
-            .when(self.busy.is_none() && self.view == View::Flow, |d| {
-                d.child(btn_icon("regen", IconName::Sparkles, t("plan.regenerate"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                    if this.reqs.is_empty() { this.derive(cx) } else { this.generate(cx) }
-                })))
-            })
-            .child(
-                col()
-                    .child(icon_button_sized("plan-more", IconName::Ellipsis, t("common.more"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.menu = if this.menu == Menu::More { Menu::None } else { Menu::More };
-                        cx.notify();
-                    })))
-                    .when(self.menu == Menu::More, |d| d.child(self.more_menu(cx))),
-            );
-        let body = match self.view {
-            View::Flow => self.flow(window, cx),
-            View::Step(s) => self.step_page(s, cx),
-        };
+        let me = cx.entity().downgrade();
+        let surface = jsui::surface("plan", "plan")
+            .props(self.props(cx))
+            .on("view", on(&me, |this, p: ViewArg, _, cx| {
+                this.view = step_of(&p.view).map(View::Step).unwrap_or(View::Flow);
+                cx.notify();
+            }))
+            .on("regen", on(&me, |this, _: Value, _, cx| if this.reqs.is_empty() { this.derive(cx) } else { this.generate(cx) }))
+            .on("ask", on(&me, |this, _: Value, _, cx| this.ask_questions(cx)))
+            .on("derive", on(&me, |this, _: Value, _, cx| this.derive(cx)))
+            .on("generate", on(&me, |this, _: Value, _, cx| this.generate(cx)))
+            .on("offer", on(&me, |this, _: Value, _, cx| {
+                this.offer = true;
+                this.view = View::Flow;
+                cx.notify();
+            }))
+            .on("step_enabled", on(&me, |this, p: StepOn, _, cx| {
+                if let Some(s) = step_of(&p.step) {
+                    this.set_step_enabled(s, p.on, cx);
+                }
+            }))
+            .on("remove_step", on(&me, |this, p: StepArg, _, cx| {
+                if let Some(s) = step_of(&p.step) {
+                    this.remove_step(s, cx);
+                }
+            }))
+            .on("text", on(&me, |this, p: TextArg, _, _| match p.which.as_str() {
+                "intent" => this.intent = p.text,
+                "req_text" => this.req_text = p.text,
+                _ => this.req_acc = p.text,
+            }))
+            .on("intent_focus", on(&me, |this, p: On, _, cx| {
+                this.intent_focused = p.on;
+                if !p.on {
+                    this.save_intent(cx);
+                    // A change on disk that waited for the field.
+                    cx.notify();
+                }
+            }))
+            .on("answer", on(&me, |this, p: Answer, _, _| {
+                if let Some(q) = this.interview.questions.get_mut(p.i) {
+                    q.answer = p.text;
+                }
+            }))
+            .on("answers_blur", on(&me, |this, _: Value, _, cx| this.collect_answers(cx)))
+            .on("write_intent", on(&me, |this, _: Value, _, cx| this.write_intent(cx)))
+            .on("skip_interview", on(&me, |this, _: Value, _, cx| this.skip_interview(cx)))
+            .on("toggle_diagrams", on(&me, |this, _: Value, _, cx| {
+                this.analyse_diagrams = !this.analyse_diagrams;
+                cx.notify();
+            }))
+            .on("toggle_ui", on(&me, |this, _: Value, _, cx| {
+                this.analyse_ui = !this.analyse_ui;
+                cx.notify();
+            }))
+            .on("analyse", on(&me, |this, _: Value, _, cx| this.analyse(cx)))
+            .on("not_now", on(&me, |this, _: Value, _, cx| this.dismiss_offer(cx)))
+            .on("select_req", on(&me, |this, p: IdOpt, _, cx| this.select_req(p.id, cx)))
+            .on("req_blur", on(&me, |this, _: Value, _, cx| this.save_req_edits(cx)))
+            .on("req_kind", on(&me, |this, p: IdIx, _, cx| {
+                if let Some(&k) = ReqKind::ALL.get(p.i) {
+                    this.edit_req(&p.id, |r| r.kind = k, cx);
+                }
+            }))
+            .on("req_priority", on(&me, |this, p: IdIx, _, cx| {
+                if let Some(&pr) = Priority::ALL.get(p.i) {
+                    this.edit_req(&p.id, |r| r.priority = pr, cx);
+                }
+            }))
+            .on("delete_req", on(&me, |this, p: Id, _, cx| this.delete_req(p.id, cx)))
+            .on("adding", on(&me, |this, p: On, _, cx| {
+                if p.on && !this.adding {
+                    this.adding_n += 1;
+                }
+                this.adding = p.on;
+                cx.notify();
+            }))
+            .on("add_req", on(&me, |this, p: AddReq, _, cx| this.add_req(p.text, cx)))
+            .on("select_task", on(&me, |this, p: Id, _, cx| {
+                this.save_req_edits(cx);
+                this.selected_req = None;
+                this.selected_task = if this.selected_task.as_deref() == Some(p.id.as_str()) { None } else { Some(p.id) };
+                cx.notify();
+            }))
+            .on("run_task", on(&me, |this, p: Id, _, cx| this.run_tasks(vec![p.id], cx)))
+            .on("run_ready", on(&me, |this, _: Value, _, cx| {
+                let ready = this.ready(cx);
+                this.run_tasks(ready, cx);
+            }))
+            .on("run_step", on(&me, |this, p: StepArg, _, cx| {
+                if let Some(s) = step_of(&p.step) {
+                    this.run_step(s, false, cx);
+                }
+            }))
+            .on("project_type", on(&me, |this, p: Key, _, cx| {
+                if let Some(&pt) = ProjectType::ALL.iter().find(|pt| format!("{pt:?}") == p.key) {
+                    this.set_project_type(pt, cx);
+                }
+            }))
+            .on("pick", on(&me, |this, p: Pick, _, cx| {
+                if let Some(s) = step_of(&p.step)
+                    && let Some(o) = pipeline::step_options(s, this.ptype).into_iter().find(|o| o.id == p.id)
+                {
+                    this.toggle_pick(s, o.id, cx);
+                }
+            }))
+            .on("open_output", on(&me, |this, p: Id, _, cx| this.open_output(&p.id, cx)));
         let confirm = self.removing.map(|s| {
             let c = Confirm { title: tf("plan.remove_step_title", &[("step", &t(s.key()))]), body: t("plan.remove_step_body"), action: t("common.remove"), danger: true };
             confirm_dialog(
@@ -1447,6 +1256,7 @@ impl Render for PlanView {
                 cx,
             )
         });
-        col().size_full().child(header).child(body).children(confirm)
+        // The asking dialog is the app's confirm (a script surface too).
+        div().size_full().child(surface).children(confirm)
     }
 }

@@ -2,13 +2,11 @@
 //! kind), the diagram's own properties, and alignment for a multi-selection.
 //! Every field edits the drawing at once; typing in one field is one undo step.
 
-use super::{DiagramsPage, Menu, Sel, node_icon};
-use crate::theme::pal;
+use super::{DiagramsPage, node_icon};
 use crate::ui::*;
 use cosmo_core::diagrams::{self, Diagram, Edge, Kind, Node, Num, NumOrStr, Tri, hw, nn};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
 
 const MULTILINE: &[&str] = &[
     "description",
@@ -331,6 +329,72 @@ fn set_doc(d: &mut Diagram, key: &str, v: &str) {
     }
 }
 
+/// One row of the inspector as the script draws it.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Item {
+    Choice { key: &'static str, label: String, current: String, options: Vec<Opt> },
+    Chips { key: &'static str, label: String, options: Vec<Opt> },
+    Text { key: &'static str, label: String, value: String, multiline: bool, mono: bool },
+    Ends { from: String, to: String },
+    Buttons { buttons: Vec<Button> },
+    Align { buttons: Vec<Button> },
+    Label { text: String },
+    Warn { text: String },
+}
+
+#[derive(Serialize)]
+pub(crate) struct Opt {
+    value: String,
+    label: String,
+    on: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Button {
+    id: &'static str,
+    icon: &'static str,
+    label: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct InspectorSnap {
+    n: u64,
+    label_focus: u64,
+    title: String,
+    icon: Option<&'static str>,
+    can_delete: bool,
+    items: Vec<Item>,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct FieldArg {
+    pub key: String,
+    pub text: String,
+}
+
+#[derive(Deserialize)]
+pub(crate) struct ChoiceArg {
+    pub key: String,
+    pub value: String,
+}
+
+fn opts(options: Vec<(String, String)>, current: &str) -> Vec<Opt> {
+    options.into_iter().map(|(value, label)| Opt { on: value == current, value, label }).collect()
+}
+
+fn choice(key: &'static str, label: String, current: String, options: Vec<(String, String)>) -> Item {
+    let shown = options.iter().find(|o| o.0 == current).map(|o| o.1.clone()).unwrap_or(if current.is_empty() { "—".to_string() } else { current.clone() });
+    Item::Choice { key, label, current: shown, options: opts(options, &current) }
+}
+
+fn chips(key: &'static str, label: String, current: &str, options: &[(&str, String)]) -> Item {
+    Item::Chips { key, label, options: options.iter().map(|(v, l)| Opt { value: v.to_string(), label: l.clone(), on: *v == current }).collect() }
+}
+
+/// The choice fields `set_choice` knows.
+const CHOICES: &[&str] = &["type", "part", "ip_type", "platform", "frame", "message_type", "bus", "iface", "source_pin", "target_pin"];
+
 impl DiagramsPage {
     /// The value of a field for the current selection.
     fn field_value(&self, key: &str) -> String {
@@ -344,83 +408,50 @@ impl DiagramsPage {
         get_doc(doc, key)
     }
 
-    /// The input of a field (created on first use).
-    fn ensure_field(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
-        if MULTILINE.contains(&key) {
-            if self.areas.contains_key(key) {
-                return;
-            }
-            let area = cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 12));
-            let value = self.field_value(key);
-            self.syncing = true;
-            area.update(cx, |s, cx| s.set_value(value, window, cx));
-            self.syncing = false;
-            self._subs.push(cx.subscribe(&area, move |this, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    this.apply_field(key, cx);
-                }
-            }));
-            self.areas.insert(key, area);
-        } else {
-            if self.inputs.contains_key(key) {
-                return;
-            }
-            let input = cx.new(|cx| InputState::new(window, cx));
-            let value = self.field_value(key);
-            self.syncing = true;
-            input.update(cx, |s, cx| s.set_value(value, window, cx));
-            self.syncing = false;
-            self._subs.push(cx.subscribe(&input, move |this, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    this.apply_field(key, cx);
-                }
-            }));
-            self.inputs.insert(key, input);
-        }
+    /// Start every field again from the selection (after it or the drawing
+    /// changed elsewhere): the script's fields get a new round.
+    pub(crate) fn sync_inspector(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
+        self.insp_n += 1;
+        cx.notify();
     }
 
-    /// Fill every field from the selection (after it or the drawing changed).
-    pub(crate) fn sync_inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.syncing = true;
-        let keys: Vec<&'static str> = self.inputs.keys().copied().collect();
-        for k in keys {
-            let v = self.field_value(k);
-            if let Some(i) = self.inputs.get(k).cloned() {
-                i.update(cx, |s, cx| s.set_value(v, window, cx));
-            }
+    /// The text fields shown for the selection (their keys, `'static`).
+    fn text_keys(&self) -> Vec<&'static str> {
+        let Some(doc) = &self.doc else { return vec![] };
+        let kind = doc.kind();
+        if let Some(n) = self.sel.single_node().and_then(|id| doc.node(id)) {
+            return node_fields(kind, n);
         }
-        let keys: Vec<&'static str> = self.areas.keys().copied().collect();
-        for k in keys {
-            let v = self.field_value(k);
-            if let Some(a) = self.areas.get(k).cloned() {
-                a.update(cx, |s, cx| s.set_value(v, window, cx));
-            }
+        if let Some(e) = self.sel.single_edge().and_then(|ix| doc.edges.get(ix)) {
+            return edge_fields(kind, e);
         }
-        self.syncing = false;
+        if self.show_doc {
+            let mut keys: Vec<&'static str> = DOC_FIELDS.to_vec();
+            if kind == Kind::NnArchitecture {
+                keys.extend(MODEL_FIELDS);
+            }
+            return keys;
+        }
+        vec![]
     }
 
-    fn apply_field(&mut self, key: &'static str, cx: &mut Context<Self>) {
-        if self.syncing {
-            return;
-        }
-        let text = match (self.inputs.get(key), self.areas.get(key)) {
-            (Some(i), _) => i.read(cx).value().to_string(),
-            (_, Some(a)) => a.read(cx).value().to_string(),
-            _ => return,
-        };
+    /// Text typed into field `key`: the drawing follows at once (typing in
+    /// one field is one undo step).
+    pub(crate) fn apply_field(&mut self, key: &str, text: &str, cx: &mut Context<Self>) {
+        let Some(key) = self.text_keys().into_iter().find(|k| *k == key) else { return };
         let Some(mut doc) = self.doc.clone() else { return };
         if let Some(id) = self.sel.single_node().map(str::to_string) {
             let Some(n) = doc.node_mut(&id) else { return };
             if get_node(n, key) == text {
                 return;
             }
-            set_node(n, key, &text);
+            set_node(n, key, text);
         } else if let Some(ix) = self.sel.single_edge() {
             let Some(e) = doc.edges.get_mut(ix) else { return };
             if get_edge(e, key) == text {
                 return;
             }
-            set_edge(e, key, &text);
+            set_edge(e, key, text);
             if key == "order" {
                 diagrams::renumber(&mut doc);
             }
@@ -428,7 +459,7 @@ impl DiagramsPage {
             if get_doc(&doc, key) == text {
                 return;
             }
-            set_doc(&mut doc, key, &text);
+            set_doc(&mut doc, key, text);
         } else {
             return;
         }
@@ -438,9 +469,9 @@ impl DiagramsPage {
     }
 
     /// Set a dropdown / segmented value on the selection.
-    fn set_choice(&mut self, field: &'static str, value: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_choice(&mut self, field: &str, value: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(field) = CHOICES.iter().copied().find(|c| *c == field) else { return };
         let Some(mut doc) = self.doc.clone() else { return };
-        self.menu = None;
         if let Some(id) = self.sel.single_node().map(str::to_string) {
             if field == "frame" {
                 for n in doc.nodes.iter_mut() {
@@ -484,7 +515,7 @@ impl DiagramsPage {
         self.sync_inspector(window, cx);
     }
 
-    fn reverse_edge(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn reverse_edge(&mut self, cx: &mut Context<Self>) {
         let (Some(ix), Some(mut doc)) = (self.sel.single_edge(), self.doc.clone()) else { return };
         if let Some(e) = doc.edges.get_mut(ix) {
             std::mem::swap(&mut e.source, &mut e.target);
@@ -495,7 +526,7 @@ impl DiagramsPage {
     }
 
     /// Sequence diagrams: move a message up / down, a participant left / right.
-    fn move_seq(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn move_seq(&mut self, delta: i32, window: &mut Window, cx: &mut Context<Self>) {
         let Some(mut doc) = self.doc.clone() else { return };
         if let Some(ix) = self.sel.single_edge() {
             let order = diagrams::sorted_messages(&doc);
@@ -522,7 +553,7 @@ impl DiagramsPage {
     }
 
     /// Align the selected boxes: 0 left, 1 centre, 2 right, 3 top, 4 middle, 5 bottom.
-    fn align(&mut self, how: u8, cx: &mut Context<Self>) {
+    pub(crate) fn align(&mut self, how: u8, cx: &mut Context<Self>) {
         let Some(mut doc) = self.doc.clone() else { return };
         let boxes: Vec<(String, diagrams::layout::Rect)> = self.sel.nodes.iter().filter_map(|id| doc.node(id).map(|n| (id.clone(), diagrams::layout::box_of(n)))).collect();
         if boxes.len() < 2 {
@@ -545,84 +576,42 @@ impl DiagramsPage {
         self.commit(doc, None, cx);
     }
 
-    fn text_field_row(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        self.ensure_field(key, window, cx);
-        let label = t(&format!("diagrams.f_{key}"));
-        if let Some(a) = self.areas.get(key) {
-            field(label, div().font_family(if matches!(key, "attributes" | "methods" | "columns" | "params" | "pins" | "ports" | "code") { crate::fonts::MONO } else { crate::fonts::UI }).child(Textarea::new(a)), cx).into_any_element()
-        } else {
-            let i = self.inputs.get(key).cloned().expect("input");
-            let focused = is_focused(&i, window, cx);
-            field(label, text_field(&i, focused, cx), cx).into_any_element()
+    fn text_item(&self, key: &'static str) -> Item {
+        Item::Text {
+            key,
+            label: t(&format!("diagrams.f_{key}")),
+            value: self.field_value(key),
+            multiline: MULTILINE.contains(&key),
+            mono: matches!(key, "attributes" | "methods" | "columns" | "params" | "pins" | "ports" | "code"),
         }
     }
 
-    fn choice(&self, key: &'static str, label: String, current: String, options: Vec<(String, String)>, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.menu == Some(Menu::Field(key));
-        let items: Vec<AnyElement> = options
-            .iter()
-            .enumerate()
-            .map(|(i, (value, text))| {
-                let v = value.clone();
-                menu_item(SharedString::from(format!("{key}-{i}")), text.clone(), *value == current, cx).on_click(cx.listener(move |this, _, w, cx| this.set_choice(key, v.clone(), w, cx))).into_any_element()
-            })
-            .collect();
-        let shown = options.iter().find(|o| o.0 == current).map(|o| o.1.clone()).unwrap_or(if current.is_empty() { "—".to_string() } else { current.clone() });
-        field(
-            label,
-            col()
-                .child(select(SharedString::from(format!("sel-{key}")), shown, None, open, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    this.menu = if this.menu == Some(Menu::Field(key)) { None } else { Some(Menu::Field(key)) };
-                    cx.notify();
-                })))
-                .when(open, |d| d.child(menu_w(items, 220., Self::close_menu(cx), cx))),
-            cx,
-        )
-        .into_any_element()
-    }
-
-    fn chips(&self, key: &'static str, label: String, current: &str, options: &[(&str, String)], cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let items: Vec<AnyElement> = options
-            .iter()
-            .map(|(value, text)| {
-                let v = value.to_string();
-                seg(SharedString::from(format!("{key}-{value}")), text.clone(), current == *value, cx)
-                    .border_1()
-                    .border_color(p.line)
-                    .on_click(cx.listener(move |this, _, w, cx| this.set_choice(key, v.clone(), w, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        field(label, div().flex().flex_wrap().gap(px(4.)).children(items), cx).into_any_element()
-    }
-
-    pub(crate) fn inspector(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = pal(cx);
+    /// What the inspector shows for the selection (`None`: it is closed).
+    pub(crate) fn inspector_snap(&self) -> Option<InspectorSnap> {
         let doc = self.doc.clone()?;
         let kind = doc.kind();
         let (node_types, edge_types) = kind.rules();
-        let mut body: Vec<AnyElement> = vec![];
+        let mut items: Vec<Item> = vec![];
         let title: String;
         if let Some(id) = self.sel.single_node().map(str::to_string) {
             let n = doc.node(&id)?.clone();
             title = t(&format!("dnode.{}", n.node_type));
             let types: Vec<(String, String)> = node_types.iter().map(|t2| (t2.to_string(), t(&format!("dnode.{t2}")))).collect();
-            body.push(self.choice("type", t("diagrams.type"), n.node_type.clone(), types, cx));
+            items.push(choice("type", t("diagrams.type"), n.node_type.clone(), types));
             if n.node_type == "part" {
-                let opts = hw::PART_KINDS.iter().map(|k| (k.to_string(), t(&format!("dpart.{k}")))).collect();
-                body.push(self.choice("part", t("diagrams.f_part"), n.data.part.clone().unwrap_or_default(), opts, cx));
+                let o = hw::PART_KINDS.iter().map(|k| (k.to_string(), t(&format!("dpart.{k}")))).collect();
+                items.push(choice("part", t("diagrams.f_part"), n.data.part.clone().unwrap_or_default(), o));
             }
             if n.node_type == "ip" {
-                let opts = hw::IP_TYPES.iter().map(|k| (k.to_string(), t(&format!("dpart.{k}")))).collect();
-                body.push(self.choice("ip_type", t("diagrams.f_ip_type"), n.data.ip_type.clone().unwrap_or_default(), opts, cx));
+                let o = hw::IP_TYPES.iter().map(|k| (k.to_string(), t(&format!("dpart.{k}")))).collect();
+                items.push(choice("ip_type", t("diagrams.f_ip_type"), n.data.ip_type.clone().unwrap_or_default(), o));
             }
             if n.node_type == "screen" {
                 let cur = n.data.platform.clone().unwrap_or_else(|| "mobile".into());
-                body.push(self.chips("platform", t("diagrams.f_platform"), &cur, &[("mobile", t("diagrams.mobile")), ("web", t("diagrams.web"))], cx));
+                items.push(chips("platform", t("diagrams.f_platform"), &cur, &[("mobile", t("diagrams.mobile")), ("web", t("diagrams.web"))]));
             }
             for key in node_fields(kind, &n) {
-                body.push(self.text_field_row(key, window, cx));
+                items.push(self.text_item(key));
             }
             // the frame it sits in
             if kind != Kind::UmlSequence {
@@ -631,128 +620,92 @@ impl DiagramsPage {
                     .collect();
                 if frames.len() > 1 {
                     let cur = diagrams::parent_map(&doc).get(&n.id).cloned().unwrap_or_default();
-                    body.push(self.choice("frame", t("diagrams.frame"), cur, frames, cx));
+                    items.push(choice("frame", t("diagrams.frame"), cur, frames));
                 }
             } else {
-                body.push(
-                    row()
-                        .gap(px(6.))
-                        .child(btn_icon("seq-left", IconName::ArrowLeft, t("diagrams.move_left"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, w, cx| this.move_seq(-1, w, cx))))
-                        .child(btn_icon("seq-right", IconName::ArrowRight, t("diagrams.move_right"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, w, cx| this.move_seq(1, w, cx))))
-                        .into_any_element(),
-                );
+                items.push(Item::Buttons {
+                    buttons: vec![Button { id: "seq-left", icon: "arrow-left", label: t("diagrams.move_left") }, Button { id: "seq-right", icon: "arrow-right", label: t("diagrams.move_right") }],
+                });
             }
         } else if let Some(ix) = self.sel.single_edge() {
             let e = doc.edges.get(ix)?.clone();
             title = t(&format!("dedge.{}", e.edge_type));
             let from = doc.node(&e.source).map(|n| n.label.clone()).unwrap_or_default();
             let to = doc.node(&e.target).map(|n| n.label.clone()).unwrap_or_default();
-            body.push(row().gap(px(6.)).child(tag(from, Tone::Neutral, cx)).child(ico(IconName::ArrowRight, 12., p.fg4)).child(tag(to, Tone::Neutral, cx)).into_any_element());
+            items.push(Item::Ends { from, to });
             let types: Vec<(&str, String)> = edge_types.iter().map(|t2| (*t2, t(&format!("dedge.{t2}")))).collect();
             if types.len() > 1 {
-                body.push(self.chips("type", t("diagrams.type"), &e.edge_type, &types, cx));
+                items.push(chips("type", t("diagrams.type"), &e.edge_type, &types));
             }
             if e.edge_type == "message" {
                 let cur = e.data.message_type.clone().unwrap_or_else(|| "sync".into());
-                let opts: Vec<(&str, String)> = ["sync", "async", "reply", "create"].iter().map(|m| (*m, t(&format!("diagrams.msg_{m}")))).collect();
-                body.push(self.chips("message_type", t("diagrams.f_message_type"), &cur, &opts, cx));
+                let o: Vec<(&str, String)> = ["sync", "async", "reply", "create"].iter().map(|m| (*m, t(&format!("diagrams.msg_{m}")))).collect();
+                items.push(chips("message_type", t("diagrams.f_message_type"), &cur, &o));
             }
             if e.edge_type == "net" {
-                let opts = std::iter::once((String::new(), "—".to_string())).chain(hw::BUSES.iter().map(|b| (b.to_string(), b.to_string()))).collect();
-                body.push(self.choice("bus", t("diagrams.f_bus"), e.data.bus.clone().unwrap_or_default(), opts, cx));
+                let o = std::iter::once((String::new(), "—".to_string())).chain(hw::BUSES.iter().map(|b| (b.to_string(), b.to_string()))).collect();
+                items.push(choice("bus", t("diagrams.f_bus"), e.data.bus.clone().unwrap_or_default(), o));
             }
             if e.edge_type == "signal" {
-                let opts = std::iter::once((String::new(), "—".to_string())).chain(hw::IFACES.iter().map(|b| (b.to_string(), b.to_string()))).collect();
-                body.push(self.choice("iface", t("diagrams.f_iface"), e.data.iface.clone().unwrap_or_default(), opts, cx));
+                let o = std::iter::once((String::new(), "—".to_string())).chain(hw::IFACES.iter().map(|b| (b.to_string(), b.to_string()))).collect();
+                items.push(choice("iface", t("diagrams.f_iface"), e.data.iface.clone().unwrap_or_default(), o));
             }
             for key in edge_fields(kind, &e) {
-                body.push(self.text_field_row(key, window, cx));
+                items.push(self.text_item(key));
             }
             if kind.is_hardware() {
                 for (key, node, cur) in [("source_pin", &e.source, e.data.source_pin.clone()), ("target_pin", &e.target, e.data.target_pin.clone())] {
                     let pins = doc.node(node).map(hw::pin_names).unwrap_or_default();
                     if !pins.is_empty() {
-                        let opts = std::iter::once((String::new(), t("diagrams.pin_none"))).chain(pins.into_iter().map(|p| (p.clone(), p))).collect();
-                        body.push(self.choice(key, t(&format!("diagrams.f_{key}")), cur.unwrap_or_default(), opts, cx));
+                        let o = std::iter::once((String::new(), t("diagrams.pin_none"))).chain(pins.into_iter().map(|p| (p.clone(), p))).collect();
+                        items.push(choice(key, t(&format!("diagrams.f_{key}")), cur.unwrap_or_default(), o));
                     }
                 }
             }
+            let mut buttons = vec![];
             if kind == Kind::UmlSequence {
-                body.push(
-                    row()
-                        .gap(px(6.))
-                        .child(btn_icon("seq-up", IconName::ArrowUp, t("diagrams.move_up"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, w, cx| this.move_seq(-1, w, cx))))
-                        .child(btn_icon("seq-down", IconName::ArrowDown, t("diagrams.move_down"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, w, cx| this.move_seq(1, w, cx))))
-                        .into_any_element(),
-                );
+                buttons.push(Button { id: "seq-up", icon: "arrow-up", label: t("diagrams.move_up") });
+                buttons.push(Button { id: "seq-down", icon: "arrow-down", label: t("diagrams.move_down") });
             }
-            body.push(btn_icon("reverse-edge", IconName::ArrowLeftRight, t("diagrams.reverse"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| this.reverse_edge(cx))).into_any_element());
+            buttons.push(Button { id: "reverse-edge", icon: "arrow-left-right", label: t("diagrams.reverse") });
+            items.push(Item::Buttons { buttons });
         } else if !self.sel.is_empty() {
             title = tf("diagrams.selected_n", &[("n", &(self.sel.nodes.len() + self.sel.edges.len()).to_string())]);
             if self.sel.nodes.len() >= 2 {
-                let icons = [
-                    (IconName::AlignStartVertical, "diagrams.align_left"),
-                    (IconName::AlignCenterVertical, "diagrams.align_center"),
-                    (IconName::AlignEndVertical, "diagrams.align_right"),
-                    (IconName::AlignStartHorizontal, "diagrams.align_top"),
-                    (IconName::AlignCenterHorizontal, "diagrams.align_middle"),
-                    (IconName::AlignEndHorizontal, "diagrams.align_bottom"),
-                ];
-                let buttons: Vec<AnyElement> = icons
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, (icon, key))| icon_button(SharedString::from(format!("align-{i}")), icon, t(key), cx).on_click(cx.listener(move |this, _, _, cx| this.align(i as u8, cx))).into_any_element())
-                    .collect();
-                body.push(field(t("diagrams.align"), row().gap(px(2.)).children(buttons), cx).into_any_element());
+                let b = |icon, key: &str| Button { id: "align", icon, label: t(key) };
+                items.push(Item::Align {
+                    buttons: vec![
+                        b("align-start-vertical", "diagrams.align_left"),
+                        b("align-center-vertical", "diagrams.align_center"),
+                        b("align-end-vertical", "diagrams.align_right"),
+                        b("align-start-horizontal", "diagrams.align_top"),
+                        b("align-center-horizontal", "diagrams.align_middle"),
+                        b("align-end-horizontal", "diagrams.align_bottom"),
+                    ],
+                });
             }
         } else if self.show_doc {
             title = t("diagrams.properties");
             for key in DOC_FIELDS {
-                body.push(self.text_field_row(key, window, cx));
+                items.push(self.text_item(key));
             }
             if kind == Kind::NnArchitecture {
-                body.push(section_label(t("diagrams.model"), cx).into_any_element());
+                items.push(Item::Label { text: t("diagrams.model") });
                 for key in MODEL_FIELDS {
-                    body.push(self.text_field_row(key, window, cx));
+                    items.push(self.text_item(key));
                 }
             }
             let problems = doc.problems();
             if !problems.is_empty() {
-                body.push(section_label(tf("diagrams.problems", &[("n", &problems.len().to_string())]), cx).into_any_element());
+                items.push(Item::Label { text: tf("diagrams.problems", &[("n", &problems.len().to_string())]) });
                 for pr in problems {
-                    body.push(div().text_size(px(12.)).text_color(p.st_wait_text).child(pr).into_any_element());
+                    items.push(Item::Warn { text: pr });
                 }
             }
         } else {
             return None;
         }
-        let lead = self.sel.single_node().and_then(|id| doc.node(id)).map(|n| ico(node_icon(&n.node_type), 14., p.fg3).into_any_element());
-        Some(
-            col()
-                .w(px(300.))
-                .h_full()
-                .flex_none()
-                .border_l_1()
-                .border_color(p.sheet_line)
-                .bg(p.sheet)
-                .child(
-                    row()
-                        .h(px(40.))
-                        .pl(px(14.))
-                        .pr(px(8.))
-                        .gap(px(8.))
-                        .border_b_1()
-                        .border_color(p.sheet_line)
-                        .children(lead)
-                        .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(title))
-                        .when(!self.sel.is_empty(), |d| d.child(icon_button("insp-del", IconName::Trash, t("common.delete"), cx).on_click(cx.listener(|this, _, w, cx| this.delete_selected(w, cx)))))
-                        .child(icon_button("insp-close", IconName::X, t("common.close"), cx).on_click(cx.listener(|this, _, w, cx| {
-                            this.show_doc = false;
-                            this.select(Sel::default(), w, cx);
-                        }))),
-                )
-                .child(scroll("inspector").child(col().p(px(14.)).gap(px(12.)).children(body)))
-                .into_any_element(),
-        )
+        let icon = self.sel.single_node().and_then(|id| doc.node(id)).map(|n| node_icon(&n.node_type));
+        Some(InspectorSnap { n: self.insp_n, label_focus: self.label_focus, title, icon, can_delete: !self.sel.is_empty(), items })
     }
 }

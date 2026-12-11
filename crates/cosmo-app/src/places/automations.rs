@@ -6,30 +6,37 @@
 //! Edit open the editor (editor dialog), which starts from
 //! templates. The scheduler itself is [`crate::automations`].
 
+//!
+//! Drawn by the UI script `ui/surfaces/automations.js`; this entity is its
+//! controller. The editor's fields are the script's: what is typed comes
+//! back with `input` and is kept here until Save.
+
+use super::natives::{self, on};
+use crate::automations::same_folder;
+use crate::jsui;
 use crate::state::{AppState, Place};
-use crate::theme::pal;
 use crate::ui::agent_picker::enabled_agents;
 use crate::ui::*;
 use cosmo_core::automations::schedule::{self, Describe, Preset};
-use cosmo_core::automations::{self, Automation, Draft, Precheck, Run, RunStatus, Trigger, WorkspaceMode, extra_args};
-use crate::automations::same_folder;
+use cosmo_core::automations::{self, Automation, Draft, Precheck, Run, RunStatus, Trigger, WorkspaceMode, extra_args, precheck};
 use cosmo_core::providers::AgentKind;
 use cosmo_core::session::limits::clock;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::path::PathBuf;
 
-/// One of the automation templates: id, preset, (hour, minute), day,
-/// missed-run grace (minutes).
-type Template = (&'static str, Preset, (u8, u8), u8, u32);
+/// One of the automation templates: id, preset, (hour, minute), day. Its
+/// catch-up window is the core's default
+/// ([`automations::DEFAULT_GRACE_MINUTES`]), as for any new automation.
+type Template = (&'static str, Preset, (u8, u8), u8);
 
 /// Automation templates.
 const TEMPLATES: [Template; 4] = [
-    ("repo_health", Preset::Weekdays, (9, 0), 1, 720),
-    ("release_prep", Preset::Weekly, (14, 0), 4, 1440),
-    ("recurring_review", Preset::Daily, (16, 30), 1, 180),
-    ("maintenance", Preset::Hourly, (0, 15), 1, 30),
+    ("repo_health", Preset::Weekdays, (9, 0), 1),
+    ("release_prep", Preset::Weekly, (14, 0), 4),
+    ("recurring_review", Preset::Daily, (16, 30), 1),
+    ("maintenance", Preset::Hourly, (0, 15), 1),
 ];
 
 const DAY_KEYS: [&str; 7] = ["automations.day.sun", "automations.day.mon", "automations.day.tue", "automations.day.wed", "automations.day.thu", "automations.day.fri", "automations.day.sat"];
@@ -42,34 +49,33 @@ enum Target {
     NewPerRun,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Menu {
-    Agent,
-    Model,
-    Target,
-    Template,
-}
-
+/// The editor's state; its text fields are the script's, their text kept
+/// here as typed (`n` names this editing round: a new round, new fields).
 struct Editor {
+    n: u64,
     id: Option<String>,
     workspace: PathBuf,
-    name: Entity<InputState>,
-    prompt: Entity<TextareaState>,
+    name: String,
+    prompt: String,
     /// `None`: a custom cron or RRULE.
     preset: Option<Preset>,
-    time: Entity<InputState>,
+    time: String,
+    /// Bumped when Rust sets the time (switching to and from Hourly).
+    time_rev: u64,
     day: u8,
-    custom: Entity<InputState>,
-    timezone: Entity<InputState>,
+    custom: String,
+    timezone: String,
     agent: AgentKind,
     model: String,
     target: Target,
     worktrees: Vec<cosmo_core::worktrees::WorktreeInfo>,
-    precheck: Entity<InputState>,
-    precheck_timeout: Entity<InputState>,
+    precheck: String,
+    precheck_timeout: String,
     reuse: bool,
-    extra: Entity<InputState>,
-    grace: Entity<InputState>,
+    extra: String,
+    /// Bumped with the agent (its placeholder changes).
+    extra_rev: u64,
+    grace: String,
     enabled: bool,
     error: Option<String>,
 }
@@ -78,11 +84,157 @@ pub struct AutomationsView {
     state: Entity<AppState>,
     selected: Option<String>,
     all: bool,
-    search: Entity<InputState>,
+    /// The search field's text (the script's field).
+    search: String,
     editor: Option<Editor>,
-    menu: Option<Menu>,
+    editors: u64,
     confirm_delete: Option<String>,
+    focus: FocusHandle,
     _subs: Vec<Subscription>,
+}
+
+#[derive(Serialize)]
+struct RowSnap {
+    id: String,
+    name: String,
+    agent: String,
+    enabled: bool,
+    sub: String,
+    next: String,
+}
+
+#[derive(Serialize)]
+struct TemplateSnap {
+    id: &'static str,
+    category: String,
+    label: String,
+    desc: String,
+}
+
+#[derive(Serialize)]
+struct RunSnap {
+    id: String,
+    status: String,
+    tone: &'static str,
+    when: String,
+    trigger: String,
+    detail: String,
+    session: bool,
+    rerun: bool,
+}
+
+#[derive(Serialize)]
+struct DetailSnap {
+    id: String,
+    name: String,
+    agent: String,
+    enabled: bool,
+    deleting: bool,
+    info: Vec<(String, String)>,
+    prompt: String,
+    runs: Vec<RunSnap>,
+}
+
+#[derive(Serialize)]
+struct Choice {
+    id: String,
+    label: String,
+    on: bool,
+}
+
+#[derive(Serialize)]
+struct DaySnap {
+    d: u8,
+    label: String,
+}
+
+#[derive(Serialize)]
+struct EditorSnap {
+    n: u64,
+    is_new: bool,
+    name: String,
+    prompt: String,
+    presets: Vec<String>,
+    preset: usize,
+    custom_preset: bool,
+    hourly: bool,
+    weekly: bool,
+    time: String,
+    time_rev: u64,
+    custom: String,
+    day: u8,
+    days: Vec<DaySnap>,
+    timezone: String,
+    agent: String,
+    agent_label: String,
+    agents: Vec<Choice>,
+    model_label: String,
+    models: Vec<Choice>,
+    target_label: String,
+    targets: Vec<Choice>,
+    templates: Vec<TemplateSnap>,
+    precheck: String,
+    precheck_timeout: String,
+    timeout_placeholder: String,
+    extra: String,
+    extra_rev: u64,
+    extra_placeholder: String,
+    grace: String,
+    grace_placeholder: String,
+    reuse: bool,
+    enabled: bool,
+    new_per_run: bool,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Props {
+    empty: bool,
+    all: bool,
+    selected: Option<String>,
+    list: Vec<RowSnap>,
+    detail: Option<DetailSnap>,
+    templates: Vec<TemplateSnap>,
+    editor: Option<EditorSnap>,
+}
+
+#[derive(Deserialize)]
+struct Id {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct RunArg {
+    id: String,
+    run: String,
+}
+
+#[derive(Deserialize)]
+struct Ix {
+    i: usize,
+}
+
+#[derive(Deserialize)]
+struct Text {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct Input {
+    field: String,
+    text: String,
+}
+
+fn template_snaps() -> Vec<TemplateSnap> {
+    TEMPLATES
+        .iter()
+        .map(|(id, ..)| TemplateSnap {
+            id,
+            category: t(&format!("automations.tpl.{id}.category")),
+            label: t(&format!("automations.tpl.{id}.label")),
+            desc: t(&format!("automations.tpl.{id}.desc")),
+        })
+        .collect()
 }
 
 /// "Daily at 09:00" in the app's language.
@@ -102,12 +254,12 @@ fn status_label(s: RunStatus) -> String {
     t(&format!("automations.status.{}", s.key()))
 }
 
-fn status_tone(s: RunStatus) -> Tone {
+fn status_tone(s: RunStatus) -> &'static str {
     match s {
-        RunStatus::Completed => Tone::Ok,
-        RunStatus::Dispatched | RunStatus::Pending => Tone::Accent,
-        RunStatus::DispatchFailed | RunStatus::SkippedUnavailable => Tone::Err,
-        RunStatus::SkippedPrecheck | RunStatus::SkippedMissed => Tone::Neutral,
+        RunStatus::Completed => "ok",
+        RunStatus::Dispatched | RunStatus::Pending => "accent",
+        RunStatus::DispatchFailed | RunStatus::SkippedUnavailable => "err",
+        RunStatus::SkippedPrecheck | RunStatus::SkippedMissed => "neutral",
     }
 }
 
@@ -116,18 +268,18 @@ fn when(at: i64) -> String {
 }
 
 impl AutomationsView {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("automations.search")));
-        let subs = vec![
-            cx.observe(&state, |_, _, cx| cx.notify()),
-            cx.subscribe(&search, |_, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
-        ];
+    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        natives::ensure(cx);
+        let subs = vec![cx.observe(&state, |_, _, cx| cx.notify())];
         state.update(cx, |s, _| s.automations.refresh());
-        Self { state, selected: None, all: false, search, editor: None, menu: None, confirm_delete: None, _subs: subs }
+        let focus = cx.focus_handle();
+        natives::put_focus("automations", &focus);
+        Self { state, selected: None, all: false, search: String::new(), editor: None, editors: 0, confirm_delete: None, focus, _subs: subs }
+    }
+
+    /// New automation (the Agents page's header button).
+    pub fn new_automation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_editor(None, None, window, cx);
     }
 
     fn root(&self, cx: &App) -> Option<PathBuf> {
@@ -138,7 +290,7 @@ impl AutomationsView {
     fn listed(&self, cx: &App) -> Vec<Automation> {
         let s = self.state.read(cx);
         let root = s.ws.as_ref().map(|w| w.root.clone());
-        let q = self.search.read(cx).value().to_lowercase();
+        let q = self.search.to_lowercase();
         let mut v: Vec<Automation> = s
             .automations
             .book
@@ -190,7 +342,7 @@ impl AutomationsView {
         });
     }
 
-    fn open_editor(&mut self, existing: Option<&Automation>, template: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_editor(&mut self, existing: Option<&Automation>, template: Option<usize>, _window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = existing.map(|a| a.workspace.clone()).or_else(|| self.root(cx)) else { return };
         let config = self.state.read(cx).config.clone();
         let d = existing.map(Draft::of).unwrap_or_else(|| Draft { agent: Some(config.default_agent), enabled: true, ..Default::default() });
@@ -207,50 +359,53 @@ impl AutomationsView {
         }
         let mut grace = d.missed_run_grace_minutes.unwrap_or(automations::DEFAULT_GRACE_MINUTES);
         if let Some(i) = template {
-            let (id, p, time, dd, g) = TEMPLATES[i];
+            let (id, p, time, dd) = TEMPLATES[i];
             name = t(&format!("automations.tpl.{id}.name"));
             prompt = t(&format!("automations.tpl.{id}.prompt"));
-            (preset, hm, day, grace) = (Some(p), time, dd, g);
+            (preset, hm, day) = (Some(p), time, dd);
+            grace = automations::DEFAULT_GRACE_MINUTES;
         }
         let time_text = if preset == Some(Preset::Hourly) { format!("{:02}", hm.1) } else { format!("{:02}:{:02}", hm.0, hm.1) };
-        let input = |window: &mut Window, cx: &mut Context<Self>, ph: String, v: String| cx.new(|cx| InputState::new(window, cx).placeholder(ph).default_value(v));
         let target = match (d.workspace_mode, &d.target) {
             (WorkspaceMode::NewPerRun, _) => Target::NewPerRun,
             (_, Some(p)) => Target::Worktree(p.clone()),
             _ => Target::Main,
         };
         let pre = d.precheck.clone().unwrap_or_default();
+        self.editors += 1;
         let editor = Editor {
+            n: self.editors,
             id: existing.map(|a| a.id.clone()),
             workspace: root.clone(),
-            name: input(window, cx, t("automations.name_placeholder"), name),
-            prompt: cx.new(|cx| TextareaState::new(window, cx).auto_grow(4, 10).placeholder(t("automations.prompt_placeholder")).default_value(prompt)),
+            name,
+            prompt,
             preset,
-            time: input(window, cx, "09:00".into(), time_text),
+            time: time_text,
+            time_rev: 0,
             day,
-            custom: input(window, cx, "0 9 * * 1-5".into(), custom),
-            timezone: input(window, cx, t("automations.timezone_placeholder"), d.timezone.clone()),
+            custom,
+            timezone: d.timezone.clone(),
             agent: d.agent.unwrap_or(config.default_agent),
             model: d.model.clone(),
             target,
             worktrees: cosmo_core::worktrees::list(&root).into_iter().filter(|w| !w.is_main && !w.prunable).collect(),
-            precheck: input(window, cx, t("automations.precheck_placeholder"), pre.command.clone()),
-            precheck_timeout: input(window, cx, "60".into(), if pre.timeout_secs > 0 { pre.timeout_secs.to_string() } else { String::new() }),
+            precheck: pre.command.clone(),
+            precheck_timeout: if pre.timeout_secs > 0 { pre.timeout_secs.to_string() } else { String::new() },
             reuse: d.reuse_session,
-            extra: input(window, cx, extra_args::placeholder(d.agent.unwrap_or(config.default_agent)), d.extra_args.clone()),
-            grace: input(window, cx, automations::DEFAULT_GRACE_MINUTES.to_string(), grace.to_string()),
+            extra: d.extra_args.clone(),
+            extra_rev: 0,
+            grace: grace.to_string(),
             enabled: d.enabled,
             error: None,
         };
         self.editor = Some(editor);
-        self.menu = None;
         cx.notify();
     }
 
     /// The schedule the editor describes.
-    fn editor_schedule(e: &Editor, cx: &App) -> Result<String, String> {
-        let Some(p) = e.preset else { return Ok(e.custom.read(cx).value().trim().to_string()) };
-        let text = e.time.read(cx).value().trim().to_string();
+    fn editor_schedule(e: &Editor) -> Result<String, String> {
+        let Some(p) = e.preset else { return Ok(e.custom.trim().to_string()) };
+        let text = e.time.trim().to_string();
         let (h, m) = if p == Preset::Hourly {
             let m = text.trim_start_matches(':').parse::<u8>().ok().filter(|m| *m <= 59).ok_or_else(|| t("automations.err_minute"))?;
             (0, m)
@@ -262,7 +417,7 @@ impl AutomationsView {
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(e) = self.editor.as_mut() else { return };
-        let sched = match Self::editor_schedule(e, cx) {
+        let sched = match Self::editor_schedule(e) {
             Ok(s) => s,
             Err(msg) => {
                 e.error = Some(msg);
@@ -270,11 +425,11 @@ impl AutomationsView {
                 return;
             }
         };
-        let num = |s: &Entity<InputState>, cx: &App| s.read(cx).value().trim().parse::<u32>().ok();
-        let precheck = e.precheck.read(cx).value().trim().to_string();
+        let num = |s: &str| s.trim().parse::<u32>().ok();
+        let precheck = e.precheck.trim().to_string();
         let d = Draft {
-            name: e.name.read(cx).value().to_string(),
-            prompt: e.prompt.read(cx).value().to_string(),
+            name: e.name.clone(),
+            prompt: e.prompt.clone(),
             agent: Some(e.agent),
             model: e.model.clone(),
             workspace: e.workspace.clone(),
@@ -284,12 +439,12 @@ impl AutomationsView {
             },
             workspace_mode: if e.target == Target::NewPerRun { WorkspaceMode::NewPerRun } else { WorkspaceMode::Existing },
             schedule: sched,
-            timezone: e.timezone.read(cx).value().to_string(),
+            timezone: e.timezone.clone(),
             enabled: e.enabled,
-            missed_run_grace_minutes: Some(num(&e.grace, cx).unwrap_or(automations::DEFAULT_GRACE_MINUTES)),
-            precheck: (!precheck.is_empty()).then(|| Precheck { command: precheck, timeout_secs: num(&e.precheck_timeout, cx).unwrap_or(0) }),
+            missed_run_grace_minutes: Some(num(&e.grace).unwrap_or(automations::DEFAULT_GRACE_MINUTES)),
+            precheck: (!precheck.is_empty()).then(|| Precheck { command: precheck, timeout_secs: num(&e.precheck_timeout).unwrap_or(0) }),
             reuse_session: e.reuse,
-            extra_args: e.extra.read(cx).value().to_string(),
+            extra_args: e.extra.clone(),
         };
         let now = cosmo_core::model::now();
         let id = e.id.clone();
@@ -302,7 +457,6 @@ impl AutomationsView {
             Ok(a) => {
                 self.selected = Some(a.id);
                 self.editor = None;
-                self.menu = None;
                 self.state.update(cx, |s, cx| {
                     s.automations.refresh();
                     cx.notify();
@@ -317,132 +471,54 @@ impl AutomationsView {
         cx.notify();
     }
 
-    fn row_view(&self, a: &Automation, selected: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let id = a.id.clone();
+    fn close_editor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.editor = None;
+        window.focus(&self.focus, cx);
+        cx.notify();
+    }
+
+    fn input(&mut self, field: &str, text: String) {
+        let Some(e) = self.editor.as_mut() else { return };
+        match field {
+            "name" => e.name = text,
+            "prompt" => e.prompt = text,
+            "time" => e.time = text,
+            "custom" => e.custom = text,
+            "timezone" => e.timezone = text,
+            "precheck" => e.precheck = text,
+            "precheck_timeout" => e.precheck_timeout = text,
+            "extra" => e.extra = text,
+            "grace" => e.grace = text,
+            _ => {}
+        }
+    }
+
+    fn set_preset(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(e) = self.editor.as_mut() else { return };
+        let pr = Preset::ALL.get(i).copied();
+        let was_hourly = e.preset == Some(Preset::Hourly);
+        e.preset = pr;
+        let now_hourly = pr == Some(Preset::Hourly);
+        if was_hourly != now_hourly {
+            e.time = if now_hourly { "00".to_string() } else { "09:00".to_string() };
+            e.time_rev += 1;
+        }
+        cx.notify();
+    }
+
+    fn row_snap(&self, a: &Automation, cx: &App) -> RowSnap {
         let last = self.state.read(cx).automations.book.latest_run(&a.id).cloned();
         let sub = match (&last, a.enabled) {
             (_, false) => t("automations.paused"),
             (Some(r), _) => format!("{} \u{b7} {}", status_label(r.status), when(r.listed_at())),
             (None, _) => t("automations.never_ran"),
         };
-        clickable(SharedString::from(format!("auto-row-{}", a.id)), selected, cx)
-            .px(px(10.))
-            .py(px(8.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(10.))
-            .child(agent_glyph(a.agent, 16., cx))
-            .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().text_size(px(13.)).text_color(if a.enabled { p.fg } else { p.fg3 }).child(a.name.clone()))
-                    .child(div().truncate().text_size(px(12.)).text_color(p.fg3).child(format!("{} \u{b7} {sub}", schedule_label(&a.schedule)))),
-            )
-            .when(a.enabled, |d| d.child(div().flex_none().text_size(px(11.)).text_color(p.fg3).child(when(a.next_run_at))))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.selected = Some(id.clone());
-                this.confirm_delete = None;
-                cx.notify();
-            }))
-            .into_any_element()
+        RowSnap { id: a.id.clone(), name: a.name.clone(), agent: a.agent.id().to_string(), enabled: a.enabled, sub: format!("{} \u{b7} {sub}", schedule_label(&a.schedule)), next: when(a.next_run_at) }
     }
 
-    fn list_view(&mut self, list: &[Automation], selected: Option<&str>, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let all = self.all;
-        let filters = segmented(cx)
-            .child(seg("auto-f-here", t("automations.this_workspace"), !all, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.all = false;
-                cx.notify();
-            })))
-            .child(seg("auto-f-all", t("automations.all_workspaces"), all, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.all = true;
-                cx.notify();
-            })));
-        let rows: Vec<AnyElement> = list.iter().map(|a| self.row_view(a, selected == Some(a.id.as_str()), cx)).collect();
-        col()
-            .w(px(340.))
-            .flex_none()
-            .h_full()
-            .border_r_1()
-            .border_color(p.sheet_line)
-            .child(col().p(px(12.)).gap(px(8.)).child(text_field(&self.search, false, cx)).child(filters))
-            .child(scroll("auto-list").flex_1().px(px(6.)).pb(px(8.)).children(rows))
-            .into_any_element()
-    }
-
-    fn empty_view(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let cards: Vec<AnyElement> = TEMPLATES
-            .iter()
-            .enumerate()
-            .map(|(i, (id, ..))| {
-                let id = *id;
-                card(cx)
-                    .id(SharedString::from(format!("auto-tpl-{id}")))
-                    .w(px(260.))
-                    .p(px(12.))
-                    .gap(px(4.))
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.hover))
-                    .child(div().text_size(px(11.)).text_color(p.fg3).child(t(&format!("automations.tpl.{id}.category"))))
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(t(&format!("automations.tpl.{id}.label"))))
-                    .child(div().text_size(px(12.)).text_color(p.fg3).child(t(&format!("automations.tpl.{id}.desc"))))
-                    .on_click(cx.listener(move |this, _, window, cx| this.open_editor(None, Some(i), window, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        col()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap(px(16.))
-            .p(px(32.))
-            .child(ico(IconName::Clock, 22., p.fg4))
-            .child(div().text_size(px(14.)).font_weight(FontWeight::MEDIUM).text_color(p.fg2).child(t("automations.empty")))
-            .child(div().max_w(px(460.)).text_center().text_size(px(12.)).text_color(p.fg3).child(t("automations.empty_hint")))
-            .child(div().flex().flex_row().flex_wrap().justify_center().max_w(px(560.)).gap(px(10.)).children(cards))
-            .into_any_element()
-    }
-
-    fn detail_view(&mut self, a: &Automation, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
+    fn detail_snap(&self, a: &Automation, cx: &App) -> DetailSnap {
         let runs: Vec<Run> = self.state.read(cx).automations.book.runs_of(&a.id).into_iter().cloned().collect();
-        let config = self.state.read(cx).config.clone();
-        let id = a.id.clone();
-        let on = a.enabled;
-        let (id1, id2, id3, id4) = (id.clone(), id.clone(), id.clone(), id.clone());
-        let deleting = self.confirm_delete.as_deref() == Some(a.id.as_str());
-        let editing = a.clone();
-        let actions = row()
-            .gap(px(8.))
-            .child(switch("auto-enabled", on, cx).on_click(cx.listener(move |this, _, _, cx| {
-                let id = id1.clone();
-                this.change(cx, move |b| b.set_enabled(&id, !on, cosmo_core::model::now()).map(|_| ()));
-            })))
-            .child(div().text_size(px(12.)).text_color(p.fg3).child(if on { t("automations.enabled") } else { t("automations.paused") }))
-            .child(btn_icon("auto-run-now", IconName::Play, t("automations.run_now"), Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, _, cx| this.run_now(id2.clone(), None, cx))))
-            .child(btn_icon("auto-edit", IconName::Pencil, t("automations.edit"), Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, window, cx| this.open_editor(Some(&editing), None, window, cx))))
-            .child(if deleting {
-                btn_icon("auto-delete-yes", IconName::Trash, t("automations.delete_confirm"), Btn::Danger, true, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let id = id3.clone();
-                        this.confirm_delete = None;
-                        this.selected = None;
-                        this.change(cx, move |b| b.remove(&id).map(|_| ()));
-                    }))
-                    .into_any_element()
-            } else {
-                icon_button("auto-delete", IconName::Trash, t("automations.delete"), cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.confirm_delete = Some(id4.clone());
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            });
+        let config = &self.state.read(cx).config;
         let model = if a.model.is_empty() { t("picker.cli_default") } else { config.provider(a.agent).model_label(&a.model) };
         let place = match a.workspace_mode {
             WorkspaceMode::NewPerRun => t("automations.target_new"),
@@ -451,362 +527,227 @@ impl AutomationsView {
                 Some(p) => p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| p.display().to_string()),
             },
         };
-        let info = |label: String, value: String, cx: &App| {
-            row()
-                .gap(px(12.))
-                .items_start()
-                .child(div().w(px(140.)).flex_none().text_size(px(12.)).text_color(pal(cx).fg3).child(label))
-                .child(div().flex_1().min_w_0().overflow_hidden().text_size(px(13.)).text_color(pal(cx).fg).child(value))
-        };
         let zone = if a.timezone.is_empty() { t("automations.local_zone") } else { a.timezone.clone() };
-        let mut overview = col()
-            .gap(px(8.))
-            .child(info(t("automations.schedule"), format!("{} \u{b7} {zone}", schedule_label(&a.schedule)), cx))
-            .child(info(t("automations.next_run"), if a.enabled { when(a.next_run_at) } else { t("automations.paused") }, cx))
-            .child(info(t("automations.agent"), format!("{} \u{b7} {model}", a.agent.label()), cx))
-            .child(info(t("automations.workspace"), format!("{} \u{b7} {place}", a.workspace.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()), cx))
-            .child(info(t("automations.session"), if a.reuse_session { t("automations.session_reuse") } else { t("automations.session_fresh") }, cx))
-            .child(info(t("automations.grace"), tf("automations.grace_value", &[("n", &a.missed_run_grace_minutes.to_string())]), cx));
+        let mut info = vec![
+            (t("automations.schedule"), format!("{} \u{b7} {zone}", schedule_label(&a.schedule))),
+            (t("automations.next_run"), if a.enabled { when(a.next_run_at) } else { t("automations.paused") }),
+            (t("automations.agent"), format!("{} \u{b7} {model}", a.agent.label())),
+            (t("automations.workspace"), format!("{} \u{b7} {place}", a.workspace.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default())),
+            (t("automations.session"), if a.reuse_session { t("automations.session_reuse") } else { t("automations.session_fresh") }),
+            (t("automations.grace"), tf("automations.grace_value", &[("n", &a.missed_run_grace_minutes.to_string())])),
+        ];
         if let Some(pc) = &a.precheck {
-            overview = overview.child(info(t("automations.precheck"), format!("{} \u{b7} {}s", pc.command, pc.timeout_secs), cx));
+            info.push((t("automations.precheck"), format!("{} \u{b7} {}s", pc.command, pc.timeout_secs)));
         }
         if !a.extra_args.is_empty() {
-            overview = overview.child(info(t("automations.extra_args"), a.extra_args.clone(), cx));
+            info.push((t("automations.extra_args"), a.extra_args.clone()));
         }
-        let mut history = col().gap(px(2.));
-        if runs.is_empty() {
-            history = history.child(muted(t("automations.no_runs"), cx));
-        }
-        for r in runs.iter().take(50) {
-            history = history.child(self.run_row(a, r, cx));
-        }
-        scroll("auto-detail")
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .child(
-                col()
-                    .w_full()
-                    .max_w(px(880.))
-                    .p(px(20.))
-                    .gap(px(16.))
-                    .child(row().gap(px(10.)).child(agent_glyph(a.agent, 20., cx)).child(div().flex_1().min_w_0().truncate().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(a.name.clone())).child(actions))
-                    .child(overview)
-                    .child(section_label(t("automations.prompt"), cx))
-                    .child(div().p(px(10.)).rounded(px(6.)).bg(p.bg_sunk).text_size(px(12.5)).text_color(p.fg2).child(selectable("auto-prompt", a.prompt.clone(), cx)))
-                    .child(section_label(t("automations.runs"), cx))
-                    .child(history),
-            )
-            .into_any_element()
-    }
-
-    fn run_row(&self, a: &Automation, r: &Run, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let trigger = match r.trigger {
-            Trigger::Scheduled => t("automations.trigger_scheduled"),
-            Trigger::Manual => t("automations.trigger_manual"),
-        };
-        let times = if r.occurrences > 1 { format!(" \u{d7}{}", r.occurrences) } else { String::new() };
-        let detail = r.error.clone().unwrap_or_default();
-        let (aa, rr) = (a.clone(), r.clone());
-        let (aid, rid) = (a.id.clone(), r.id.clone());
-        row()
-            .id(SharedString::from(format!("auto-run-{}", r.id)))
-            .min_h(px(36.))
-            .px(px(8.))
-            .gap(px(10.))
-            .rounded(px(6.))
-            .hover(|s| s.bg(p.hover))
-            .child(div().w(px(150.)).flex_none().child(tag(format!("{}{times}", status_label(r.status)), status_tone(r.status), cx)))
-            .child(div().w(px(120.)).flex_none().text_size(px(12.)).text_color(p.fg2).child(when(r.listed_at())))
-            .child(div().w(px(80.)).flex_none().text_size(px(12.)).text_color(p.fg3).child(trigger))
-            .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(p.fg3).child(detail))
-            .when(r.session.is_some(), |d| {
-                d.child(btn("auto-open-session", t("automations.open_session"), Btn::Ghost, true, cx).on_click(cx.listener(move |this, _, _, cx| this.open_session(&aa, &rr, cx))))
-            })
-            .when(r.status.is_final() && r.status != RunStatus::Completed, |d| {
-                d.child(btn_icon("auto-rerun", IconName::RotateCcw, t("automations.rerun"), Btn::Ghost, true, cx).on_click(cx.listener(move |this, _, _, cx| this.run_now(aid.clone(), Some(rid.clone()), cx))))
-            })
-            .into_any_element()
-    }
-
-    fn menu_items(&mut self, which: Menu, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let Some(e) = self.editor.as_ref() else { return vec![] };
-        let config = self.state.read(cx).config.clone();
-        let close = |this: &mut Self| this.menu = None;
-        match which {
-            Menu::Agent => {
-                let mut kinds = enabled_agents(&config);
-                if !kinds.contains(&e.agent) {
-                    kinds.insert(0, e.agent);
-                }
-                kinds
-                    .into_iter()
-                    .map(|k| {
-                        menu_row(SharedString::from(format!("auto-agent-{}", k.id())), Some(agent_glyph(k, 14., cx)), k.label(), None, k == e.agent, cx)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                close(this);
-                                if let Some(e) = this.editor.as_mut()
-                                    && e.agent != k
-                                {
-                                    e.agent = k;
-                                    e.model.clear();
-                                    let ph = extra_args::placeholder(k);
-                                    e.extra.update(cx, |s, cx| s.set_placeholder(ph, window, cx));
-                                }
-                                cx.notify();
-                            }))
-                            .into_any_element()
-                    })
-                    .collect()
-            }
-            Menu::Model => {
-                let mut items = vec![menu_item("auto-model-default", t("picker.cli_default"), e.model.is_empty(), cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        close(this);
-                        if let Some(e) = this.editor.as_mut() {
-                            e.model.clear();
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element()];
-                for m in config.provider(e.agent).model_choices() {
-                    let id = m.id.clone();
-                    items.push(
-                        menu_item(SharedString::from(format!("auto-model-{}", m.id)), m.label.clone(), e.model == m.id, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                close(this);
-                                if let Some(e) = this.editor.as_mut() {
-                                    e.model = id.clone();
-                                }
-                                cx.notify();
-                            }))
-                            .into_any_element(),
-                    );
-                }
-                items
-            }
-            Menu::Target => {
-                let mut opts = vec![(Target::Main, t("automations.target_main"))];
-                opts.extend(e.worktrees.iter().map(|w| (Target::Worktree(w.path.clone()), w.branch.clone().unwrap_or_else(|| w.path.display().to_string()))));
-                opts.push((Target::NewPerRun, t("automations.target_new")));
-                opts.into_iter()
-                    .enumerate()
-                    .map(|(i, (target, label))| {
-                        let sel = target == e.target;
-                        menu_item(SharedString::from(format!("auto-target-{i}")), label, sel, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                close(this);
-                                if let Some(e) = this.editor.as_mut() {
-                                    e.target = target.clone();
-                                    if e.target == Target::NewPerRun {
-                                        e.reuse = false;
-                                    }
-                                }
-                                cx.notify();
-                            }))
-                            .into_any_element()
-                    })
-                    .collect()
-            }
-            Menu::Template => TEMPLATES
+        DetailSnap {
+            id: a.id.clone(),
+            name: a.name.clone(),
+            agent: a.agent.id().to_string(),
+            enabled: a.enabled,
+            deleting: self.confirm_delete.as_deref() == Some(a.id.as_str()),
+            info,
+            prompt: a.prompt.clone(),
+            runs: runs
                 .iter()
-                .enumerate()
-                .map(|(i, (id, ..))| {
-                    menu_item(SharedString::from(format!("auto-tplm-{id}")), t(&format!("automations.tpl.{id}.label")), false, cx)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            let existing = this.editor.as_ref().and_then(|e| e.id.clone()).and_then(|id| this.state.read(cx).automations.book.get(&id).cloned());
-                            this.open_editor(existing.as_ref(), Some(i), window, cx);
-                        }))
-                        .into_any_element()
+                .take(50)
+                .map(|r| RunSnap {
+                    id: r.id.clone(),
+                    status: format!("{}{}", status_label(r.status), if r.occurrences > 1 { format!(" \u{d7}{}", r.occurrences) } else { String::new() }),
+                    tone: status_tone(r.status),
+                    when: when(r.listed_at()),
+                    trigger: match r.trigger {
+                        Trigger::Scheduled => t("automations.trigger_scheduled"),
+                        Trigger::Manual => t("automations.trigger_manual"),
+                    },
+                    detail: r.error.clone().unwrap_or_default(),
+                    session: r.session.is_some(),
+                    rerun: r.status.is_final() && r.status != RunStatus::Completed,
                 })
                 .collect(),
         }
     }
 
-    fn dropdown_field(&mut self, which: Menu, id: &'static str, label: String, lead: Option<AnyElement>, width: f32, cx: &mut Context<Self>) -> AnyElement {
-        let open = self.menu == Some(which);
-        let items = if open { self.menu_items(which, cx) } else { vec![] };
-        col()
-            .child(select(id, label, lead, open, cx).on_click(cx.listener(move |this, _, _, cx| {
-                this.menu = if this.menu == Some(which) { None } else { Some(which) };
-                cx.notify();
-            })))
-            .when(open, |d| {
-                d.child(menu_w(
-                    items,
-                    width,
-                    cx.listener(|this, _, _, cx| {
-                        this.menu = None;
-                        cx.notify();
-                    }),
-                    cx,
-                ))
-            })
-            .into_any_element()
-    }
-
-    fn editor_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let Some(e) = self.editor.as_ref() else { return div().into_any_element() };
-        let config = self.state.read(cx).config.clone();
-        let (preset, day, agent, reuse, enabled, is_new) = (e.preset, e.day, e.agent, e.reuse, e.enabled, e.id.is_none());
-        let error = e.error.clone();
-        let model_label = if e.model.is_empty() { t("picker.cli_default") } else { config.provider(e.agent).model_label(&e.model) };
-        let target_label = match &e.target {
-            Target::Main => t("automations.target_main"),
-            Target::NewPerRun => t("automations.target_new"),
-            Target::Worktree(p) => e.worktrees.iter().find(|w| &w.path == p).and_then(|w| w.branch.clone()).unwrap_or_else(|| p.display().to_string()),
-        };
-        let (name, prompt, time, custom, tz, pre, pre_t, extra, grace) =
-            (e.name.clone(), e.prompt.clone(), e.time.clone(), e.custom.clone(), e.timezone.clone(), e.precheck.clone(), e.precheck_timeout.clone(), e.extra.clone(), e.grace.clone());
-        let focused = |s: &Entity<InputState>, window: &Window, cx: &App| is_focused(s, window, cx);
-        let mut presets = segmented(cx);
-        for (i, pr) in Preset::ALL.into_iter().map(Some).chain([None]).enumerate() {
-            let label = match pr {
-                Some(x) => t(&format!("automations.preset.{}", x.key())),
-                None => t("automations.preset.custom"),
-            };
-            presets = presets.child(seg(SharedString::from(format!("auto-preset-{i}")), label, preset == pr, cx).on_click(cx.listener(move |this, _, window, cx| {
-                if let Some(e) = this.editor.as_mut() {
-                    let was_hourly = e.preset == Some(Preset::Hourly);
-                    e.preset = pr;
-                    let now_hourly = pr == Some(Preset::Hourly);
-                    if was_hourly != now_hourly {
-                        let v = if now_hourly { "00".to_string() } else { "09:00".to_string() };
-                        e.time.update(cx, |s, cx| s.set_value(v, window, cx));
-                    }
-                }
-                cx.notify();
-            })));
+    fn editor_snap(&self, e: &Editor, cx: &App) -> EditorSnap {
+        let config = &self.state.read(cx).config;
+        let mut kinds = enabled_agents(config);
+        if !kinds.contains(&e.agent) {
+            kinds.insert(0, e.agent);
         }
-        let mut when_row = row().flex_wrap().gap(px(12.)).items_end();
-        match preset {
-            Some(Preset::Hourly) => when_row = when_row.child(field(t("automations.minute"), div().w(px(80.)).child(text_field(&time, focused(&time, window, cx), cx)), cx)),
-            Some(_) => when_row = when_row.child(field(t("automations.time"), div().w(px(100.)).child(text_field(&time, focused(&time, window, cx), cx)), cx)),
-            None => when_row = when_row.child(field(t("automations.custom"), div().w(px(260.)).child(text_field(&custom, focused(&custom, window, cx), cx)), cx)),
+        let mut models = vec![Choice { id: String::new(), label: t("picker.cli_default"), on: e.model.is_empty() }];
+        models.extend(config.provider(e.agent).model_choices().into_iter().map(|m| Choice { on: e.model == m.id, id: m.id, label: m.label }));
+        let mut targets = vec![(Target::Main, t("automations.target_main"))];
+        targets.extend(e.worktrees.iter().map(|w| (Target::Worktree(w.path.clone()), w.branch.clone().unwrap_or_else(|| w.path.display().to_string()))));
+        targets.push((Target::NewPerRun, t("automations.target_new")));
+        let target_label = targets.iter().find(|(t, _)| *t == e.target).map(|(_, l)| l.clone()).unwrap_or_else(|| match &e.target {
+            Target::Worktree(p) => p.display().to_string(),
+            _ => String::new(),
+        });
+        let mut presets: Vec<String> = Preset::ALL.iter().map(|x| t(&format!("automations.preset.{}", x.key()))).collect();
+        presets.push(t("automations.preset.custom"));
+        EditorSnap {
+            n: e.n,
+            is_new: e.id.is_none(),
+            name: e.name.clone(),
+            prompt: e.prompt.clone(),
+            preset: e.preset.and_then(|p| Preset::ALL.iter().position(|x| *x == p)).unwrap_or(Preset::ALL.len()),
+            presets,
+            custom_preset: e.preset.is_none(),
+            hourly: e.preset == Some(Preset::Hourly),
+            weekly: e.preset == Some(Preset::Weekly),
+            time: e.time.clone(),
+            time_rev: e.time_rev,
+            custom: e.custom.clone(),
+            day: e.day,
+            days: [1u8, 2, 3, 4, 5, 6, 0].iter().map(|&d| DaySnap { d, label: t(DAY_KEYS[d as usize]) }).collect(),
+            timezone: e.timezone.clone(),
+            agent: e.agent.id().to_string(),
+            agent_label: e.agent.label().to_string(),
+            agents: kinds.into_iter().map(|k| Choice { id: k.id().to_string(), label: k.label().to_string(), on: k == e.agent }).collect(),
+            model_label: if e.model.is_empty() { t("picker.cli_default") } else { config.provider(e.agent).model_label(&e.model) },
+            models,
+            target_label,
+            targets: targets.into_iter().map(|(t, label)| Choice { id: String::new(), on: t == e.target, label }).collect(),
+            templates: template_snaps(),
+            precheck: e.precheck.clone(),
+            precheck_timeout: e.precheck_timeout.clone(),
+            timeout_placeholder: precheck::DEFAULT_TIMEOUT_SECS.to_string(),
+            extra: e.extra.clone(),
+            extra_rev: e.extra_rev,
+            extra_placeholder: extra_args::placeholder(e.agent),
+            grace: e.grace.clone(),
+            grace_placeholder: automations::DEFAULT_GRACE_MINUTES.to_string(),
+            reuse: e.reuse,
+            enabled: e.enabled,
+            new_per_run: e.target == Target::NewPerRun,
+            error: e.error.clone(),
         }
-        if preset == Some(Preset::Weekly) {
-            let mut days = segmented(cx);
-            for d in [1u8, 2, 3, 4, 5, 6, 0] {
-                days = days.child(seg(SharedString::from(format!("auto-day-{d}")), t(DAY_KEYS[d as usize]), day == d, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(e) = this.editor.as_mut() {
-                        e.day = d;
-                    }
-                    cx.notify();
-                })));
-            }
-            when_row = when_row.child(field(t("automations.day"), days, cx));
-        }
-        when_row = when_row.child(field(t("automations.timezone"), div().w(px(200.)).child(text_field(&tz, focused(&tz, window, cx), cx)), cx));
-        let agent_dd = self.dropdown_field(Menu::Agent, "auto-agent", agent.label().to_string(), Some(agent_glyph(agent, 14., cx)), 220., cx);
-        let model_dd = self.dropdown_field(Menu::Model, "auto-model", model_label, None, 220., cx);
-        let target_dd = self.dropdown_field(Menu::Target, "auto-target", target_label, Some(ico(IconName::GitBranch, 14., p.fg3).into_any_element()), 260., cx);
-        let tpl_dd = self.dropdown_field(Menu::Template, "auto-template", t("automations.templates"), None, 240., cx);
-        let new_per_run = self.editor.as_ref().is_some_and(|e| e.target == Target::NewPerRun);
-        let body = col()
-            .gap(px(14.))
-            .p(px(20.))
-            .child(row().gap(px(12.)).items_end().child(div().flex_1().child(field(t("automations.name"), text_field(&name, focused(&name, window, cx), cx), cx))).child(div().w(px(200.)).child(tpl_dd)))
-            .child(field(t("automations.prompt"), div().rounded(px(6.)).bg(if p.dark { p.bg_sunk } else { p.sheet }).border_1().border_color(p.line_strong).child(Textarea::new(&prompt)), cx))
-            .child(field(t("automations.schedule"), presets, cx))
-            .child(when_row)
-            .child(row().gap(px(12.)).child(div().w(px(220.)).child(field(t("automations.agent"), agent_dd, cx))).child(div().w(px(220.)).child(field(t("automations.model"), model_dd, cx))).child(div().flex_1().child(field(t("automations.runs_in"), target_dd, cx))))
-            .child(
-                row()
-                    .gap(px(12.))
-                    .child(div().flex_1().child(field(t("automations.precheck"), text_field(&pre, focused(&pre, window, cx), cx), cx)))
-                    .child(div().w(px(120.)).child(field(t("automations.precheck_timeout"), text_field(&pre_t, focused(&pre_t, window, cx), cx), cx))),
-            )
-            .child(muted(t("automations.precheck_hint"), cx))
-            .child(
-                row()
-                    .gap(px(12.))
-                    .child(div().flex_1().child(field(t("automations.extra_args"), text_field(&extra, focused(&extra, window, cx), cx), cx)))
-                    .child(div().w(px(160.)).child(field(t("automations.grace_minutes"), text_field(&grace, focused(&grace, window, cx), cx), cx))),
-            )
-            .child(
-                row()
-                    .gap(px(10.))
-                    .child(switch("auto-reuse", reuse, cx).when(!new_per_run, |d| {
-                        d.on_click(cx.listener(|this, _, _, cx| {
-                            if let Some(e) = this.editor.as_mut() {
-                                e.reuse = !e.reuse;
-                            }
-                            cx.notify();
-                        }))
-                    }))
-                    .child(div().text_size(px(13.)).text_color(if new_per_run { p.fg4 } else { p.fg }).child(t("automations.reuse_session")))
-                    .child(div().w(px(24.)))
-                    .child(switch("auto-editor-enabled", enabled, cx).on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(e) = this.editor.as_mut() {
-                            e.enabled = !e.enabled;
-                        }
-                        cx.notify();
-                    })))
-                    .child(div().text_size(px(13.)).text_color(p.fg).child(t("automations.enabled"))),
-            )
-            .when_some(error, |d, err| d.child(div().text_size(px(12.)).text_color(p.st_err).child(err)));
-        let close = icon_button("auto-editor-close", IconName::Close, t("automations.cancel"), cx).on_click(cx.listener(|this, _, _, cx| {
-            this.editor = None;
-            this.menu = None;
-            cx.notify();
-        }));
-        let footer = modal_footer(
-            div(),
-            row()
-                .gap(px(8.))
-                .child(btn("auto-editor-cancel", t("automations.cancel"), Btn::Secondary, false, cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.editor = None;
-                    this.menu = None;
-                    cx.notify();
-                })))
-                .child(btn("auto-editor-save", if is_new { t("automations.create") } else { t("automations.save") }, Btn::Primary, false, cx).on_click(cx.listener(|this, _, _, cx| this.save(cx)))),
-            cx,
-        );
-        overlay(cx)
-            .justify_center()
-            .child(
-                modal(cx)
-                    .w(px(760.))
-                    .max_h(relative(0.92))
-                    .child(modal_header(if is_new { t("automations.new") } else { t("automations.edit_title") }, Some(ico(IconName::Clock, 16., p.fg3).into_any_element()), None, close, cx))
-                    .child(scroll("auto-editor-body").flex_1().min_h_0().child(body))
-                    .child(footer),
-            )
-            .into_any_element()
     }
 }
 
 impl Render for AutomationsView {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let list = self.listed(cx);
         let any = !self.state.read(cx).automations.book.automations.is_empty();
         if self.selected.as_ref().is_none_or(|id| !list.iter().any(|a| &a.id == id)) {
             self.selected = list.first().map(|a| a.id.clone());
         }
-        let selected = self.selected.clone();
-        let body = if !any && self.search.read(cx).value().is_empty() {
-            self.empty_view(cx)
-        } else {
-            let left = self.list_view(&list, selected.as_deref(), cx);
-            let right = match list.iter().find(|a| Some(&a.id) == selected.as_ref()) {
-                Some(a) => self.detail_view(a, cx),
-                None => col().flex_1().child(empty(IconName::Clock, t("automations.none_here"), t("automations.none_here_hint"), cx)).into_any_element(),
-            };
-            row().size_full().child(left).child(right).into_any_element()
+        let props = Props {
+            empty: !any && self.search.is_empty(),
+            all: self.all,
+            selected: self.selected.clone(),
+            detail: list.iter().find(|a| Some(&a.id) == self.selected.as_ref()).map(|a| self.detail_snap(a, cx)),
+            list: list.iter().map(|a| self.row_snap(a, cx)).collect(),
+            templates: template_snaps(),
+            editor: self.editor.as_ref().map(|e| self.editor_snap(e, cx)),
         };
-        let editor = self.editor.is_some().then(|| self.editor_view(window, cx));
-        div().id("automations").relative().size_full().child(body).children(editor)
+        let me = cx.entity().downgrade();
+        jsui::surface("automations", "automations")
+            .props(props)
+            .on("select", on(&me, |this, p: Id, _, cx| {
+                this.selected = Some(p.id);
+                this.confirm_delete = None;
+                cx.notify();
+            }))
+            .on("all", on(&me, |this, p: Value, _, cx| {
+                this.all = p.get("all").and_then(|v| v.as_bool()).unwrap_or(false);
+                cx.notify();
+            }))
+            .on("search", on(&me, |this, p: Text, _, cx| {
+                this.search = p.text;
+                cx.notify();
+            }))
+            .on("template", on(&me, |this, p: Ix, window, cx| this.open_editor(None, Some(p.i.min(TEMPLATES.len() - 1)), window, cx)))
+            .on("run_now", on(&me, |this, p: Id, _, cx| this.run_now(p.id, None, cx)))
+            .on("rerun", on(&me, |this, p: RunArg, _, cx| this.run_now(p.id, Some(p.run), cx)))
+            .on("open_session", on(&me, |this, p: RunArg, _, cx| {
+                let book = &this.state.read(cx).automations.book;
+                let found = book.get(&p.id).cloned().zip(book.runs_of(&p.id).into_iter().find(|r| r.id == p.run).cloned());
+                if let Some((a, r)) = found {
+                    this.open_session(&a, &r, cx);
+                }
+            }))
+            .on("edit", on(&me, |this, p: Id, window, cx| {
+                let a = this.state.read(cx).automations.book.get(&p.id).cloned();
+                if let Some(a) = a {
+                    this.open_editor(Some(&a), None, window, cx);
+                }
+            }))
+            .on("enabled", on(&me, |this, p: Id, _, cx| {
+                let on = this.state.read(cx).automations.book.get(&p.id).is_some_and(|a| a.enabled);
+                this.change(cx, move |b| b.set_enabled(&p.id, !on, cosmo_core::model::now()).map(|_| ()));
+            }))
+            .on("ask_delete", on(&me, |this, p: Id, _, cx| {
+                this.confirm_delete = Some(p.id);
+                cx.notify();
+            }))
+            .on("delete", on(&me, |this, p: Id, _, cx| {
+                this.confirm_delete = None;
+                this.selected = None;
+                this.change(cx, move |b| b.remove(&p.id).map(|_| ()));
+            }))
+            .on("close", on(&me, |this, _: Value, window, cx| this.close_editor(window, cx)))
+            .on("save", on(&me, |this, _: Value, window, cx| {
+                this.save(cx);
+                if this.editor.is_none() {
+                    window.focus(&this.focus, cx);
+                }
+            }))
+            .on("input", on(&me, |this, p: Input, _, _| this.input(&p.field, p.text)))
+            .on("preset", on(&me, |this, p: Ix, _, cx| this.set_preset(p.i, cx)))
+            .on("day", on(&me, |this, p: Value, _, cx| {
+                if let (Some(e), Some(d)) = (this.editor.as_mut(), p.get("d").and_then(|d| d.as_u64())) {
+                    e.day = d as u8;
+                }
+                cx.notify();
+            }))
+            .on("agent", on(&me, |this, p: Id, _, cx| {
+                if let (Some(e), Some(k)) = (this.editor.as_mut(), AgentKind::from_id(&p.id))
+                    && e.agent != k
+                {
+                    e.agent = k;
+                    e.model.clear();
+                    e.extra_rev += 1;
+                }
+                cx.notify();
+            }))
+            .on("model", on(&me, |this, p: Id, _, cx| {
+                if let Some(e) = this.editor.as_mut() {
+                    e.model = p.id;
+                }
+                cx.notify();
+            }))
+            .on("target", on(&me, |this, p: Ix, _, cx| {
+                if let Some(e) = this.editor.as_mut() {
+                    let mut targets = vec![Target::Main];
+                    targets.extend(e.worktrees.iter().map(|w| Target::Worktree(w.path.clone())));
+                    targets.push(Target::NewPerRun);
+                    if let Some(t) = targets.get(p.i) {
+                        e.target = t.clone();
+                        if e.target == Target::NewPerRun {
+                            e.reuse = false;
+                        }
+                    }
+                }
+                cx.notify();
+            }))
+            .on("template_pick", on(&me, |this, p: Ix, window, cx| {
+                let existing = this.editor.as_ref().and_then(|e| e.id.clone()).and_then(|id| this.state.read(cx).automations.book.get(&id).cloned());
+                this.open_editor(existing.as_ref(), Some(p.i.min(TEMPLATES.len() - 1)), window, cx);
+            }))
+            .on("reuse", on(&me, |this, _: Value, _, cx| {
+                if let Some(e) = this.editor.as_mut() {
+                    e.reuse = !e.reuse;
+                }
+                cx.notify();
+            }))
+            .on("editor_enabled", on(&me, |this, _: Value, _, cx| {
+                if let Some(e) = this.editor.as_mut() {
+                    e.enabled = !e.enabled;
+                }
+                cx.notify();
+            }))
     }
-}
-
-/// The New automation button of the Agents page header.
-pub fn new_button(view: &Entity<AutomationsView>, cx: &App) -> AnyElement {
-    let view = view.clone();
-    btn_icon("hub-new-automation", IconName::Plus, t("automations.new"), Btn::Primary, true, cx)
-        .on_click(move |_, window, cx| {
-            view.update(cx, |this, cx| this.open_editor(None, None, window, cx));
-        })
-        .into_any_element()
 }

@@ -1,0 +1,530 @@
+// Project › Plan: Intent → Requirements → Tasks in three columns, plus the
+// optional design steps (architecture, database, API, UI, documents), each on
+// its own page, in a stepper at the top.
+//
+// The intent may come from a short interview (answered inline);
+// requirements are edited in place; selecting a requirement marks its tasks
+// and the other way round. A folder with code and no plan offers an analysis
+// in place.
+//
+// Props: see `places/plan.rs` (`Props`). Callbacks: see the `.on(...)` list
+// there. Text fields send what is typed (`text`) and when they are left
+// (`blur`); Rust keeps it.
+
+import { div } from "gpui-kit";
+import { t } from "cosmo";
+import { Surface } from "../lib/surface.js";
+import { MEDIUM, SEMIBOLD, btn, btnIcon, col, dot, field, hit, ico, iconButton, row, sectionLabel, seg, segmented, statusDot, withTip } from "../lib/kit.js";
+import { agentGlyph, badge, busy, checkBox, chip, code, floatMenu, grid, marker, mitem, mrow, msep, mlabel, muted, pick, select, toggleMenu } from "../lib/places.js";
+
+export default class Plan extends Surface {
+  setup() {
+    this.menu = null;
+  }
+
+  render(cx) {
+    const th = this.theme();
+    const p = th.colors;
+    const s = this.props();
+    if (!s.stepper) return div();
+
+    const header = row()
+      .h(48)
+      .flex_none()
+      .pl(16)
+      .pr(12)
+      .gap(8)
+      .border_b_1()
+      .border_color(p.sheet_line)
+      .child(div().id("plan-stepper").flex_1().min_w_0().overflow_x_scrollbar().child(this.stepper(s, th, cx)))
+      .when(!!s.busy, (d) => d.child(div().flex_none().max_w(360).child(busy(s.busy, p))))
+      .when(!s.busy && s.view === "flow", (d) => d.child(btnIcon("regen", "sparkles", t("plan.regenerate"), "ghost", true, th).on_click(() => this.emit("regen"))))
+      .child(this.more(s, th, cx));
+    const body = s.view === "flow" ? this.flow(s, th, cx) : this.stepPage(s.step, th, cx);
+    return col().size_full().child(header).child(body);
+  }
+
+  // ---- header -------------------------------------------------------------
+
+  stepper(s, th, cx) {
+    const p = th.colors;
+    let r = row().gap(4).flex_none();
+    s.stepper.forEach((st, i) => {
+      if (i > 0) r = r.child(div().px(4).child(ico("chevron-right", 12, p.fg4)));
+      if (st.is_tasks) {
+        // "+" between the design steps and Tasks adds an optional step.
+        let add = col().child(iconButton("add-step", "plus", t("plan.add_step"), 24, 14, p).on_click((_e, cx) => toggleMenu(this, "steps", cx)));
+        if (this.menu === "steps") {
+          const items = [mlabel(t("plan.optional_steps"), p)].concat(
+            s.steps_menu.map((m) => mrow(`sm-${m.key}`, m.icon, m.label, th, { selected: m.on }).on_click(pick(this, () => this.emit("step_enabled", { step: m.key, on: !m.on })))),
+          );
+          add = add.child(floatMenu(this, cx, "steps", items, 240, th));
+        }
+        r = r.child(add).child(div().px(4).child(ico("chevron-right", 12, p.fg4)));
+      }
+      let mark;
+      if (st.done && !st.active && !st.is_tasks) mark = div().size(18).rounded_full().bg(p.accent).flex().items_center().justify_center().child(ico("check", 11, p.accent_fg));
+      else if (st.icon) mark = div().size(18).flex().items_center().justify_center().child(ico(st.icon, 13, st.active ? p.accent_text : p.fg3));
+      else
+        mark = div()
+          .size(18)
+          .rounded_full()
+          .bg(st.active ? p.seg_on : p.bg_sunk)
+          .border_1()
+          .border_color(p.line_strong)
+          .flex()
+          .items_center()
+          .justify_center()
+          .text_size(11)
+          .font_weight(SEMIBOLD)
+          .text_color(p.fg2)
+          .child(st.num);
+      let item = hit(`step-${i}`)
+        .h(28)
+        .px(8)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(8)
+        .rounded(6)
+        .cursor_pointer()
+        .when(st.active, (d) => d.bg(p.active))
+        .when(!st.active, (d) => d.hover((x) => x.bg(p.hover)))
+        .text_size(13)
+        .font_weight(MEDIUM)
+        .text_color(st.active ? p.fg : p.fg2)
+        .whitespace_nowrap()
+        .child(mark)
+        .child(st.label)
+        .when(st.stale, (d) => d.child(withTip(div().child(dot(p.st_wait, 6)), t("plan.sources_changed"))))
+        .on_click(() => this.emit("view", { view: st.view }));
+      if (st.removable) {
+        // Optional steps can be removed; Intent, Requirements and Tasks cannot.
+        const x = iconButton(`rm-step-${st.removable}`, "x", t("plan.remove_step"), 16, 11, p).on_click((_e, cx) => {
+          cx.stop_propagation();
+          this.emit("remove_step", { step: st.removable });
+        });
+        item = item
+          .group(`plan-step-${i}`)
+          .pr(4)
+          .child(st.active ? x : div().invisible().group_hover(`plan-step-${i}`, (d) => d.visible()).child(x));
+      }
+      r = r.child(item);
+    });
+    return r;
+  }
+
+  more(s, th, cx) {
+    const p = th.colors;
+    let c = col().child(iconButton("plan-more", "ellipsis", t("common.more"), 28, 14, p).on_click((_e, cx) => toggleMenu(this, "more", cx)));
+    if (this.menu === "more") {
+      const item = (id, icon, label, ev) => mrow(id, icon, label, th).on_click(pick(this, () => this.emit(ev)));
+      const items = [item("pm-ask", "message-circle-question-mark", t("plan.ask_questions"), "ask"), item("pm-derive", "sparkles", t("plan.derive"), "derive"), item("pm-gen", "list-checks", t("flow.generate_tasks"), "generate")];
+      if (!s.intent.offer) items.push(msep(p), item("pm-analyse", "scan-search", t("plan.analyse"), "offer"));
+      c = c.child(floatMenu(this, cx, "more", items, 240, th));
+    }
+    return c;
+  }
+
+  // ---- flow ---------------------------------------------------------------
+
+  column(title, n, actions, body, width, p) {
+    let c = col().h_full().min_w_0();
+    // Narrow windows shrink the columns to a minimum, then scroll sideways.
+    c = width ? c.flex_none().w(width).border_r_1().border_color(p.sheet_line) : c.flex_1().min_w(240);
+    return c
+      .child(
+        row()
+          .h(44)
+          .flex_none()
+          .pl(20)
+          .pr(12)
+          .gap(8)
+          .child(div().flex_none().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(title))
+          .when(n !== null, (d) => d.child(div().text_size(13).text_color(p.fg3).child(String(n))))
+          .child(div().flex_1())
+          .child(row().flex_none().gap(4).children(actions)),
+      )
+      .child(div().flex_1().min_h_0().child(body));
+  }
+
+  updateChip(id, ev, p) {
+    return withTip(chip(id, t("plan.update"), "refresh-cw", true, p), t("plan.update_hint")).on_click(() => this.emit(ev));
+  }
+
+  flow(s, th, cx) {
+    const p = th.colors;
+    const idle = !s.busy;
+    const reqActions = [];
+    if (idle && s.reqs.update) reqActions.push(this.updateChip("reqs-update", "derive", p));
+    reqActions.push(iconButton("req-add", "plus", t("flow.add_req"), 24, 14, p).on_click(() => this.emit("adding", { on: true })));
+    const taskActions = [];
+    if (idle && s.tasks.update) taskActions.push(this.updateChip("tasks-update", "generate", p));
+    if (s.tasks.n_ready > 0) taskActions.push(btnIcon("run-ready", "play", t("plan.run_n", { n: s.tasks.n_ready }), "primary", true, th).on_click(() => this.emit("run_ready")));
+    return div()
+      .id("plan-flow")
+      .flex_1()
+      .min_h_0()
+      .w_full()
+      .overflow_x_scrollbar()
+      .child(
+        row()
+          .h_full()
+          .min_w_full()
+          .items_start()
+          .child(this.column(t("flow.step_intent"), null, [], this.intent(s, th), 260, p))
+          .child(this.column(t("flow.step_reqs"), s.reqs.rows.length, reqActions, this.reqs(s, th), 300, p))
+          .child(this.column(t("flow.step_tasks"), s.tasks.count, taskActions, this.tasks(s, th), null, p)),
+      );
+  }
+
+  intent(s, th) {
+    const p = th.colors;
+    const it = s.intent;
+    let body = col().pb(16);
+    if (it.offer && !it.interviewing) body = body.child(this.analysis(it, th));
+    if (it.interviewing) {
+      let qs = col().px(20).gap(14).child(div().text_size(12.5).line_height("19px").text_color(p.fg3).child(it.idea));
+      it.questions.forEach((q, i) => {
+        qs = qs.child(
+          col()
+            .id(`q-${i}`)
+            .gap(6)
+            .child(div().text_size(13).line_height("19px").text_color(p.fg).font_weight(MEDIUM).child(q.question))
+            .child(
+              field(this, `ans-${it.n}-${i}`, {
+                value: q.answer,
+                placeholder: q.hint,
+                onChange: (text) => this.emit("answer", { i, text }),
+                onBlur: () => this.emit("answers_blur"),
+              }),
+            ),
+        );
+      });
+      qs = qs.child(
+        row()
+          .gap(8)
+          .pt(4)
+          .child(btnIcon("write-intent", "sparkles", t("plan.write_intent"), "primary", true, th).on_click(() => this.emit("write_intent")))
+          .child(btn("skip-int", t("plan.skip_questions"), "ghost", true, th).on_click(() => this.emit("skip_interview"))),
+      );
+      body = body.child(qs);
+    } else {
+      body = body.child(
+        div()
+          .px(12)
+          .child(
+            field(this, "intent", {
+              id: "intent-text",
+              value: it.text,
+              rev: it.rev,
+              placeholder: t("flow.intent_placeholder"),
+              multiline: true,
+              rows: 6,
+              max_rows: 40,
+              look: "bare",
+              text_size: 14,
+              line_height: 22,
+              onChange: (text) => this.emit("text", { which: "intent", text }),
+              onFocus: () => this.emit("intent_focus", { on: true }),
+              onBlur: () => this.emit("intent_focus", { on: false }),
+            }),
+          ),
+      );
+      if (!s.busy) {
+        body = body.child(
+          row()
+            .px(20)
+            .pt(8)
+            .gap(8)
+            .child(btnIcon("ask-q", "message-circle-question-mark", t(it.has_intent ? "plan.refine" : "plan.ask_questions"), it.has_intent ? "ghost" : "secondary", true, th).on_click(() => this.emit("ask"))),
+        );
+      }
+    }
+    return div().id("intent").size_full().overflow_y_scrollbar().child(body);
+  }
+
+  analysis(it, th) {
+    const p = th.colors;
+    const opt = (id, label, on, ev) =>
+      hit(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(8)
+        .py(3)
+        .cursor_pointer()
+        .text_size(12.5)
+        .text_color(p.fg2)
+        .child(checkBox(on, p, th.dark))
+        .child(div().flex_1().min_w_0().child(label))
+        .on_click(() => this.emit(ev));
+    return div()
+      .mx(12)
+      .mb(12)
+      .p(14)
+      .rounded(8)
+      .border_1()
+      .border_color(p.line)
+      .bg(p.bg_sunk)
+      .child(
+        col()
+          .gap(8)
+          .child(row().gap(8).child(ico("scan-search", 14, p.accent_text)).child(div().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(t("plan.analyse_title"))))
+          .child(muted(t("plan.analyse_hint"), p))
+          .child(col().child(opt("an-diagrams", t("plan.analyse_diagrams"), it.analyse_diagrams, "toggle_diagrams")).child(opt("an-ui", t("plan.analyse_ui"), it.analyse_ui, "toggle_ui")))
+          .child(
+            row()
+              .gap(8)
+              .pt(2)
+              .child(btn("analyse", t("plan.analyse"), "primary", true, th).on_click(() => this.emit("analyse")))
+              .child(btn("not-now", t("plan.not_now"), "ghost", true, th).on_click(() => this.emit("not_now"))),
+          ),
+      );
+  }
+
+  reqs(s, th) {
+    const p = th.colors;
+    const rq = s.reqs;
+    if (rq.rows.length === 0 && !rq.adding) {
+      return col()
+        .size_full()
+        .items_center()
+        .pt(48)
+        .px(24)
+        .gap(12)
+        .child(div().text_size(13).text_color(p.fg3).text_center().child(t("flow.no_reqs")))
+        .child(btn("derive", t("plan.derive"), "primary", false, th).on_click(() => this.emit("derive")));
+    }
+    let list = col().px(8).pb(12).gap(2);
+    rq.rows.forEach((r, i) => {
+      const head = row()
+        .items_start()
+        .gap(12)
+        .child(div().w(52).flex_none().child(badge(r.priority, r.level, p)))
+        .when(!r.open, (d) =>
+          d
+            .child(div().flex_1().min_w_0().text_size(13).line_height("20px").text_color(r.wont ? p.fg3 : p.fg).whitespace_normal().child(r.text))
+            .when(r.uncovered, (x) => x.child(withTip(div().id(`unc-${i}`).pt(7).child(dot(p.st_wait, 6)), t("flow.no_task")))),
+        )
+        .when(r.open, (d) => d.child(div().flex_1().text_size(12).text_color(p.fg3).pt(2).child(r.kind)));
+      list = list.child(
+        div()
+          .id(`req-${i}`)
+          .px(12)
+          .py(8)
+          .rounded(8)
+          .cursor_pointer()
+          .when(r.sel, (d) => d.bg(p.sel))
+          .when(!r.sel, (d) => d.hover((x) => x.bg(p.hover)))
+          .child(hit(`req-head-${i}`).child(head).on_click(() => this.emit("select_req", { id: r.open ? null : r.id })))
+          .when(r.open && !!rq.editor, (d) => d.child(this.reqEditor(rq, th))),
+      );
+    });
+    if (rq.adding) {
+      list = list.child(
+        div()
+          .px(4)
+          .pt(4)
+          .child(
+            field(this, `new-req-${rq.adding_n}`, {
+              placeholder: t("flow.add_req"),
+              autofocus: true,
+              onEnter: (text) => this.emit("add_req", { text }),
+              onBlur: () => this.emit("adding", { on: false }),
+              onEscape: () => this.emit("adding", { on: false }),
+            }),
+          ),
+      );
+    }
+    return div().id("reqs").size_full().overflow_y_scrollbar().child(list);
+  }
+
+  reqEditor(rq, th) {
+    const p = th.colors;
+    const e = rq.editor;
+    let kinds = segmented(p);
+    rq.kinds.forEach((k, i) => {
+      kinds = kinds.child(seg(`k-${k.key}`, k.label, e.kind === i, th).on_click(() => this.emit("req_kind", { id: e.id, i })));
+    });
+    let prios = segmented(p);
+    rq.prios.forEach((k, i) => {
+      prios = prios.child(seg(`p-${k.key}`, k.label, e.priority === i, th).on_click(() => this.emit("req_priority", { id: e.id, i })));
+    });
+    const fieldFor = (which, value, ph, size, lh, color) =>
+      div()
+        .text_color(color)
+        .child(
+          field(this, `rq-${which}-${e.n}`, {
+            value,
+            placeholder: ph,
+            multiline: true,
+            rows: 2,
+            max_rows: 12,
+            look: "bare",
+            text_size: size,
+            line_height: lh,
+            onChange: (text) => this.emit("text", { which, text }),
+            onBlur: () => this.emit("req_blur"),
+          }),
+        );
+    return col()
+      .gap(10)
+      .pt(4)
+      .child(fieldFor("req_text", e.text, t("flow.req_text_placeholder"), 13, 20, p.fg))
+      .child(sectionLabel(t("flow.acceptance"), p))
+      .child(fieldFor("req_acc", e.acceptance, t("flow.acceptance_placeholder"), 12.5, 19, p.fg2))
+      .child(div().w_full().overflow_x_hidden().child(kinds))
+      .child(div().w_full().overflow_x_hidden().child(prios))
+      .child(
+        row()
+          .gap(8)
+          .child(code(e.id, th))
+          .child(muted(t("flow.linked_tasks", { n: e.linked }), p))
+          .child(div().flex_1())
+          .child(
+            iconButton("del-req", "trash", t("common.delete"), 24, 13, p).on_click((_e, cx) => {
+              cx.stop_propagation();
+              this.emit("delete_req", { id: e.id });
+            }),
+          ),
+      );
+  }
+
+  tasks(s, th) {
+    const p = th.colors;
+    const tk = s.tasks;
+    if (tk.count === 0) {
+      return col()
+        .size_full()
+        .items_center()
+        .pt(48)
+        .gap(12)
+        .child(div().text_size(13).text_color(p.fg3).child(t("tasks.empty")))
+        .when(s.reqs.rows.length > 0, (d) => d.child(btn("gen", t("flow.generate_tasks"), "primary", false, th).on_click(() => this.emit("generate"))));
+    }
+    let list = col().pl(16).pr(12).pb(12);
+    if (tk.uncovered > 0) {
+      list = list.child(
+        row()
+          .px(12)
+          .pb(6)
+          .gap(8)
+          .child(dot(p.st_wait, 6))
+          .child(muted(t("flow.uncovered", { n: tk.uncovered }), p))
+          .when(!s.busy, (d) => d.child(btn("cover", t("flow.cover"), "ghost", true, th).on_click(() => this.emit("generate")))),
+      );
+    }
+    for (const g of tk.groups) {
+      list = list.child(div().px(12).pt(8).pb(4).child(sectionLabel(g.label, p)));
+      for (const r of g.rows) list = list.child(this.taskRow(r, th));
+    }
+    return div().id("tasks").size_full().overflow_y_scrollbar().child(list);
+  }
+
+  taskRow(r, th) {
+    const p = th.colors;
+    const group = `task-${r.i}`;
+    return div()
+      .id(`task-${r.i}`)
+      .h(40)
+      .px(12)
+      .flex()
+      .flex_row()
+      .items_center()
+      .gap(12)
+      .rounded(8)
+      .relative()
+      .cursor_pointer()
+      .group(group)
+      .when(r.sel, (d) => d.bg(p.sel))
+      .when(!r.sel, (d) => d.hover((x) => x.bg(p.hover)))
+      .when(r.linked, (d) => d.child(marker(`linked-${r.i}`, p)))
+      .child(statusDot(r.status, p))
+      .child(div().flex_1().min_w_0().truncate().text_size(13).text_color(r.done ? p.fg2 : p.fg).child(r.title))
+      .when(!!r.branch, (d) => d.child(div().flex_none().max_w(160).truncate().text_size(12).text_color(p.fg3).child(r.branch)))
+      .when(r.ready, (d) =>
+        d.child(
+          div()
+            .flex_none()
+            .when(!r.sel, (x) => x.invisible().group_hover(group, (y) => y.visible()))
+            .child(
+              btnIcon(`run-task-${r.i}`, "play", t("tasks.run"), "secondary", true, th).on_click((_e, cx) => {
+                cx.stop_propagation();
+                this.emit("run_task", { id: r.id });
+              }),
+            ),
+        ),
+      )
+      .when(!!r.agent, (d) => d.child(agentGlyph(r.agent, 16)))
+      .on_click(() => this.emit("select_task", { id: r.id }));
+  }
+
+  // ---- a design step --------------------------------------------------------
+
+  stepPage(st, th, cx) {
+    const p = th.colors;
+    const header = row()
+      .gap(10)
+      .items_start()
+      .child(
+        col()
+          .flex_1()
+          .min_w_0()
+          .gap(4)
+          .child(row().gap(8).child(ico(st.icon, 16, p.accent_text)).child(div().text_size(16).font_weight(SEMIBOLD).text_color(p.fg).child(st.title)))
+          .child(muted(st.desc, p)),
+      )
+      .when(st.idle, (d) => d.child(btnIcon("run-step", st.fresh === "new" ? "play" : "refresh-cw", st.run_label, "primary", false, th).on_click(() => this.emit("run_step", { step: st.key }))));
+    let body = col().max_w(880).w_full().mx_auto().p(24).gap(16).child(header);
+    if (st.ptype) {
+      const pt = st.ptype;
+      const picker = select(this, cx, "ptype", pt.label, null, 220, th, () => pt.options.map((o) => mitem(`pt-${o.key}`, o.label, o.on, th).on_click(pick(this, () => this.emit("project_type", { key: o.key })))));
+      body = body.child(row().gap(10).flex_wrap().child(div().text_size(12.5).text_color(p.fg2).child(t("plan.project_type"))).child(div().w(220).child(picker)).child(muted(t("plan.project_type_hint"), p)));
+    }
+    let groups = col().gap(16);
+    for (const g of st.groups) {
+      const cards = g.options.map((o) =>
+        hit(`opt-${o.id}`)
+          .p(12)
+          .rounded(8)
+          .border_1()
+          .border_color(o.on ? p.line_strong : p.line)
+          .when(o.on, (d) => d.bg(p.card))
+          .cursor_pointer()
+          .hover((d) => d.bg(p.hover))
+          .child(
+            row()
+              .items_start()
+              .gap(10)
+              .child(div().pt(1).child(checkBox(o.on, p, th.dark)))
+              .child(
+                col()
+                  .flex_1()
+                  .min_w_0()
+                  .gap(2)
+                  .child(div().text_size(13).font_weight(MEDIUM).text_color(o.unusual ? p.fg2 : p.fg).child(o.label))
+                  .child(div().text_size(12).line_height("17px").text_color(p.fg3).child(o.desc)),
+              )
+              .when(o.output, (d) =>
+                d.child(
+                  chip(`open-${o.id}`, t("plan.open"), "external-link", false, p).on_click((_e, cx) => {
+                    cx.stop_propagation();
+                    this.emit("open_output", { id: o.id });
+                  }),
+                ),
+              ),
+          )
+          .on_click(() => this.emit("pick", { step: st.key, id: o.id })),
+      );
+      groups = groups.child(col().gap(8).child(sectionLabel(g.label, p)).child(grid(2, 8, cards)));
+    }
+    const footer = row()
+      .gap(8)
+      .child(dot(st.fresh === "update" ? p.st_wait : st.fresh === "up_to_date" ? p.st_done : p.st_idle, 6))
+      .child(muted(st.status, p))
+      .when(st.no_reqs, (d) => d.child(muted(t("plan.step_needs_reqs"), p)));
+    body = body.child(groups).child(footer);
+    return div().id("step-page").flex_1().min_h_0().overflow_y_scrollbar().child(body);
+  }
+}

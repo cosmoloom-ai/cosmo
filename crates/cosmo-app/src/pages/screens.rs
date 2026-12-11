@@ -8,17 +8,22 @@
 //! and zooms, titles drag screens around (their places are kept) and a
 //! click on a title selects it for the panel beside. Elsewhere the screens
 //! show as previews and the same canvas opens in a browser.
+//!
+//! Drawn by the UI script `ui/surfaces/screens.js`; this entity is its
+//! controller. The web view's area is the native `screens_canvas`.
 
 use super::{report, ws};
+use crate::jsui;
+use crate::places::natives::{self, on};
 use crate::state::AppState;
 use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::screens::{self, Device, Screen};
 use cosmo_core::tasks::{self, Task};
 use cosmo_core::{pipeline, providers};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use crate::ui::webview::{self, WebPane};
 use futures::StreamExt as _;
 use std::collections::HashMap;
@@ -32,8 +37,9 @@ pub struct ScreensPage {
     thumbs: HashMap<String, PathBuf>,
     selected: Option<String>,
     device: Device,
-    describe: Entity<InputState>,
-    revise: Entity<InputState>,
+    /// The describe and revise fields' rounds (a request clears its field).
+    describe_n: u64,
+    revise_n: u64,
     busy: Option<SharedString>,
     has_browser: bool,
     rev: u64,
@@ -60,26 +66,28 @@ struct Shared {
 
 impl ScreensPage {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let describe = cx.new(|cx| InputState::new(window, cx).placeholder(t("screens.describe_placeholder")));
-        let revise = cx.new(|cx| InputState::new(window, cx).placeholder(t("screens.revise_placeholder")));
-        let subs = vec![
-            cx.observe(&state, |this, state, cx| {
-                if state.read(cx).revision != this.rev {
-                    this.reload(cx);
-                }
-            }),
-            cx.subscribe_in(&describe, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.generate(None, window, cx);
-                }
-            }),
-            cx.subscribe_in(&revise, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    let sel = this.selected.clone();
-                    this.generate(sel, window, cx);
-                }
-            }),
-        ];
+        natives::ensure(cx);
+        let _ = window;
+        let me = cx.weak_entity();
+        // The web view's area: placed by the script, laid out here.
+        crate::jsui::bridge::native(cx, "screens_canvas", move |_, _, _, _| {
+            let me = me.clone();
+            canvas(
+                move |bounds, window, cx| {
+                    if let Some(me) = me.upgrade() {
+                        me.update(cx, |this, cx| this.place_pane(bounds, window, cx));
+                    }
+                },
+                |_, _, _, _| {},
+            )
+            .size_full()
+            .into_any_element()
+        });
+        let subs = vec![cx.observe(&state, |this, state, cx| {
+            if state.read(cx).revision != this.rev {
+                this.reload(cx);
+            }
+        })];
         let (ipc, mut messages) = futures::channel::mpsc::unbounded::<String>();
         cx.spawn(async move |this, cx| {
             while let Some(msg) = messages.next().await {
@@ -95,8 +103,8 @@ impl ScreensPage {
             thumbs: HashMap::new(),
             selected: None,
             device: Device::Desktop,
-            describe,
-            revise,
+            describe_n: 0,
+            revise_n: 0,
             busy: None,
             has_browser: screens::headless_browser().is_some(),
             rev: 0,
@@ -286,10 +294,8 @@ impl ScreensPage {
     }
 
     /// Create a new screen (`target` None) or revise an existing one.
-    fn generate(&mut self, target: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn generate(&mut self, text: String, target: Option<String>, cx: &mut Context<Self>) {
         let Some(w) = ws(&self.state, cx) else { return };
-        let input = if target.is_some() { &self.revise } else { &self.describe };
-        let text = input.read(cx).value().to_string();
         if text.trim().is_empty() {
             return;
         }
@@ -299,7 +305,11 @@ impl ScreensPage {
         let prompt = screens::prompt(&text, device, &self.context(cx), current_html.as_deref());
         let settings = self.state.read(cx).config.oneshot_provider();
         self.busy = Some(tf("flow.thinking", &[("agent", settings.kind.label())]).into());
-        input.update(cx, |s, cx| s.set_value("", window, cx));
+        if target.is_some() {
+            self.revise_n += 1;
+        } else {
+            self.describe_n += 1;
+        }
         cx.notify();
         let screen = existing.unwrap_or_else(|| Screen { title: text.chars().take(60).collect(), prompt: text.clone(), device, ..Default::default() });
         let has_browser = self.has_browser;
@@ -356,161 +366,131 @@ impl ScreensPage {
         self.reload(cx);
     }
 
-    fn card_view(&self, s: &Screen, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let (w, h) = s.device.size();
-        let scale = 260. / w as f32;
-        let (cw, ch) = (260., (h as f32 * scale).min(340.));
-        let sel = self.selected.as_deref() == Some(&s.name);
-        let name = s.name.clone();
-        let thumb = self.thumbs.get(&s.name).cloned();
-        col()
-            .id(SharedString::from(format!("screen-{}", s.name)))
-            .gap(px(8.))
-            .cursor_pointer()
-            .child(
-                row()
-                    .gap(px(6.))
-                    .child(div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).max_w(px(200.)).truncate().child(s.title.clone()))
-                    .child(tag(t(s.device.key()), Tone::Accent, cx)),
-            )
-            .child(
-                div()
-                    .w(px(cw))
-                    .h(px(ch))
-                    .rounded(px(10.))
-                    .overflow_hidden()
-                    .border_1()
-                    .border_color(if sel { p.accent } else { p.border })
-                    .when(sel, |d| d.border_2())
-                    .bg(p.panel)
-                    .shadow_md()
-                    .child(match thumb {
-                        Some(path) => img(path).w(px(cw)).h(px(ch)).object_fit(ObjectFit::Cover).into_any_element(),
-                        None => col()
-                            .size_full()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(6.))
-                            .child(ico(IconName::AppWindow, 26., p.faint))
-                            .child(div().text_size(px(11.)).text_color(p.faint).child(if self.has_browser { t("screens.rendering") } else { t("screens.no_preview") }))
-                            .into_any_element(),
-                    }),
-            )
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.selected = Some(name.clone());
-                cx.notify();
-            }))
-            .into_any_element()
+    fn props(&self, cx: &App) -> Props {
+        let in_page = self.canvas_in_page();
+        let cards = if in_page {
+            vec![]
+        } else {
+            self.screens
+                .iter()
+                .map(|s| {
+                    let (w, h) = s.device.size();
+                    let scale = 260. / w as f32;
+                    Card {
+                        name: s.name.clone(),
+                        title: s.title.clone(),
+                        device: t(s.device.key()),
+                        w: 260.,
+                        h: (h as f32 * scale).min(340.),
+                        thumb: self.thumbs.get(&s.name).map(|p| p.display().to_string()),
+                    }
+                })
+                .collect()
+        };
+        let side = self.selected.as_ref().and_then(|n| self.screens.iter().find(|s| &s.name == n)).map(|s| Side { title: s.title.clone(), prompt: s.prompt.clone(), file: format!(".cosmo/ui/{}.html", s.name) });
+        let _ = cx;
+        Props {
+            devices: Device::ALL.iter().map(|&d| DeviceSnap { key: format!("{d:?}"), label: t(d.key()), on: d == self.device }).collect(),
+            describe_n: self.describe_n,
+            revise_n: self.revise_n,
+            empty: self.screens.is_empty() && self.busy.is_none(),
+            in_page,
+            busy: self.busy.as_ref().map(|b| b.to_string()),
+            has_browser: self.has_browser,
+            selected: self.selected.clone(),
+            cards,
+            side,
+        }
     }
+}
 
-    fn side(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = pal(cx);
-        let s = self.selected.as_ref().and_then(|n| self.screens.iter().find(|s| &s.name == n))?.clone();
-        let (n1, n2, s2) = (s.name.clone(), s.name.clone(), s.clone());
-        Some(
-            col()
-                .w(px(320.))
-                .h_full()
-                .flex_none()
-                .border_l_1()
-                .border_color(p.border)
-                .bg(p.panel)
-                .child(
-                    row()
-                        .px(px(14.))
-                        .h(px(44.))
-                        .gap(px(6.))
-                        .border_b_1()
-                        .border_color(p.border)
-                        .child(div().flex_1().min_w_0().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).truncate().child(s.title.clone()))
-                        .child(icon_button("scr-close", IconName::X, t("common.close"), cx).on_click(cx.listener(|this, _, _, cx| this.select(None, cx)))),
-                )
-                .child(
-                    col()
-                        .p(px(14.))
-                        .gap(px(12.))
-                        .child(
-                            row()
-                                .gap(px(8.))
-                                .child(button("scr-run", t("screens.run"), Some(IconName::Play), true, cx).on_click(cx.listener(move |this, _, _, cx| this.run(&n1, cx))))
-                                .child(button("scr-task", t("screens.to_task"), Some(IconName::Kanban), false, cx).on_click(cx.listener(move |this, _, _, cx| this.make_task(s2.clone(), cx)))),
-                        )
-                        .child(field(t("screens.revise"), Input::new(&self.revise).prefix(ico(IconName::Sparkles, 14., p.accent)), cx))
-                        .child(field(t("screens.prompt"), muted(s.prompt.clone(), cx), cx))
-                        .child(code(format!(".cosmo/ui/{}.html", s.name), cx))
-                        .child(row().child(danger_button("scr-del", t("common.delete"), cx).on_click(cx.listener(move |this, _, _, cx| this.delete(n2.clone(), cx))))),
-                )
-                .into_any_element(),
-        )
-    }
+#[derive(Serialize)]
+struct DeviceSnap {
+    key: String,
+    label: String,
+    on: bool,
+}
+
+#[derive(Serialize)]
+struct Card {
+    name: String,
+    title: String,
+    device: String,
+    w: f32,
+    h: f32,
+    thumb: Option<String>,
+}
+
+#[derive(Serialize)]
+struct Side {
+    title: String,
+    prompt: String,
+    file: String,
+}
+
+#[derive(Serialize)]
+struct Props {
+    devices: Vec<DeviceSnap>,
+    describe_n: u64,
+    revise_n: u64,
+    empty: bool,
+    in_page: bool,
+    busy: Option<String>,
+    has_browser: bool,
+    selected: Option<String>,
+    cards: Vec<Card>,
+    side: Option<Side>,
+}
+
+#[derive(Deserialize)]
+struct Text {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct Name {
+    name: Option<String>,
 }
 
 impl Render for ScreensPage {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = pal(cx);
-        let actions = row()
-            .gap(px(8.))
-            .child(code(".cosmo/ui", cx))
-            .child(button("canvas", t("screens.open_canvas"), Some(IconName::LayoutGrid), false, cx).on_click(cx.listener(|this, _, _, cx| this.open_canvas(cx))))
-            .into_any_element();
-        let device = self.device;
-        let bar = row()
-            .px(px(20.))
-            .py(px(10.))
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(p.border)
-            .child(div().flex_1().child(Input::new(&self.describe).prefix(ico(IconName::Palette, 14., p.accent))))
-            .child(segmented(cx).children(Device::ALL.iter().map(|&d| {
-                seg(SharedString::from(format!("dev-{d:?}")), t(d.key()), d == device, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    this.device = d;
-                    cx.notify();
-                }))
-            })))
-            .child(button("scr-gen", t("screens.generate"), Some(IconName::Sparkles), true, cx).on_click(cx.listener(|this, _, w, cx| this.generate(None, w, cx))));
         // A new theme reaches the canvas too.
         if self.pushed_theme != Some((p.dark, p.accent)) {
             self.push(cx);
         }
-        let cards: Vec<AnyElement> = if self.canvas_in_page() { vec![] } else { self.screens.clone().iter().map(|s| self.card_view(s, cx)).collect() };
-        let board: AnyElement = if self.screens.is_empty() && self.busy.is_none() {
-            empty(IconName::Palette, t("screens.empty"), t("screens.empty_hint"), cx).into_any_element()
-        } else if self.canvas_in_page() {
-            // The web view sits over this area; the busy card shows above it.
-            let me = cx.entity().downgrade();
-            div()
-                .size_full()
-                .relative()
-                .bg(if p.dark { p.bg } else { p.raised })
-                .child(
-                    canvas(
-                        move |bounds, window, cx| {
-                            if let Some(me) = me.upgrade() {
-                                me.update(cx, |this, cx| this.place_pane(bounds, window, cx));
-                            }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .size_full(),
-                )
-                .into_any_element()
-        } else {
-            scroll("screens-board")
-                .bg(if p.dark { p.bg } else { p.raised })
-                .child(
-                    div()
-                        .p(px(28.))
-                        .flex()
-                        .flex_wrap()
-                        .gap(px(28.))
-                        .when_some(self.busy.clone(), |d, b| d.child(div().w(px(260.)).h(px(170.)).rounded(px(10.)).border_1().border_dashed().border_color(p.accent).flex().items_center().justify_center().child(busy(b, cx))))
-                        .children(cards),
-                )
-                .into_any_element()
-        };
-        let side = self.side(cx);
-        let body = col().size_full().child(bar).child(row().flex_1().min_h_0().items_start().child(div().flex_1().h_full().min_w_0().child(board)).children(side));
-        page("screens", t("nav.screens"), actions, body, cx)
+        let me = cx.entity().downgrade();
+        jsui::surface("screens", "screens-page")
+            .props(self.props(cx))
+            .on("generate", on(&me, |this, p: Text, _, cx| this.generate(p.text, None, cx)))
+            .on("revise", on(&me, |this, p: Text, _, cx| {
+                let sel = this.selected.clone();
+                if sel.is_some() {
+                    this.generate(p.text, sel, cx);
+                }
+            }))
+            .on("device", on(&me, |this, p: Value, _, cx| {
+                if let Some(d) = p.get("d").and_then(|d| d.as_str()).and_then(|k| Device::ALL.into_iter().find(|d| format!("{d:?}") == k)) {
+                    this.device = d;
+                }
+                cx.notify();
+            }))
+            .on("select", on(&me, |this, p: Name, _, cx| this.select(p.name, cx)))
+            .on("run", on(&me, |this, _: Value, _, cx| {
+                if let Some(n) = this.selected.clone() {
+                    this.run(&n, cx);
+                }
+            }))
+            .on("task", on(&me, |this, _: Value, _, cx| {
+                if let Some(s) = this.selected.as_ref().and_then(|n| this.screens.iter().find(|s| &s.name == n)).cloned() {
+                    this.make_task(s, cx);
+                }
+            }))
+            .on("delete", on(&me, |this, _: Value, _, cx| {
+                if let Some(n) = this.selected.clone() {
+                    this.delete(n, cx);
+                }
+            }))
+            .on("canvas", on(&me, |this, _: Value, _, cx| this.open_canvas(cx)))
     }
 }

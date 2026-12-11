@@ -3,18 +3,22 @@
 //! tasks of `.cosmo/tasks.json` (design flow, issues, screens) plus the ones
 //! started from New task (a session with a brief). A row opens the task's
 //! latest session; a task without one has Start.
+//!
+//! Drawn by the UI script `ui/surfaces/tasks.js`; this entity is its
+//! controller.
 
+use super::natives::{self, on};
 use crate::agents::state_label;
+use crate::jsui;
 use crate::state::{AppState, Place};
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::crew::{self, Crew};
 use cosmo_core::events::Domain;
 use cosmo_core::model::ago;
 use cosmo_core::orchestrator::{RunInfo, RunState};
 use cosmo_core::tasks::{self, Task, TaskStatus};
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
 
 /// The groups, in the order shown.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,6 +56,46 @@ struct Row {
     when: i64,
 }
 
+#[derive(Serialize)]
+struct RowProps {
+    key: String,
+    task: Option<String>,
+    run: Option<String>,
+    title: String,
+    done: bool,
+    status: &'static str,
+    /// The palette colour of the status line.
+    tone: &'static str,
+    label: String,
+    who: String,
+    crew: Option<String>,
+    agent: Option<String>,
+    branch: Option<String>,
+    can_start: bool,
+    ago: String,
+}
+
+#[derive(Serialize)]
+struct Group {
+    key: &'static str,
+    rows: Vec<RowProps>,
+}
+
+#[derive(Serialize)]
+struct Props {
+    groups: Vec<Group>,
+}
+
+#[derive(Deserialize)]
+struct Open {
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct Start {
+    task: Option<String>,
+}
+
 pub struct TasksView {
     state: Entity<AppState>,
     tasks: Vec<Task>,
@@ -67,6 +111,7 @@ impl TasksView {
             this.reload(cx);
             cx.notify();
         });
+        natives::ensure(cx);
         let mut this = Self { state, tasks: vec![], crews: vec![], rev: None, loading: false, _sub: sub };
         this.reload(cx);
         this
@@ -179,71 +224,53 @@ impl TasksView {
         });
     }
 
-    fn row(&self, it: &Row, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
+    fn row_props(&self, it: &Row) -> RowProps {
         let crew_name = it.crew.as_ref().map(|id| self.crews.iter().find(|c| &c.id == id).map(|c| c.name.clone()).unwrap_or_else(|| t("crew.new_name")));
-        let glyph = match (&crew_name, it.agent) {
-            (Some(_), _) => crew_glyph(it.crew.as_deref().map(crate::ui::crew_badge).unwrap_or_default(), 16., cx),
-            (None, Some(k)) => agent_glyph(k, 16., cx),
-            (None, None) => ico(IconName::Bot, 14., p.fg3).into_any_element(),
+        let who = crew_name.clone().or_else(|| it.agent.map(|k| k.label().to_string())).unwrap_or_else(|| t("taskview.default_agent"));
+        let run = it.run.as_ref().map(|r| r.id.clone());
+        let tone = match it.status {
+            Status::Working => "accent_text",
+            Status::Waiting => "st_wait_text",
+            Status::Error => "st_err",
+            _ => "fg3",
         };
-        let who = crew_name.or_else(|| it.agent.map(|k| k.label().to_string())).unwrap_or_else(|| t("taskview.default_agent"));
-        let branch = it.run.as_ref().and_then(|r| r.branch.clone());
-        let run_id = it.run.as_ref().map(|r| r.id.clone());
-        let can_start = it.run.is_none() && it.bucket != Bucket::Done;
-        let key = it.task.clone().or_else(|| run_id.clone()).unwrap_or_default();
-        hit(SharedString::from(format!("task-row-{key}")))
-            .h(px(44.))
-            .px(px(12.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(12.))
-            .rounded(px(8.))
-            .when(run_id.is_some(), |d| d.cursor_pointer().hover(|s| s.bg(p.hover)))
-            .child(status_dot(it.status, cx))
-            .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .child(div().truncate().text_size(px(13.)).text_color(if it.bucket == Bucket::Done { p.fg2 } else { p.fg }).child(it.title.clone()))
-                    .child(div().truncate().text_size(px(12.)).text_color(it.status.text_color(&p)).child(format!("{} \u{b7} {who}", it.label))),
-            )
-            .when_some(branch, |d, b| {
-                d.child(row().flex_none().max_w(px(220.)).gap(px(4.)).font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg3).child(ico(IconName::GitBranch, 12., p.fg3)).child(div().truncate().child(b)))
-            })
-            .when(can_start, |d| {
-                let task = it.task.clone().unwrap_or_default();
-                d.child(btn_icon(SharedString::from(format!("task-start-{key}")), IconName::Play, t("hub.start"), Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.start(task.clone(), cx);
-                })))
-            })
-            .child(div().size(px(20.)).flex_none().flex().items_center().justify_center().child(glyph))
-            .child(div().w(px(44.)).flex_none().text_right().text_size(px(12.)).text_color(p.fg3).child(ago(it.when)))
-            .when_some(run_id, |d, id| d.on_click(cx.listener(move |this, _, _, cx| this.open_run(id.clone(), cx))))
-            .into_any_element()
+        RowProps {
+            key: it.task.clone().or_else(|| run.clone()).unwrap_or_default(),
+            task: it.task.clone(),
+            can_start: it.run.is_none() && it.bucket != Bucket::Done,
+            run,
+            title: it.title.clone(),
+            done: it.bucket == Bucket::Done,
+            status: natives::status_key(it.status),
+            tone,
+            label: it.label.clone(),
+            who,
+            crew: crew_name.and(it.crew.clone()),
+            agent: it.agent.map(|k| k.id().to_string()),
+            branch: it.run.as_ref().and_then(|r| r.branch.clone()),
+            ago: ago(it.when),
+        }
     }
 }
 
 impl Render for TasksView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let rows = self.rows(cx);
-        if rows.is_empty() {
-            // New task is in the header.
-            return col().id("tasks-view").size_full().child(empty(IconName::ListChecks, t("tasks.empty"), t("tasks.empty_hint"), cx));
-        }
-        let mut list = col().w_full().max_w(px(880.)).mx_auto().p(px(16.)).gap(px(2.));
-        for bucket in Bucket::ALL {
-            let group: Vec<&Row> = rows.iter().filter(|r| r.bucket == bucket).collect();
-            if group.is_empty() {
-                continue;
-            }
-            list = list.child(row().px(px(12.)).pt(px(12.)).pb(px(4.)).gap(px(6.)).child(section_label(t(bucket.key()), cx)).child(seg_count(group.len(), cx)));
-            for r in group {
-                list = list.child(self.row(r, cx));
-            }
-        }
-        col().id("tasks-view").size_full().child(scroll("tasks-scroll").size_full().child(list))
+        let groups = Bucket::ALL
+            .iter()
+            .filter_map(|&b| {
+                let rows: Vec<RowProps> = rows.iter().filter(|r| r.bucket == b).map(|r| self.row_props(r)).collect();
+                (!rows.is_empty()).then_some(Group { key: b.key(), rows })
+            })
+            .collect();
+        let me = cx.entity().downgrade();
+        jsui::surface("tasks", "tasks-view")
+            .props(Props { groups })
+            .on("open", on(&me, |this, p: Open, _, cx| this.open_run(p.id, cx)))
+            .on("start", on(&me, |this, p: Start, _, cx| {
+                if let Some(task) = p.task {
+                    this.start(task, cx);
+                }
+            }))
     }
 }

@@ -6,18 +6,21 @@
 //!
 //! Collected off the UI thread whenever a session or a chat moved (one job
 //! at a time), capped at `activity::MAX` rows and drawn as a uniform list.
+//!
+//! Drawn by the UI script `ui/surfaces/activity.js` from the `activity`
+//! topic (the rows can be many: built once per change, not per frame).
 
+use super::natives::{self, on};
+use crate::jsui::{self, bridge};
 use crate::state::{AppState, HubTab, Place};
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::activity::{self, Entry, Kind};
 use cosmo_core::model::ago;
 use cosmo_core::providers::AgentKind;
 use cosmo_core::session::PermissionState;
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
 use std::hash::{Hash, Hasher};
-use std::ops::Range;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Filter {
@@ -32,12 +35,63 @@ pub struct ActivityView {
     /// Indexes into `entries` that pass the filter.
     shown: Vec<usize>,
     filter: Filter,
-    menu: bool,
     /// What `entries` were collected from (sessions, states, chat revisions).
     key: Option<u64>,
     loading: bool,
-    scroll: UniformListScrollHandle,
     _sub: Subscription,
+}
+
+#[derive(Serialize)]
+struct RowSnap {
+    ago: String,
+    icon: &'static str,
+    color: &'static str,
+    agent: String,
+    title: String,
+    what: String,
+    text: String,
+    run: String,
+}
+
+#[derive(Serialize)]
+struct FilterSnap {
+    kind: &'static str,
+    id: String,
+    label: String,
+}
+
+#[derive(Serialize)]
+struct AgentSnap {
+    id: String,
+    label: String,
+}
+
+#[derive(Serialize)]
+struct RunSnap {
+    id: String,
+    title: String,
+    status: &'static str,
+}
+
+/// The `activity` topic.
+#[derive(Serialize)]
+struct Snapshot {
+    empty: bool,
+    filter: FilterSnap,
+    rows: Vec<RowSnap>,
+    agents: Vec<AgentSnap>,
+    runs: Vec<RunSnap>,
+}
+
+#[derive(Deserialize)]
+struct FilterArg {
+    kind: String,
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct OpenArg {
+    run: String,
 }
 
 /// Moves whenever a session, its state or its chat changed.
@@ -57,7 +111,17 @@ impl ActivityView {
             }
             cx.notify();
         });
-        let mut this = Self { state, entries: vec![], shown: vec![], filter: Filter::All, menu: false, key: None, loading: false, scroll: UniformListScrollHandle::new(), _sub: sub };
+        natives::ensure(cx);
+        let weak = cx.weak_entity();
+        bridge::topic(cx, "activity", move |cx| weak.upgrade().map(|v| v.read(cx).snapshot(cx)));
+        let me = cx.weak_entity();
+        // The topic follows this entity (it exists once `new` returned).
+        cx.defer(move |cx| {
+            if let Some(this) = me.upgrade() {
+                bridge::watch(cx, "activity", &this);
+            }
+        });
+        let mut this = Self { state, entries: vec![], shown: vec![], filter: Filter::All, key: None, loading: false, _sub: sub };
         this.reload(cx);
         this
     }
@@ -109,7 +173,6 @@ impl ActivityView {
 
     fn set_filter(&mut self, f: Filter, cx: &mut Context<Self>) {
         self.filter = f;
-        self.menu = false;
         self.refilter();
         cx.notify();
     }
@@ -132,49 +195,25 @@ impl ActivityView {
         }
     }
 
-    fn filter_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let runs = self.state.read(cx).runs.clone();
+    fn snapshot(&self, cx: &App) -> Snapshot {
+        let runs = &self.state.read(cx).runs;
         let mut agents: Vec<AgentKind> = Vec::new();
-        for r in &runs {
+        for r in runs {
             if !agents.contains(&r.agent) {
                 agents.push(r.agent);
             }
         }
-        let mut items: Vec<AnyElement> =
-            vec![menu_item("act-f-all", t("activity.all"), self.filter == Filter::All, cx).on_click(cx.listener(|this, _, _, cx| this.set_filter(Filter::All, cx))).into_any_element()];
-        if agents.len() > 1 {
-            items.push(menu_label(t("activity.agents"), cx));
-            for k in agents {
-                let f = Filter::Agent(k);
-                items.push(
-                    menu_row(SharedString::from(format!("act-f-agent-{}", k.id())), Some(agent_glyph(k, 14., cx)), k.label(), None, self.filter == f, cx)
-                        .on_click(cx.listener(move |this, _, _, cx| this.set_filter(f.clone(), cx)))
-                        .into_any_element(),
-                );
-            }
-        }
-        items.push(menu_label(t("hub.sessions"), cx));
-        for r in runs.iter().take(40) {
-            let f = Filter::Run(r.id.clone());
-            items.push(
-                menu_row(SharedString::from(format!("act-f-run-{}", r.id)), Some(status_dot(Status::of_run(r), cx).into_any_element()), r.title.clone(), None, self.filter == f, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| this.set_filter(f.clone(), cx)))
-                    .into_any_element(),
-            );
-        }
-        menu_w(items, 260., cx.listener(|this, _, _, cx| {
-            this.menu = false;
-            cx.notify();
-        }), cx)
-        .into_any_element()
-    }
-
-    fn rows(&mut self, range: Range<usize>, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = pal(cx);
-        range
-            .filter_map(|ix| {
-                let e = self.entries.get(*self.shown.get(ix)?)?;
-                let (icon, color) = kind_icon(e, &p);
+        let (kind, id) = match &self.filter {
+            Filter::All => ("all", String::new()),
+            Filter::Agent(k) => ("agent", k.id().to_string()),
+            Filter::Run(id) => ("run", id.clone()),
+        };
+        let rows = self
+            .shown
+            .iter()
+            .filter_map(|&i| self.entries.get(i))
+            .map(|e| {
+                let (icon, color) = kind_icon(e);
                 let mut what = t(e.kind.key());
                 if let Some(from) = &e.from {
                     what = format!("{what} \u{b7} {from} \u{2192} {}", e.role);
@@ -182,29 +221,16 @@ impl ActivityView {
                 if let Some(state) = e.state.and_then(state_key) {
                     what = format!("{what} \u{b7} {}", t(state));
                 }
-                let id = e.run.clone();
-                Some(
-                    hit(SharedString::from(format!("act-row-{ix}")))
-                        .h(px(36.))
-                        .px(px(12.))
-                        .flex()
-                        .flex_row()
-                        .items_center()
-                        .gap(px(10.))
-                        .rounded(px(6.))
-                        .cursor_pointer()
-                        .hover(|s| s.bg(p.hover))
-                        .child(div().w(px(36.)).flex_none().text_size(px(12.)).text_color(p.fg3).child(ago(e.ts / 1000)))
-                        .child(ico(icon, 14., color))
-                        .child(div().size(px(16.)).flex_none().flex().items_center().justify_center().child(agent_glyph(e.agent, 14., cx)))
-                        .child(div().w(px(180.)).flex_none().truncate().text_size(px(12.)).text_color(p.fg3).child(e.title.clone()))
-                        .child(div().flex_none().text_size(px(13.)).text_color(p.fg2).child(what))
-                        .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(p.fg).child(e.text.clone()))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_run(id.clone(), cx)))
-                        .into_any_element(),
-                )
+                RowSnap { ago: ago(e.ts / 1000), icon, color, agent: e.agent.id().to_string(), title: e.title.clone(), what, text: e.text.clone(), run: e.run.clone() }
             })
-            .collect()
+            .collect();
+        Snapshot {
+            empty: self.entries.is_empty(),
+            filter: FilterSnap { kind, id, label: self.filter_label(cx) },
+            rows,
+            agents: agents.into_iter().map(|k| AgentSnap { id: k.id().to_string(), label: k.label().to_string() }).collect(),
+            runs: runs.iter().take(40).map(|r| RunSnap { id: r.id.clone(), title: r.title.clone(), status: natives::status_key(Status::of_run(r)) }).collect(),
+        }
     }
 }
 
@@ -218,56 +244,38 @@ fn state_key(s: PermissionState) -> Option<&'static str> {
     }
 }
 
-fn kind_icon(e: &Entry, p: &crate::theme::Pal) -> (IconName, Hsla) {
+/// A row's icon and its palette colour.
+fn kind_icon(e: &Entry) -> (&'static str, &'static str) {
     match e.kind {
-        Kind::Started => (IconName::Play, p.accent_text),
-        Kind::Message => (IconName::User, p.fg3),
-        Kind::Received => (IconName::MessagesSquare, p.t_blue),
-        Kind::Replied => (IconName::MessageSquare, p.fg3),
-        Kind::Tool => (IconName::Wrench, p.fg3),
-        Kind::Edit => (IconName::FilePen, p.fg3),
-        Kind::Permission | Kind::Asked if e.state == Some(PermissionState::Pending) => (IconName::Shield, p.st_wait_text),
-        Kind::Permission => (IconName::Shield, p.fg3),
-        Kind::Asked => (IconName::MessageCircleQuestionMark, p.fg3),
-        Kind::Reported => (IconName::ClipboardList, p.fg3),
-        Kind::Error | Kind::Failed => (IconName::TriangleAlert, p.st_err),
-        Kind::Done => (IconName::CircleCheck, p.st_done),
-        Kind::Stopped => (IconName::CircleStop, p.fg3),
+        Kind::Started => ("play", "accent_text"),
+        Kind::Message => ("user", "fg3"),
+        Kind::Received => ("messages-square", "t_blue"),
+        Kind::Replied => ("message-square", "fg3"),
+        Kind::Tool => ("wrench", "fg3"),
+        Kind::Edit => ("file-pen", "fg3"),
+        Kind::Permission | Kind::Asked if e.state == Some(PermissionState::Pending) => ("shield", "st_wait_text"),
+        Kind::Permission => ("shield", "fg3"),
+        Kind::Asked => ("message-circle-question-mark", "fg3"),
+        Kind::Reported => ("clipboard-list", "fg3"),
+        Kind::Error | Kind::Failed => ("triangle-alert", "st_err"),
+        Kind::Done => ("circle-check", "st_done"),
+        Kind::Stopped => ("circle-stop", "fg3"),
     }
 }
 
 impl Render for ActivityView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.reload(cx);
-        let p = pal(cx);
-        if self.entries.is_empty() {
-            return col().id("activity").size_full().child(empty(IconName::Activity, t("activity.empty"), "", cx));
-        }
-        let picker = col()
-            .child(select("act-filter", self.filter_label(cx), None, self.menu, cx).w(px(240.)).on_click(cx.listener(|this, _, _, cx| {
-                this.menu = !this.menu;
-                cx.notify();
-            })))
-            .when(self.menu, |d| d.child(self.filter_menu(cx)));
-        let bar = row()
-            .flex_none()
-            .w_full()
-            .max_w(px(1080.))
-            .mx_auto()
-            .px(px(16.))
-            .pt(px(12.))
-            .pb(px(8.))
-            .gap(px(8.))
-            .child(picker)
-            .child(div().flex_1())
-            .child(div().text_size(px(12.)).text_color(p.fg3).child(tf("activity.count", &[("n", &self.shown.len().to_string())])));
-        let list = uniform_list("activity-rows", self.shown.len(), cx.processor(|this, range: Range<usize>, _window, cx| this.rows(range, cx)))
-            .track_scroll(&self.scroll)
-            .size_full();
-        col()
-            .id("activity")
-            .size_full()
-            .child(bar)
-            .child(div().flex_1().min_h_0().w_full().max_w(px(1080.)).mx_auto().px(px(16.)).pb(px(12.)).child(list))
+        let me = cx.entity().downgrade();
+        jsui::surface("activity", "activity")
+            .on("filter", on(&me, |this, p: FilterArg, _, cx| {
+                let f = match p.kind.as_str() {
+                    "agent" => AgentKind::from_id(&p.id).map(Filter::Agent).unwrap_or(Filter::All),
+                    "run" => Filter::Run(p.id),
+                    _ => Filter::All,
+                };
+                this.set_filter(f, cx);
+            }))
+            .on("open", on(&me, |this, p: OpenArg, _, cx| this.open_run(p.run, cx)))
     }
 }
