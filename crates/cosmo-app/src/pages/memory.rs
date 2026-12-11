@@ -2,25 +2,64 @@
 //! Refreshes quietly when the notes change on disk (an agent ran
 //! `cosmo memory add`): the list updates, and the open note follows the
 //! file unless you have unsaved edits in it.
+//!
+//! Drawn by the UI script `ui/surfaces/memory.js`; this entity is its
+//! controller. The name and text fields are the script's: what is typed
+//! comes back with `text`, and Rust sets them again (`*_rev`) when another
+//! note opens or the open one changed on disk.
 
 use super::{report, ws};
+use crate::jsui;
+use crate::places::natives::on;
 use crate::state::AppState;
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::events::Domain;
 use cosmo_core::memory::{self, Note};
 use cosmo_core::model::ago;
 use cosmo_core::{plugins, skills};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Serialize)]
+struct NoteRow {
+    name: String,
+    ago: String,
+    /// The first line of text that is not a heading.
+    first: String,
+    readme: bool,
+}
+
+#[derive(Serialize)]
+struct Props {
+    notes: Vec<NoteRow>,
+    selected: Option<String>,
+    name: String,
+    name_rev: u64,
+    body: String,
+    body_rev: u64,
+}
+
+#[derive(Deserialize)]
+struct Pick {
+    name: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Typed {
+    which: String,
+    text: String,
+}
 
 pub struct MemoryPage {
     state: Entity<AppState>,
     notes: Vec<Note>,
     selected: Option<String>,
-    name: Entity<InputState>,
-    body: Entity<TextareaState>,
+    /// The fields' text (the script's fields; set again when `*_rev` moves).
+    name: String,
+    body: String,
+    name_rev: u64,
+    body_rev: u64,
     /// The text last loaded into the editor (unsaved edits differ from it).
     loaded: String,
     /// A newer version of the open note, applied at the next render.
@@ -31,19 +70,18 @@ pub struct MemoryPage {
 }
 
 impl MemoryPage {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(t("memory.topic")));
-        let body = cx.new(|cx| TextareaState::new(window, cx).auto_grow(16, 60).placeholder(t("memory.body_placeholder")));
+    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::places::natives::ensure(cx);
         let sub = cx.observe(&state, |this, state, cx| {
             let rev = state.read(cx).ws.as_ref().map(|w| w.events.get(Domain::Memory)).unwrap_or_default();
             if rev != this.mem_rev {
                 this.reload(cx);
             }
         });
-        let mut this = Self { state, notes: vec![], selected: None, name, body, loaded: String::new(), pending: None, mem_rev: u64::MAX, _subs: vec![sub] };
+        let mut this = Self { state, notes: vec![], selected: None, name: String::new(), body: String::new(), name_rev: 0, body_rev: 0, loaded: String::new(), pending: None, mem_rev: u64::MAX, _subs: vec![sub] };
         this.reload(cx);
         if let Some(first) = this.notes.first().map(|n| n.name.clone()) {
-            this.select(Some(first), window, cx);
+            this.select(Some(first), cx);
         }
         this
     }
@@ -55,27 +93,28 @@ impl MemoryPage {
         // Follow the open note on disk unless it has unsaved edits.
         if let Some(note) = self.selected.as_ref().and_then(|n| self.notes.iter().find(|x| &x.name == n))
             && note.body != self.loaded
-            && self.body.read(cx).value().as_ref() == self.loaded
+            && self.body == self.loaded
         {
             self.pending = Some(note.body.clone());
         }
         cx.notify();
     }
 
-    fn select(&mut self, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn select(&mut self, name: Option<String>, cx: &mut Context<Self>) {
         self.selected = name.clone();
         let body = name.as_ref().and_then(|n| self.notes.iter().find(|x| &x.name == n)).map(|n| n.body.clone()).unwrap_or_default();
-        self.name.update(cx, |s, cx| s.set_value(name.unwrap_or_default(), window, cx));
+        self.name = name.unwrap_or_default();
+        self.name_rev += 1;
         self.loaded = body.clone();
         self.pending = None;
-        self.body.update(cx, |s, cx| s.set_value(body, window, cx));
+        self.body = body;
+        self.body_rev += 1;
         cx.notify();
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(w) = ws(&self.state, cx) else { return };
-        let name = self.name.read(cx).value().to_string();
-        let body = self.body.read(cx).value().to_string();
+        let (name, body) = (self.name.clone(), self.body.clone());
         if name.trim().is_empty() {
             return;
         }
@@ -90,11 +129,11 @@ impl MemoryPage {
         self.reload(cx);
     }
 
-    fn delete(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn delete(&mut self, cx: &mut Context<Self>) {
         let (Some(w), Some(name)) = (ws(&self.state, cx), self.selected.clone()) else { return };
         report(&self.state, memory::delete(&w.store, &name), None, cx);
         self.reload(cx);
-        self.select(None, window, cx);
+        self.select(None, cx);
     }
 
     fn link_agents(&mut self, cx: &mut Context<Self>) {
@@ -105,63 +144,33 @@ impl MemoryPage {
 }
 
 impl Render for MemoryPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if let Some(body) = self.pending.take() {
             self.loaded = body.clone();
-            self.body.update(cx, |s, cx| s.set_value(body, window, cx));
+            self.body = body;
+            self.body_rev += 1;
         }
-        let p = pal(cx);
-        let actions = row()
-            .gap(px(8.))
-            .child(code(".cosmo/memory", cx))
-            .child(
-                button("link", t("memory.link_agents"), Some(IconName::Link), false, cx)
-                    .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t("memory.link_hint")).build(w, cx))
-                    .on_click(cx.listener(|this, _, _, cx| this.link_agents(cx))),
-            )
-            .child(button("new-note", t("memory.new"), Some(IconName::Plus), true, cx).on_click(cx.listener(|this, _, w, cx| this.select(None, w, cx))))
-            .into_any_element();
-        let list = scroll("notes").p(px(8.)).children(self.notes.iter().map(|n| {
-            let sel = self.selected.as_deref() == Some(&n.name);
-            let name = n.name.clone();
-            let first_line = n.body.lines().find(|l| !l.trim().is_empty() && !l.starts_with('#')).unwrap_or_default().to_string();
-            clickable(SharedString::from(format!("note-{}", n.name)), sel, cx)
-                .p(px(10.))
-                .mb(px(2.))
-                .child(
-                    col()
-                        .gap(px(2.))
-                        .child(
-                            row()
-                                .gap(px(8.))
-                                .child(ico(if n.name == "README" { IconName::BookOpen } else { IconName::FileText }, 14., p.muted))
-                                .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(p.fg).child(n.name.clone()))
-                                .child(div().text_size(px(11.)).text_color(p.faint).child(ago(n.modified))),
-                        )
-                        .child(div().pl(px(22.)).text_size(px(11.5)).text_color(p.faint).truncate().child(first_line)),
-                )
-                .on_click(cx.listener(move |this, _, w, cx| this.select(Some(name.clone()), w, cx)))
-        }));
-        let editor = col()
-            .size_full()
-            .child(
-                row()
-                    .px(px(20.))
-                    .py(px(10.))
-                    .gap(px(8.))
-                    .border_b_1()
-                    .border_color(p.border)
-                    .child(hit("note-name").w(px(260.)).child(Input::new(&self.name)))
-                    .child(div().flex_1())
-                    .when(self.selected.is_some(), |d| d.child(danger_button("del-note", t("common.delete"), cx).on_click(cx.listener(|this, _, w, cx| this.delete(w, cx)))))
-                    .child(button("save-note", t("common.save"), Some(IconName::Check), true, cx).on_click(cx.listener(|this, _, _, cx| this.save(cx)))),
-            )
-            .child(scroll("note-body").debug_selector(|| "note-body".into()).p(px(20.)).child(Textarea::new(&self.body)));
-        let body = row()
-            .size_full()
-            .items_start()
-            .child(col().w(px(300.)).h_full().flex_none().border_r_1().border_color(p.border).child(list))
-            .child(div().flex_1().h_full().min_w_0().child(editor));
-        page("memory", t("nav.memory"), actions, body, cx)
+        let notes = self
+            .notes
+            .iter()
+            .map(|n| NoteRow {
+                name: n.name.clone(),
+                ago: ago(n.modified),
+                first: n.body.lines().find(|l| !l.trim().is_empty() && !l.starts_with('#')).unwrap_or_default().to_string(),
+                readme: n.name == "README",
+            })
+            .collect();
+        let props = Props { notes, selected: self.selected.clone(), name: self.name.clone(), name_rev: self.name_rev, body: self.body.clone(), body_rev: self.body_rev };
+        let me = cx.entity().downgrade();
+        jsui::surface("memory", "memory-page")
+            .props(props)
+            .on("select", on(&me, |this, p: Pick, _, cx| this.select(p.name, cx)))
+            .on("text", on(&me, |this, p: Typed, _, _| match p.which.as_str() {
+                "name" => this.name = p.text,
+                _ => this.body = p.text,
+            }))
+            .on("save", on(&me, |this, _: Value, _, cx| this.save(cx)))
+            .on("delete", on(&me, |this, _: Value, _, cx| this.delete(cx)))
+            .on("link", on(&me, |this, _: Value, _, cx| this.link_agents(cx)))
     }
 }
