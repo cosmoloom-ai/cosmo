@@ -9,6 +9,8 @@
 //! until then its scripts do not run. Quitting or closing the window while
 //! agents or terminals run asks first.
 
+mod root;
+
 use crate::agents::AgentsView;
 use crate::overlays::crew::{CrewEditor, CrewEvent};
 use crate::overlays::keymap::{KeymapEvent, KeymapHelp};
@@ -21,7 +23,7 @@ use crate::places::git::GitPlace;
 use crate::places::project::ProjectPlace;
 use crate::places::terminal::TerminalPlace;
 use crate::shell::sidebar::{Sidebar, SidebarEvent};
-use crate::shell::{StripEvent, StripProps, logo};
+use crate::shell::StripProps;
 use crate::state::{AppState, GitView, HubTab, LaunchOpts, Place, ProjectView, UiRequest};
 use crate::theme::{self, pal};
 use crate::ui::motion;
@@ -36,7 +38,6 @@ use cosmo_core::config::{AppConfig, ThemePref, workspace_trust};
 use cosmo_core::git::same_path;
 use cosmo_core::inbox::{InboxKind, InboxState};
 use cosmo_core::workspace::Workspace;
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -104,7 +105,11 @@ pub struct CosmoApp {
     terminal: Option<Entity<TerminalPlace>>,
     /// Tabs and panes of a worktree.
     tabs: Option<Entity<crate::places::tabs::TabsPlace>>,
+    /// The open overlay (its state is the `app.overlay` topic; the
+    /// window's script draws its layer).
     overlay: Option<Overlay>,
+    /// Overlays opened so far (each opening plays its enter animation).
+    overlay_n: u64,
     /// The Inbox drawer is open (`ui/surfaces/inbox.js`).
     inbox: bool,
     needs: Vec<NeedToast>,
@@ -138,8 +143,9 @@ pub struct CosmoApp {
     repo_offer: Option<PathBuf>,
     /// Times the sidebar was hidden or shown (its slide plays per toggle, not at start).
     side_toggles: u32,
-    /// The sidebar is sliding shut (toggle number): drawn until the slide ends.
-    side_closing: Option<u32>,
+    /// The sidebar is sliding open or shut (toggle number): its column
+    /// is drawn at an animated width until the slide ends.
+    side_anim: Option<u32>,
     /// A theme fade ran at the last frame (`theme::fading`).
     theme_fading: bool,
     /// Notification history (the bell) and its open panel.
@@ -264,6 +270,7 @@ impl CosmoApp {
             terminal: None,
             tabs: None,
             overlay: None,
+            overlay_n: 0,
             inbox: false,
             needs: vec![],
             seen_items: HashSet::new(),
@@ -280,7 +287,7 @@ impl CosmoApp {
             toast_since: None,
             repo_offer: None,
             side_toggles: 0,
-            side_closing: None,
+            side_anim: None,
             theme_fading: false,
             history,
             bell: None,
@@ -296,6 +303,10 @@ impl CosmoApp {
             _subs: subs,
         };
         this._subs.push(quit);
+        // The window's script: its overlay topic and the views it places;
+        // the status bar it draws follows the bar's own changes.
+        Self::register_root(cx);
+        this._subs.push(cx.observe(&this.status, |_, _, cx| cx.notify()));
         cosmo_core::perf::phase("app fields");
         // Tabs: the global tab actions and pop-out windows act on this window.
         crate::places::tabs::register(&this.state, window, cx);
@@ -1134,8 +1145,7 @@ impl CosmoApp {
         self._subs.push(cx.subscribe_in(&l, window, |this, _, _: &LauncherEvent, window, cx| this.close_overlay(window, cx)));
         let h = l.read(cx).focus_target(cx);
         window.focus(&h, cx);
-        self.overlay = Some(Overlay::Launcher(l));
-        cx.notify();
+        self.set_overlay(Overlay::Launcher(l), cx);
     }
 
     fn new_task(&mut self, _: &NewTask, window: &mut Window, cx: &mut Context<Self>) {
@@ -1174,8 +1184,7 @@ impl CosmoApp {
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &WorktreeEvent, window, cx| this.close_overlay(window, cx)));
         let h = v.read(cx).focus_target(cx);
         window.focus(&h, cx);
-        self.overlay = Some(Overlay::Worktree(v));
-        cx.notify();
+        self.set_overlay(Overlay::Worktree(v), cx);
     }
 
     fn open_crew(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -1186,8 +1195,7 @@ impl CosmoApp {
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &CrewEvent, window, cx| this.close_overlay(window, cx)));
         let h = v.read(cx).focus_target(cx);
         window.focus(&h, cx);
-        self.overlay = Some(Overlay::Crew(v));
-        cx.notify();
+        self.set_overlay(Overlay::Crew(v), cx);
     }
 
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
@@ -1197,9 +1205,8 @@ impl CosmoApp {
         }
         let v = cx.new(|cx| SettingsModal::new(self.state.clone(), window, cx));
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &SettingsEvent, window, cx| this.close_overlay(window, cx)));
-        self.overlay = Some(Overlay::Settings(v));
+        self.set_overlay(Overlay::Settings(v), cx);
         window.focus(&self.focus_handle, cx);
-        cx.notify();
     }
 
     /// Keybinds help: every shortcut in an overlay (again: closes).
@@ -1211,8 +1218,7 @@ impl CosmoApp {
         // The script takes the keyboard when it opens.
         let v = cx.new(KeymapHelp::new);
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &KeymapEvent, window, cx| this.close_overlay(window, cx)));
-        self.overlay = Some(Overlay::Keymap(v));
-        cx.notify();
+        self.set_overlay(Overlay::Keymap(v), cx);
     }
 
     /// Open a session of an open workspace (it comes to the front).
@@ -1318,8 +1324,7 @@ impl CosmoApp {
         }));
         let handle = palette.read(cx).input_focus(cx);
         window.focus(&handle, cx);
-        self.overlay = Some(Overlay::Palette(palette));
-        cx.notify();
+        self.set_overlay(Overlay::Palette(palette), cx);
     }
 
     fn toggle_palette(&mut self, _: &TogglePalette, window: &mut Window, cx: &mut Context<Self>) {
@@ -1336,8 +1341,7 @@ impl CosmoApp {
         }));
         let handle = palette.read(cx).input_focus(cx);
         window.focus(&handle, cx);
-        self.overlay = Some(Overlay::Palette(palette));
-        cx.notify();
+        self.set_overlay(Overlay::Palette(palette), cx);
     }
 
     fn run_command(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
@@ -1567,8 +1571,7 @@ impl CosmoApp {
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &crate::overlays::board::BoardEvent, window, cx| this.close_overlay(window, cx)));
         let h = v.read(cx).focus_target();
         window.focus(&h, cx);
-        self.overlay = Some(Overlay::Board(v));
-        cx.notify();
+        self.set_overlay(Overlay::Board(v), cx);
     }
 
     /// Resource Manager.
@@ -1581,8 +1584,7 @@ impl CosmoApp {
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &crate::overlays::resources::ResourcesEvent, window, cx| this.close_overlay(window, cx)));
         let h = v.read(cx).focus_target();
         window.focus(&h, cx);
-        self.overlay = Some(Overlay::Resources(v));
-        cx.notify();
+        self.set_overlay(Overlay::Resources(v), cx);
     }
 
     /// Mobile emulator pane.
@@ -1595,8 +1597,7 @@ impl CosmoApp {
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &crate::overlays::emulator::EmulatorEvent, window, cx| this.close_overlay(window, cx)));
         let h = v.read(cx).focus_target();
         window.focus(&h, cx);
-        self.overlay = Some(Overlay::Emulator(v));
-        cx.notify();
+        self.set_overlay(Overlay::Emulator(v), cx);
     }
 
     /// Ports panel.
@@ -1611,8 +1612,7 @@ impl CosmoApp {
         // The script takes the keyboard when it opens.
         let v = cx.new(|cx| PortsPanel::new(self.status.clone(), self.state.clone(), cx));
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &PortsEvent, window, cx| this.close_overlay(window, cx)));
-        self.overlay = Some(Overlay::Ports(v));
-        cx.notify();
+        self.set_overlay(Overlay::Ports(v), cx);
     }
 
     /// Coffee toggle: keep the computer awake, or not.
@@ -1925,168 +1925,34 @@ impl CosmoApp {
         }
     }
 
-    // ---- rendering ---------------------------------------------------------
-
-    fn welcome(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let recent = self.state.read(cx).config.recent.clone();
-        col()
-            .size_full()
-            .bg(p.backdrop)
-            .child(crate::shell::strip(StripProps { welcome: true, ..Default::default() }, window, |_, _, _| {}))
-            .child(
-                col()
-                    .flex_1()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(24.))
-                    .pb(px(40.))
-                    .child(logo(48., cx))
-                    .child(btn("open-folder", t("welcome.open"), Btn::Primary, false, cx).child(div().text_size(px(11.)).opacity(0.75).child("Ctrl O")).on_click(cx.listener(|this, _, window, cx| this.open_folder(&OpenFolder, window, cx))))
-                    .when(!recent.is_empty(), |d| {
-                        d.child(
-                            col()
-                                .w(px(440.))
-                                .gap(px(1.))
-                                .child(div().px(px(10.)).pb(px(4.)).child(section_label(t("welcome.recent"), cx)))
-                                .children(recent.into_iter().enumerate().map(|(i, path)| {
-                                    let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                                    let full = path.display().to_string();
-                                    clickable(("recent", i), false, cx)
-                                        .h(px(36.))
-                                        .px(px(10.))
-                                        .flex()
-                                        .flex_row()
-                                        .items_center()
-                                        .gap(px(10.))
-                                        .child(ico(IconName::Folder, 14., p.fg3))
-                                        .child(div().text_size(px(13.)).text_color(p.fg).child(name))
-                                        .child(div().flex_1().text_size(px(12.)).text_color(p.fg3).truncate().child(full))
-                                        .on_click(cx.listener(move |this, _, _, cx| this.request_open(path.clone(), cx)))
-                                })),
-                        )
-                    }),
-            )
-            .into_any_element()
-    }
-
-    /// Hide or show the sidebar (remembered). It slides: its
-    /// column narrows to nothing or widens back while the page beside it
-    /// follows.
+    /// Hide or show the sidebar (remembered). It slides: the window's
+    /// script narrows its column to nothing or widens it back while the
+    /// page beside it follows.
     fn set_sidebar_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
         if self.sidebar_hidden == hidden {
             return;
         }
         self.sidebar_hidden = hidden;
         self.side_toggles += 1;
-        self.side_closing = hidden.then_some(self.side_toggles);
-        if hidden {
-            let key = self.side_toggles;
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(std::time::Duration::from_millis(motion::SLOW + 40)).await;
-                let _ = this.update(cx, |this, cx| {
-                    if this.side_closing == Some(key) {
-                        this.side_closing = None;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-        }
+        self.side_anim = Some(self.side_toggles);
+        let key = self.side_toggles;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(motion::SLOW + 40)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.side_anim == Some(key) {
+                    this.side_anim = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
         self.state.update(cx, |s, _| {
             s.prefs.sidebar.hidden = hidden;
             s.save_prefs();
         });
         cx.notify();
     }
-
-    /// The sidebar's column: its width runs from 0 to the sidebar's width
-    /// (shown) or back (hidden), with the sidebar clipped at its own width
-    /// so its rows do not reflow; none once hidden, and still at start.
-    fn sidebar_element(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if self.sidebar_hidden && self.side_closing.is_none() {
-            return None;
-        }
-        let column = div().h_full().flex_none().overflow_hidden().child(self.sidebar.clone());
-        if self.side_toggles == 0 {
-            return Some(column.into_any_element());
-        }
-        // Narrowed all the way, the column is the 8 px gap the page keeps
-        // at its left while the sidebar is hidden, so nothing jumps.
-        let width = self.sidebar.read(cx).width(cx);
-        let opening = !self.sidebar_hidden;
-        Some(
-            column
-                .with_animation(("side-slide", self.side_toggles as usize), motion::animation(motion::SLOW), move |el, v| {
-                    let shown = if opening { v } else { 1.0 - v };
-                    el.w(px(8. + (width - 8.).max(0.) * shown)).opacity(shown.clamp(0.0, 1.0))
-                })
-                .into_any_element(),
-        )
-    }
-
-    /// The strip over the sheet (`ui/surfaces/strip.js`).
-    fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let props = StripProps {
-            welcome: false,
-            crumbs: self.crumbs(cx),
-            side_hidden: self.sidebar_hidden,
-            side_toggles: self.side_toggles,
-            unread: self.history.read(cx).unread(),
-            bell_open: self.bell.is_some(),
-            // Open items of every workspace, not only the one on screen.
-            inbox: self.state.read(cx).inbox_total(),
-            inbox_open: self.inbox,
-        };
-        let me = cx.entity().downgrade();
-        crate::shell::strip(props, window, move |ev, window, cx| {
-            let _ = me.update(cx, |this, cx| match ev {
-                StripEvent::ShowSidebar => this.set_sidebar_hidden(false, cx),
-                StripEvent::Bell => this.toggle_notifications(&ToggleNotifications, window, cx),
-                StripEvent::Inbox => this.toggle_inbox(&ToggleInbox, window, cx),
-            });
-        })
-    }
-
-    /// The toasts over the page (`ui/surfaces/toasts.js`): sessions that
-    /// need the user or finished out of sight, and the one plain notice.
-    fn toasts(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Always placed (it draws nothing without toasts), so its script
-        // view is made once rather than for every toast.
-        let simple = self.state.read(cx).toast.clone();
-        let position = match self.state.read(cx).prefs.notices.position {
-            crate::prefs::ToastPosition::TopLeft => "top_left",
-            crate::prefs::ToastPosition::TopRight => "top_right",
-            crate::prefs::ToastPosition::BottomLeft => "bottom_left",
-            crate::prefs::ToastPosition::BottomRight => "bottom_right",
-        };
-        let needs: Vec<serde_json::Value> = self
-            .needs
-            .iter()
-            .map(|n| {
-                serde_json::json!({
-                    "key": format!("{}-{}", n.item_id, n.run_id.as_deref().unwrap_or_default()),
-                    "title": n.title,
-                    "sub": n.sub,
-                    "status": if n.kind == ToastKind::Finished { "unseen" } else { "waiting" },
-                })
-            })
-            .collect();
-        let simple = simple.map(|(text, error)| serde_json::json!({ "key": format!("{error}-{text}"), "text": text.to_string(), "error": error }));
-        let targets: Vec<(PathBuf, Option<String>, String)> = self.needs.iter().map(|n| (n.root.clone(), n.run_id.clone(), n.item_id.clone())).collect();
-        let me = cx.entity().downgrade();
-        Some(
-            crate::jsui::surface("toasts", "toasts")
-                .props(serde_json::json!({ "position": position, "needs": needs, "simple": simple }))
-                .on("open", move |p, _, cx| {
-                    let Some((root, run, item)) = p.get("index").and_then(|i| i.as_u64()).and_then(|i| targets.get(i as usize)).cloned() else { return };
-                    let _ = me.update(cx, |this, cx| this.open_toast(root, run, item, cx));
-                })
-                .into_any_element(),
-        )
-    }
 }
-
 impl Focusable for CosmoApp {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus_handle.clone()
@@ -2094,6 +1960,8 @@ impl Focusable for CosmoApp {
 }
 
 impl Render for CosmoApp {
+    /// The controller's frame (the window's focus, key context and
+    /// actions) around the window's script (`ui/surfaces/app.js`).
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // A theme change fades: every frame until it ends, then once more
         // so the component theme lands on the new colours exactly.
@@ -2117,160 +1985,25 @@ impl Render for CosmoApp {
             && !self.quit_all_ask;
         crate::ui::webview::begin_frame(web_ok, cx);
         let p = pal(cx);
-        let has_ws = self.has_ws(cx);
-        let body: AnyElement = if has_ws {
-            let view = self.place_view(window, cx);
-            // A page switch fades the new page in, rising 6 px (not the
-            // session page, which animates its chat itself, nor a terminal).
-            let view: AnyElement = match place_motion_key(self.state.read(cx).place) {
-                Some(key) => motion::enter(div().size_full().child(view), key, 0., 6., motion::BASE).into_any_element(),
-                None => view.into_any_element(),
-            };
-            let strip = self.strip(window, cx);
-            let toasts = self.toasts(cx);
-            let sheet = div()
-                .id("sheet")
-                .flex_1()
-                .min_h_0()
-                .relative()
-                .bg(p.sheet)
-                .rounded(px(12.))
-                .shadow(p.sheet_shadow())
-                .overflow_hidden()
-                .child(view)
-                .children(toasts);
-            // The Inbox slides in from the right edge.
-            let show_status = self.state.read(cx).prefs.status_bar;
-            let bell_panel = self.bell.clone().map(|b| div().absolute().top(px(44.)).right(px(56.)).child(b));
-            let me = cx.entity().downgrade();
-            let drawer = self.inbox.then(|| {
-                div().absolute().top(px(40.)).right(px(8.)).bottom(px(8.)).child(crate::jsui::surface("inbox", "inbox").on("close", move |_, window, cx| {
-                    let _ = me.update(cx, |this, cx| {
-                        this.inbox = false;
-                        // The drawer (and its focused reply field) is gone: give
-                        // the app the focus back, or no shortcut works until a click.
-                        window.focus(&this.focus_handle, cx);
-                        cx.notify();
-                    });
-                }))
-            });
-            let sidebar = self.sidebar_element(cx);
-            row()
-                .size_full()
-                .children(sidebar)
-                .child(col().flex_1().min_w_0().h_full().pr(px(8.)).pb(px(8.)).when(self.sidebar_hidden && self.side_closing.is_none(), |d| d.pl(px(8.))).child(strip).child(sheet).when(show_status, |d| d.child(self.status.clone())))
-                .children(drawer)
-                .children(bell_panel)
-                .into_any_element()
-        } else {
-            self.welcome(window, cx)
-        };
-        let viewport_h = f32::from(window.viewport_size().height);
-        let overlay = self.overlay.as_ref().map(|o| {
-            let (view, top, kind): (AnyView, f32, &'static str) = match o {
-                Overlay::Palette(v) => (v.clone().into(), 96., "palette"),
-                Overlay::Launcher(v) => (v.clone().into(), 112., "launcher"),
-                Overlay::Settings(v) => (v.clone().into(), 120., "settings"),
-                Overlay::Crew(v) => (v.clone().into(), 120., "crew"),
-                Overlay::Worktree(v) => (v.clone().into(), 140., "worktree"),
-                Overlay::Keymap(v) => (v.clone().into(), 120., "keymap"),
-                Overlay::Ports(v) => (v.clone().into(), 120., "ports"),
-                Overlay::Board(v) => (v.clone().into(), 72., "board"),
-                Overlay::Resources(v) => (v.clone().into(), 96., "resources"),
-                Overlay::Emulator(v) => (v.clone().into(), 72., "emulator"),
-            };
-            // The scrim fades in; the dialog fades in, settling 8 px down.
-            let layer = overlay(cx)
-                // A click outside closes a dialog, except Settings: it stays
-                // until its close button or Escape (a missed resize drag or
-                // a stray click must not throw away what is being set).
-                .child(div().id("scrim").debug_selector(|| "scrim".into()).absolute().inset_0().when(kind != "settings", |d| d.on_click(cx.listener(|this, _, window, cx| this.close_overlay(window, cx)))))
-                // A short window: the dialog moves up and shrinks to fit
-                // (its own list scrolls) instead of running off the bottom.
-                .child(motion::enter(
-                    div().flex().flex_col().pt(px(top.min(((viewport_h - 560.) / 2.).max(24.)))).pb(px(16.)).max_h(px(viewport_h)).child(view),
-                    SharedString::from(format!("overlay-in-{kind}")),
-                    0.,
-                    8.,
-                    motion::SLOW,
-                ));
-            motion::fade_in(layer, SharedString::from(format!("scrim-in-{kind}")), motion::QUICK)
-        });
-        // Floating terminal (Ctrl+Alt+A), under the dialogs.
-        let floating = crate::ui::floating_terminal::render(window, cx);
-        // An agent's sign-in, above every dialog (Settings opens it).
-        let login = crate::overlays::agent_login::render(window, cx);
-        let repo_offer = self.repo_offer.clone().map(|repo| {
-            let name = repo.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| repo.display().to_string());
-            let folder = self.state.read(cx).ws.as_ref().map(|w| w.name()).unwrap_or_default();
-            confirm_dialog(
-                Confirm {
-                    title: t("wt.in_repo_title"),
-                    body: tf("wt.in_repo_body", &[("folder", &folder), ("repo", &name)]),
-                    action: tf("wt.open_repo", &[("repo", &name)]),
-                    danger: false,
-                },
-                cx.listener(|this, _, _, cx| {
-                    this.repo_offer = None;
-                    cx.notify();
-                }),
-                cx.listener(move |this, _, _, cx| {
-                    this.repo_offer = None;
-                    this.request_open(repo.clone(), cx);
-                }),
-                window,
-                cx,
-            )
-        });
-        let close_ask = self.close_ask.clone().map(|root| {
-            let s = self.state.read(cx);
-            let busy = s.busy(&root);
-            let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| root.display().to_string());
-            let body = match (busy.agents, busy.terminals) {
-                (0, t) => tf("ws.close_body_terms", &[("name", &name), ("terminals", &t.to_string())]),
-                (a, 0) => tf("ws.close_body_agents", &[("name", &name), ("agents", &a.to_string())]),
-                (a, t) => tf("ws.close_body_both", &[("name", &name), ("agents", &a.to_string()), ("terminals", &t.to_string())]),
-            };
-            confirm_dialog(
-                Confirm { title: tf("ws.close_title", &[("name", &name)]), body, action: t("ws.close_stop"), danger: true },
-                cx.listener(|this, _, _, cx| {
-                    this.close_ask = None;
-                    cx.notify();
-                }),
-                cx.listener(move |this, _, _, cx| this.close_workspace(&root, cx)),
-                window,
-                cx,
-            )
-        });
-        let remove_ask = self.remove_ask.clone().and_then(|(root, id)| self.remove_dialog(root, id, window, cx));
-        let trust_ask = self.trust_queue.first().cloned().and_then(|(root, code, n)| self.trust_dialog(root, code, n, window, cx));
-        let quit_ask = self.quit_ask.map(|quit| self.quit_dialog(quit, window, cx));
-        let quit_all_ask = self.quit_all_ask.then(|| self.quit_all_dialog(window, cx));
-        let me = cx.entity().downgrade();
-        let crash_ask = self.crash.clone().map(|(path, text)| {
-            crate::crash::dialog(
-                path,
-                text,
-                self.state.clone(),
-                move |window, cx| {
-                    let _ = me.update(cx, |this, cx| {
-                        this.crash = None;
-                        window.focus(&this.focus_handle, cx);
-                        cx.notify();
-                    });
-                },
-                window,
-            )
-        });
+        let root = self.root(window, cx);
         div()
             .id("cosmo-root")
             .track_focus(&self.focus_handle)
             .key_context("Cosmo")
             // Escape closes Settings wherever the focus is (a click outside
-            // no longer closes it, and leaves the focus outside it).
+            // no longer closes it, and leaves the focus outside it), and
+            // What's new (opened at start, before the app takes the focus).
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                if ev.keystroke.key == "escape" && matches!(this.overlay, Some(Overlay::Settings(_))) && !crate::overlays::agent_login::shown(cx) {
+                if ev.keystroke.key != "escape" || crate::overlays::agent_login::shown(cx) {
+                    return;
+                }
+                if matches!(this.overlay, Some(Overlay::Settings(_))) {
                     this.close_overlay(window, cx);
+                } else if let Some(w) = this.whats_new.clone()
+                    && this.overlay.is_none()
+                    && this.onboarding.is_none()
+                {
+                    w.update(cx, |w, cx| w.close(cx));
                 }
             }))
             .on_action(cx.listener(Self::toggle_palette))
@@ -2319,28 +2052,12 @@ impl Render for CosmoApp {
             }))
             .relative()
             .size_full()
-            .bg(p.backdrop)
+            // The text every view inherits (the script sets the same).
             .text_color(p.fg)
             .font_family(crate::fonts::UI)
             .text_size(px(13.))
             .line_height(px(20.))
-            .child(body)
-            .children(floating)
-            .children(overlay)
-            .children(repo_offer)
-            .children(close_ask)
-            .children(remove_ask)
-            .children(trust_ask)
-            .children(quit_ask)
-            .children(quit_all_ask)
-            .children(crash_ask)
-            .children(login)
-            .children(self.whats_new.clone().map(|v| crate::ui::overlay(cx).child(div().id("whats-new-scrim").absolute().inset_0()).child(div().pt(px(110.)).child(v))))
-            .children(self.onboarding.clone())
-            // Feature tips, one at a time, when nothing else is in the way.
-            .children(crate::tips::card(&self.state, has_ws && self.overlay.is_none() && self.onboarding.is_none() && self.whats_new.is_none(), cx))
-            // Pet companion (Settings › Appearance › Pet).
-            .children(crate::pet::overlay(&self.state, has_ws && self.overlay.is_none(), cx))
+            .child(root)
             // Last: web views hide if anything above was drawn over the window.
             .child(canvas(|_, _, cx| crate::ui::webview::end_frame(cx), |_, _, _, _| {}).absolute().size_0())
     }

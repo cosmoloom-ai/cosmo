@@ -136,7 +136,7 @@ fn perf_root() {
     let start_mounts = mounts(&mut ui);
     let (idle_avg, idle_p95) = frames(&mut ui, 60, |_, _| {});
     let mut seen: std::collections::BTreeMap<String, usize> = Default::default();
-    let mut note = |ui: &mut Ui, seen: &mut std::collections::BTreeMap<String, usize>| {
+    let note = |ui: &mut Ui, seen: &mut std::collections::BTreeMap<String, usize>| {
         for (n, h) in heights(ui) {
             let e = seen.entry(n).or_default();
             *e = (*e).max(h);

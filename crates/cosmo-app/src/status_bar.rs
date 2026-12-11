@@ -4,7 +4,8 @@
 //! and a slot for an update pill. Settings › Appearance › Status bar hides
 //! it.
 //!
-//! Drawn by the UI scripts `ui/surfaces/status_bar.js` and
+//! Drawn by the UI scripts `ui/surfaces/status_bar.js` (a part of the
+//! window's script, which `CosmoApp` gives [`StatusBar::props`]) and
 //! `ui/surfaces/ports.js`. Rust keeps the logic: the port scan, the `ports`
 //! topic and the `ports.*` actions.
 
@@ -90,9 +91,10 @@ impl StatusBar {
     }
 }
 
-/// What the status bar shows (`ui/surfaces/status_bar.js`).
+/// What the status bar shows (`ui/surfaces/status_bar.js`, drawn by the
+/// window's script as part of it).
 #[derive(Serialize)]
-struct BarProps {
+pub struct BarProps {
     /// The selected session's context use, in percent.
     usage: Option<u32>,
     /// When its usage limit resets (clock time).
@@ -112,8 +114,18 @@ struct Awake {
     on: bool,
 }
 
-impl Render for StatusBar {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+/// A click in the status bar.
+#[derive(Clone, Copy)]
+pub enum BarClick {
+    Awake,
+    Ports,
+    Resources,
+    Update,
+}
+
+impl StatusBar {
+    /// What the bar shows now (the ports are looked at again when due).
+    pub fn props(&mut self, cx: &mut Context<Self>) -> BarProps {
         self.refresh_ports(false, cx);
         let (awake_pref, usage, limit) = {
             let s = self.state.read(cx);
@@ -130,8 +142,7 @@ impl Render for StatusBar {
             KeepAwake::Off => t("status.awake_off"),
         };
         let update = crate::updater::get(cx).and_then(|u| u.read(cx).pill());
-        let action = update.as_ref().map(|(_, a)| *a);
-        let props = BarProps {
+        BarProps {
             usage: usage.map(|u| (u.fraction() * 100.0).round() as u32),
             limit: limit.map(cosmo_core::session::limits::clock),
             pill: self.pill.as_ref().map(|p| p.to_string()),
@@ -139,26 +150,25 @@ impl Render for StatusBar {
             resources: crate::overlays::resources::last_reading().map(|(cpu, mem)| format!("{cpu:.0}% \u{b7} {}", cosmo_core::resources::human_memory(mem))),
             ports: self.ports.len(),
             awake: Awake { text: awake_text, on: held },
-        };
-        let (st, me) = (self.state.clone(), cx.entity().downgrade());
-        crate::jsui::surface("status_bar", "status-bar")
-            .props(props)
-            .on("awake", move |_, _, cx| {
-                st.update(cx, |s, cx| {
-                    s.prefs.keep_awake = if s.prefs.keep_awake == KeepAwake::Off { KeepAwake::On } else { KeepAwake::Off };
-                    s.save_prefs();
-                    cx.notify();
-                });
-            })
-            .on("ports", move |_, _, cx| {
-                let _ = me.update(cx, |_, cx| cx.emit(StatusEvent::OpenPorts));
-            })
-            .on("resources", |_, window, cx| window.dispatch_action(Box::new(crate::overlays::resources::ShowResources), cx))
-            .on("update", move |_, window, cx| {
-                if let Some(a) = action {
+        }
+    }
+
+    /// A segment was clicked.
+    pub fn click(&mut self, what: BarClick, window: &mut Window, cx: &mut Context<Self>) {
+        match what {
+            BarClick::Awake => self.state.update(cx, |s, cx| {
+                s.prefs.keep_awake = if s.prefs.keep_awake == KeepAwake::Off { KeepAwake::On } else { KeepAwake::Off };
+                s.save_prefs();
+                cx.notify();
+            }),
+            BarClick::Ports => cx.emit(StatusEvent::OpenPorts),
+            BarClick::Resources => window.dispatch_action(Box::new(crate::overlays::resources::ShowResources), cx),
+            BarClick::Update => {
+                if let Some((_, a)) = crate::updater::get(cx).and_then(|u| u.read(cx).pill()) {
                     crate::updater::pill_click(a, window, cx);
                 }
-            })
+            }
+        }
     }
 }
 

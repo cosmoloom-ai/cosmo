@@ -1,0 +1,445 @@
+//! The window as one script surface (`ui/surfaces/app.js`). `CosmoApp`
+//! stays the controller: its state, actions, timers and the needs and
+//! notices logic are Rust; its render hands the script the window's props
+//! (the strip, the toasts, the status bar, the sidebar's slide, the welcome
+//! screen, a feature tip) and one `do` callback, and the script lays the
+//! window out: sidebar column, strip, sheet with the page, status bar,
+//! Inbox drawer, bell panel, the overlay layer and the toasts.
+//!
+//! * The open overlay is a topic (`app.overlay`: which one, where its
+//!   dialog sits, whether a click outside closes it, and a number per
+//!   opening so its enter animation plays again); the script draws its
+//!   scrim and animations, Rust keeps the overlay's controller.
+//! * Rust views the script places are the `app_view` native: `{ part }`
+//!   names the sidebar, the page (`place`), the overlay's controller, the
+//!   bell panel, the Inbox drawer, the floating terminal, the confirm
+//!   dialogs, an agent's sign-in, the What's new notes, onboarding and the
+//!   pet.
+
+use super::*;
+use crate::jsui::bridge;
+use serde::{Deserialize, Serialize};
+
+/// The overlay on screen (`app.overlay` topic).
+#[derive(Serialize)]
+struct OverlaySnapshot {
+    kind: &'static str,
+    /// Space above the dialog in a tall window (the script lifts it in a
+    /// short one).
+    top: f32,
+    /// A click on the scrim closes it (not Settings: a missed resize drag
+    /// or a stray click must not throw away what is being set).
+    closable: bool,
+    /// Counts openings: each one plays the enter animation.
+    n: u64,
+}
+
+impl Overlay {
+    fn kind(&self) -> &'static str {
+        match self {
+            Overlay::Palette(_) => "palette",
+            Overlay::Launcher(_) => "launcher",
+            Overlay::Settings(_) => "settings",
+            Overlay::Crew(_) => "crew",
+            Overlay::Worktree(_) => "worktree",
+            Overlay::Keymap(_) => "keymap",
+            Overlay::Ports(_) => "ports",
+            Overlay::Board(_) => "board",
+            Overlay::Resources(_) => "resources",
+            Overlay::Emulator(_) => "emulator",
+        }
+    }
+
+    fn top(&self) -> f32 {
+        match self {
+            Overlay::Palette(_) | Overlay::Resources(_) => 96.,
+            Overlay::Launcher(_) => 112.,
+            Overlay::Settings(_) | Overlay::Crew(_) | Overlay::Keymap(_) | Overlay::Ports(_) => 120.,
+            Overlay::Worktree(_) => 140.,
+            Overlay::Board(_) | Overlay::Emulator(_) => 72.,
+        }
+    }
+
+    fn view(&self) -> AnyView {
+        match self {
+            Overlay::Palette(v) => v.clone().into(),
+            Overlay::Launcher(v) => v.clone().into(),
+            Overlay::Settings(v) => v.clone().into(),
+            Overlay::Crew(v) => v.clone().into(),
+            Overlay::Worktree(v) => v.clone().into(),
+            Overlay::Keymap(v) => v.clone().into(),
+            Overlay::Ports(v) => v.clone().into(),
+            Overlay::Board(v) => v.clone().into(),
+            Overlay::Resources(v) => v.clone().into(),
+            Overlay::Emulator(v) => v.clone().into(),
+        }
+    }
+}
+
+/// The sidebar's column while it slides (`side.anim`).
+#[derive(Serialize)]
+struct SideAnim {
+    /// The toggle that started it (its animation's key).
+    toggle: u32,
+    opening: bool,
+    /// The sidebar's width, which the column runs to or from.
+    width: f32,
+}
+
+#[derive(Serialize)]
+struct Side {
+    hidden: bool,
+    anim: Option<SideAnim>,
+}
+
+#[derive(Serialize)]
+struct Recent {
+    name: String,
+    path: String,
+}
+
+/// The welcome screen (no workspace open).
+#[derive(Serialize)]
+struct Welcome {
+    recent: Vec<Recent>,
+    /// The Open folder shortcut, as the user has it.
+    keys: Option<String>,
+}
+
+/// One toast card (`ui/surfaces/toasts.js`).
+#[derive(Serialize)]
+struct NeedCard {
+    key: String,
+    title: String,
+    sub: String,
+    status: &'static str,
+}
+
+#[derive(Serialize)]
+struct Notice {
+    key: String,
+    text: String,
+    error: bool,
+}
+
+#[derive(Serialize)]
+struct ToastsProps {
+    position: &'static str,
+    needs: Vec<NeedCard>,
+    simple: Option<Notice>,
+}
+
+/// Everything the window's script draws from Rust state (compared every
+/// frame; a change re-renders the script).
+#[derive(Serialize)]
+struct RootProps {
+    has_ws: bool,
+    /// The window's height (a dialog moves up in a short window).
+    vh: f32,
+    welcome: Option<Welcome>,
+    /// The welcome screen's strip, or the strip over the sheet.
+    wstrip: Option<crate::shell::StripView>,
+    strip: Option<crate::shell::StripView>,
+    side: Side,
+    /// The page's enter animation per kind of place (`None`: none).
+    place_motion: Option<&'static str>,
+    toasts: ToastsProps,
+    /// The status bar (`None`: hidden in Settings).
+    status: Option<crate::status_bar::BarProps>,
+    inbox_open: bool,
+    bell_open: bool,
+    /// What's new: the version whose notes show.
+    whats_new: Option<String>,
+    tip: Option<crate::tips::Props>,
+}
+
+/// A click in the window's script (`do` callback).
+#[derive(Deserialize)]
+struct Op {
+    op: String,
+    #[serde(default)]
+    index: usize,
+    #[serde(default)]
+    id: String,
+}
+
+impl CosmoApp {
+    /// The `app.overlay` topic and the `app_view` native, once per app.
+    pub(super) fn register_root(cx: &mut Context<Self>) {
+        let me = cx.weak_entity();
+        let read = me.clone();
+        bridge::topic(cx, "app.overlay", move |cx| read.upgrade().and_then(|a| a.read(cx).overlay_snapshot()));
+        let entity = cx.entity();
+        bridge::watch(cx, "app.overlay", &entity);
+        bridge::native(cx, "app_view", move |props, _, window, cx| {
+            let part = props.get("part").and_then(|p| p.as_str()).unwrap_or_default().to_string();
+            me.update(cx, |this, cx| this.part(&part, window, cx)).ok().flatten().unwrap_or_else(|| Empty.into_any_element())
+        });
+    }
+
+    fn overlay_snapshot(&self) -> Option<OverlaySnapshot> {
+        let o = self.overlay.as_ref()?;
+        Some(OverlaySnapshot { kind: o.kind(), top: o.top(), closable: !matches!(o, Overlay::Settings(_)), n: self.overlay_n })
+    }
+
+    /// Open `o` (in place of the one open).
+    pub(super) fn set_overlay(&mut self, o: Overlay, cx: &mut Context<Self>) {
+        self.overlay = Some(o);
+        self.overlay_n += 1;
+        cx.notify();
+    }
+
+    /// The window's script with this frame's props.
+    pub(super) fn root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
+        let props = self.root_props(window, cx);
+        let me = cx.entity().downgrade();
+        crate::jsui::surface("app", "app").props(props).on("do", move |v, window, cx| match serde_json::from_value::<Op>(v) {
+            Ok(op) => {
+                let _ = me.update(cx, |this, cx| this.op(op, window, cx));
+            }
+            Err(e) => cosmo_core::store::log_warn(&format!("app: {e}")),
+        })
+    }
+
+    fn root_props(&mut self, window: &mut Window, cx: &mut Context<Self>) -> RootProps {
+        let has_ws = self.has_ws(cx);
+        let s = self.state.read(cx);
+        let welcome = (!has_ws).then(|| Welcome {
+            recent: s
+                .config
+                .recent
+                .iter()
+                .map(|p| Recent { name: p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), path: p.display().to_string() })
+                .collect(),
+            keys: crate::tips::keys_of("app.openFolder"),
+        });
+        let show_status = has_ws && s.prefs.status_bar;
+        let place_motion = place_motion_key(s.place);
+        let strip = has_ws.then(|| {
+            crate::shell::strip_view(
+                StripProps {
+                    welcome: false,
+                    crumbs: self.crumbs(cx),
+                    side_hidden: self.sidebar_hidden,
+                    side_toggles: self.side_toggles,
+                    unread: self.history.read(cx).unread(),
+                    bell_open: self.bell.is_some(),
+                    // Open items of every workspace, not only the one on screen.
+                    inbox: self.state.read(cx).inbox_total(),
+                    inbox_open: self.inbox,
+                },
+                window,
+            )
+        });
+        let wstrip = (!has_ws).then(|| crate::shell::strip_view(StripProps { welcome: true, ..Default::default() }, window));
+        let anim = self.side_anim.map(|toggle| SideAnim { toggle, opening: !self.sidebar_hidden, width: self.sidebar.read(cx).width(cx) });
+        let status = show_status.then(|| self.status.update(cx, |b, cx| b.props(cx)));
+        // The tip waits while anything is over the page (a dialog, the
+        // Inbox drawer, the bell panel).
+        let clear = self.overlay.is_none() && self.onboarding.is_none() && self.whats_new.is_none() && !self.inbox && self.bell.is_none();
+        let tip = crate::tips::props(&self.state, has_ws && clear, cx);
+        RootProps {
+            has_ws,
+            vh: f32::from(window.viewport_size().height),
+            welcome,
+            wstrip,
+            strip,
+            side: Side { hidden: self.sidebar_hidden, anim },
+            place_motion,
+            toasts: self.toasts_props(cx),
+            status,
+            inbox_open: self.inbox,
+            bell_open: self.bell.is_some(),
+            whats_new: self.whats_new.as_ref().map(|w| w.read(cx).version.clone()),
+            tip,
+        }
+    }
+
+    /// The toasts over the page: sessions that need the user or finished
+    /// out of sight, and the one plain notice.
+    fn toasts_props(&self, cx: &App) -> ToastsProps {
+        let s = self.state.read(cx);
+        let position = match s.prefs.notices.position {
+            crate::prefs::ToastPosition::TopLeft => "top_left",
+            crate::prefs::ToastPosition::TopRight => "top_right",
+            crate::prefs::ToastPosition::BottomLeft => "bottom_left",
+            crate::prefs::ToastPosition::BottomRight => "bottom_right",
+        };
+        let needs = self
+            .needs
+            .iter()
+            .map(|n| NeedCard {
+                key: format!("{}-{}", n.item_id, n.run_id.as_deref().unwrap_or_default()),
+                title: n.title.clone(),
+                sub: n.sub.clone(),
+                status: if n.kind == ToastKind::Finished { "unseen" } else { "waiting" },
+            })
+            .collect();
+        let simple = s.toast.clone().map(|(text, error)| Notice { key: format!("{error}-{text}"), text: text.to_string(), error });
+        ToastsProps { position, needs, simple }
+    }
+
+    /// What the script asked for.
+    fn op(&mut self, op: Op, window: &mut Window, cx: &mut Context<Self>) {
+        match op.op.as_str() {
+            "strip.show_side" => self.set_sidebar_hidden(false, cx),
+            "strip.bell" => self.toggle_notifications(&ToggleNotifications, window, cx),
+            "strip.inbox" => self.toggle_inbox(&ToggleInbox, window, cx),
+            // Linux: the close button asks first while agents or terminals run.
+            "strip.close" | "wstrip.close" => window.dispatch_action(Box::new(CloseWindow), cx),
+            "toasts.open" => {
+                if let Some(n) = self.needs.get(op.index) {
+                    let (root, run, item) = (n.root.clone(), n.run_id.clone(), n.item_id.clone());
+                    self.open_toast(root, run, item, cx);
+                }
+            }
+            "status.awake" | "status.ports" | "status.resources" | "status.update" => {
+                use crate::status_bar::BarClick;
+                let what = match op.op.as_str() {
+                    "status.awake" => BarClick::Awake,
+                    "status.ports" => BarClick::Ports,
+                    "status.resources" => BarClick::Resources,
+                    _ => BarClick::Update,
+                };
+                self.status.update(cx, |b, cx| b.click(what, window, cx));
+            }
+            "tip.ok" => crate::tips::dismiss(&self.state, &op.id, cx),
+            "close_overlay" => self.close_overlay(window, cx),
+            "open_folder" => self.open_folder(&OpenFolder, window, cx),
+            "open_recent" => {
+                if let Some(path) = self.state.read(cx).config.recent.get(op.index).cloned() {
+                    self.request_open(path, cx);
+                }
+            }
+            "whats_new.close" => {
+                if let Some(w) = self.whats_new.clone() {
+                    w.update(cx, |w, cx| w.close(cx));
+                }
+            }
+            "whats_new.page" => {
+                if let Some(w) = &self.whats_new {
+                    let page = w.read(cx).page();
+                    cx.open_url(&page);
+                }
+            }
+            other => cosmo_core::store::log_warn(&format!("app: unknown op `{other}`")),
+        }
+    }
+
+    /// A Rust view or layer the script places (`app_view` native).
+    fn part(&mut self, part: &str, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        match part {
+            "sidebar" => Some(self.sidebar.clone().into_any_element()),
+            "place" => self.has_ws(cx).then(|| self.place_view(window, cx).into_any_element()),
+            "overlay" => self.overlay.as_ref().map(|o| o.view().into_any_element()),
+            "bell" => self.bell.clone().map(|b| b.into_any_element()),
+            "inbox" => {
+                let me = cx.entity().downgrade();
+                self.inbox.then(|| {
+                    crate::jsui::surface("inbox", "inbox")
+                        .on("close", move |_, window, cx| {
+                            let _ = me.update(cx, |this, cx| {
+                                this.inbox = false;
+                                // The drawer (and its focused reply field) is gone: give
+                                // the app the focus back, or no shortcut works until a click.
+                                window.focus(&this.focus_handle, cx);
+                                cx.notify();
+                            });
+                        })
+                        .into_any_element()
+                })
+            }
+            // Floating terminal (Ctrl+Alt+A), under the dialogs.
+            "floating" => crate::ui::floating_terminal::render(window, cx),
+            "dialogs" => Some(div().children(self.dialogs(window, cx)).into_any_element()),
+            // An agent's sign-in, above every dialog (Settings opens it).
+            "login" => crate::overlays::agent_login::render(window, cx),
+            "whats_new" => {
+                let w = self.whats_new.clone()?;
+                Some(w.update(cx, |w, cx| w.body(cx)))
+            }
+            "onboarding" => self.onboarding.clone().map(|v| v.into_any_element()),
+            // Pet companion (Settings › Appearance › Pet).
+            "pet" => {
+                let show = self.has_ws(cx) && self.overlay.is_none();
+                crate::pet::overlay(&self.state, show, cx)
+            }
+            _ => None,
+        }
+    }
+
+    /// The confirmations open over the window (each a full-window layer).
+    fn dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = vec![];
+        if let Some(repo) = self.repo_offer.clone() {
+            let name = repo.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| repo.display().to_string());
+            let folder = self.state.read(cx).ws.as_ref().map(|w| w.name()).unwrap_or_default();
+            out.push(
+                confirm_dialog(
+                    Confirm {
+                        title: t("wt.in_repo_title"),
+                        body: tf("wt.in_repo_body", &[("folder", &folder), ("repo", &name)]),
+                        action: tf("wt.open_repo", &[("repo", &name)]),
+                        danger: false,
+                    },
+                    cx.listener(|this, _, _, cx| {
+                        this.repo_offer = None;
+                        cx.notify();
+                    }),
+                    cx.listener(move |this, _, _, cx| {
+                        this.repo_offer = None;
+                        this.request_open(repo.clone(), cx);
+                    }),
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        if let Some(root) = self.close_ask.clone() {
+            let busy = self.state.read(cx).busy(&root);
+            let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| root.display().to_string());
+            let body = match (busy.agents, busy.terminals) {
+                (0, t) => tf("ws.close_body_terms", &[("name", &name), ("terminals", &t.to_string())]),
+                (a, 0) => tf("ws.close_body_agents", &[("name", &name), ("agents", &a.to_string())]),
+                (a, t) => tf("ws.close_body_both", &[("name", &name), ("agents", &a.to_string()), ("terminals", &t.to_string())]),
+            };
+            out.push(
+                confirm_dialog(
+                    Confirm { title: tf("ws.close_title", &[("name", &name)]), body, action: t("ws.close_stop"), danger: true },
+                    cx.listener(|this, _, _, cx| {
+                        this.close_ask = None;
+                        cx.notify();
+                    }),
+                    cx.listener(move |this, _, _, cx| this.close_workspace(&root, cx)),
+                    window,
+                    cx,
+                )
+                .into_any_element(),
+            );
+        }
+        out.extend(self.remove_ask.clone().and_then(|(root, id)| self.remove_dialog(root, id, window, cx)));
+        out.extend(self.trust_queue.first().cloned().and_then(|(root, code, n)| self.trust_dialog(root, code, n, window, cx)));
+        out.extend(self.quit_ask.map(|quit| self.quit_dialog(quit, window, cx)));
+        if self.quit_all_ask {
+            out.push(self.quit_all_dialog(window, cx));
+        }
+        if let Some((path, text)) = self.crash.clone() {
+            let me = cx.entity().downgrade();
+            out.push(crate::crash::dialog(
+                path,
+                text,
+                self.state.clone(),
+                move |window, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.crash = None;
+                        window.focus(&this.focus_handle, cx);
+                        cx.notify();
+                    });
+                },
+                window,
+            ));
+        }
+        out
+    }
+}
