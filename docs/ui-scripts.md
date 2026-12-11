@@ -103,7 +103,7 @@ The places and Project pages are surfaces too: `agents` (with the tabs `tasks`, 
 `manifest`, `memory`, `skills` and `git`. Their own pieces are in `ui/lib/places.js` (page
 headers and frames, priority badges, counts, grids, and the menu state a page keeps on its view:
 `toggleMenu`, `pick`, `select`, `viewMenu`), their natives in `places/natives.rs`: `place_view` (a
-Rust view inside a page: Project's open view, Git's Changes, a tab of the Agents page),
+Rust view inside a page: Project's open view, the Plan's Manifest page, Git's Changes, a tab of the Agents page),
 `place_text` (selectable text), `place_image`, `place_person`, `place_focus` (where the keyboard
 goes back to when a dialog closes) and `place_tabs` (a page's tabs, `tabStrip` in `places.js`: the
 kit's segmented box scrolling sideways in a narrow page, the chosen tab always in sight). Heavy views stay native: `diagram_canvas` (paints and

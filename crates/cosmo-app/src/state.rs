@@ -42,8 +42,9 @@ pub enum ProjectView {
 }
 
 impl ProjectView {
-    /// The Project list. Code is not in it: it has its own item in the
-    /// sidebar.
+    /// Every Project view, for the palette. Code is not in it: it has its
+    /// own item in the sidebar. Manifest opens as the Plan's first page
+    /// (`places::project`).
     pub const ALL: [ProjectView; 7] = [ProjectView::Plan, ProjectView::Diagrams, ProjectView::Contracts, ProjectView::Screens, ProjectView::Manifest, ProjectView::Memory, ProjectView::Skills];
 
     pub fn key(self) -> &'static str {

@@ -250,6 +250,7 @@ impl CosmoApp {
                     crumbs: self.crumbs(cx),
                     side_hidden: self.sidebar_hidden,
                     side_toggles: self.side_toggles,
+                    side_sliding: self.side_anim.is_some(),
                     unread: self.history.read(cx).unread(),
                     bell_open: self.bell.is_some(),
                     // Open items of every workspace, not only the one on screen.

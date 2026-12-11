@@ -55,7 +55,8 @@ fn ctrl_f_finds_in_the_chat() {
     ui.wait("the reply", 30, |ui| ui.chat(&run).iter().any(|i| matches!(i, ChatItem::AgentText { text } if text == "Fine, thanks")));
 
     assert!(find_bar(&mut ui).is_null(), "no find bar before Ctrl+F");
-    ui.keys("ctrl-f");
+    // Cmd+F on macOS, where a text field takes Ctrl+F (forward a character).
+    ui.keys(if cfg!(target_os = "macos") { "cmd-f" } else { "ctrl-f" });
     ui.pump(200);
     let bar = find_bar(&mut ui);
     assert!(bar.is_object(), "Ctrl+F opens the find bar");

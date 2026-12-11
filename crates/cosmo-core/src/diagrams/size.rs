@@ -131,8 +131,8 @@ pub fn node_size(n: &Node) -> Size {
             s(w, 34. + 20. * cols.len().max(1) as f32 + 6. + if has_badges(n) { BADGE_H } else { 0. })
         }
         "screen" => {
-            let web = d.platform.as_deref() == Some("web");
-            s(if web { 260. } else { 200. }, 52. + 26. * d.elements.as_ref().map(|e| e.len()).unwrap_or(0).max(1) as f32 + 16.)
+            let wide = !is_mobile(d.platform.as_deref());
+            s(if wide { 260. } else { 200. }, 52. + 26. * d.elements.as_ref().map(|e| e.len()).unwrap_or(0).max(1) as f32 + 16.)
         }
         "initial" | "final" => s(28., 28.),
         "fork" | "join" => s(160., 8.),
@@ -195,14 +195,19 @@ pub fn has_layer_footer(n: &Node) -> bool {
     !n.data.out_shape.is_absent() || !n.data.param_count.is_absent()
 }
 
+/// Is a screen drawn as a phone? Web and desktop screens are wide; one
+/// without a platform keeps the phone frame it always had (its platform
+/// is not written on it, see `scene`).
+pub fn is_mobile(platform: Option<&str>) -> bool {
+    !matches!(platform, Some("web" | "desktop"))
+}
+
 /// Data a new node of its type starts with.
 pub fn seed_data(n: &mut Node) {
     let d = &mut n.data;
     match n.node_type.as_str() {
-        "screen" => {
-            d.platform = Some("mobile".into());
-            d.elements = Some(vec![]);
-        }
+        // No platform: the editor gives a new screen the Manifest's.
+        "screen" => d.elements = Some(vec![]),
         "entity" => d.columns = Some(vec![super::Column { name: "id".into(), ty: "uuid".into(), pk: true, ..Default::default() }]),
         "zone" | "trust-boundary" => {
             d.contains = Some(vec![]);

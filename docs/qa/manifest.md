@@ -1,6 +1,8 @@
-# QA: Project › Manifest
+# QA: Project › Plan › Manifest
 
-No manifest: project type cards; with one: rules, presets, sub-projects.
+No manifest: project type cards; with one: rules, presets, sub-projects. Since the Plan pages it is
+the Plan's first page (`ProjectView::Manifest` opens it there); Web, Mobile and Desktop fix the
+platform, shown under the cards.
 
 ## Checked
 

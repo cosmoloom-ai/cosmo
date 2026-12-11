@@ -12,6 +12,9 @@
 //! - At launch an agent gets the servers on for it in that workspace, in
 //!   the form its CLI takes for one run ([`launch`]). Changes apply to new
 //!   sessions.
+//! - Cosmo's own server ([`server`], `cosmo mcp serve`) is handed to every
+//!   session too, unless Settings → MCP servers turns it off; it lets the
+//!   agent use the app and the workspace's files as tools.
 //! - Servers already set up in the agents' own configs can be copied or
 //!   moved into the list ([`agent_configs`]); a repository's own files are
 //!   shown read-only.
@@ -21,6 +24,7 @@ pub mod bridge;
 pub mod catalog;
 pub mod launch;
 pub mod paste;
+pub mod server;
 
 use crate::config::AppConfig;
 use crate::providers::AgentKind;

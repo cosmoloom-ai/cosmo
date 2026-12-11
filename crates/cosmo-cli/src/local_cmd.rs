@@ -300,7 +300,7 @@ const COMMANDS: &[(&str, &[&str])] = &[
     ("notification", &["show"]),
     ("ports", &[]),
     ("doctor", &[]),
-    ("mcp", &["list", "add", "rm", "enable", "disable", "import"]),
+    ("mcp", &["list", "add", "rm", "enable", "disable", "import", "serve"]),
     ("gate", &["create", "resolve", "list", "wait"]),
     ("approve", &[]),
     ("search", &[]),

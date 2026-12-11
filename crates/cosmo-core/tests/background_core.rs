@@ -46,7 +46,15 @@ fn temp(prefix: &str) -> PathBuf {
 
 /// A core in a thread, used by `term` from now on.
 fn core() -> (PathBuf, Arc<cosmo_core::ptyd::server::Core>) {
-    let dir = temp("cosmo-bg-core");
+    // A Unix socket path must fit in about 104 bytes, and macOS's temp
+    // folder (/var/folders/…/T/cosmo-tests/run-…) leaves no room for it.
+    let dir = if cfg!(unix) {
+        let dir = PathBuf::from("/tmp").join(cosmo_core::model::new_id("cosmo-bg"));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    } else {
+        temp("cosmo-bg-core")
+    };
     let core = cosmo_core::ptyd::server::spawn_in_thread(&dir).unwrap();
     term::set_background_dir(&dir);
     term::set_background(true, None);

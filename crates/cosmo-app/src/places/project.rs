@@ -1,17 +1,20 @@
-//! Project: the optional design artefacts — Plan, Diagrams (listed under
-//! the nav item), API Contracts (likewise), Screens, Code (the workspace's files in the code viewer),
-//! Manifest, Memory, Skills — in a secondary column inside the sheet.
+//! Project: the optional design artefacts — Plan (its pages listed under
+//! it: Manifest, Intent, Requirements, the design steps, Tasks), Diagrams
+//! (listed under the nav item), API Contracts (likewise), Screens, Code (the workspace's files in the
+//! code viewer), Memory, Skills — in a secondary column inside the sheet.
+//! `ProjectView::Manifest` (the palette, `cosmo open manifest`) opens the
+//! Plan's Manifest page.
 //!
 //! Drawn by the UI script `ui/surfaces/project.js` (the column); the open
 //! view is a Rust view placed in it (`project-view`).
 
 use super::natives::{self, on};
-use super::plan::{PlanEvent, PlanView};
+use super::plan::{Page, PageItem, PlanEvent, PlanView};
 use crate::agents::code::CodeViewer;
 use crate::jsui;
 use crate::pages::contracts::{ContractsEvent, ContractsPage};
 use crate::pages::diagrams::DiagramsPage;
-use crate::pages::{memory::MemoryPage, screens::ScreensPage, skills::SkillsPage, standards::ManifestPage};
+use crate::pages::{memory::MemoryPage, screens::ScreensPage, skills::SkillsPage};
 use crate::state::{AppState, Place, ProjectView};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
@@ -35,6 +38,13 @@ struct DiagramItem {
 }
 
 #[derive(Serialize)]
+struct PlanItem {
+    #[serde(flatten)]
+    item: PageItem,
+    sel: bool,
+}
+
+#[derive(Serialize)]
 struct ContractItem {
     rel: String,
     name: String,
@@ -49,7 +59,11 @@ struct Props {
     nav: Option<Vec<NavItem>>,
     diagrams: Vec<DiagramItem>,
     contracts: Vec<ContractItem>,
+    plan: Vec<PlanItem>,
 }
+
+/// The Project list (Manifest is a page of Plan; Code has its own sidebar item).
+const NAV: [ProjectView; 6] = [ProjectView::Plan, ProjectView::Diagrams, ProjectView::Contracts, ProjectView::Screens, ProjectView::Memory, ProjectView::Skills];
 
 #[derive(Deserialize)]
 struct Go {
@@ -64,6 +78,11 @@ struct Open {
 #[derive(Deserialize)]
 struct OpenContract {
     rel: String,
+}
+
+#[derive(Deserialize)]
+struct PageArg {
+    page: String,
 }
 
 fn view_icon(v: ProjectView) -> &'static str {
@@ -84,6 +103,7 @@ pub struct ProjectPlace {
     views: HashMap<ProjectView, AnyView>,
     diagrams: Option<Entity<DiagramsPage>>,
     contracts: Option<Entity<ContractsPage>>,
+    plan: Option<Entity<PlanView>>,
     code: Option<Entity<CodeViewer>>,
     /// The view drawn last (Code reloads its lists when it comes back).
     last: Option<ProjectView>,
@@ -94,7 +114,7 @@ impl ProjectPlace {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         natives::ensure(cx);
         let sub = cx.observe(&state, |_, _, cx| cx.notify());
-        Self { state, views: HashMap::new(), diagrams: None, contracts: None, code: None, last: None, _subs: vec![sub] }
+        Self { state, views: HashMap::new(), diagrams: None, contracts: None, plan: None, code: None, last: None, _subs: vec![sub] }
     }
 
     fn current(&self, cx: &App) -> ProjectView {
@@ -133,6 +153,33 @@ impl ProjectPlace {
         }));
         self.contracts = Some(c.clone());
         c
+    }
+
+    fn plan(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PlanView> {
+        if let Some(p) = &self.plan {
+            return p.clone();
+        }
+        let plan = cx.new(|cx| PlanView::new(self.state.clone(), window, cx));
+        // "Open" on a step's diagram goes to the Diagrams view.
+        self._subs.push(cx.subscribe_in(&plan, window, |this, _, ev: &PlanEvent, window, cx| match ev {
+            PlanEvent::OpenDiagram(key) => {
+                let d = this.diagrams(window, cx);
+                let key = key.clone();
+                d.update(cx, |d, cx| d.open(key, window, cx));
+                this.go(ProjectView::Diagrams, cx);
+            }
+        }));
+        // Its pages are listed here: a page change redraws the list.
+        self._subs.push(cx.observe(&plan, |_, _, cx| cx.notify()));
+        self.plan = Some(plan.clone());
+        plan
+    }
+
+    /// Show a page of the Plan.
+    fn plan_page(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        let plan = self.plan(window, cx);
+        plan.update(cx, |p, cx| p.show(page, cx));
+        self.go(ProjectView::Plan, cx);
     }
 
     /// Start a new diagram (palette).
@@ -202,6 +249,9 @@ impl ProjectPlace {
         if v == ProjectView::Code {
             return self.code(window, cx);
         }
+        if v == ProjectView::Plan {
+            return self.plan(window, cx).into();
+        }
         if v == ProjectView::Contracts {
             return self.contracts(window, cx).into();
         }
@@ -210,43 +260,37 @@ impl ProjectPlace {
         }
         let s = self.state.clone();
         let view: AnyView = match v {
-            ProjectView::Plan => {
-                let plan = cx.new(|cx| PlanView::new(s, window, cx));
-                // "Open" on a step's diagram goes to the Diagrams view.
-                self._subs.push(cx.subscribe_in(&plan, window, |this, _, ev: &PlanEvent, window, cx| match ev {
-                    PlanEvent::OpenDiagram(key) => {
-                        let d = this.diagrams(window, cx);
-                        let key = key.clone();
-                        d.update(cx, |d, cx| d.open(key, window, cx));
-                        this.go(ProjectView::Diagrams, cx);
-                    }
-                }));
-                plan.into()
-            }
             ProjectView::Screens => cx.new(|cx| ScreensPage::new(s, window, cx)).into(),
-            ProjectView::Manifest => cx.new(|cx| ManifestPage::new(s, window, cx)).into(),
             ProjectView::Memory => cx.new(|cx| MemoryPage::new(s, window, cx)).into(),
             ProjectView::Skills => cx.new(|cx| SkillsPage::new(s, window, cx)).into(),
-            ProjectView::Diagrams | ProjectView::Contracts | ProjectView::Code => unreachable!("handled above"),
+            ProjectView::Plan | ProjectView::Diagrams | ProjectView::Contracts | ProjectView::Code | ProjectView::Manifest => unreachable!("handled above"),
         };
         self.views.insert(v, view.clone());
         view
     }
 
-    fn nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Vec<NavItem>, Vec<DiagramItem>, Vec<ContractItem>) {
+    fn nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Vec<NavItem>, Vec<DiagramItem>, Vec<ContractItem>, Vec<PlanItem>) {
         let current = self.current(cx);
+        // The Plan's pages are always listed: they are the flow's steps.
+        let plan = self.plan(window, cx);
+        let (page, items) = {
+            let p = plan.read(cx);
+            (p.page(), p.page_items(cx))
+        };
+        let plan_items = items.into_iter().map(|item| PlanItem { sel: current == ProjectView::Plan && Page::from_key(&item.page) == Some(page), item }).collect();
         let contracts = self.contracts(window, cx);
         let diagrams = self.diagrams(window, cx);
         let c = contracts.read(cx);
         let d = diagrams.read(cx);
         let open_diagram = d.selected.is_some() && !d.creating;
-        let nav = ProjectView::ALL
+        let nav = NAV
             .iter()
             .map(|&v| NavItem {
                 key: v.key(),
                 view: format!("{v:?}"),
                 icon: view_icon(v),
-                on: v == current && !(v == ProjectView::Diagrams && open_diagram),
+                // A list under the item marks the open one instead.
+                on: v == current && v != ProjectView::Plan && !(v == ProjectView::Diagrams && open_diagram) && !(v == ProjectView::Contracts && c.selected.is_some()),
                 active: v == current,
                 count: match v {
                     ProjectView::Diagrams => d.list.len(),
@@ -265,29 +309,39 @@ impl ProjectPlace {
         } else {
             vec![]
         };
-        (nav, list, files)
+        (nav, list, files, plan_items)
     }
 }
 
 impl Render for ProjectPlace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let current = self.current(cx);
+        let mut current = self.current(cx);
+        // The Manifest is the Plan's first page now.
+        if current == ProjectView::Manifest {
+            self.plan_page(Page::Manifest, window, cx);
+            current = ProjectView::Plan;
+        }
         // Code is its own sidebar item: no Project list beside it.
-        let (nav, diagrams, contracts) = if current != ProjectView::Code {
-            let (nav, list, files) = self.nav(window, cx);
-            (Some(nav), list, files)
+        let (nav, diagrams, contracts, plan) = if current != ProjectView::Code {
+            let (nav, list, files, plan) = self.nav(window, cx);
+            (Some(nav), list, files, plan)
         } else {
-            (None, vec![], vec![])
+            (None, vec![], vec![], vec![])
         };
         let view = self.view(current, window, cx);
         natives::put_view("project-view", view);
         self.last = Some(current);
         let me = cx.entity().downgrade();
         jsui::surface("project", "project-place")
-            .props(Props { current: format!("{current:?}"), nav, diagrams, contracts })
+            .props(Props { current: format!("{current:?}"), nav, diagrams, contracts, plan })
             .on("go", on(&me, |this, p: Go, _, cx| {
                 if let Some(v) = ProjectView::ALL.into_iter().chain([ProjectView::Code]).find(|v| format!("{v:?}") == p.view) {
                     this.go(v, cx);
+                }
+            }))
+            .on("plan_page", on(&me, |this, p: PageArg, window, cx| {
+                if let Some(page) = Page::from_key(&p.page) {
+                    this.plan_page(page, window, cx);
                 }
             }))
             .on("diagram", on(&me, |this, p: Open, window, cx| {

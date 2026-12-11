@@ -7,7 +7,7 @@
 //
 // Placed by `CosmoApp::strip` (and the welcome screen). Props:
 //   os: "windows" | "linux" | "macos"   welcome: bool   maximized: bool
-//   crumbs: [string]   side_hidden: bool   side_toggles: number
+//   crumbs: [string]   side_hidden: bool   side_toggles: number   side_sliding: bool
 //   unread: number   bell_open: bool   bell_keys: string
 //   inbox: number    inbox_open: bool  inbox_keys: string
 // Callbacks: show_side(), bell(), inbox(), close().
@@ -15,7 +15,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, MEDIUM, enter, hit, hoverIco, ico, probe, row } from "../lib/kit.js";
+import { MEDIUM, SLOW, hit, hoverIco, ico, probe, row } from "../lib/kit.js";
 import { countBadge, logo, SYSTEM_RED, WHITE } from "../lib/shell.js";
 
 export default class Strip extends Surface {
@@ -36,30 +36,59 @@ export default class Strip extends Surface {
       return strip.child(drag).child(div().pr(8).child(this.controls(os, !!props.maximized, p)));
     }
 
-    if (props.side_hidden) {
-      // Fades in where the sidebar was, once per hide.
-      strip = strip.child(
-        enter(
-          this,
-          cx,
-          row()
-            .flex_none()
-            .gap(8)
-            .child(div().pl(8).child(logo(24, p)))
-            .child(this.stripButton("show-side", "panel-left", 14, false, t("sidebar.show"), p).on_click(() => this.emit("show_side"))),
-          `strip-side-in-${props.side_toggles ?? 0}`,
-          -8,
-          0,
-          BASE,
-        ),
-      );
-    }
+    if (props.side_hidden || props.side_sliding) strip = strip.child(this.sideLead(cx, os, props, p));
 
     return strip
       .child(drag.child(this.breadcrumb(props.crumbs ?? [], p)))
       .child(this.bell(props, p))
       .child(this.inboxButton(props, p))
       .child(this.controls(os, !!props.maximized, p));
+  }
+
+  /**
+   * The mark and "Show sidebar" while the sidebar is hidden. While the
+   * sidebar slides, this lead widens from nothing (or narrows to nothing)
+   * in step with the sidebar's column, so the breadcrumb after it moves
+   * smoothly instead of jumping when the lead appears or goes. On macOS it
+   * starts after the window's own buttons, as the sidebar's top row does.
+   */
+  sideLead(cx, os, props, p) {
+    const pad = os === "macos" ? 76 : 8;
+    // The lead's own room plus the strip's 8 px gap after it; `mr(-8)`
+    // takes that gap back, so a lead of no width leaves no room at all.
+    const width = pad + 24 + 8 + 28 + 8;
+    const key = this.slotKey("strip-side", `strip-side-${props.side_toggles ?? 0}`);
+    let shown = 1;
+    if (props.side_sliding) {
+      const started = this.entered.has(key);
+      if (!started) {
+        this.pendingEnter = this.pendingEnter ?? [];
+        this.pendingEnter.push(key);
+        this.queueEnter(cx);
+      }
+      // Hiding the sidebar: from nothing to shown; showing it: the other way.
+      shown = started === !!props.side_hidden ? 1 : 0;
+    }
+    const lead = row()
+      .w(width)
+      .flex_none()
+      .gap(8)
+      .pl(pad)
+      .child(logo(24, p))
+      .child(this.stripButton("show-side", "panel-left", 14, false, t("sidebar.show"), p).on_click(() => this.emit("show_side")));
+    return div()
+      .id(key)
+      .h_full()
+      .flex_none()
+      .flex()
+      .items_center()
+      .overflow_hidden()
+      .mr(-8)
+      .w(width * shown)
+      .opacity(shown)
+      .transition("width", { duration: SLOW })
+      .transition("opacity", { duration: SLOW })
+      .child(lead);
   }
 
   /** Earlier parts in fg-3, the last in fg-2; long names are cut, never pushed off. */

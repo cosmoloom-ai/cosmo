@@ -1,6 +1,8 @@
-//! The design flow. Two steps are always there: the intent (what the user
-//! wants, written after a short interview) and the requirements; tasks are
-//! generated from them. Everything else is optional and only runs when the
+//! The design flow. The Manifest comes first (the platform and the rules,
+//! `crate::manifest`), then two steps that are always there: the intent
+//! (what the user wants, written after a short interview) and the
+//! requirements; tasks are generated from them. Every prompt here carries
+//! the Manifest's platform ([`platform_section`], [`design_context`]). Everything else is optional and only runs when the
 //! user adds it: architecture & diagrams, database, API contracts, UI design
 //! and documents. Each step remembers what it was made from, so the Plan can
 //! offer "Update" when its sources change.
@@ -8,6 +10,7 @@
 use crate::config::ProviderSettings;
 use crate::diagrams::{self, Kind};
 use crate::i18n::t;
+use crate::manifest::{Platform, platform};
 use crate::model::now;
 use crate::screens::{self, Device};
 use crate::store::{Store, write_atomic};
@@ -158,7 +161,13 @@ fn words_overlap(a: &str, b: &str) -> bool {
     !wa.is_empty() && !wb.is_empty() && wa.intersection(&wb).count() * 2 >= wa.len().max(wb.len())
 }
 
-pub fn requirements_prompt(intent: &str, manifest_md: &str, existing: &[Requirement]) -> String {
+/// The platform section of a prompt: the Manifest's, or a word against guessing.
+pub fn platform_section(store: &Store) -> String {
+    let b = platform::brief(&platform::platforms(store));
+    if b.is_empty() { format!("{}\n", platform::NO_GUESS) } else { b }
+}
+
+pub fn requirements_prompt(intent: &str, platform: &str, manifest_md: &str, existing: &[Requirement]) -> String {
     let current = if existing.is_empty() {
         String::new()
     } else {
@@ -174,7 +183,8 @@ Return ONLY a JSON array, no prose, no code fences. Each element:\n\
 {{\"id\":\"R-001\",\"kind\":\"functional\"|\"non_functional\",\"priority\":\"must\"|\"should\"|\"could\"|\"wont\",\
 \"text\":\"The system shall ...\",\"acceptance\":\"one checkable criterion per line\"}}\n\n\
 Each requirement is singular, unambiguous and verifiable. 6–20 requirements. Use MoSCoW honestly: not everything is a Must.\n\n\
-## Intent\n{intent}\n{current}\n## Manifest (for non-functional requirements)\n{manifest_md}\n"
+Write the requirements for the target platform below; a requirement about another platform only when the intent asks for one.\n\n\
+## Intent\n{intent}\n{current}\n{platform}\n## Manifest (for non-functional requirements)\n{manifest_md}\n"
     )
 }
 
@@ -246,14 +256,16 @@ pub fn clear_interview(store: &Store) -> Result<()> {
     Ok(())
 }
 
-pub fn interview_prompt(idea: &str) -> String {
+/// `platform`: [`platform_section`]; a platform the Manifest fixed is not asked again.
+pub fn interview_prompt(idea: &str, platform: &str) -> String {
+    let fixed = if platform.starts_with("## ") { " The platform is already fixed (below): do not ask about it." } else { "" };
     format!(
         "A user wants to build software and described it in their own words below. Before anything is written down, ask the \
 3–6 short questions whose answers would change the requirements most (users, core workflow, scale, platforms, data, \
-integrations, constraints). Skip what the description already answers. One question each, plain language.\n\n\
+integrations, constraints). Skip what the description already answers.{fixed} One question each, plain language.\n\n\
 Return ONLY a JSON array, no prose, no code fences:\n\
 [{{\"question\":\"Who will use it day to day?\",\"suggestion\":\"a short likely answer\"}}]\n\n\
-## The user's description\n{idea}\n"
+## The user's description\n{idea}\n\n{platform}"
     )
 }
 
@@ -266,7 +278,7 @@ pub fn parse_questions(reply: &str) -> Result<Vec<Question>> {
     Ok(v)
 }
 
-pub fn intent_prompt(i: &Interview) -> String {
+pub fn intent_prompt(i: &Interview, platform: &str) -> String {
     let mut qa = String::new();
     for q in &i.questions {
         let a = if q.answer.trim().is_empty() { "(no answer; leave it open)" } else { q.answer.trim() };
@@ -275,9 +287,9 @@ pub fn intent_prompt(i: &Interview) -> String {
     format!(
         "Write the intent of this software project from the user's description and their answers. It is the first thing every \
 agent and teammate reads.\n\n\
-Format: Markdown, under 250 words. One short paragraph saying what it is and for whom, then a few bullet points for goals, \
-scope and constraints. Use the user's words and decisions; do not invent features; no requirement ids; no headings.\n\n\
-Return ONLY the Markdown.\n\n## Description\n{}\n\n## Answers\n{qa}",
+Format: Markdown, under 250 words. One short paragraph saying what it is, for whom and on which platform, then a few bullet \
+points for goals, scope and constraints. Use the user's words and decisions; do not invent features; no requirement ids; no headings.\n\n\
+Return ONLY the Markdown.\n\n## Description\n{}\n\n## Answers\n{qa}\n{platform}",
         i.idea.trim()
     )
 }
@@ -298,7 +310,7 @@ pub fn clean_text(reply: &str) -> String {
 
 // ---- tasks ----------------------------------------------------------------------
 
-pub fn tasks_prompt(intent: &str, reqs: &[Requirement], existing: &[Task], design: &str) -> String {
+pub fn tasks_prompt(intent: &str, platform: &str, reqs: &[Requirement], existing: &[Task], design: &str) -> String {
     let reqs = serde_json::to_string_pretty(reqs).unwrap_or_default();
     let mut have = String::new();
     for t in existing {
@@ -318,7 +330,8 @@ Return ONLY a JSON array, no prose, no code fences. Each element:\n\
 {{\"title\":\"short imperative title\",\"detail\":\"what to do and what done means\",\"requirements\":[\"R-001\"]}}\n\n\
 Tasks are small (one agent session each), ordered foundation first, and together cover every requirement except Won't. \
 Tests belong only to critical parts (business rules, data integrity, security and money paths, public APIs, complex \
-algorithms); do not add a test task for every change.\n\n## Intent\n{intent}\n\n## Requirements\n{reqs}\n{design}{have}"
+algorithms); do not add a test task for every change. Plan the work for the target platform below and no other.\n\n\
+## Intent\n{intent}\n\n{platform}\n## Requirements\n{reqs}\n{design}{have}"
     )
 }
 
@@ -491,6 +504,7 @@ impl ProjectType {
         use crate::manifest::Preset as P;
         match p {
             P::Web => ProjectType::WebApp,
+            P::Mobile => ProjectType::Mobile,
             P::Desktop => ProjectType::Desktop,
             P::Library => ProjectType::Library,
             P::Cli => ProjectType::Cli,
@@ -801,11 +815,23 @@ pub fn step_jobs(step: Step, picks: &[String], from_code: bool) -> Vec<Job> {
     jobs
 }
 
-/// Intent and requirements, compact, for job prompts.
+/// Intent, requirements, the target platform and the Manifest's rules,
+/// compact, for every generation prompt (pipeline jobs, the Diagrams and
+/// Screens pages): agents design for the platform the user chose and by
+/// the rules they set, not for a guess.
 pub fn design_context(store: &Store) -> String {
-    let mut s = format!("### Intent\n{}\n\n### Requirements\n", intent(store).trim());
-    for r in requirements(store) {
+    let intent = intent(store);
+    let mut s = format!("### Intent\n{}\n\n### Requirements\n", intent.trim());
+    let reqs = requirements(store);
+    for r in &reqs {
         s.push_str(&format!("- {} [{:?}] {}\n", r.id, r.priority, r.text));
+    }
+    s.push('\n');
+    s.push_str(&platform_section(store).replacen("## ", "### ", 1));
+    let m = crate::manifest::load(store);
+    let text = format!("{intent}\n{}", reqs_text(&reqs));
+    if let Some(rules) = m.prompt_for(&text, &[]) {
+        s.push_str(&format!("\n{}", rules.replacen("## Manifest", "### Manifest", 1).replace("\n### ", "\n#### ")));
     }
     s
 }
@@ -858,10 +884,18 @@ Do not plan tests for trivial code.",
     format!("{task}\n\n{}\n\nReturn ONLY the {format}, no commentary.{revise}\n\n## Project\n{context}\n", code_note(from_code))
 }
 
-fn screen_plan_prompt(from_code: bool, context: &str) -> String {
+fn screen_plan_prompt(from_code: bool, context: &str, platforms: &[Platform]) -> String {
+    // Only the devices of the Manifest's platforms are offered.
+    let devices = match platforms {
+        [] => "\"desktop\"|\"mobile\"",
+        [Platform::Mobile] => "\"mobile\"",
+        p if p.contains(&Platform::Mobile) => "\"desktop\" (web/desktop screens)|\"mobile\" (mobile app screens)",
+        _ => "\"desktop\"",
+    };
     format!(
-        "List the key screens of this product's user interface (at most 6), one per main user task.\n{}\n\n\
-Return ONLY a JSON array, no prose:\n[{{\"title\":\"Sign in\",\"description\":\"what the screen shows and does\",\"device\":\"desktop\"|\"mobile\"}}]\n\
+        "List the key screens of this product's user interface (at most 6), one per main user task, for the target platform in the \
+project context.\n{}\n\n\
+Return ONLY a JSON array, no prose:\n[{{\"title\":\"Sign in\",\"description\":\"what the screen shows and does\",\"device\":{devices}}}]\n\
 If the product has no user interface, return [].\n\n## Project\n{context}\n",
         code_note(from_code)
     )
@@ -876,9 +910,18 @@ struct PlannedScreen {
     device: Device,
 }
 
-/// Run one job (blocking). Returns follow-up jobs (screen plans expand into screens).
-pub fn run_job(store: &Store, root: &Path, settings: &ProviderSettings, job: &Job) -> Result<Vec<Job>> {
+/// What a job left: follow-up jobs (screen plans expand into screens) and
+/// notices for the user (a result that strays from the Manifest's platform).
+#[derive(Debug, Default)]
+pub struct Ran {
+    pub more: Vec<Job>,
+    pub warnings: Vec<String>,
+}
+
+/// Run one job (blocking).
+pub fn run_job(store: &Store, root: &Path, settings: &ProviderSettings, job: &Job) -> Result<Ran> {
     let context = design_context(store);
+    let platforms = platform::platforms(store);
     let ask = |prompt: &str| crate::providers::complete(settings, "default", prompt, root);
     match &job.kind {
         JobKind::Diagram { kind, name } => {
@@ -900,8 +943,9 @@ pub fn run_job(store: &Store, root: &Path, settings: &ProviderSettings, job: &Jo
             if d.title.trim().is_empty() {
                 d.title = job.title.clone();
             }
+            let fit = platform::fit_diagram(&mut d, &platforms, platform::from_key(&key));
             diagrams::save(store, &key, &d)?;
-            Ok(vec![])
+            Ok(Ran { warnings: fit.warning(&platforms).map(|w| format!("{}: {w}", job.title)).into_iter().collect(), ..Default::default() })
         }
         JobKind::File { path, what } => {
             let full = root.join(path);
@@ -911,29 +955,32 @@ pub fn run_job(store: &Store, root: &Path, settings: &ProviderSettings, job: &Jo
                 return Err(anyhow!("the reply was empty"));
             }
             write_atomic(&full, text.as_bytes())?;
-            Ok(vec![])
+            Ok(Ran::default())
         }
         JobKind::ScreenPlan => {
-            let planned: Vec<PlannedScreen> = serde_json::from_value(extract_json_array(&ask(&screen_plan_prompt(job.from_code, &context))?)?)?;
-            Ok(planned
+            let planned: Vec<PlannedScreen> = serde_json::from_value(extract_json_array(&ask(&screen_plan_prompt(job.from_code, &context, &platforms))?)?)?;
+            let more = planned
                 .into_iter()
                 .filter(|p| !p.title.trim().is_empty())
                 .take(6)
                 .map(|p| Job {
                     step: job.step,
                     title: p.title.clone(),
-                    kind: JobKind::Screen { title: p.title, description: p.description, device: p.device },
+                    // A phone layout for a web product (or the other way) is the plan's slip, not a choice.
+                    kind: JobKind::Screen { title: p.title, description: p.description, device: platform::device_for(p.device, &platforms) },
                     from_code: job.from_code,
                 })
-                .collect())
+                .collect();
+            Ok(Ran { more, ..Default::default() })
         }
         JobKind::Screen { title, description, device } => {
             let name = crate::model::slug(title);
             let existing = std::fs::read_to_string(screens::html_path(store, &name)).ok();
             let what = if job.from_code { format!("{title}: recreate this screen faithfully from the code. {description}") } else { format!("{title}: {description}") };
             let html = screens::extract_html(&ask(&screens::prompt(&what, *device, &context, existing.as_deref()))?)?;
+            let warning = platform::check_html(&html, *device, &platforms).map(|w| format!("{title}: {w}"));
             screens::save(store, screens::Screen { name, title: title.clone(), prompt: description.clone(), device: *device, ..Default::default() }, &html)?;
-            Ok(vec![])
+            Ok(Ran { warnings: warning.into_iter().collect(), ..Default::default() })
         }
     }
 }
@@ -1075,6 +1122,38 @@ mod tests {
             assert_eq!(code.len(), ProjectType::ALL.len(), "{id}");
             assert!(Kind::from_id(id).is_some(), "{id}");
         }
+    }
+
+    /// Every generation prompt names the Manifest's platform and carries
+    /// its rules; without a platform the agent is told not to guess one.
+    #[test]
+    fn prompts_carry_the_manifest_platform() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-pipeline-platform"));
+        let store = Store::new(&dir);
+        store.ensure().unwrap();
+        save_intent(&store, "An ERP for small companies").unwrap();
+        assert!(platform_section(&store).contains("Do not assume a platform"));
+        assert!(!design_context(&store).contains("Target platform"));
+        crate::manifest::save(&store, &crate::manifest::Manifest::from_preset(crate::manifest::Preset::Web)).unwrap();
+        let ctx = design_context(&store);
+        assert!(ctx.contains("### Target platform") && ctx.contains("**Web**") && ctx.contains("\"web\" on every `screen`"), "{ctx}");
+        assert!(ctx.contains("### Manifest") && ctx.contains("P-HEX"), "the rules are in it: {ctx}");
+        let p = platform_section(&store);
+        for prompt in [
+            requirements_prompt("x", &p, "", &[]),
+            tasks_prompt("x", &p, &[], &[], ""),
+            interview_prompt("x", &p),
+            intent_prompt(&Interview::default(), &p),
+            diagrams::prompt(Kind::UxFlow, "", &ctx, None),
+            screens::prompt("Sign in", Device::Desktop, &ctx, None),
+            screen_plan_prompt(false, &ctx, &[Platform::Web]),
+        ] {
+            assert!(prompt.contains("**Web**"), "{prompt}");
+        }
+        assert!(interview_prompt("x", &p).contains("do not ask about it"));
+        assert!(screen_plan_prompt(false, &ctx, &[Platform::Web]).contains("\"device\":\"desktop\"}"));
+        assert!(screen_plan_prompt(false, &ctx, &[Platform::Mobile]).contains("\"device\":\"mobile\"}"));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]

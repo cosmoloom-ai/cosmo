@@ -1,5 +1,6 @@
-// Project › Manifest: the engineering rules agents follow, picked per
+// Project › Plan › Manifest: the engineering rules agents follow, picked per
 // project type (presets), each rule Required or Recommended, with a note.
+// Web, Mobile and Desktop also fix the platform agents design for.
 // A workspace may hold several projects (folder + presets); the list on the
 // left picks which one is edited. First visit: the presets to start from.
 //
@@ -209,6 +210,14 @@ export default class Manifest extends Surface {
       .gap(12)
       .child(row().gap(12).child(div().flex_1().text_size(14).font_weight(SEMIBOLD).text_color(p.fg).child(t("rules.preset"))).child(muted(t("rules.preset_hint"), p)))
       .child(grid(2, 10, tiles))
+      // Web, Mobile or Desktop: what every screen, flow and diagram is made for.
+      .child(
+        row()
+          .id("preset-platform")
+          .gap(8)
+          .child(ico(s.platform ? "monitor-smartphone" : "circle-alert", 13, s.platform ? p.accent_text : p.st_wait))
+          .child(div().flex_1().min_w_0().text_size(12).line_height("18px").text_color(s.platform ? p.fg2 : p.fg3).child(s.platform ? t("rules.platform", { platform: s.platform }) : t("rules.no_platform"))),
+      )
       .child(
         row()
           .gap(10)

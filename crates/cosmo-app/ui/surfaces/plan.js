@@ -1,11 +1,14 @@
-// Project › Plan: Intent → Requirements → Tasks in three columns, plus the
-// optional design steps (architecture, database, API, UI, documents), each on
-// its own page, in a stepper at the top.
+// Project › Plan: Manifest → Intent → Requirements → Tasks, each on its own
+// page, plus the optional design steps (architecture, database, API, UI,
+// documents), also pages. A stepper at the top walks the pages; the Project
+// column lists them under Plan.
 //
-// The intent may come from a short interview (answered inline);
-// requirements are edited in place; selecting a requirement marks its tasks
-// and the other way round. A folder with code and no plan offers an analysis
-// in place.
+// The Manifest page is a Rust view placed here (`plan-manifest`). The
+// intent may come from a short interview (answered inline); requirements
+// are edited in place. Traceability crosses the pages: an open requirement
+// links to its tasks (the Tasks page marks them, with a banner), a selected
+// task links to its requirements. A folder with code and no plan offers an
+// analysis on the Intent page.
 //
 // Props: see `places/plan.rs` (`Props`). Callbacks: see the `.on(...)` list
 // there. Text fields send what is typed (`text`) and when they are left
@@ -15,7 +18,7 @@ import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, checkBox, chip, code, col, dot, field, hit, ico, iconButton, menuLabel, menuRow, menuSep, muted, probe, row, sectionLabel, seg, segmented, statusDot, withTip } from "../lib/kit.js";
-import { badge, grid, marker, pick, select, toggleMenu, viewMenu } from "../lib/places.js";
+import { badge, grid, marker, pick, select, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 export default class Plan extends Surface {
   setup() {
@@ -39,10 +42,25 @@ export default class Plan extends Surface {
       // The steps scroll sideways in a narrow page, centred in the header.
       .child(div().id("plan-stepper").flex_1().min_w_0().h_full().flex().items_center().overflow_x_scrollbar().child(this.stepper(s, th, cx)))
       .when(!!s.busy, (d) => d.child(div().flex_none().max_w(360).child(busy(s.busy, p))))
-      .when(!s.busy && s.view === "flow", (d) => d.child(btnIcon("regen", "sparkles", t("plan.regenerate"), "ghost", true, th).on_click(() => this.emit("regen"))))
+      .when(!s.busy, (d) => d.child(this.platform(s, th)))
       .child(this.more(s, th, cx));
-    const body = s.view === "flow" ? this.flow(s, th, cx) : this.stepPage(s.step, th, cx);
+    let body;
+    if (s.page === "Manifest") body = probe(div().id("plan-manifest").flex_1().min_h_0().flex().flex_col(), "plan-manifest").child(view("plan-manifest"));
+    else if (s.page === "Intent") body = this.intentPage(s, th);
+    else if (s.page === "Requirements") body = this.reqsPage(s, th);
+    else if (s.page === "Tasks") body = this.tasksPage(s, th);
+    else body = this.stepPage(s, th, cx);
     return col().size_full().child(header).child(body);
+  }
+
+  /** The platform the Manifest fixed; none picked: a call to pick one. */
+  platform(s, th) {
+    const p = th.colors;
+    const pf = s.platform;
+    const c = pf.none
+      ? chip("plan-platform", t("plan.pick_platform"), "circle-alert", true, p, p.st_wait)
+      : chip("plan-platform", t("plan.platform", { platform: pf.label }), "monitor-smartphone", true, p);
+    return withTip(c, t("plan.platform_hint")).on_click(() => this.emit("view", { view: "Manifest" }));
   }
 
   // ---- header -------------------------------------------------------------
@@ -80,7 +98,7 @@ export default class Plan extends Surface {
           .font_weight(SEMIBOLD)
           .text_color(p.fg2)
           .child(st.num);
-      let item = hit(`step-${i}`)
+      let item = hit(`step-${st.view}`)
         .h(28)
         .px(8)
         .flex()
@@ -100,7 +118,7 @@ export default class Plan extends Surface {
         .when(st.stale, (d) => d.child(withTip(div().child(dot(p.st_wait, 6)), t("plan.sources_changed"))))
         .on_click(() => this.emit("view", { view: st.view }));
       if (st.removable) {
-        // Optional steps can be removed; Intent, Requirements and Tasks cannot.
+        // Optional steps can be removed; Manifest, Intent, Requirements and Tasks cannot.
         const x = iconButton(`rm-step-${st.removable}`, "x", t("plan.remove_step"), 16, 11, p).on_click((_e, cx) => {
           cx.stop_propagation();
           this.emit("remove_step", { step: st.removable });
@@ -127,16 +145,16 @@ export default class Plan extends Surface {
     return c;
   }
 
-  // ---- flow ---------------------------------------------------------------
+  // ---- the flow's pages ------------------------------------------------------
 
   /**
-   * A column of the flow: `width` wide (the last one takes the rest), and
-   * in a narrow page down to `least`, so the three always fit the page.
+   * A page of the flow: a title row with its count and actions, the body
+   * (scrolls, at most 820 px wide, centred) and the way on at the foot.
    */
-  column(key, title, n, actions, body, width, least, p) {
-    let c = probe(col().h_full().min_w(least), `flow-${key}`);
-    c = width ? c.w(width).flex_shrink(1).border_r_1().border_color(p.sheet_line) : c.flex_1();
-    return c
+  pageFrame(key, title, n, actions, body, s, th) {
+    const p = th.colors;
+    const foot = this.foot(key, s, th);
+    return probe(col().flex_1().min_h_0().w_full(), `page-${key}`)
       .child(
         row()
           .h(44)
@@ -144,14 +162,23 @@ export default class Plan extends Surface {
           .pl(20)
           .pr(12)
           .gap(8)
-          // Narrow, the title and the buttons' labels are cut (whole in
-          // tooltips); the icons stay.
-          .child(withTip(div().flex_shrink(1).min_w(40).truncate().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(title), title.length > 10 ? title : ""))
+          .child(div().flex_shrink(1).min_w(40).truncate().text_size(14).font_weight(SEMIBOLD).text_color(p.fg).child(title))
           .when(n !== null, (d) => d.child(div().flex_none().text_size(13).text_color(p.fg3).child(String(n))))
           .child(div().flex_1())
           .child(row().flex_shrink(1).min_w_0().gap(4).children(actions)),
       )
-      .child(div().flex_1().min_h_0().child(body));
+      .child(div().flex_1().min_h_0().child(div().id(`${key}-scroll`).size_full().overflow_y_scrollbar().child(col().max_w(820).w_full().mx_auto().child(body))))
+      .when(!!foot, (d) => d.child(foot));
+  }
+
+  /** The way on at a page's foot: make what is missing, or go to the next page. */
+  foot(key, s, th) {
+    const next = s.next;
+    if (!next) return null;
+    const p = th.colors;
+    const go = btnIcon(`${key}-next`, next.icon, next.label, next.primary ? "primary" : "secondary", false, th).on_click(() => this.emit("next"));
+    // On the left: the app's notices come up at the bottom right.
+    return row().flex_none().px(20).py(12).border_t_1().border_color(p.sheet_line).when(!s.busy || !next.primary, (d) => d.child(go));
   }
 
   updateChip(id, ev, p) {
@@ -159,30 +186,30 @@ export default class Plan extends Surface {
     return withTip(c, t("plan.update_hint")).on_click(() => this.emit(ev));
   }
 
-  flow(s, th, cx) {
+  intentPage(s, th) {
+    return this.pageFrame("intent", t("flow.step_intent"), null, [], this.intent(s, th), s, th);
+  }
+
+  reqsPage(s, th) {
     const p = th.colors;
-    const idle = !s.busy;
-    const reqActions = [];
-    if (idle && s.reqs.update) reqActions.push(this.updateChip("reqs-update", "derive", p));
-    reqActions.push(iconButton("req-add", "plus", t("flow.add_req"), 24, 14, p).on_click(() => this.emit("adding", { on: true })));
-    const taskActions = [];
-    if (idle && s.tasks.update) taskActions.push(this.updateChip("tasks-update", "generate", p));
+    const actions = [];
+    if (!s.busy && s.reqs.update) actions.push(this.updateChip("reqs-update", "derive", p));
+    if (!s.busy && s.reqs.rows.length > 0) actions.push(btnIcon("regen", "sparkles", t("plan.regenerate"), "ghost", true, th).on_click(() => this.emit("derive")));
+    actions.push(iconButton("req-add", "plus", t("flow.add_req"), 24, 14, p).on_click(() => this.emit("adding", { on: true })));
+    return this.pageFrame("reqs", t("flow.step_reqs"), s.reqs.rows.length, actions, this.reqs(s, th), s, th);
+  }
+
+  tasksPage(s, th) {
+    const p = th.colors;
+    const actions = [];
+    if (!s.busy && s.tasks.update) actions.push(this.updateChip("tasks-update", "generate", p));
+    if (!s.busy && s.tasks.count > 0) actions.push(btnIcon("regen", "sparkles", t("plan.regenerate"), "ghost", true, th).on_click(() => this.emit("generate")));
     if (s.tasks.n_ready > 0) {
       const label = t("plan.run_n", { n: s.tasks.n_ready });
       const run = btnIcon("run-ready", "play", div().min_w_0().truncate().child(label), "primary", true, th).flex_shrink(1).min_w_0();
-      taskActions.push(withTip(run, label.length > 12 ? label : "").on_click(() => this.emit("run_ready")));
+      actions.push(withTip(run, label.length > 12 ? label : "").on_click(() => this.emit("run_ready")));
     }
-    // The columns fit the page (the Project column gives way for them in
-    // a narrow window); nothing scrolls sideways.
-    return row()
-      .id("plan-flow")
-      .flex_1()
-      .min_h_0()
-      .w_full()
-      .items_start()
-      .child(this.column("intent", t("flow.step_intent"), null, [], this.intent(s, th), 260, 150, p))
-      .child(this.column("reqs", t("flow.step_reqs"), s.reqs.rows.length, reqActions, this.reqs(s, th), 300, 190, p))
-      .child(this.column("tasks", t("flow.step_tasks"), s.tasks.count, taskActions, this.tasks(s, th), null, 190, p));
+    return this.pageFrame("tasks", t("flow.step_tasks"), s.tasks.count, actions, this.tasks(s, th), s, th);
   }
 
   intent(s, th) {
@@ -248,7 +275,7 @@ export default class Plan extends Surface {
         body = body.child(row().px(20).pt(8).gap(8).child(withTip(ask, label.length > 16 ? label : "")));
       }
     }
-    return div().id("intent").size_full().overflow_y_scrollbar().child(body);
+    return div().id("intent").child(body);
   }
 
   analysis(it, th) {
@@ -295,7 +322,7 @@ export default class Plan extends Surface {
     const rq = s.reqs;
     if (rq.rows.length === 0 && !rq.adding) {
       return col()
-        .size_full()
+        .w_full()
         .items_center()
         .pt(48)
         .px(24)
@@ -344,7 +371,7 @@ export default class Plan extends Surface {
           ),
       );
     }
-    return div().id("reqs").size_full().overflow_y_scrollbar().child(list);
+    return div().id("reqs").child(list);
   }
 
   reqEditor(rq, th) {
@@ -387,7 +414,15 @@ export default class Plan extends Surface {
         row()
           .gap(8)
           .child(code(e.id, th))
-          .child(muted(t("flow.linked_tasks", { n: e.linked }), p))
+          // Its tasks are on the Tasks page: the link goes there and marks them.
+          .child(
+            e.linked > 0
+              ? withTip(chip("show-tasks", t("flow.linked_tasks", { n: e.linked }), "link-2", false, p, p.accent_text), t("plan.show_tasks")).on_click((_e, cx) => {
+                  cx.stop_propagation();
+                  this.emit("show_tasks", { id: e.id });
+                })
+              : muted(t("flow.linked_tasks", { n: e.linked }), p),
+          )
           .child(div().flex_1())
           .child(
             iconButton("del-req", "trash", t("common.delete"), 24, 13, p).on_click((_e, cx) => {
@@ -403,7 +438,7 @@ export default class Plan extends Surface {
     const tk = s.tasks;
     if (tk.count === 0) {
       return col()
-        .size_full()
+        .w_full()
         .items_center()
         .pt(48)
         .gap(12)
@@ -411,6 +446,7 @@ export default class Plan extends Surface {
         .when(s.reqs.rows.length > 0, (d) => d.child(btn("gen", t("flow.generate_tasks"), "primary", false, th).on_click(() => this.emit("generate"))));
     }
     let list = col().pl(16).pr(12).pb(12);
+    if (s.filter) list = list.child(this.filterBanner(s.filter, th));
     if (tk.uncovered > 0) {
       list = list.child(
         row()
@@ -426,14 +462,42 @@ export default class Plan extends Surface {
       list = list.child(div().px(12).pt(8).pb(4).child(sectionLabel(g.label, p)));
       for (const r of g.rows) list = list.child(this.taskRow(r, th));
     }
-    return div().id("tasks").size_full().overflow_y_scrollbar().child(list);
+    return div().id("tasks").child(list);
+  }
+
+  /** The requirement whose tasks are marked (from its link), with a way back and out. */
+  filterBanner(f, th) {
+    const p = th.colors;
+    return row()
+      .id("req-filter")
+      .mx(12)
+      .mb(8)
+      .px(12)
+      .py(8)
+      .gap(10)
+      .rounded(8)
+      .bg(p.bg_sunk)
+      .child(ico("link-2", 13, p.accent_text))
+      .child(chip("filter-req", f.id, null, true, p).on_click(() => this.emit("show_req", { id: f.id })))
+      .child(div().flex_1().min_w_0().truncate().text_size(12).text_color(p.fg2).child(t("plan.marked_tasks", { n: f.n, text: f.text })))
+      .child(iconButton("clear-filter", "x", t("plan.clear_marks"), 22, 12, p).on_click(() => this.emit("clear_filter")));
   }
 
   taskRow(r, th) {
     const p = th.colors;
+    const row_ = this.taskLine(r, th);
+    if (!r.sel || r.reqs.length === 0) return row_;
+    // A selected task links to its requirements on their page.
+    const links = r.reqs.map((id, k) => withTip(chip(`task-req-${k}`, id, "link-2", true, p), t("plan.show_req")).on_click(() => this.emit("show_req", { id })));
+    return col()
+      .child(row_)
+      .child(row().pl(40).pr(12).pt(4).pb(8).gap(6).flex_wrap().child(div().text_size(12).text_color(p.fg3).child(t("plan.traces_to"))).children(links));
+  }
+
+  taskLine(r, th) {
+    const p = th.colors;
     const group = `task-${r.i}`;
-    return div()
-      .id(`task-${r.i}`)
+    return hit(`task-${r.i}`)
       .h(40)
       .px(12)
       .flex()
@@ -471,7 +535,8 @@ export default class Plan extends Surface {
 
   // ---- a design step --------------------------------------------------------
 
-  stepPage(st, th, cx) {
+  stepPage(s, th, cx) {
+    const st = s.step;
     const p = th.colors;
     const header = row()
       .gap(10)
@@ -534,6 +599,11 @@ export default class Plan extends Surface {
       .child(muted(st.status, p))
       .when(st.no_reqs, (d) => d.child(muted(t("plan.step_needs_reqs"), p)));
     body = body.child(groups).child(footer);
-    return div().id("step-page").flex_1().min_h_0().overflow_y_scrollbar().child(body);
+    const foot = this.foot("step", s, th);
+    return col()
+      .flex_1()
+      .min_h_0()
+      .child(div().id("step-page").flex_1().min_h_0().overflow_y_scrollbar().child(body))
+      .when(!!foot, (d) => d.child(foot));
   }
 }

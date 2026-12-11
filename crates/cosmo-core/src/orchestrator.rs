@@ -2874,7 +2874,7 @@ impl Orchestrator {
         let meta = serde_json::json!({ "kind": "agent", "workspace": root, "title": h.info.title, "agent": h.info.agent.id() });
         // MCP servers for this agent and workspace (`mcp::launch`): read
         // from the keychain in the thread below, so the UI never waits on it.
-        let (mcp_dir, mcp_run) = (self.ws.store.runs_dir(), id.clone());
+        let (mcp_dir, mcp_run, cosmo_mcp) = (self.ws.store.runs_dir(), id.clone(), self.config.cosmo_mcp_server);
         // Setup, spawn and wait off the UI thread: worktree setup (npm install…)
         // can take minutes, and resolving the executable scans PATH.
         std::thread::spawn(move || {
@@ -2910,7 +2910,7 @@ impl Orchestrator {
                 // so the servers are merged into the same config.
                 let model_env = seat.agent.config_env(&settings, &seat.model, seat.effort, &base);
                 base.extend(model_env);
-                crate::mcp::launch::for_launch(seat.agent, seat.agent.opencode_v2(&settings), &root, &mcp_dir, &mcp_run, &cosmo_cli_path(), &base)
+                crate::mcp::launch::for_launch(seat.agent, seat.agent.opencode_v2(&settings), cosmo_mcp, &root, &mcp_dir, &mcp_run, &cosmo_cli_path(), &base)
             };
             for s in &mcp.skipped {
                 push(format!("⚠ MCP: {s}"));

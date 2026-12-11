@@ -75,7 +75,7 @@ pub fn section_words(section: &str) -> Vec<String> {
         "settings.appearance" => &["settings.theme", "settings.language", "settings.reduce_motion", "settings.pet", "settings.window_blur", "settings.status_bar", "settings.accent", "settings.dark_theme", "settings.light_theme"],
         "settings.project" => &["project_env.vars", "project_env.secrets", "project_env.import", "conductor.title"],
         "settings.agents" => &["settings.default_agent", "settings.api_key", "settings.command", "settings.extra_models", "login.row", "login.sign_in", "login.sign_out", "accounts.section", "accounts.auto_switch"],
-        "settings.mcp" => &["mcp.add_server", "mcp.in_agents", "mcp.custom", "mcp.catalog"],
+        "settings.mcp" => &["mcp.add_server", "mcp.cosmo_server", "mcp.in_agents", "mcp.custom", "mcp.catalog"],
         "settings.machines" => &["machines.add_title", "machines.from_config", "machines.wsl", "machines.ports", "machines.forward", "machines.open_folder"],
         "settings.terminal" => &[
             "tset.font",

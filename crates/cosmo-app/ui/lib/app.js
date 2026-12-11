@@ -32,6 +32,7 @@ export function part(Class, host, key) {
   p.props = () => host.props()[key] ?? {};
   p.emit = (event, payload) => host.emit("do", { ...(payload ?? {}), op: `${key}.${event}` });
   p.queueEnter = (cx) => host.queueEnter(cx);
+  p.slotKey = (slot, k) => host.slotKey(slot, k);
   return p;
 }
 
