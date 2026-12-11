@@ -118,6 +118,10 @@ fn main() {
     gpui_kit::application().with_assets(assets::AppAssets).run(|cx| {
         cosmo_core::perf::mark_ui_thread();
         cosmo_core::perf::phase("app run");
+        // The UI scripts' kept folder is checked meanwhile, off this thread.
+        if !jsui::bundle::Source::from_env().is_dev() {
+            jsui::bundle::keep();
+        }
         gpui_kit::init(cx);
         fonts::register(cx);
         cosmo_core::config::secrets::warm();
