@@ -1112,7 +1112,9 @@ mod tests {
         let report = Path::new(r"C:\cfg\updates\apply-error.txt");
         let r = Ready { version: "0.2.0".into(), step: Step::Installer { setup: PathBuf::from(r"C:\cfg\updates\cosmo-0.2.0-setup.exe"), dir: Some(PathBuf::from(r"C:\Apps\Cosmo's")) } };
         let (prog, args) = apply_command(&r, 42, Some(Path::new(r"C:\Apps\Cosmo's\cosmo-desktop.exe")), "windows", report);
-        assert!(prog.to_lowercase().ends_with("powershell.exe"), "{prog}");
+        // Windows PowerShell by its full path (`powershell` where the test
+        // runs on another system).
+        assert!(prog.to_lowercase().ends_with("powershell.exe") || (!cfg!(windows) && prog == "powershell"), "{prog}");
         let script = args.last().unwrap();
         assert!(script.contains("Wait-Process -Id 42 "));
         assert!(script.contains(r"Start-Process -FilePath 'C:\cfg\updates\cosmo-0.2.0-setup.exe' -ArgumentList '/S' -Wait -PassThru"));

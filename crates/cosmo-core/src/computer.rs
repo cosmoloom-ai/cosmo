@@ -87,15 +87,17 @@ pub fn session_allowed(run_id: &str) -> bool {
 }
 
 /// [`session_allowed`] for what is drawn every frame (a session's header):
-/// the file is read again only when it changed (its modification time).
+/// the file is read again only when it changed (its modification time and
+/// size: two writes within one clock tick of the file system keep the time).
 pub fn session_allowed_cached(run_id: &str) -> bool {
     use std::sync::Mutex;
-    static CACHE: Mutex<Option<(Option<std::time::SystemTime>, Vec<String>)>> = Mutex::new(None);
+    type Stamp = Option<(std::time::SystemTime, u64)>;
+    static CACHE: Mutex<Option<(Stamp, Vec<String>)>> = Mutex::new(None);
     if run_id.is_empty() {
         return false;
     }
     let path = allowed_file();
-    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let modified: Stamp = std::fs::metadata(&path).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
     let Ok(mut cache) = CACHE.lock() else { return session_allowed(run_id) };
     if cache.as_ref().is_none_or(|(at, _)| *at != modified) {
         *cache = Some((modified, crate::store::read_json::<Allowed>(&path).sessions));
