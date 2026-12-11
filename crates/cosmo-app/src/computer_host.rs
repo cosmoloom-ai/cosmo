@@ -15,10 +15,7 @@
 //! another session, edit `computer-use.json`, or drive UI Automation itself.
 //! (gate has the same nature: it guards the CLI path, not the OS.)
 
-use crate::theme::pal;
-use crate::ui::*;
 use cosmo_core::control::{ErrorBody, Request, Response};
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use serde_json::Value;
 use std::sync::Mutex;
@@ -97,23 +94,6 @@ fn push(r: Response) {
 /// Answers ready to send.
 pub fn finished() -> Vec<Response> {
     DONE.lock().map(|mut d| std::mem::take(&mut *d)).unwrap_or_default()
-}
-
-/// The session header's Allow computer use switch (off by default).
-pub fn session_toggle(run_id: &str, cx: &App) -> AnyElement {
-    let on = cosmo_core::computer::session_allowed(run_id);
-    let p = pal(cx);
-    let tip = if on { t("computer.allowed_tip") } else { t("computer.allow_tip") };
-    let id = run_id.to_string();
-    icon_button_sized("s-computer-use", if on { IconName::MonitorCheck } else { IconName::MonitorOff }, tip, 28., 14., cx)
-        .when(on, |b| b.text_color(p.accent_text))
-        .on_click(move |_, window, _| {
-            if let Err(e) = cosmo_core::computer::set_session_allowed(&id, !on) {
-                cosmo_core::store::log_warn(&format!("computer use setting: {e:#}"));
-            }
-            window.refresh();
-        })
-        .into_any_element()
 }
 
 #[cfg(test)]

@@ -14,8 +14,7 @@ pub mod webview;
 pub use confirm::{Confirm, confirm_dialog};
 
 use gpui_kit::component::scroll::ScrollableElement as _;
-use crate::fonts::MONO;
-use crate::theme::{Pal, alpha, pal};
+use crate::theme::{alpha, pal};
 use cosmo_core::attention::Level;
 use cosmo_core::orchestrator::RunInfo;
 use cosmo_core::providers::AgentKind;
@@ -44,15 +43,6 @@ pub fn col() -> Div {
     div().flex().flex_col()
 }
 
-pub fn scroll(id: impl Into<ElementId>) -> Stateful<Div> {
-    hit(id).size_full().overflow_y_scroll()
-}
-
-pub fn card(cx: &App) -> Div {
-    let p = pal(cx);
-    col().bg(p.card).rounded(px(10.)).shadow(p.card_shadow())
-}
-
 /// Small group label: 11/16, semibold, sentence case.
 pub fn section_label(text: impl Into<SharedString>, cx: &App) -> Div {
     let p = pal(cx);
@@ -70,89 +60,6 @@ pub enum Tone {
     Ok,
     Err,
     Info,
-}
-
-pub fn tone_color(tone: Tone, p: &Pal) -> Hsla {
-    match tone {
-        Tone::Neutral => p.fg2,
-        Tone::Accent => p.accent_text,
-        Tone::Ok => p.st_done,
-        Tone::Err => p.st_err,
-        Tone::Info => p.t_blue,
-    }
-}
-
-/// Small rounded label (20 px, radius 4).
-pub fn tag(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
-    let p = pal(cx);
-    let c = tone_color(tone, &p);
-    let bg = match tone {
-        Tone::Neutral => p.bg_sunk,
-        Tone::Accent => p.accent_soft,
-        Tone::Err => p.st_err_soft,
-        _ => alpha(c, 0.12),
-    };
-    row()
-        .h(px(20.))
-        .px(px(6.))
-        .rounded(px(4.))
-        .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(c)
-        .bg(bg)
-        .flex_none()
-        .whitespace_nowrap()
-        .child(text.into())
-}
-
-/// Monospace ref chip (branch, tag, hash). `head` = teal soft.
-pub fn ref_chip(text: impl Into<SharedString>, head: bool, cx: &App) -> Div {
-    let p = pal(cx);
-    row()
-        .h(px(20.))
-        .px(px(6.))
-        .gap(px(4.))
-        .rounded(px(4.))
-        .font_family(MONO)
-        .text_size(px(11.))
-        .font_weight(FontWeight::MEDIUM)
-        .flex_none()
-        .whitespace_nowrap()
-        .when(head, |d| d.bg(p.accent_soft).text_color(p.accent_text).border_1().border_color(alpha(p.accent, 0.45)))
-        .when(!head, |d| d.text_color(p.fg2).border_1().border_color(p.line_strong))
-        .child(ico(IconName::GitBranch, 11., if head { p.accent_text } else { p.fg3 }))
-        .child(text.into())
-}
-
-/// Keyboard hint: 18 px, outlined, 11 px.
-pub fn kbd(text: impl Into<SharedString>, cx: &App) -> Div {
-    let p = pal(cx);
-    row()
-        .h(px(18.))
-        .px(px(5.))
-        .rounded(px(4.))
-        .flex_none()
-        .text_size(px(11.))
-        .line_height(px(16.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(p.fg3)
-        .whitespace_nowrap()
-        .when(!p.dark, |d| d.bg(p.sheet))
-        .border_1().border_color(p.line_strong)
-        .child(text.into())
-}
-
-/// "+12 −3" in mono 11.
-pub fn nums(added: u32, removed: u32, cx: &App) -> Div {
-    let p = pal(cx);
-    row()
-        .gap(px(6.))
-        .flex_none()
-        .font_family(MONO)
-        .text_size(px(11.))
-        .font_weight(FontWeight::MEDIUM)
-        .child(div().text_color(p.add).child(format!("+{added}")))
-        .child(div().text_color(p.del).child(format!("\u{2212}{removed}")))
 }
 
 pub fn dot(color: Hsla, size: f32) -> Div {
@@ -216,93 +123,14 @@ impl Status {
         }
     }
 
-    pub fn color(self, p: &Pal) -> Hsla {
-        match self {
-            Status::Working => p.st_run,
-            Status::Waiting => p.st_wait,
-            Status::Done | Status::Unseen => p.st_done,
-            Status::Idle => p.st_idle,
-            Status::Error => p.st_err,
-        }
-    }
-
-    pub fn text_color(self, p: &Pal) -> Hsla {
-        match self {
-            Status::Working => p.accent_text,
-            Status::Waiting => p.st_wait_text,
-            Status::Error => p.st_err,
-            _ => p.fg3,
-        }
-    }
 }
 
-/// Status dot in a 14 px box: ¾ ring (working), dot + halo (needs you),
-/// dot (done), dot + green halo (done, unseen), hollow ring (idle),
-/// diamond (error).
-pub fn status_dot(s: Status, cx: &App) -> Div {
-    let p = pal(cx);
-    let boxed = div().size(px(14.)).flex_none().flex().items_center().justify_center().relative();
-    match s {
-        Status::Working => boxed
-            .child(svg().path("ui/ring-track.svg").absolute().top(px(1.5)).left(px(1.5)).size(px(11.)).text_color(p.st_run_track))
-            .child(svg().path("ui/ring-arc.svg").absolute().top(px(1.5)).left(px(1.5)).size(px(11.)).text_color(p.st_run)),
-        Status::Waiting => boxed.child(div().size(px(14.)).rounded_full().bg(p.st_wait_soft).flex().items_center().justify_center().child(dot(p.st_wait, 8.))),
-        Status::Done => boxed.child(dot(p.st_done, 8.)),
-        Status::Unseen => boxed.child(div().size(px(14.)).rounded_full().bg(alpha(p.st_done, 0.22)).flex().items_center().justify_center().child(dot(p.st_done, 8.))),
-        Status::Idle => boxed.child(div().size(px(8.)).rounded_full().border(px(1.5)).border_color(p.st_idle)),
-        Status::Error => boxed.child(svg().path("ui/diamond.svg").size(px(10.)).text_color(p.st_err)),
-    }
-}
-
-/// One option of a segmented control; chain `.on_click(...)`.
 /// A clickable element with id `id`. Headless UI tests find it by that id
 /// (`debug_bounds`; recorded only in test builds).
 pub fn hit(id: impl Into<ElementId>) -> Stateful<Div> {
     let id: ElementId = id.into();
     let name = id.to_string();
     div().debug_selector(move || name).id(id)
-}
-
-pub fn seg(id: impl Into<ElementId>, label: impl Into<SharedString>, selected: bool, cx: &App) -> Stateful<Div> {
-    seg_icon(id, None, label, selected, cx)
-}
-
-pub fn seg_icon(id: impl Into<ElementId>, lead: Option<IconName>, label: impl Into<SharedString>, selected: bool, cx: &App) -> Stateful<Div> {
-    let p = pal(cx);
-    let label: SharedString = label.into();
-    hit(id)
-        .h(px(24.))
-        .px(px(10.))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(6.))
-        .text_size(px(12.))
-        .font_weight(FontWeight::MEDIUM)
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .when(selected, |d| {
-            let mut sh = p.ring(p.seg_on_ring);
-            if !p.dark {
-                sh.push(BoxShadow { color: alpha(p.fg, 0.06), offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false });
-            }
-            d.bg(p.seg_on).text_color(p.fg).shadow(sh)
-        })
-        .when(!selected, |d| d.text_color(p.fg2).hover(|s| s.text_color(p.fg)))
-        .when_some(lead, |d, n| d.child(ico(n, 12., if selected { p.fg2 } else { p.fg3 })))
-        .when(!label.is_empty(), |d| d.child(label))
-}
-
-/// Count shown inside a segment.
-pub fn seg_count(n: usize, cx: &App) -> Div {
-    div().text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(pal(cx).fg3).child(n.to_string())
-}
-
-/// Container for [`seg`] items: sunk track, radius 8.
-pub fn segmented(cx: &App) -> Div {
-    let p = pal(cx);
-    row().p(px(2.)).gap(px(2.)).rounded(px(8.)).bg(p.bg_sunk).border_1().border_color(p.line).flex_none()
 }
 
 /// A plain clickable row with hover; `selected` uses the soft teal tint.
@@ -335,13 +163,11 @@ pub fn icon_button_sized(id: impl Into<ElementId>, name: IconName, tip: impl Int
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Btn {
     Primary,
-    Secondary,
     Ghost,
-    Danger,
 }
 
-/// Button, 28 px (or 24 px with `small`): primary teal, secondary outlined,
-/// ghost text only, danger red text. One primary per group.
+/// Button, 28 px (or 24 px with `small`): primary teal or
+/// ghost text only. One primary per group.
 pub fn btn(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Btn, small: bool, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     let label: SharedString = label.into();
@@ -360,57 +186,9 @@ pub fn btn(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Btn, 
         .flex_none()
         .map(|d| match kind {
             Btn::Primary => d.bg(p.accent).text_color(p.accent_fg).hover(|s| s.bg(p.accent_hover)),
-            Btn::Secondary => d.when(!p.dark, |d| d.bg(p.sheet)).text_color(p.fg).border_1().border_color(p.line_strong).hover(|s| s.bg(p.hover)),
             Btn::Ghost => d.text_color(p.fg2).hover(|s| s.bg(p.hover).text_color(p.fg)),
-            Btn::Danger => d.text_color(p.st_err).hover(|s| s.bg(p.st_err_soft)),
         })
         .when(!label.is_empty(), |d| d.child(label))
-}
-
-/// [`btn`] with a leading icon.
-pub fn btn_icon(id: impl Into<ElementId>, name: IconName, label: impl Into<SharedString>, kind: Btn, small: bool, cx: &App) -> Stateful<Div> {
-    let p = pal(cx);
-    let color = match kind {
-        Btn::Primary => p.accent_fg,
-        Btn::Danger => p.st_err,
-        _ => p.fg2,
-    };
-    let label: SharedString = label.into();
-    btn(id, "", kind, small, cx).child(ico(name, if small { 12. } else { 14. }, color)).child(label)
-}
-
-/// Chip, 24 px: outlined or ghost.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum ChipKind {
-    Outline,
-    Ghost,
-}
-
-pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, lead: Option<IconName>, kind: ChipKind, cx: &App) -> Stateful<Div> {
-    let p = pal(cx);
-    let (fg, bg, ring) = match kind {
-        ChipKind::Outline => (p.fg2, None::<Hsla>, Some(p.line)),
-        ChipKind::Ghost => (p.fg2, None, None),
-    };
-    hit(id)
-        .h(px(24.))
-        .px(px(8.))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(6.))
-        .text_size(px(12.))
-        .font_weight(FontWeight::MEDIUM)
-        .text_color(fg)
-        .whitespace_nowrap()
-        .flex_none()
-        .cursor_pointer()
-        .when_some(bg, |d, b| d.bg(b))
-        .when_some(ring, |d, r| d.border_1().border_color(r))
-        .hover(|s| s.bg(p.hover))
-        .when_some(lead, |d, n| d.child(ico(n, 12., fg)))
-        .child(label.into())
 }
 
 /// A text field drawn as the design's input: 32 px, inset border,
@@ -430,26 +208,6 @@ pub fn text_field(state: &Entity<InputState>, focused: bool, cx: &App) -> Div {
 #[allow(dead_code)] // No Rust view uses it now; the Rust kit goes with the last of them.
 pub fn is_focused(state: &Entity<InputState>, window: &Window, cx: &App) -> bool {
     state.read(cx).focus_handle(cx).is_focused(window)
-}
-
-/// Centered placeholder: one line + one optional button.
-pub fn empty(name: IconName, title: impl Into<SharedString>, hint: impl Into<SharedString>, cx: &App) -> Div {
-    let p = pal(cx);
-    let hint: SharedString = hint.into();
-    col()
-        .size_full()
-        .items_center()
-        .justify_center()
-        .gap(px(8.))
-        .p(px(32.))
-        .child(ico(name, 20., p.fg4))
-        .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(p.fg2).child(title.into()))
-        .when(!hint.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(p.fg3).max_w(px(360.)).text_center().child(hint)))
-}
-
-/// Field label above a control.
-pub fn field(label: impl Into<SharedString>, control: impl IntoElement, cx: &App) -> Div {
-    col().gap(px(6.)).child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(pal(cx).fg2).child(label.into())).child(control)
 }
 
 /// Busy marker: three teal dots + label.
@@ -532,12 +290,6 @@ pub fn menu(items: Vec<AnyElement>, on_close: impl Fn(&MouseDownEvent, &mut Wind
 
 pub fn menu_w(items: Vec<AnyElement>, width: f32, on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static, cx: &App) -> impl IntoElement {
     menu_box(items, width, false, on_close, cx)
-}
-
-/// The same menu opening upwards, for a trigger at the window's bottom
-/// (the composer's chips): put it before the trigger in a column.
-pub fn menu_up(items: Vec<AnyElement>, width: f32, on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static, cx: &App) -> impl IntoElement {
-    menu_box(items, width, true, on_close, cx)
 }
 
 fn menu_box(items: Vec<AnyElement>, width: f32, up: bool, on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static, cx: &App) -> Div {
@@ -654,11 +406,6 @@ pub fn menu_label(text: impl Into<SharedString>, cx: &App) -> AnyElement {
 
 pub fn menu_sep(cx: &App) -> AnyElement {
     div().h(px(1.)).my(px(4.)).bg(pal(cx).line).into_any_element()
-}
-
-/// One menu row (32 px): optional lead, label, check when selected.
-pub fn menu_item(id: impl Into<ElementId>, label: impl Into<SharedString>, selected: bool, cx: &App) -> Stateful<Div> {
-    menu_row(id, None, label, None, selected, cx)
 }
 
 pub fn menu_row(id: impl Into<ElementId>, lead: Option<AnyElement>, label: impl Into<SharedString>, trail: Option<AnyElement>, selected: bool, cx: &App) -> Stateful<Div> {
@@ -846,36 +593,6 @@ pub fn crew_glyph(badge: cosmo_core::crew::Badge, size: f32, cx: &App) -> AnyEle
         .into_any_element()
 }
 
-/// Agent avatar tile (36 px, radius 10) with a status pip.
-pub fn avatar(glyph: AnyElement, status: Option<Status>, size: f32, cx: &App) -> Div {
-    let p = pal(cx);
-    div()
-        .relative()
-        .size(px(size))
-        .flex_none()
-        .rounded(px(if size >= 32. { 10. } else { 8. }))
-        .bg(p.bubble)
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(glyph)
-        .when_some(status, |d, s| {
-            d.child(
-                div()
-                    .absolute()
-                    .right(px(-3.))
-                    .bottom(px(-3.))
-                    .size(px(14.))
-                    .rounded_full()
-                    .bg(p.sheet)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(dot(s.color(&p), 8.)),
-            )
-        })
-}
-
 /// Round initials avatar for people (git authors).
 pub fn person(name: &str, size: f32, cx: &App) -> Div {
     let _ = cx;
@@ -965,13 +682,6 @@ pub fn strip_root(text: &str, root: &std::path::Path) -> String {
         return text.to_string();
     }
     text.replace(&format!("{r}\\"), "").replace(&format!("{r}/"), "")
-}
-
-/// Path with the directory in fg-3 and the file name in fg.
-pub fn path_label(path: &str, cx: &App) -> Div {
-    let p = pal(cx);
-    let (dir, name) = split_path(path);
-    row().min_w_0().overflow_hidden().whitespace_nowrap().child(div().flex_none().text_color(p.fg3).child(dir)).child(div().truncate().text_color(p.fg).child(name))
 }
 
 #[cfg(test)]

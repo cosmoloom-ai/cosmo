@@ -2,35 +2,45 @@
 //! title, one meta line; Chat / Terminal, changes, stop), the
 //! session body (chat, the agent's terminal framed inside the sheet, or both
 //! side by side with a drag handle), the code viewer, and the Changes panel.
+//!
+//! The view is the `session` script (`ui/surfaces/session.js`, with
+//! `ui/session/*`); this entity is its controller: it keeps the session's
+//! state, builds what the script draws ([`model`]) and does what it asks
+//! ([`Op`]). Rust draws the natives ([`natives`]): the composer's text area
+//! with its keys, the agent's terminal, the code viewer and the Changes
+//! panel, selectable text, the annotation canvas.
 
 mod annotate;
 pub mod changes;
 mod chat;
 mod chat_extras;
 mod composer;
+mod model;
+pub(crate) mod natives;
 
 pub use chat::diff_list;
 pub(crate) use chat::bind_keys;
 pub mod code;
 pub mod highlight;
 
+use crate::jsui;
 use crate::prefs::SessionView;
 use crate::state::{AppState, UiRequest};
-use crate::theme::pal;
 use crate::ui::terminal::TerminalView;
 use crate::ui::*;
 use changes::{ChangesEvent, ChangesPanel};
 use code::{CodeEvent, CodeViewer};
-use cosmo_core::model::ago;
 use cosmo_core::orchestrator::RunInfo;
 use cosmo_core::providers::Permission;
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
+use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
+use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 
 pub struct AgentsView {
     state: Entity<AppState>,
+    /// The number the script and the natives know this view by.
+    v: u64,
     focus: FocusHandle,
     terminals: HashMap<String, Entity<TerminalView>>,
     composer: Entity<TextareaState>,
@@ -40,12 +50,9 @@ pub struct AgentsView {
     code: Option<Entity<CodeViewer>>,
     /// Runs whose earlier chat steps are unfolded.
     unfolded: HashSet<String>,
-    /// The composer's model / access menu.
-    composer_menu: Option<chat::ComposerMenu>,
     /// Tool cards unfolded: (run, item index).
     open_tools: HashSet<(String, usize)>,
     shown_run: Option<String>,
-    chat_scroll: ScrollHandle,
     /// The composer's current placeholder (set only when it changes).
     placeholder: String,
     /// Developer aid for screenshots: `COSMO_START_VIEW=chat|terminal`
@@ -54,6 +61,8 @@ pub struct AgentsView {
     dev_code: Option<String>,
     /// (run, item count) last drawn: new items scroll the chat down.
     chat_seen: (String, usize),
+    /// Moves the chat to its end (a count the script follows).
+    bottom_n: u64,
     /// Chat items each run had when last drawn, and when later ones arrived:
     /// an item that arrives while the chat is open slides in once.
     chat_known: HashMap<String, usize>,
@@ -64,15 +73,11 @@ pub struct AgentsView {
     /// The chat's right-click menu: where, the text selected then, and the
     /// message it was opened on (chat item index).
     chat_menu: Option<(Point<Pixels>, String, Option<usize>)>,
-    /// The message a right-click lands on (set by the message, read by the chat).
-    menu_target: Option<usize>,
     /// The composer's `@` / `/` picker.
     picker: Option<composer::Picker>,
-    /// Its list's scroll position; `picker_follow`: scroll to the chosen row
-    /// on the next draw (after ↑/↓ or a new list), not on every draw, so the
-    /// wheel can move the list freely.
-    picker_scroll: ScrollHandle,
-    picker_follow: std::cell::Cell<bool>,
+    /// Scroll the picker to its chosen row (a count the script follows):
+    /// after ↑/↓ or a new list, not on every draw, so the wheel can move it.
+    picker_follow: u64,
     /// Workspace files for `@` (per folder), and `/` rows (per agent and folder).
     mention_files: HashMap<std::path::PathBuf, Vec<(String, bool)>>,
     slash_rows: HashMap<(String, std::path::PathBuf), Vec<cosmo_core::session::composer::SlashItem>>,
@@ -84,20 +89,24 @@ pub struct AgentsView {
     recall: Option<usize>,
     /// Text Cosmo put in the composer itself (its change is not typing).
     programmatic: Option<String>,
-    /// Find in chat (Ctrl+F): the query field and the current match.
-    find: Option<Entity<InputState>>,
+    /// Find in chat (Ctrl+F): the query (`Some` while the bar is open), the
+    /// current match, and a count that gives the field the keyboard.
+    find: Option<String>,
     find_at: usize,
+    find_focus: u64,
     /// Long messages unfolded, and runs of steps opened: (run, item index).
     open_msgs: HashSet<(String, usize)>,
     open_steps: HashSet<(String, usize)>,
     /// The plan panel above the composer is folded.
     plan_folded: bool,
-    /// Scroll the chat to this item on the next draw (find, reply strip).
-    scroll_to_entry: Option<usize>,
+    /// Scroll the chat to this item (find, the reply strip): the item, and
+    /// a count the script follows.
+    jump: Option<usize>,
+    jump_n: u64,
+    /// The last scroll asked for: (its count, the row).
+    jump_to: (u64, usize),
     /// Renaming the session in the header.
-    renaming: Option<Entity<InputState>>,
-    /// The header's menus.
-    header_menu: Option<HeaderMenu>,
+    renaming: bool,
     /// A Claude subagent's transcript shown over the chat: (run, title, turns).
     subagent: Option<(String, String, Vec<cosmo_core::session::history::Turn>)>,
     /// Fork / rewind asks, Mermaid pictures, image annotation ([`chat_extras`]).
@@ -105,13 +114,6 @@ pub struct AgentsView {
     /// Always this session (a tab of `places::tabs`), not the selected one.
     pinned: Option<String>,
     _subs: Vec<Subscription>,
-}
-
-/// Menus of the session header.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum HeaderMenu {
-    Handoff,
-    Look,
 }
 
 /// Access label for a permission mode (Default / Plan / Accept edits / Full).
@@ -151,6 +153,73 @@ pub fn pretty_model(m: &str) -> String {
     m.to_string()
 }
 
+/// What the session script asks for (`emit("op", { op, ... })`).
+#[derive(Deserialize, Debug)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Op {
+    // The header.
+    View { chat: bool },
+    ChangesToggle,
+    Stop,
+    Restart,
+    Handoff { agent: String },
+    LookSize { larger: bool },
+    LookWidth { i: usize },
+    LookReset,
+    Computer,
+    RenameStart,
+    RenameSave { text: String },
+    RenameCancel,
+    NewSession,
+    NewTask,
+    // The conversation.
+    Unfold,
+    Steps { ix: usize },
+    Tool { ix: usize },
+    Fold { ix: usize },
+    Decide { ix: usize, allow: bool },
+    Answer { ix: usize, opt: usize },
+    SubOpen { ix: usize },
+    SubBack,
+    LimitSkip,
+    OpenTerminal,
+    Copy { text: String },
+    DiagramCode { key: String },
+    Fork { ix: usize },
+    Rewind { ix: usize },
+    RewindFiles,
+    RewindCancel,
+    RewindGo,
+    Menu { x: f32, y: f32, ix: Option<usize> },
+    MenuClose,
+    MenuCopy,
+    MenuAdd,
+    MenuReply,
+    MenuCopyMsg,
+    FindQuery { text: String },
+    FindStep { back: bool },
+    FindClose,
+    SignIn,
+    // The composer.
+    Send,
+    Attach,
+    Model { id: String },
+    Access { i: usize },
+    StripClose,
+    StripJump,
+    Queue { action: String, i: usize },
+    PlanFold,
+    Pick { i: usize },
+    Unattach { path: String },
+    Annotate { path: String },
+    // Annotating an image.
+    AnTool { boxed: bool },
+    AnNote { id: u64, text: String },
+    AnRemove { id: u64 },
+    AnClose,
+    AnDone,
+}
+
 impl AgentsView {
     /// The chat's text size (Settings › chat look; 13 px by default): the
     /// messages, the composer and what is attached to it.
@@ -159,7 +228,11 @@ impl AgentsView {
     }
 
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        // Several lines: Enter starts a new one, Shift+Enter sends (chat::bind_keys).
+        natives::register(cx);
+        let v = natives::next_id();
+        let me = cx.entity().downgrade();
+        natives::add_session(cx, v, me);
+        // Several lines: Enter sends, Shift+Enter starts a new one (chat::bind_keys).
         let composer = cx.new(|cx| TextareaState::new(window, cx).auto_grow(1, 8).submit_on_enter(true).placeholder(t("chat.reply")));
         let changes = cx.new(|cx| ChangesPanel::new(state.clone(), window, cx));
         let subs = vec![
@@ -173,6 +246,8 @@ impl AgentsView {
                 InputEvent::PressEnter { secondary: true, .. } => this.send(true, window, cx),
                 InputEvent::PressEnter { shift: false, .. } => this.send(false, window, cx),
                 InputEvent::Change => this.composer_changed(window, cx),
+                // The card's focus ring follows the field.
+                InputEvent::Focus | InputEvent::Blur => cx.notify(),
                 _ => {}
             }),
             cx.subscribe_in(&changes, window, |this, _, ev: &ChangesEvent, window, cx| match ev {
@@ -182,6 +257,7 @@ impl AgentsView {
         ];
         let mut this = Self {
             state,
+            v,
             focus: cx.focus_handle(),
             terminals: HashMap::new(),
             composer,
@@ -189,20 +265,17 @@ impl AgentsView {
             changes,
             code: None,
             unfolded: HashSet::new(),
-            composer_menu: None,
             open_tools: HashSet::new(),
             shown_run: None,
-            chat_scroll: ScrollHandle::new(),
             placeholder: String::new(),
             chat_seen: (String::new(), 0),
+            bottom_n: 0,
             chat_known: HashMap::new(),
             chat_new: HashMap::new(),
             inline_term: None,
             chat_menu: None,
-            menu_target: None,
             picker: None,
-            picker_scroll: ScrollHandle::new(),
-            picker_follow: std::cell::Cell::new(false),
+            picker_follow: 0,
             mention_files: HashMap::new(),
             slash_rows: HashMap::new(),
             editing_queued: None,
@@ -211,12 +284,14 @@ impl AgentsView {
             programmatic: None,
             find: None,
             find_at: 0,
+            find_focus: 0,
             open_msgs: HashSet::new(),
             open_steps: HashSet::new(),
             plan_folded: false,
-            scroll_to_entry: None,
-            renaming: None,
-            header_menu: None,
+            jump: None,
+            jump_n: 0,
+            jump_to: (0, 0),
+            renaming: false,
             subagent: None,
             extras: Default::default(),
             dev_view: std::env::var("COSMO_START_VIEW").ok().and_then(|v| match v.as_str() {
@@ -256,16 +331,15 @@ impl AgentsView {
         self.terminals.retain(|id, _| runs.contains(id));
         if id != self.shown_run {
             self.shown_run = id.clone();
-            self.composer_menu = None;
             self.code = None;
             self.picker = None;
             self.editing_queued = None;
             self.reply = None;
             self.recall = None;
-            self.renaming = None;
-            self.header_menu = None;
+            self.renaming = false;
             self.subagent = None;
             self.find = None;
+            self.chat_menu = None;
         }
         // The run's folder moves to its worktree once that exists.
         let ws_root = self.state.read(cx).ws.as_ref().map(|w| w.root.clone());
@@ -429,158 +503,30 @@ impl AgentsView {
         Some(view)
     }
 
-    // ---- header ---------------------------------------------------------------
-
-    fn header(&mut self, r: &RunInfo, view: SessionView, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let status = Status::of_run(r);
-        let glyph = if let Some(crew) = r.crew_id.as_deref().filter(|_| r.parent.is_none()) { crew_glyph(crate::ui::crew_badge(crew), 20., cx) } else { agent_glyph(r.agent, 20., cx) };
-        let sep = || div().size(px(3.)).rounded_full().bg(p.fg4).flex_none();
-        let access = Some(r.permission);
-        let mut meta = row()
-            .gap(px(6.))
-            .mt(px(1.))
-            .text_size(px(12.))
-            .line_height(px(18.))
-            .text_color(p.fg3)
-            .whitespace_nowrap()
-            .child(div().font_weight(FontWeight::MEDIUM).text_color(status.text_color(&p)).child(state_label(r)));
-        if let Some(b) = &r.branch {
-            meta = meta.child(sep()).child(row().gap(px(4.)).child(ico(IconName::GitBranch, 12., p.fg3)).child(b.clone()));
-        }
-        meta = meta.child(sep()).child(agent_line(r));
-        if let Some(a) = access {
-            meta = meta.child(sep()).child(row().gap(px(4.)).child(ico(IconName::Shield, 12., p.fg3)).child(access_label(a)));
-        }
-        meta = meta.child(sep()).child(ago(r.started));
-        if r.hibernated {
-            meta = meta.child(sep()).child(row().gap(px(4.)).child(ico(IconName::MoonStar, 12., p.fg3)).child(t("session.sleeping")));
-        }
-        let (added, removed) = self.changes.read(cx).totals();
-        let changes_open = self.state.read(cx).prefs.changes_open;
-        let r1 = r.clone();
-        let r2 = r.clone();
-        let id = r.id.clone();
-        let segs = segmented(cx)
-            .child(seg_icon("v-chat", Some(IconName::MessageSquare), t("session.chat"), view == SessionView::Chat && self.code.is_none(), cx).on_click(cx.listener(move |this, _, _, cx| this.set_view(&r1, SessionView::Chat, cx))))
-            .child(seg_icon("v-term", Some(IconName::SquareTerminal), t("session.terminal"), view == SessionView::Terminal && self.code.is_none(), cx).on_click(cx.listener(move |this, _, _, cx| this.set_view(&r2, SessionView::Terminal, cx))));
-        let changes_btn = div()
-            .id("changes-toggle")
-            .debug_selector(|| "changes-toggle".into())
-            .h(px(24.))
-            .ml(px(8.))
-            .px(px(8.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.))
-            .rounded(px(6.))
-            .cursor_pointer()
-            .when(changes_open, |d| d.bg(p.active))
-            .hover(|s| s.bg(p.hover))
-            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(format!("{} · Ctrl \\", t("changes.title"))).build(w, cx))
-            .child(ico(IconName::PanelRight, 12., p.fg2))
-            .when(added + removed > 0, |d| d.child(nums(added, removed, cx)))
-            .on_click(cx.listener(move |this, _, _, cx| this.set_changes_open(!changes_open, cx)));
-        row()
-            .h(px(64.))
-            .flex_none()
-            .pl(px(16.))
-            .pr(px(12.))
-            .gap(px(12.))
-            .border_b_1()
-            .border_color(p.sheet_line)
-            .child(avatar(glyph, Some(status), 36., cx))
-            .child(
-                col()
-                    .min_w_0()
-                    .flex_1()
-                    .child(self.title_view(r, cx))
-                    .child(meta),
-            )
-            .child(
-                row()
-                    .flex_none()
-                    .gap(px(4.))
-                    // Restart chip on an agent that exited.
-                    .when(!r.state.is_live() && r.state != cosmo_core::orchestrator::RunState::Queued, |d| {
-                        let id = r.id.clone();
-                        d.child(btn_icon("s-restart", IconName::RotateCw, t("session.restart"), Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, _, cx| this.restart(id.clone(), cx))))
-                    })
-                    .child(self.header_menu_button(r, HeaderMenu::Handoff, cx))
-                    .child(self.header_menu_button(r, HeaderMenu::Look, cx))
-                    // Computer use, per session, off until turned on.
-                    .child(crate::computer_host::session_toggle(&r.id, cx))
-                    .child(segs)
-                    .child(changes_btn)
-                    .when(r.state.is_live(), |d| {
-                        d.child(icon_button_sized("s-stop", IconName::Square, t("agents.stop"), 28., 14., cx).on_click(cx.listener(move |this, _, _, cx| this.stop(id.clone(), cx))))
-                    }),
-            )
-            .into_any_element()
+    fn start_rename(&mut self, cx: &mut Context<Self>) {
+        self.renaming = true;
+        cx.notify();
     }
 
-    /// The session's title; a click renames it (Enter keeps, Esc drops).
-    fn title_view(&mut self, r: &RunInfo, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        if let Some(input) = self.renaming.clone() {
-            return div()
-                .h(px(20.))
-                .text_size(px(14.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                    if ev.keystroke.key == "escape" {
-                        this.renaming = None;
-                        cx.notify();
-                        cx.stop_propagation();
-                    }
-                }))
-                .child(gpui_kit::component::input::Input::new(&input).appearance(false))
-                .into_any_element();
+    /// Enter in the title field: the new name; Esc or a click away: none.
+    fn end_rename(&mut self, name: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.renaming {
+            return;
         }
-        let (id, title) = (r.id.clone(), r.title.clone());
-        div()
-            .id("s-title")
-            .text_size(px(14.))
-            .line_height(px(20.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .text_color(p.fg)
-            .truncate()
-            .cursor_pointer()
-            .tooltip(|w, cx| gpui_kit::component::tooltip::Tooltip::new(t("session.rename")).build(w, cx))
-            .child(r.title.clone())
-            .on_click(cx.listener(move |this, _, window, cx| this.start_rename(&id, &title, window, cx)))
-            .into_any_element()
-    }
-
-    fn start_rename(&mut self, id: &str, title: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(title.to_string()));
-        let id = id.to_string();
-        self._subs.push(cx.subscribe_in(&input, window, move |this, input, ev: &InputEvent, _, cx| match ev {
-            InputEvent::PressEnter { .. } => {
-                let name = input.read(cx).value().trim().to_string();
-                this.renaming = None;
-                let id = id.clone();
-                this.state.update(cx, |s, cx| {
-                    if let Some(o) = s.orch.as_mut()
-                        && let Err(e) = o.rename(&id, &name)
-                    {
-                        s.toast(format!("{e}"), true);
-                    }
-                    s.changed();
-                    cx.notify();
-                });
-            }
-            InputEvent::Blur => {
-                this.renaming = None;
+        self.renaming = false;
+        window.focus(&self.focus, cx);
+        if let (Some(name), Some(r)) = (name, self.run(cx)) {
+            let name = name.trim().to_string();
+            self.state.update(cx, |s, cx| {
+                if let Some(o) = s.orch.as_mut()
+                    && let Err(e) = o.rename(&r.id, &name)
+                {
+                    s.toast(format!("{e}"), true);
+                }
+                s.changed();
                 cx.notify();
-            }
-            _ => {}
-        }));
-        let focus = input.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
-        input.update(cx, |s, cx| s.select_all(window, cx));
-        self.renaming = Some(input);
+            });
+        }
         cx.notify();
     }
 
@@ -598,7 +544,6 @@ impl AgentsView {
 
     /// Hand off to another agent: a new session seeded from this one.
     fn handoff(&mut self, id: String, agent: cosmo_core::providers::AgentKind, cx: &mut Context<Self>) {
-        self.header_menu = None;
         self.state.update(cx, |s, cx| {
             let res = match s.orch.as_mut() {
                 Some(o) => o.handoff(&id, agent),
@@ -625,177 +570,215 @@ impl AgentsView {
         cx.notify();
     }
 
-    /// The header's Hand off and chat appearance menus.
-    fn header_menu_button(&self, r: &RunInfo, which: HeaderMenu, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let (id, icon, tip) = match which {
-            HeaderMenu::Handoff => ("s-handoff", IconName::ArrowRightLeft, t("handoff.menu")),
-            HeaderMenu::Look => ("s-look", IconName::Type, t("chat.look")),
-        };
-        let open = self.header_menu == Some(which);
-        let button = icon_button_sized(id, icon, tip, 28., 14., cx).on_click(cx.listener(move |this, _, _, cx| {
-            this.header_menu = if this.header_menu == Some(which) { None } else { Some(which) };
+    fn toast(&self, text: String, error: bool, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            s.toast(text, error);
             cx.notify();
-        }));
-        if !open {
-            return button.into_any_element();
-        }
-        let mut items: Vec<AnyElement> = Vec::new();
-        match which {
-            HeaderMenu::Handoff => {
-                items.push(menu_label(t("handoff.hint"), cx));
-                let enabled = crate::ui::agent_picker::enabled_agents(&self.state.read(cx).config);
-                for (i, k) in enabled.into_iter().enumerate() {
-                    let run = r.id.clone();
-                    items.push(
-                        menu_row(("handoff-to", i), Some(agent_glyph(k, 14., cx)), k.label(), None, k == r.agent, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| this.handoff(run.clone(), k, cx)))
-                            .into_any_element(),
-                    );
-                }
-            }
-            HeaderMenu::Look => {
-                let look = self.state.read(cx).prefs.chat;
-                items.push(menu_label(t("chat.text_size"), cx));
-                items.push(
-                    row()
-                        .gap(px(6.))
-                        .px(px(8.))
-                        .py(px(4.))
-                        .child(icon_button_sized("look-smaller", IconName::Minus, t("chat.smaller"), 24., 12., cx).on_click(cx.listener(|this, _, _, cx| this.set_look(|l| l.text_size = (l.text_size - 1.).max(11.), cx))))
-                        .child(div().w(px(40.)).text_center().text_size(px(12.)).text_color(p.fg2).child(format!("{:.0}px", look.text_size)))
-                        .child(icon_button_sized("look-larger", IconName::Plus, t("chat.larger"), 24., 12., cx).on_click(cx.listener(|this, _, _, cx| this.set_look(|l| l.text_size = (l.text_size + 1.).min(20.), cx))))
-                        .into_any_element(),
-                );
-                items.push(menu_label(t("chat.width"), cx));
-                for (i, w) in crate::prefs::ChatWidth::ALL.into_iter().enumerate() {
-                    items.push(
-                        menu_item(("look-width", i), t(w.key()), look.width == w, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| this.set_look(|l| l.width = w, cx)))
-                            .into_any_element(),
-                    );
-                }
-                items.push(menu_sep(cx));
-                items.push(
-                    menu_item("look-reset", t("chat.look_reset"), false, cx)
-                        .on_click(cx.listener(|this, _, _, cx| this.set_look(|l| *l = crate::prefs::ChatLook::default(), cx)))
-                        .into_any_element(),
-                );
-            }
-        }
-        col()
-            .child(button)
-            .child(menu_w(items, 220., cx.listener(|this, _, _, cx| {
-                this.header_menu = None;
-                cx.notify();
-            }), cx))
-            .into_any_element()
+        });
     }
 
-    // ---- terminal -------------------------------------------------------------
-
-    /// The Terminal view: the live terminal, or, when the session has none
-    /// (finished or restored), what it printed with the composer under it,
-    /// which resumes it.
-    fn terminal_view(&mut self, r: &RunInfo, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let pane = self.terminal_pane(r, window, cx);
-        if self.state.read(cx).orch.as_ref().is_some_and(|o| o.has_terminal(&r.id)) {
-            return pane;
-        }
-        let composer = self.composer_card(r, window, cx);
-        col()
-            .size_full()
-            .min_w_0()
-            .child(div().flex_1().min_h_0().flex().child(pane))
-            .child(div().flex_none().pb(px(16.)).px(px(32.)).child(composer))
-            .into_any_element()
+    /// Give the keyboard to the composer.
+    fn focus_composer(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let focus = self.composer.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
     }
 
-    fn terminal_pane(&mut self, r: &RunInfo, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let term = self.terminal_for(r, window, cx);
-        let command = cosmo_core::providers::AgentKind::spec(r.agent).command.to_string();
-        let header = row()
-            .h(px(32.))
-            .flex_none()
-            .pl(px(12.))
-            .pr(px(8.))
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(p.card_line)
-            .text_size(px(12.))
-            .text_color(p.fg3)
-            .child(ico(IconName::ChevronRight, 12., p.fg3))
-            .child(command)
-            .child(div().flex_1());
-        let body: AnyElement = match term {
-            Some(t) => div().flex_1().min_h_0().flex().child(t).into_any_element(),
-            None => {
-                let log = self.state.read(cx).orch.as_ref().map(|o| o.log(&r.id)).unwrap_or_default();
-                if log.is_empty() {
-                    div().flex_1().child(empty(IconName::SquareTerminal, t("session.no_terminal"), "", cx)).into_any_element()
-                } else {
-                    scroll("run-log")
-                        .flex_1()
-                        .p(px(12.))
-                        .font_family(crate::fonts::MONO)
-                        .text_size(px(12.5))
-                        .line_height(px(19.))
-                        .text_color(p.t_fg)
-                        .children(log.into_iter().rev().take(400).collect::<Vec<_>>().into_iter().rev().map(|l| div().whitespace_nowrap().child(l)))
-                        .into_any_element()
-                }
+    /// What the script asked for.
+    fn op(&mut self, op: Op, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = self.run(cx) else {
+            match op {
+                Op::NewSession => self.state.update(cx, |s, cx| {
+                    s.request(UiRequest::Launch(crate::state::LaunchOpts { session: true, ..Default::default() }));
+                    cx.notify();
+                }),
+                Op::NewTask => self.state.update(cx, |s, cx| {
+                    s.request(UiRequest::NewTask(String::new()));
+                    cx.notify();
+                }),
+                _ => {}
             }
+            return;
         };
-        div()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .p(px(12.))
-            .bg(p.sheet)
-            .child(
-                col()
-                    .size_full()
-                    .rounded(px(10.))
-                    .bg(p.term_bg)
-                    .border_1().border_color(p.card_line)
-                    .overflow_hidden()
-                    .child(header)
-                    .child(body),
-            )
-            .into_any_element()
+        match op {
+            Op::View { chat } => self.set_view(&r, if chat { SessionView::Chat } else { SessionView::Terminal }, cx),
+            Op::ChangesToggle => {
+                let open = self.state.read(cx).prefs.changes_open;
+                self.set_changes_open(!open, cx);
+            }
+            Op::Stop => self.stop(r.id.clone(), cx),
+            Op::Restart => self.restart(r.id.clone(), cx),
+            Op::Handoff { agent } => {
+                if let Some(k) = cosmo_core::providers::AgentKind::from_id(&agent) {
+                    self.handoff(r.id.clone(), k, cx);
+                }
+            }
+            Op::LookSize { larger } => self.set_look(|l| l.text_size = if larger { (l.text_size + 1.).min(20.) } else { (l.text_size - 1.).max(11.) }, cx),
+            Op::LookWidth { i } => {
+                if let Some(w) = crate::prefs::ChatWidth::ALL.get(i).copied() {
+                    self.set_look(|l| l.width = w, cx);
+                }
+            }
+            Op::LookReset => self.set_look(|l| *l = crate::prefs::ChatLook::default(), cx),
+            Op::Computer => {
+                let on = cosmo_core::computer::session_allowed(&r.id);
+                if let Err(e) = cosmo_core::computer::set_session_allowed(&r.id, !on) {
+                    cosmo_core::store::log_warn(&format!("computer use setting: {e:#}"));
+                }
+                cx.notify();
+            }
+            Op::RenameStart => self.start_rename(cx),
+            Op::RenameSave { text } => self.end_rename(Some(text), window, cx),
+            Op::RenameCancel => self.end_rename(None, window, cx),
+            Op::NewSession | Op::NewTask => {}
+            Op::Unfold => {
+                self.unfolded.insert(r.id.clone());
+                cx.notify();
+            }
+            Op::Steps { ix } => toggle(&mut self.open_steps, (r.id.clone(), ix), cx),
+            Op::Tool { ix } => {
+                // A drag that selected some of the line is not a click.
+                if !gpui_kit::base::TextSelection::has_selection(window, cx) {
+                    toggle(&mut self.open_tools, (r.id.clone(), ix), cx);
+                }
+            }
+            Op::Fold { ix } => toggle(&mut self.open_msgs, (r.id.clone(), ix), cx),
+            Op::Decide { ix, allow } => {
+                let answer = self.state.update(cx, |s, _| s.chat(&r.id).and_then(|c| c.entries.get(ix).and_then(|e| chat::open_approval(&r.id, e))));
+                if let Some(a) = answer {
+                    self.decide(a, allow, cx);
+                }
+            }
+            Op::Answer { ix, opt } => self.answer_option(&r, ix, opt, cx),
+            Op::SubOpen { ix } => {
+                let call = self.state.update(cx, |s, _| {
+                    s.chat(&r.id).and_then(|c| match c.entries.get(ix).map(|e| &e.item) {
+                        Some(cosmo_core::session::ChatItem::ToolCall { id, input, .. }) => Some((id.clone(), input.clone())),
+                        _ => None,
+                    })
+                });
+                if let Some((call, title)) = call {
+                    self.open_subagent(&r, &call, title, cx);
+                }
+            }
+            Op::SubBack => {
+                self.subagent = None;
+                cx.notify();
+            }
+            Op::LimitSkip => self.state.update(cx, |s, cx| {
+                if let Some(o) = s.orch.as_mut() {
+                    o.skip_continue(&r.id);
+                }
+                s.changed();
+                cx.notify();
+            }),
+            Op::OpenTerminal => self.set_view(&r, SessionView::Terminal, cx),
+            Op::Copy { text } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+                self.toast(t("chat.copied"), false, cx);
+            }
+            Op::DiagramCode { key } => {
+                self.extras.show_code(&key);
+                cx.notify();
+            }
+            Op::Fork { ix } => self.fork_from(&r.id, Some(ix), None, cx),
+            Op::Rewind { ix } => self.ask_rewind(&r.id, ix, cx),
+            Op::RewindFiles => {
+                self.extras.toggle_rewind_files();
+                cx.notify();
+            }
+            Op::RewindCancel => {
+                self.extras.cancel_rewind();
+                cx.notify();
+            }
+            Op::RewindGo => self.do_rewind(window, cx),
+            Op::Menu { x, y, ix } => {
+                let text = gpui_kit::base::TextSelection::selected_text(window, cx);
+                if !text.trim().is_empty() || ix.is_some() {
+                    self.chat_menu = Some((point(px(x), px(y)), text, ix));
+                    cx.notify();
+                }
+            }
+            Op::MenuClose => {
+                self.chat_menu = None;
+                cx.notify();
+            }
+            Op::MenuCopy | Op::MenuAdd | Op::MenuReply | Op::MenuCopyMsg => self.menu_pick(&r, op, window, cx),
+            Op::FindQuery { text } => {
+                self.find = Some(text);
+                self.find_at = 0;
+                self.jump_to_match();
+                cx.notify();
+            }
+            Op::FindStep { back } => {
+                self.find_at = if back { self.find_at.wrapping_sub(1) } else { self.find_at.wrapping_add(1) };
+                self.jump_to_match();
+                cx.notify();
+            }
+            Op::FindClose => self.close_find(window, cx),
+            Op::SignIn => {
+                let config = self.state.read(cx).config.clone();
+                crate::overlays::agent_login::sign_in(r.agent, cosmo_core::agent_auth::Action::Login, &config, cx);
+            }
+            Op::Send => self.send(false, window, cx),
+            Op::Attach => self.attach(window, cx),
+            Op::Model { id } => self.change_session(&r.id, chat::SessionChange::Model(id), cx),
+            Op::Access { i } => {
+                if let Some(a) = Permission::LEADER.get(i).copied() {
+                    self.change_session(&r.id, chat::SessionChange::Access(a), cx);
+                }
+            }
+            Op::StripClose => {
+                self.composer_escape(window, cx);
+            }
+            Op::StripJump => {
+                if let Some((_, ix, _)) = self.reply.as_ref() {
+                    self.jump = Some(*ix);
+                    self.jump_n += 1;
+                    cx.notify();
+                }
+            }
+            Op::Queue { action, i } => {
+                let a = match action.as_str() {
+                    "steer" => composer::QueueAction::Steer(i),
+                    "edit" => composer::QueueAction::Edit(i),
+                    "delete" => composer::QueueAction::Delete(i),
+                    "up" => composer::QueueAction::Up(i),
+                    "down" => composer::QueueAction::Down(i),
+                    "send_all" => composer::QueueAction::SendAll,
+                    _ => composer::QueueAction::Resume,
+                };
+                self.queue_action(&r.id, a, window, cx);
+            }
+            Op::PlanFold => {
+                self.plan_folded = !self.plan_folded;
+                cx.notify();
+            }
+            Op::Pick { i } => self.pick(Some(i), window, cx),
+            Op::Unattach { path } => {
+                if let Some(list) = self.extras.attachments.get_mut(&r.id) {
+                    list.retain(|a| a.path != std::path::Path::new(&path));
+                }
+                cx.notify();
+            }
+            Op::Annotate { path } => self.open_annotation(path, cx),
+            Op::AnTool { boxed } => self.annotation_tool(boxed, cx),
+            Op::AnNote { id, text } => self.annotation_note(id, text),
+            Op::AnRemove { id } => self.annotation_remove(id, cx),
+            Op::AnClose => {
+                self.extras.annotate = None;
+                cx.notify();
+            }
+            Op::AnDone => self.finish_annotation(window, cx),
+        }
     }
+}
 
-    fn empty_state(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let has_ws = self.state.read(cx).ws.is_some();
-        col()
-            .size_full()
-            .items_center()
-            .justify_center()
-            .gap(px(12.))
-            .child(ico(IconName::MessageSquare, 20., p.fg4))
-            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(p.fg2).child(t("agents.none")))
-            .when(has_ws, |d| {
-                d.child(
-                    row()
-                        .gap(px(8.))
-                        .child(btn("empty-session", t("session.new"), Btn::Secondary, false, cx).on_click(cx.listener(|this, _, _, cx| {
-                            this.state.update(cx, |s, cx| {
-                                s.request(UiRequest::Launch(crate::state::LaunchOpts { session: true, ..Default::default() }));
-                                cx.notify();
-                            })
-                        })))
-                        .child(btn("empty-new", t("task.new"), Btn::Primary, false, cx).child(div().text_size(px(11.)).opacity(0.75).child("Ctrl N")).on_click(cx.listener(|this, _, _, cx| {
-                            this.state.update(cx, |s, cx| {
-                                s.request(UiRequest::NewTask(String::new()));
-                                cx.notify();
-                            })
-                        }))),
-                )
-            })
-            .into_any_element()
+/// Add `key` to `set`, or take it out when it is there.
+fn toggle(set: &mut HashSet<(String, usize)>, key: (String, usize), cx: &mut Context<AgentsView>) {
+    if !set.remove(&key) {
+        set.insert(key);
     }
+    cx.notify();
 }
 
 pub(crate) fn short_agent(r: &RunInfo) -> &'static str {
@@ -811,57 +794,13 @@ impl Focusable for AgentsView {
 
 impl Render for AgentsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let Some(r) = self.run(cx) else { return div().size_full().child(self.empty_state(cx)).into_any_element() };
-        if let Some(spec) = self.dev_code.take() {
-            let (path, lines) = spec.split_once(':').map(|(p, l)| (p.to_string(), Some(l.to_string()))).unwrap_or((spec, None));
-            self.open_code(Some(path), false, window, cx);
-            if let (Some(code), Some((a, b))) = (self.code.clone(), lines.as_deref().and_then(|l| l.split_once('-'))) {
-                let (a, b) = (a.parse().unwrap_or(1), b.parse().unwrap_or(1));
-                code.update(cx, |c, cx| c.select_lines(a, b, cx));
+        let props = self.model(window, cx);
+        let me = cx.entity().downgrade();
+        jsui::surface("session", ("session-surface", self.v as usize)).props(props).on("op", move |p, window, cx| match serde_json::from_value::<Op>(p) {
+            Ok(op) => {
+                let _ = me.update(cx, |this, cx| this.op(op, window, cx));
             }
-        }
-        let view = self.view_of(&r, cx);
-        let changes_open = self.state.read(cx).prefs.changes_open && self.code.is_none();
-        let header = self.header(&r, view, cx);
-        let main: AnyElement = if let Some(code) = self.code.clone() {
-            let with_chat = code.read(cx).sent_once();
-            if with_chat {
-                row()
-                    .size_full()
-                    .child(div().h_full().min_w_0().flex_basis(relative(0.6)).flex_grow(1.).child(code))
-                    .child(div().w(px(1.)).h_full().bg(p.sheet_line))
-                    .child(div().h_full().min_w_0().flex_basis(relative(0.4)).flex_grow(1.).flex().child(self.chat_column(&r, true, window, cx)))
-                    .into_any_element()
-            } else {
-                code.into_any_element()
-            }
-        } else {
-            match view {
-                SessionView::Chat => self.chat_column(&r, false, window, cx),
-                SessionView::Terminal => self.terminal_view(&r, window, cx),
-            }
-        };
-        // Opening a session, or switching it to its chat or to code, fades
-        // the new content in; the terminal appears at once (never animated).
-        let main = div().flex_1().h_full().min_w_0().flex().child(main);
-        let motion_key = match (self.code.is_some(), view) {
-            (true, _) => Some(format!("sess-code-{}", r.id)),
-            // Not while the chat shows the agent's own terminal either.
-            (false, SessionView::Chat) if !self.shows_cli(&r, false, cx) => Some(format!("sess-chat-{}", r.id)),
-            (false, _) => None,
-        };
-        let main: AnyElement = match motion_key {
-            Some(key) => crate::ui::motion::enter(main, SharedString::from(key), 0., 6., crate::ui::motion::BASE).into_any_element(),
-            None => main.into_any_element(),
-        };
-        let shown = r.id.clone();
-        col()
-            .id("session")
-            .debug_selector(move || format!("session-view-{shown}"))
-            .size_full()
-            .child(header)
-            .child(row().flex_1().min_h_0().items_start().child(main).when(changes_open, |d| d.child(self.changes.clone())))
-            .into_any_element()
+            Err(e) => cosmo_core::store::log_warn(&format!("session script: {e}")),
+        })
     }
 }
