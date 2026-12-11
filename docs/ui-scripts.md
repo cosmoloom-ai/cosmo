@@ -85,6 +85,18 @@ and one `do` callback whose payload names the operation (`{ op: "start" }`). Men
 their trigger, selects, switches and steppers they share are in `ui/lib/tasks.js`. The palette and
 Quick Open lists are virtual (`v_virtual_list`) and keep the keyboard's row in view.
 
+The places and Project pages are surfaces too: `agents` (with the tabs `tasks`, `activity`,
+`history`, `usage`, `automations`), `plan`, `project` (the Project column), `diagrams`, `screens`,
+`manifest`, `memory`, `skills` and `git`. Their pieces are in `ui/lib/places.js` (page headers,
+cards, switches, selects with their menus, dialogs, busy markers), their natives in
+`places/natives.rs`: `place_view` (a Rust view inside a page: Project's open view, Git's Changes, a tab
+of the Agents page), `place_float` / `place_layer` (menus and dialogs over the window), `place_text`
+(selectable text), `place_image`, `place_person`, `place_dots`, `place_spin` and `place_focus` (where
+the keyboard goes back to when a dialog closes). Heavy views stay native: `diagram_canvas` (paints and
+edits a diagram; the script lays its tool strip, zoom pill and ask bar over it), `screens_canvas` (the
+web view's area) and `git_diff`. Long lists are virtual (`uniform_list`: Activity, Git history) and
+come from topics (`activity`, `history`, `git`) so they are built once per change, not per frame.
+
 A surface that takes the keyboard when it opens (`keymap`, `ports`, `bell_panel`, `crash`)
 makes its focus handle in `setup` and focuses it there; its Rust call site gives the app its focus
 back when it closes.
