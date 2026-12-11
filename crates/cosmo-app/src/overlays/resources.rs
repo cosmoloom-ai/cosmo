@@ -17,7 +17,6 @@ use crate::ui::{Confirm, blocking, confirm_dialog};
 use cosmo_core::cleanup::{self, Blocker, PreviewRow};
 use cosmo_core::model::ago;
 use cosmo_core::resources::{Sampler, Usage, human_memory};
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -152,24 +151,18 @@ pub struct ResourceManager {
     scanning: bool,
     selected: HashSet<PathBuf>,
     sort: Sort,
-    query: Entity<InputState>,
+    /// The workspaces search as typed.
+    query: String,
     ask: Option<Ask>,
     rules: Option<Entity<CleanupSettings>>,
     focus: FocusHandle,
-    _subs: Vec<Subscription>,
     _tasks: Vec<Task<()>>,
 }
 
 impl ResourceManager {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::overlays::task_natives::register(cx);
         let sampler = shared_sampler();
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(t("resources.search")));
-        let sub = cx.subscribe(&query, |_, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change) {
-                cx.notify();
-            }
-        });
         // Sample every two seconds while open.
         let poll = cx.spawn(async move |this, cx| {
             loop {
@@ -189,11 +182,10 @@ impl ResourceManager {
             scanning: false,
             selected: HashSet::new(),
             sort: Sort::Activity,
-            query,
+            query: String::new(),
             ask: None,
             rules: None,
             focus: cx.focus_handle(),
-            _subs: vec![sub],
             _tasks: vec![poll],
         }
     }
@@ -335,6 +327,9 @@ impl ResourceManager {
                 if self.tab == Tab::Workspaces && self.rows.is_none() {
                     self.scan(cx);
                 }
+                // The search field may go with its tab: the manager keeps the
+                // keyboard (Escape).
+                window.focus(&self.focus, cx);
             }
             Msg::End { root, id } => {
                 if let Some(s) = self.sessions.iter().find(|s| s.root == root && s.id == id).cloned() {
@@ -367,15 +362,12 @@ impl ResourceManager {
                 }
             }
             Msg::Close => return cx.emit(ResourcesEvent::Close),
-        }
-        // A click on a tab or a row keeps the keyboard here (Escape).
-        if !self.query.read(cx).focus_handle(cx).is_focused(window) {
-            window.focus(&self.focus, cx);
+            Msg::Query { text } => self.query = text,
         }
         cx.notify();
     }
 
-    fn props(&self, cx: &App) -> Props {
+    fn props(&self) -> Props {
         let total = self.sessions.iter().fold(Usage::default(), |mut acc, s| {
             if let Some(u) = s.pid.and_then(|p| self.sample.per_pid.get(&p)) {
                 acc.add(*u);
@@ -402,7 +394,7 @@ impl ResourceManager {
                 });
             }
         }
-        let workspaces = (self.tab == Tab::Workspaces).then(|| self.workspace_rows(cx));
+        let workspaces = (self.tab == Tab::Workspaces).then(|| self.workspace_rows());
         Props {
             tab: match self.tab {
                 Tab::Resources => "resources",
@@ -428,8 +420,8 @@ impl ResourceManager {
         }
     }
 
-    fn workspace_rows(&self, cx: &App) -> Vec<WsRow> {
-        let query = self.query.read(cx).value().to_string();
+    fn workspace_rows(&self) -> Vec<WsRow> {
+        let query = self.query.clone();
         let mut rows: Vec<&(String, PathBuf, PreviewRow)> = self.rows.iter().flatten().filter(|(proj, _, r)| cosmo_core::workspace_status::matches(&query, &[proj, &r.candidate.name, r.candidate.branch.as_deref().unwrap_or(""), r.candidate.status.as_deref().unwrap_or("")])).collect();
         match self.sort {
             Sort::Activity => rows.sort_by_key(|(_, _, r)| std::cmp::Reverse(r.candidate.last_activity)),
@@ -518,6 +510,7 @@ enum Msg {
     Check { path: PathBuf },
     Delete,
     Close,
+    Query { text: String },
 }
 
 #[derive(Serialize)]
@@ -575,7 +568,6 @@ struct Props {
 
 impl Render for ResourceManager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::overlays::task_natives::put("res-query", &self.query);
         crate::overlays::task_natives::put_focus("resources", &self.focus);
         if self.tab == Tab::Rules {
             let state = self.state.clone();
@@ -583,7 +575,7 @@ impl Render for ResourceManager {
             crate::overlays::task_natives::put_view("res-rules", rules.into());
         }
         let me = cx.entity().downgrade();
-        let surface = crate::jsui::surface("resources", "resources-surface").props(self.props(cx)).on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
+        let surface = crate::jsui::surface("resources", "resources-surface").props(self.props()).on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
             Ok(m) => {
                 let _ = me.update(cx, |this, cx| this.handle(m, window, cx));
             }

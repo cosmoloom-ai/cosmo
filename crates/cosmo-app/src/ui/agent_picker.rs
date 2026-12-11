@@ -5,15 +5,13 @@
 //! dimmed with their install command as a tooltip.
 
 //!
-//! Drawn by the UI script `ui/surfaces/agent_picker.js`; the search and
-//! custom model fields are Rust's (the picker focuses the search when it
-//! opens).
+//! Drawn by the UI script `ui/surfaces/agent_picker.js` (the search takes
+//! the keyboard when the popup opens).
 
 use crate::i18n::{t, tf};
 use crate::state::AppState;
 use cosmo_core::crew::Seat;
 use cosmo_core::providers::{AgentKind, Effort, Permission, detect};
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use serde::Serialize;
 
@@ -66,35 +64,19 @@ pub struct AgentPicker {
     /// Label for `Permission::Inherit` ("Default" or "Same as leader").
     inherit_label: String,
     open: bool,
-    search: Entity<InputState>,
-    custom: Entity<InputState>,
+    /// The popup's search as typed.
+    search: String,
+    /// Where the keyboard goes when the popup shuts (the search goes with
+    /// it): the picker, so the dialog around it still hears Escape.
+    focus: FocusHandle,
     _subs: Vec<Subscription>,
 }
 
 impl AgentPicker {
-    fn new(state: Entity<AppState>, id: impl Into<SharedString>, value: Seat, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(state: Entity<AppState>, id: impl Into<SharedString>, value: Seat, cx: &mut Context<Self>) -> Self {
         crate::overlays::task_natives::register(cx);
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("picker.search")));
-        let custom = cx.new(|cx| InputState::new(window, cx).placeholder(t("picker.custom_model")));
-        let subs = vec![
-            cx.subscribe(&search, |_, _, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::Change) {
-                    cx.notify();
-                }
-            }),
-            cx.subscribe_in(&custom, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    let m = this.custom.read(cx).value().trim().to_string();
-                    if !m.is_empty() {
-                        this.value.model = m;
-                        this.custom.update(cx, |s, cx| s.set_value("", window, cx));
-                        this.changed(cx);
-                    }
-                }
-            }),
-        ];
         let permissions = Permission::LEADER.to_vec();
-        Self { state, id: id.into(), value, permissions, inherit_label: t("picker.default"), open: false, search, custom, _subs: subs }
+        Self { state, id: id.into(), value, permissions, inherit_label: t("picker.default"), open: false, search: String::new(), focus: cx.focus_handle(), _subs: vec![] }
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -113,7 +95,7 @@ impl AgentPicker {
     }
 
     /// A picker that shows and edits the default agent.
-    pub fn defaults(state: Entity<AppState>, id: impl Into<SharedString>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn defaults(state: Entity<AppState>, id: impl Into<SharedString>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         let value = state.read(cx).config.default_seat("default");
         let obs = cx.observe(&state, |this: &mut Self, state, cx| {
             let fresh = state.read(cx).config.default_seat("default");
@@ -122,7 +104,7 @@ impl AgentPicker {
                 cx.notify();
             }
         });
-        let mut this = Self::new(state, id, value, window, cx);
+        let mut this = Self::new(state, id, value, cx);
         this._subs.push(obs);
         this
     }
@@ -146,11 +128,14 @@ impl AgentPicker {
         parts.join(" \u{b7} ")
     }
 
+    /// Open (the search takes the keyboard) or shut.
     fn set_open(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.open && !open {
+            window.focus(&self.focus, cx);
+        }
         self.open = open;
         if open {
-            let h = self.search.read(cx).focus_handle(cx);
-            window.focus(&h, cx);
+            self.search.clear();
             let agent = self.value.agent;
             self.state.update(cx, |s, cx| s.refresh_models(Some(agent), false, cx));
         }
@@ -161,6 +146,18 @@ impl AgentPicker {
         match msg {
             Msg::Toggle => return self.set_open(!self.open, window, cx),
             Msg::Close => return self.set_open(false, window, cx),
+            Msg::Search { text } => {
+                self.search = text;
+                return cx.notify();
+            }
+            // A model typed in (Enter in the custom model field).
+            Msg::Custom { text } => {
+                let m = text.trim().to_string();
+                if m.is_empty() {
+                    return;
+                }
+                self.value.model = m;
+            }
             Msg::Agent { id } => {
                 let Some(k) = AgentKind::from_id(&id) else { return };
                 if self.value.agent != k {
@@ -209,7 +206,7 @@ impl AgentPicker {
         if !self.open {
             return p;
         }
-        let q = self.search.read(cx).value().to_lowercase();
+        let q = self.search.to_lowercase();
         let cfg = &self.state.read(cx).config;
         // Installed agents first, then the rest in catalogue order. Agents
         // turned off in the catalogue are not offered (the current one stays).
@@ -295,6 +292,8 @@ enum Msg {
     Perm { ix: usize },
     /// `None`: the system's own account.
     Account { id: Option<String> },
+    Search { text: String },
+    Custom { text: String },
 }
 
 #[derive(Serialize)]
@@ -341,8 +340,7 @@ struct Props {
 
 impl Render for AgentPicker {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::overlays::task_natives::put(format!("{}-search", self.id), &self.search);
-        crate::overlays::task_natives::put(format!("{}-custom", self.id), &self.custom);
+        crate::overlays::task_natives::put_focus(format!("{}-picker", self.id), &self.focus);
         let me = cx.entity().downgrade();
         crate::jsui::surface("agent_picker", SharedString::from(format!("{}-surface", self.id))).props(self.props(cx)).on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
             Ok(m) => {

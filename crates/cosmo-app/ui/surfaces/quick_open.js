@@ -1,8 +1,8 @@
 // Quick Open (Ctrl+P / Cmd+P): files of the checkout ranked by recency and
 // the fuzzy score (Rust's); `path:line[:column]` opens at the place. Rows
 // lead with the file name; the folder is cut short (the whole path on
-// hover). Git-ignored files come after the tracked ones. The query is a
-// Rust field; the list is virtual and follows the keyboard.
+// hover). Git-ignored files come after the tracked ones. The query takes the
+// keyboard when it opens; the list is virtual and follows the keyboard.
 //
 // Props: see `editor/quick_open.rs` (`Props`). Callbacks: do({ op, ... }).
 
@@ -10,8 +10,8 @@ import { div } from "gpui-kit";
 import { Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, QUICK, enter, fade, ico, modal, probe, row, sectionLabel, shield } from "../lib/kit.js";
-import { field, kbd } from "../lib/tasks.js";
+import { BASE, QUICK, enter, fade, field, ico, modal, probe, row, sectionLabel, shield } from "../lib/kit.js";
+import { focusPoint, kbd } from "../lib/tasks.js";
 
 const HEAD = 30;
 const ROW = 32;
@@ -92,6 +92,7 @@ export default class QuickOpen extends Surface {
       .min_h_0()
       .flex_shrink(1)
       .on_key_down((e, cx) => this.key(e, cx, s, rows))
+      .child(focusPoint("quick-open"))
       .child(
         row()
           .h(52)
@@ -101,7 +102,21 @@ export default class QuickOpen extends Surface {
           .border_b_1()
           .border_color(p.line)
           .child(ico("search", 16, p.fg3))
-          .child(div().flex_1().min_w_0().child(field("qo-input", "quick-open", { look: "bare", size: "large" })))
+          .child(
+            div()
+              .flex_1()
+              .min_w_0()
+              .child(
+                field(this, "quick-open", {
+                  look: "bare",
+                  size: "large",
+                  placeholder: t("quick_open.placeholder"),
+                  autofocus: true,
+                  onChange: (text) => this.do("query", { text }),
+                  onEnter: () => this.do("enter"),
+                }),
+              ),
+          )
           .child(kbd("Esc", th)),
       )
       .child(list);
@@ -141,6 +156,7 @@ export default class QuickOpen extends Surface {
       .when(sel, (d) => d.bg(p.sel))
       .when(!sel, (d) => d.hover((h) => h.bg(p.hover)))
       .child(ico("file", 14, r.ignored ? p.fg4 : p.fg3))
+      .tooltip(r.path)
       .child(div().flex_shrink(0).max_w(360).truncate().text_size(13).text_color(r.ignored ? p.fg3 : p.fg).child(r.name))
       .child(div().flex_1().min_w_0().truncate().text_size(12).text_color(p.fg3).child(r.dir))
       .on_click(() => this.do("pick", { ix: r.ix }));

@@ -16,7 +16,6 @@ use crate::i18n::{t, tf};
 use crate::state::{AppState, GitView, HubTab, Place, ProjectView};
 use crate::theme::pal;
 use crate::ui::Status;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -194,7 +193,10 @@ impl Entry {
 }
 
 pub struct Palette {
-    input: Entity<InputState>,
+    /// The query as typed (the script's field reports it).
+    query: String,
+    /// What the app focuses when the palette opens (the field takes over).
+    focus: FocusHandle,
     entries: Vec<Entry>,
     selected: usize,
     /// Worktree Jump Palette (Ctrl+Shift+J).
@@ -202,21 +204,11 @@ pub struct Palette {
     /// Jump mode: Tab's project filter (root, name).
     scope: Option<(PathBuf, String)>,
     projects: Vec<(PathBuf, String)>,
-    _subs: Vec<Subscription>,
 }
 
 impl Palette {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::overlays::task_natives::register(cx);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("palette.placeholder")));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::PressEnter { .. } => this.pick(cx),
-            InputEvent::Change => {
-                this.selected = 0;
-                cx.notify();
-            }
-            _ => {}
-        });
         let s = state.read(cx);
         let has_ws = s.ws.is_some();
         let mut e = Vec::new();
@@ -321,21 +313,12 @@ impl Palette {
             let hint = if keys.is_empty() { String::new() } else { crate::keymap::shown(&keys) };
             e.push(Entry::new(Group::Commands, Lead::Icon("zap"), t(k.label), &hint, !hint.is_empty(), Command::Action(k.id)));
         }
-        Self { input, entries: e, selected: 0, jump: false, scope: None, projects: vec![], _subs: vec![sub] }
+        Self { query: String::new(), focus: cx.focus_handle(), entries: e, selected: 0, jump: false, scope: None, projects: vec![] }
     }
 
     /// Worktree Jump Palette with the goto rows (see the module docs).
-    pub fn jump(state: Entity<AppState>, data: Vec<JumpData>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn jump(state: Entity<AppState>, data: Vec<JumpData>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::overlays::task_natives::register(cx);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("jump.placeholder")));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::PressEnter { .. } => this.pick(cx),
-            InputEvent::Change => {
-                this.selected = 0;
-                cx.notify();
-            }
-            _ => {}
-        });
         let s = state.read(cx);
         let list = s.open_list();
         let name_of = |root: &std::path::Path| data.iter().find(|d| cosmo_core::git::same_path(&d.root, root)).map(|d| d.name.clone()).unwrap_or_default();
@@ -416,15 +399,15 @@ impl Palette {
             e.push(entry);
         }
         let projects = data.iter().map(|d| (d.root.clone(), d.name.clone())).collect();
-        Self { input, entries: e, selected: 0, jump: true, scope: None, projects, _subs: vec![sub] }
+        Self { query: String::new(), focus: cx.focus_handle(), entries: e, selected: 0, jump: true, scope: None, projects }
     }
 
-    pub fn input_focus(&self, cx: &App) -> FocusHandle {
-        self.input.read(cx).focus_handle(cx)
+    pub fn input_focus(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
     }
 
-    fn matches(&self, cx: &App) -> Vec<usize> {
-        let q = self.input.read(cx).value().to_lowercase();
+    fn matches(&self) -> Vec<usize> {
+        let q = self.query.to_lowercase();
         let q = q.trim();
         if self.jump {
             return self.jump_matches(q);
@@ -462,17 +445,17 @@ impl Palette {
     }
 
     fn pick(&mut self, cx: &mut Context<Self>) {
-        let m = self.matches(cx);
+        let m = self.matches();
         if let Some(&ix) = m.get(self.selected.min(m.len().saturating_sub(1))) {
-            let cmd = self.command_at(ix, cx);
+            let cmd = self.command_at(ix);
             cx.emit(PaletteEvent::Pick(cmd));
         }
     }
 
-    fn command_at(&self, ix: usize, cx: &App) -> Command {
+    fn command_at(&self, ix: usize) -> Command {
         match self.entries.get(ix) {
             Some(e) => e.cmd.clone(),
-            None => Command::Jump(Jump::Create(self.input.read(cx).value().trim().to_string())),
+            None => Command::Jump(Jump::Create(self.query.trim().to_string())),
         }
     }
 
@@ -510,7 +493,7 @@ impl Palette {
     fn handle(&mut self, msg: Msg, cx: &mut Context<Self>) {
         match msg {
             Msg::Pick { ix } => {
-                let cmd = self.command_at(ix.unwrap_or(self.entries.len()), cx);
+                let cmd = self.command_at(ix.unwrap_or(self.entries.len()));
                 cx.emit(PaletteEvent::Pick(cmd));
             }
             Msg::Select { n } => {
@@ -526,7 +509,7 @@ impl Palette {
             }
             // Backspace on an empty query clears the project filter.
             Msg::Backspace => {
-                if self.jump && self.scope.is_some() && self.input.read(cx).value().is_empty() {
+                if self.jump && self.scope.is_some() && self.query.is_empty() {
                     self.scope = None;
                     cx.notify();
                 }
@@ -540,11 +523,17 @@ impl Palette {
                 }
             }
             Msg::Close => cx.emit(PaletteEvent::Dismiss),
+            Msg::Query { text } => {
+                self.query = text;
+                self.selected = 0;
+                cx.notify();
+            }
+            Msg::Enter => self.pick(cx),
         }
     }
 
-    fn props(&self, cx: &App) -> Props {
-        let m = self.matches(cx);
+    fn props(&self) -> Props {
+        let m = self.matches();
         let selected = self.selected.min(m.len().saturating_sub(1));
         let mut rows = vec![];
         let mut last: Option<Group> = None;
@@ -555,7 +544,7 @@ impl Palette {
                     rows.push(Row::Head { label: t(Group::Create.key()) });
                     last = Some(Group::Create);
                 }
-                let q = self.input.read(cx).value().trim().to_string();
+                let q = self.query.trim().to_string();
                 rows.push(Row::Item { n, ix: None, key: "pal-create".into(), label: tf("jump.create", &[("name", &q)]), detail: String::new(), hint: String::new(), kbd: false, icon: "plus", status: None, glyph: None });
                 continue;
             };
@@ -580,7 +569,7 @@ impl Palette {
                 glyph: e.glyph.map(|k| k.id().to_string()),
             });
         }
-        Props { jump: self.jump, scope: self.scope.as_ref().map(|(_, n)| n.clone()), count: m.len(), selected, rows }
+        Props { jump: self.jump, placeholder: t(if self.jump { "jump.placeholder" } else { "palette.placeholder" }), scope: self.scope.as_ref().map(|(_, n)| n.clone()), count: m.len(), selected, rows }
     }
 }
 
@@ -596,6 +585,9 @@ enum Msg {
     Backspace,
     Recent { n: usize },
     Close,
+    Query { text: String },
+    /// Enter in the query: the keyboard's row.
+    Enter,
 }
 
 #[derive(Serialize)]
@@ -625,6 +617,7 @@ enum Row {
 #[derive(Serialize)]
 struct Props {
     jump: bool,
+    placeholder: String,
     /// Jump mode's project filter.
     scope: Option<String>,
     /// How many matches.
@@ -635,9 +628,9 @@ struct Props {
 
 impl Render for Palette {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::overlays::task_natives::put("palette", &self.input);
+        crate::overlays::task_natives::put_focus("palette", &self.focus);
         let me = cx.entity().downgrade();
-        crate::jsui::surface("palette", "palette-surface").props(self.props(cx)).on("do", move |v, _, cx| match serde_json::from_value::<Msg>(v) {
+        crate::jsui::surface("palette", "palette-surface").props(self.props()).on("do", move |v, _, cx| match serde_json::from_value::<Msg>(v) {
             Ok(m) => {
                 let _ = me.update(cx, |this, cx| this.handle(m, cx));
             }

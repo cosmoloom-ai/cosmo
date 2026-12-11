@@ -13,7 +13,6 @@ use cosmo_core::orchestrator::RunSpec;
 use cosmo_core::providers::models::ModelEntry;
 use cosmo_core::providers::{AgentKind, Effort, Permission, detect};
 use cosmo_core::tasks::Placement;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use serde::Serialize;
 
@@ -31,7 +30,15 @@ enum Pick {
 
 pub struct Launcher {
     state: Entity<AppState>,
-    input: Entity<InputState>,
+    /// The text typed so far (the script's field reports it), the counter
+    /// that makes the field take `text` again (an attachment added), the
+    /// one that gives it the keyboard again.
+    text: String,
+    text_rev: u64,
+    refocus: u64,
+    /// What the app focuses when the launcher opens (the field takes over
+    /// once drawn).
+    focus: FocusHandle,
     crews: Vec<Crew>,
     pick: Pick,
     model: String,
@@ -46,20 +53,11 @@ pub struct Launcher {
     /// Run in this folder; its branch once read.
     cwd: Option<std::path::PathBuf>,
     cwd_branch: Option<String>,
-    _subs: Vec<Subscription>,
 }
 
 impl Launcher {
-    pub fn new(state: Entity<AppState>, opts: LaunchOpts, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, opts: LaunchOpts, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::overlays::task_natives::register(cx);
-        let placeholder = t(if opts.session { "session.placeholder" } else { "task.placeholder" });
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).default_value(opts.prefill.clone()));
-        let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::PressEnter { secondary: true, .. } => this.start(cx),
-            InputEvent::PressEnter { .. } => this.start(cx),
-            InputEvent::Change => cx.notify(),
-            _ => {}
-        });
         let s = state.read(cx);
         let crews = s.ws.as_ref().map(|w| crew::load(&w.store)).unwrap_or_default();
         crate::ui::note_crews(&crews);
@@ -98,7 +96,10 @@ impl Launcher {
         state.update(cx, |s, cx| s.refresh_models(None, false, cx));
         Self {
             state,
-            input,
+            text: opts.prefill.clone(),
+            text_rev: 0,
+            refocus: 0,
+            focus: cx.focus_handle(),
             crews,
             pick,
             model: prov.default_model,
@@ -109,7 +110,6 @@ impl Launcher {
             session: opts.session,
             cwd: opts.cwd,
             cwd_branch: None,
-            _subs: vec![sub],
         }
     }
 
@@ -119,7 +119,8 @@ impl Launcher {
     }
 
     pub fn focus_target(&self, cx: &App) -> FocusHandle {
-        self.input.read(cx).focus_handle(cx)
+        let _ = cx;
+        self.focus.clone()
     }
 
     /// The agents this menu offers: installed ones not switched off in
@@ -150,7 +151,7 @@ impl Launcher {
     }
 
     fn start(&mut self, cx: &mut Context<Self>) {
-        let text = self.input.read(cx).value().trim().to_string();
+        let text = self.text.trim().to_string();
         if text.is_empty() && !self.session {
             return;
         }
@@ -216,16 +217,15 @@ impl Launcher {
     /// Add files as `@path` mentions (the paperclip).
     fn attach(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
-        let input = self.input.clone();
-        cx.spawn_in(window, async move |_, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             if let Ok(Ok(Some(paths))) = rx.await {
-                let _ = input.update_in(cx, |s, window, cx| {
-                    let mut v = s.value().to_string();
+                let _ = this.update(cx, |this, cx| {
                     for p in paths {
-                        v.push_str(&format!(" @{}", p.to_string_lossy()));
+                        this.text.push_str(&format!(" @{}", p.to_string_lossy()));
                     }
-                    s.set_value(v, window, cx);
-                    s.focus(window, cx);
+                    this.text_rev += 1;
+                    this.refocus += 1;
+                    cx.notify();
                 });
             }
         })
@@ -272,15 +272,15 @@ impl Launcher {
             Msg::Start => return self.start(cx),
             Msg::Attach => return self.attach(window, cx),
             Msg::Close => return cx.emit(LauncherEvent::Done),
-        }
-        // The keyboard stays in the text (a click on a row must not take it).
-        if !self.input.read(cx).focus_handle(cx).is_focused(window) {
-            self.input.update(cx, |s, cx| s.focus(window, cx));
+            Msg::Text { text } => {
+                self.text = text;
+                cx.notify();
+            }
         }
     }
 
     fn props(&self, cx: &mut Context<Self>) -> Props {
-        let text = self.input.read(cx).value().to_string();
+        let text = self.text.clone();
         // The branch the run gets (`cosmo/<slug of the title>`, unique).
         let branch = match (&self.cwd, &self.pick) {
             (Some(_), _) => self.cwd_branch.clone().unwrap_or_default(),
@@ -347,6 +347,10 @@ impl Launcher {
             crews,
             missing,
             modifier: crate::keymap::modifier(),
+            text: self.text.clone(),
+            text_rev: self.text_rev,
+            refocus: self.refocus,
+            placeholder: t(if self.session { "session.placeholder" } else { "task.placeholder" }),
         }
     }
 }
@@ -369,6 +373,7 @@ enum Msg {
     Attach,
     Install { url: String },
     Close,
+    Text { text: String },
 }
 
 #[derive(Serialize)]
@@ -427,11 +432,17 @@ struct Props {
     missing: Vec<Missing>,
     /// "Ctrl" / "Cmd" for the Start hint.
     modifier: &'static str,
+    /// The field: its text (taken again when `text_rev` moves), placeholder
+    /// and a counter that gives it the keyboard again.
+    text: String,
+    text_rev: u64,
+    refocus: u64,
+    placeholder: String,
 }
 
 impl Render for Launcher {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::overlays::task_natives::put("launcher", &self.input);
+        crate::overlays::task_natives::put_focus("launcher", &self.focus);
         let me = cx.entity().downgrade();
         crate::jsui::surface("launcher", "launcher-surface").props(self.props(cx)).on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
             Ok(m) => {

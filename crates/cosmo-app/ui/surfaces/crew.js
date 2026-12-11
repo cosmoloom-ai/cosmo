@@ -1,15 +1,15 @@
 // The crew editor: the crew's badge (its own icon and colour), its name, one
 // row per seat (role, agent, model, effort, access, workspace) with standing
-// instructions behind the note icon, templates, and the crew's limits. The
-// text fields are Rust's (the editor reads them when it saves).
+// instructions behind the note icon, templates, and the crew's limits. What
+// is typed goes to the editor as it is typed; Save keeps it.
 //
 // Props: see `overlays/crew.rs` (`Props`). Callbacks: do({ op, ... }).
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, hit, ico, modal, modalFooter, probe, row } from "../lib/kit.js";
-import { Menus, agentGlyph, badgeTile, field, float, iconBtn, iconTip, menuItem, menuLabel, popMenu, selectBox, tip, withAlpha } from "../lib/tasks.js";
+import { MEDIUM, SEMIBOLD, btn, btnIcon, col, field, hit, ico, modal, modalFooter, probe, row } from "../lib/kit.js";
+import { Menus, agentGlyph, badgeTile, float, focusPoint, iconBtn, iconTip, menuItem, menuLabel, popMenu, selectBox, tip, withAlpha } from "../lib/tasks.js";
 
 /** Column widths: role, then the selects (agent, model, effort, access, workspace). */
 const W = [120, 160, 112, 100, 140, 156];
@@ -79,7 +79,25 @@ export default class Crew extends Surface {
       .border_b_1()
       .border_color(p.line)
       .child(this.badge(s, th, cx))
-      .child(div().w(320).min_w_0().flex_shrink(1).text_size(15).font_weight(SEMIBOLD).text_color(p.fg).child(field("crew-name-field", "crew-name", { look: "bare", size: "medium", textSize: 15, weight: SEMIBOLD })))
+      .child(
+        div()
+          .w(320)
+          .min_w_0()
+          .flex_shrink(1)
+          .text_size(15)
+          .font_weight(SEMIBOLD)
+          .text_color(p.fg)
+          .child(
+            field(this, `crew-name-${s.generation}`, {
+              look: "bare",
+              value: s.name,
+              placeholder: t("crew.name_placeholder"),
+              autofocus: s.generation === 0,
+              onChange: (text) => this.do("name", { text }),
+              onEnter: () => this.do("save"),
+            }),
+          ),
+      )
       .child(div().flex_1())
       .child(templates)
       .child(iconTip("crew-close", "x", t("common.close"), 28, 14, p, () => this.do("close")));
@@ -110,6 +128,7 @@ export default class Crew extends Surface {
         cx.stop_propagation();
         if (!this.menus.close(cx)) this.do("close");
       })
+      .child(focusPoint("crew"))
       .child(top)
       .child(head)
       .child(div().id("crew-seats").flex_1().min_h_0().overflow_y_scrollbar().child(seats))
@@ -209,7 +228,13 @@ export default class Crew extends Surface {
     const p = th.colors;
     const role = seat.lead
       ? row().w(W[0]).flex_none().gap(8).child(ico("star", 14, p.accent_text)).child(div().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).truncate().child(t("crew.lead")))
-      : div().w(W[0]).flex_none().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(field(`crew-role-${ix}`, `crew-role-${ix}`, { look: "bare", textSize: 13, weight: SEMIBOLD }));
+      : div()
+          .w(W[0])
+          .flex_none()
+          .text_size(13)
+          .font_weight(SEMIBOLD)
+          .text_color(p.fg)
+          .child(field(this, `crew-role-${this.props().generation}-${ix}`, { look: "bare", size: "small", value: seat.role, placeholder: t("crew.role_placeholder"), onChange: (text) => this.do("role", { ix, text }) }));
     const agents = seat.agents.map((a) => ({ ...a, lead: () => agentGlyph(`sa-${ix}-${a.id}`, a.id, 14) }));
     const wsIcon = seat.worktree ? "git-branch" : "folder";
     const wsLabel = t(seat.worktree ? "crew.own_worktree" : "crew.shared");
@@ -263,7 +288,23 @@ export default class Crew extends Surface {
           .child(note)
           .when(!seat.lead, (d) => d.child(iconTip(`rm-${ix}`, "x", t("common.remove"), 28, 14, p, () => this.do("remove", { ix })))),
       )
-      .when(seat.show_note, (d) => d.child(div().pl(W[0] + 8).child(field(`crew-note-${ix}`, `crew-note-${ix}`, { look: "area" }))));
+      .when(seat.show_note, (d) =>
+        d.child(
+          div()
+            .pl(W[0] + 8)
+            .child(
+              field(this, `crew-note-${this.props().generation}-${ix}`, {
+                multiline: true,
+                rows: 2,
+                max_rows: 6,
+                value: seat.notes,
+                placeholder: t("crew.instructions_placeholder"),
+                autofocus: true,
+                onChange: (text) => this.do("notes", { ix, text }),
+              }),
+            ),
+        ),
+      );
   }
 
   /** A limit: its value, then − and +. */

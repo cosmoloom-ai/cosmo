@@ -11,8 +11,8 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, col, dot, empty, hit, ico, modal, probe, row, statusDot } from "../lib/kit.js";
-import { Menus, field, focusPoint, iconTip, menuItem, menuLabel, menuSep, popMenu, tip, withAlpha } from "../lib/tasks.js";
+import { MEDIUM, SEMIBOLD, col, dot, empty, field, hit, ico, modal, probe, row, statusDot } from "../lib/kit.js";
+import { Menus, focusPoint, iconTip, menuItem, menuLabel, menuSep, popMenu, tip, withAlpha } from "../lib/tasks.js";
 
 export default class Board extends Surface {
   setup() {
@@ -32,7 +32,11 @@ export default class Board extends Surface {
     if (s.settings && !this.wasOpen) this.menus.seq++;
     this.wasOpen = s.settings;
 
-    const search = div().w(280).min_w(160).flex_shrink(1).child(field("board-query-field", "board-query", { h: 30, prefix: "search" }));
+    const search = div()
+      .w(280)
+      .min_w(160)
+      .flex_shrink(1)
+      .child(field(this, "board-query", { h: 30, prefix: "search", placeholder: t("board.search"), onChange: (text) => this.do("query", { text }) }));
     const settings = div()
       .rounded(6)
       .when(s.settings, (d) => d.bg(p.hover))
@@ -158,7 +162,20 @@ export default class Board extends Surface {
     s.statuses.forEach((st, i) => {
       const color = p[st.color] ?? p.fg3;
       const name = st.renaming
-        ? div().flex_1().min_w_0().child(field(`bs-rename-${i}`, "board-rename", { h: 26 }))
+        ? div()
+            .flex_1()
+            .min_w_0()
+            .child(
+              field(this, `bs-rename-${st.id}`, {
+                h: 26,
+                value: st.label,
+                autofocus: true,
+                select_all: true,
+                onEnter: (text) => this.do("renamed", { id: st.id, text, enter: true }),
+                onBlur: (text) => this.do("renamed", { id: st.id, text, enter: false }),
+                onEscape: () => this.do("rename_cancel"),
+              }),
+            )
         : hit(`bs-name-${i}`)
             .flex_1()
             .min_w_0()

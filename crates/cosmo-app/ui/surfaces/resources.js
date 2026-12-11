@@ -12,8 +12,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, hit, ico, modal, probe, row, sectionLabel, seg, segmented } from "../lib/kit.js";
-import { field, focusPoint, header, iconTip, muted, tip, view } from "../lib/tasks.js";
+import { MEDIUM, SEMIBOLD, btn, btnIcon, col, field, hit, ico, modal, probe, row, sectionLabel, seg, segmented } from "../lib/kit.js";
+import { focusPoint, header, iconTip, muted, tip, view } from "../lib/tasks.js";
 
 export default class Resources extends Surface {
   do(op, args) {
@@ -118,7 +118,13 @@ export default class Resources extends Surface {
       .child(seg("res-sort-name", t("resources.sort_name"), s.sort === "name", th).on_click(() => this.do("sort", { by: "name" })));
     const toolbar = row()
       .gap(8)
-      .child(div().w(240).min_w(140).flex_shrink(1).child(field("res-query-field", "res-query", { h: 30, prefix: "search" })))
+      .child(
+        div()
+          .w(240)
+          .min_w(140)
+          .flex_shrink(1)
+          .child(field(this, "res-query", { h: 30, prefix: "search", placeholder: t("resources.search"), onChange: (text) => this.do("query", { text }) })),
+      )
       .child(sorts)
       .child(div().flex_1())
       .when(s.scanning, (d) => d.child(div().flex_none().text_size(12).text_color(p.fg3).child(t("resources.scanning"))))

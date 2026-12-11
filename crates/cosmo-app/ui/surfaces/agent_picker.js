@@ -2,15 +2,15 @@
 // the agent's logo and a summary; its popup chooses the agent (installed
 // first, the others dimmed with how to install them), the model (list,
 // search or a typed custom model), the effort, the account and the
-// permission. The search and custom model fields are Rust's.
+// permission. The search takes the keyboard when the popup opens.
 //
 // Props: see `ui/agent_picker.rs` (`Props`). Callbacks: do({ op, ... }).
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, QUICK, col, dot, enter, hit, ico, probe, row, sectionLabel, shield } from "../lib/kit.js";
-import { Menus, agentGlyph, field, float, tip } from "../lib/tasks.js";
+import { MEDIUM, QUICK, col, dot, enter, field, hit, ico, probe, row, sectionLabel, setField, shield } from "../lib/kit.js";
+import { Menus, agentGlyph, float, focusPoint, tip } from "../lib/tasks.js";
 
 export default class AgentPicker extends Surface {
   setup() {
@@ -52,6 +52,7 @@ export default class AgentPicker extends Surface {
       });
     return col()
       .min_w_0()
+      .child(focusPoint(`${s.id}-picker`))
       .child(trigger)
       .when(s.open, (d) => d.child(float(`${s.id}-popup`, this.popup(s, th, cx))));
   }
@@ -108,7 +109,20 @@ export default class AgentPicker extends Surface {
     const models = s.models.map((m) => this.option(m, null, th, () => this.do("model", { id: m.id })).when(m.selected, (d) => d.child(check(m))));
     models.push(
       s.takes_model
-        ? div().pt(6).flex_none().child(field(`${s.id}-custom-field`, `${s.id}-custom`, { h: 28, prefix: "pencil" }))
+        ? div()
+            .pt(6)
+            .flex_none()
+            .child(
+              field(this, "custom", {
+                h: 28,
+                prefix: "pencil",
+                placeholder: t("picker.custom_model"),
+                onEnter: (text, cx) => {
+                  this.do("custom", { text });
+                  setField(this, cx, "custom", "");
+                },
+              }),
+            )
         : div().px(8).pt(6).text_size(11.5).text_color(p.faint).whitespace_normal().child(t("picker.no_model_flag")),
     );
     const iconOpt = (o, op, payload) =>
@@ -145,7 +159,14 @@ export default class AgentPicker extends Surface {
       })
       // The wheel scrolls its lists, not the page under it.
       .child(shield(`${s.id}-shield`))
-      .child(div().p(8).flex_none().border_b_1().border_color(p.border).child(field(`${s.id}-search-field`, `${s.id}-search`, { h: 30, prefix: "search" })))
+      .child(
+        div()
+          .p(8)
+          .flex_none()
+          .border_b_1()
+          .border_color(p.border)
+          .child(field(this, "search", { h: 30, prefix: "search", placeholder: t("picker.search"), autofocus: true, onChange: (text) => this.do("search", { text }) })),
+      )
       .child(columns);
     // Drops in from just under its trigger.
     return div().pt(4).child(enter(this, cx, box, `${s.id}-in-${this.menus.seq}`, 0, -4, QUICK));

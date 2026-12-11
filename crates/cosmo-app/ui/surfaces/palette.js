@@ -1,6 +1,6 @@
 // The command palette (Ctrl+K) and, in jump mode, the Worktree Jump
-// Palette (Ctrl+Shift+J): rows in groups with key hints. The query is a Rust
-// field (focused when it opens; Enter runs the keyboard's row); the matching
+// Palette (Ctrl+Shift+J): rows in groups with key hints. The query takes the
+// keyboard when it opens; Enter runs the keyboard's row. The matching
 // and ranking are Rust's. The list is virtual and follows the keyboard.
 //
 // Props: see `palette.rs` (`Props`). Callbacks: do({ op, ... }).
@@ -9,8 +9,8 @@ import { div } from "gpui-kit";
 import { Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { col, ico, modal, probe, row, sectionLabel, statusDot } from "../lib/kit.js";
-import { agentGlyph, field, kbd } from "../lib/tasks.js";
+import { col, field, ico, modal, probe, row, sectionLabel, statusDot } from "../lib/kit.js";
+import { agentGlyph, focusPoint, kbd } from "../lib/tasks.js";
 
 const HEAD = 32;
 const ROW = 36;
@@ -106,7 +106,21 @@ export default class Palette extends Surface {
       .when(!!s.scope, (d) =>
         d.child(row().flex_none().h(22).px(8).gap(4).rounded(11).bg(p.hover).text_size(12).text_color(p.fg2).max_w(200).child(ico("layers", 12, p.fg3)).child(div().min_w_0().truncate().child(s.scope ?? ""))),
       )
-      .child(div().flex_1().min_w_0().child(field("pal-input", "palette", { look: "bare", size: "large" })))
+      .child(
+        div()
+          .flex_1()
+          .min_w_0()
+          .child(
+            field(this, "palette", {
+              look: "bare",
+              size: "large",
+              placeholder: s.placeholder,
+              autofocus: true,
+              onChange: (text) => this.do("query", { text }),
+              onEnter: () => this.do("enter"),
+            }),
+          ),
+      )
       .when(s.jump, (d) => d.child(div().flex_none().text_size(11).text_color(p.fg3).child(t("jump.tab_hint"))))
       .child(kbd("Esc", th));
 
@@ -129,6 +143,7 @@ export default class Palette extends Surface {
       .min_h_0()
       .flex_shrink(1)
       .on_key_down((e, cx) => this.key(e, cx, s))
+      .child(focusPoint("palette"))
       .child(top)
       .child(col().flex_1().min_h_0().child(body))
       .child(foot);

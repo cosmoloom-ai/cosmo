@@ -1,12 +1,12 @@
 // Pieces the task overlays share (New task, New worktree, the crew editor,
 // the board, the Resource Manager, onboarding, the palette, Quick Open, the
-// agent picker): Rust-owned text fields, floating menus under their
-// trigger, hover labels, selects, switches. Wave 8 merges what stays into
+// agent picker): floating menus under their trigger, selects, switches,
+// steppers, views placed inside a script. Wave 8 merges what stays into
 // kit.js.
 
 import { div, svg } from "gpui-kit";
 import { Native } from "cosmo";
-import { MEDIUM, QUICK, SEMIBOLD, col, enter, ico, probe, row, sectionLabel, shield, withAlpha } from "./kit.js";
+import { MEDIUM, QUICK, SEMIBOLD, col, enter, ico, probe, row, sectionLabel, shield, withAlpha, withTip } from "./kit.js";
 
 /** A 1 px ring (controls draw their edge as a ring: sizes stay exact). */
 export function ring(color) {
@@ -14,30 +14,16 @@ export function ring(color) {
 }
 
 /**
- * A text field a Rust controller owns (it focuses it and reads it):
- * `look` "field" (framed, `h` px), "bare" (text only; `size` "large" |
- * "medium" | "small"; `textSize`, `weight`: its text), "area" (multi-line).
- * Size it from a wrapper.
+ * The element a controller's focus handle tracks: what the app focuses when
+ * the dialog opens, and where the keyboard goes when a field goes.
  */
-export function field(id, key, opts = {}) {
-  const props = { kind: "task_input", field: key, look: opts.look ?? "field", h: opts.h ?? 32, size: opts.size ?? "small", prefix: opts.prefix ?? "" };
-  if (opts.textSize) props.text_size = opts.textSize;
-  if (opts.weight) props.weight = opts.weight;
-  return Native.new(id, props);
-}
-
-/** The element a controller's focus handle tracks (no field to focus). */
 export function focusPoint(key) {
   return Native.new(`focus-${key}`, { kind: "task_focus", field: key });
 }
 
-/**
- * `child` with the app's hover label `text` (none when empty). `mode`:
- * "grow" (fills its row), "shrink" (gives way), "full" (a whole line of a
- * column), else the child's size.
- */
-export function tip(key, text, child, mode) {
-  return Native.new(`tip-${key}`, { kind: "task_tip", key, text: text ?? "", mode: mode ?? "" }).child(child);
+/** `child` (a div) with the app's hover label `text` (none when empty): kit `withTip`. */
+export function tip(_key, text, child) {
+  return withTip(child, text);
 }
 
 /** A view a controller registered under `key` (fills its parent). */

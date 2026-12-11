@@ -18,7 +18,6 @@ use crate::ui::blocking;
 use cosmo_core::worktree_create::{self as wtc, CreateRequest, Divergence, RefChoice, RefKind};
 use cosmo_core::worktree_meta::{self, Origin, SetupPolicy};
 use cosmo_core::git;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -80,9 +79,16 @@ enum SyncState {
 
 pub struct NewWorktree {
     state: Entity<AppState>,
-    name: Entity<InputState>,
-    /// The picker's search field.
-    search: Entity<InputState>,
+    /// The name typed so far (the script's field reports it), the counter
+    /// that sets the field to it again (a picked shortcode), the one that
+    /// gives it the keyboard again.
+    name: String,
+    name_rev: u64,
+    name_focus: u64,
+    /// The picker's search.
+    search: String,
+    /// What the app focuses when the dialog opens (the field takes over).
+    focus: FocusHandle,
     from: String,
     base: String,
     refs: Vec<RefChoice>,
@@ -95,36 +101,21 @@ pub struct NewWorktree {
     start: Start,
     sync: Option<SyncState>,
     syncing: bool,
-    _subs: Vec<Subscription>,
 }
 
 impl NewWorktree {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::overlays::task_natives::register(cx);
         let prefill = NEXT_NAME.lock().ok().and_then(|mut n| n.take()).unwrap_or_default();
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(t("wt.new_placeholder_blank")).default_value(prefill));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("wt.from_search")));
-        let sub = cx.subscribe_in(&name, window, |this, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::PressEnter { .. } => this.create(cx),
-            InputEvent::Change => cx.notify(),
-            _ => {}
-        });
-        let sub2 = cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, window, cx| match ev {
-            InputEvent::Change => this.search_refs(cx),
-            InputEvent::PressEnter { .. } => {
-                if let Some(r) = this.refs.first().cloned() {
-                    this.pick(r.name, cx);
-                    this.name.update(cx, |s, cx| s.focus(window, cx));
-                }
-            }
-            _ => {}
-        });
         let from = state.read(cx).base.clone();
         let parent = NEXT_PARENT.lock().ok().and_then(|mut p| p.take());
         let mut this = Self {
             state,
-            name,
-            search,
+            name: prefill,
+            name_rev: 0,
+            name_focus: 0,
+            search: String::new(),
+            focus: cx.focus_handle(),
             from,
             base: String::new(),
             refs: vec![],
@@ -136,14 +127,13 @@ impl NewWorktree {
             start: Start::Terminal,
             sync: None,
             syncing: false,
-            _subs: vec![sub, sub2],
         };
         this.load(cx);
         this
     }
 
-    pub fn focus_target(&self, cx: &App) -> FocusHandle {
-        self.name.read(cx).focus_handle(cx)
+    pub fn focus_target(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -231,7 +221,7 @@ impl NewWorktree {
 
     fn search_refs(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.state.read(cx).ws.as_ref().map(|w| w.root.clone()) else { return };
-        let q = self.search.read(cx).value().to_string();
+        let q = self.search.clone();
         let job = blocking(cx, move || wtc::search_refs(&root, &q));
         cx.spawn(async move |this, cx| {
             if let Some(refs) = job.await {
@@ -255,16 +245,15 @@ impl NewWorktree {
     }
 
     /// The pull request the name field names (`#123` or a pull request URL).
-    fn pr(&self, cx: &App) -> Option<u64> {
-        let v = self.name.read(cx).value().to_string();
-        let v = v.trim();
+    fn pr(&self) -> Option<u64> {
+        let v = self.name.trim();
         (v.starts_with('#') || v.contains("/pull/")).then(|| wtc::parse_pr_ref(v)).flatten()
     }
 
     fn create(&mut self, cx: &mut Context<Self>) {
         let Some(ws) = self.state.read(cx).ws.clone() else { return };
-        let pr = self.pr(cx);
-        let name = self.name.read(cx).value().trim().to_string();
+        let pr = self.pr();
+        let name = self.name.trim().to_string();
         let base = self.state.read(cx).config.worktree_base();
         let mut cfg = git::worktree_config(&ws.store);
         if self.policy == SetupPolicy::Ask && !self.run_setup {
@@ -294,23 +283,34 @@ impl NewWorktree {
         }
     }
 
-    fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+    fn handle(&mut self, msg: Msg, _window: &mut Window, cx: &mut Context<Self>) {
         match msg {
+            // The search takes the keyboard when the picker opens; the name
+            // again when it closes.
             Msg::Menu => {
                 self.menu = !self.menu;
-                if self.menu {
-                    self.search.update(cx, |s, cx| s.focus(window, cx));
-                } else {
-                    self.name.update(cx, |s, cx| s.focus(window, cx));
+                if !self.menu {
+                    self.name_focus += 1;
                 }
             }
             Msg::MenuClose => {
                 self.menu = false;
-                self.name.update(cx, |s, cx| s.focus(window, cx));
+                self.name_focus += 1;
             }
             Msg::Pick { name } => {
                 self.pick(name, cx);
-                self.name.update(cx, |s, cx| s.focus(window, cx));
+                self.name_focus += 1;
+            }
+            Msg::PickFirst => {
+                if let Some(r) = self.refs.first().cloned() {
+                    self.pick(r.name, cx);
+                    self.name_focus += 1;
+                }
+            }
+            Msg::Name { text } => self.name = text,
+            Msg::Search { text } => {
+                self.search = text;
+                self.search_refs(cx);
             }
             Msg::NoParent => self.parent = None,
             Msg::Start { v } => {
@@ -328,17 +328,14 @@ impl NewWorktree {
                 }
             }
             Msg::Shortcode { emoji } => {
-                let v = self.name.read(cx).value().to_string();
-                let cut = v.rfind(':').unwrap_or(v.len());
-                let next = format!("{}{}", &v[..cut], emoji);
-                self.name.update(cx, |s, cx| {
-                    s.set_value(next, window, cx);
-                    s.focus(window, cx);
-                });
+                let cut = self.name.rfind(':').unwrap_or(self.name.len());
+                self.name = format!("{}{}", &self.name[..cut], emoji);
+                self.name_rev += 1;
+                self.name_focus += 1;
             }
             Msg::Escape => {
                 if std::mem::take(&mut self.menu) {
-                    self.name.update(cx, |s, cx| s.focus(window, cx));
+                    self.name_focus += 1;
                 } else {
                     cx.emit(WorktreeEvent::Done);
                 }
@@ -349,9 +346,9 @@ impl NewWorktree {
         cx.notify();
     }
 
-    fn props(&self, cx: &App) -> Props {
-        let name = self.name.read(cx).value().to_string();
-        let pr = self.pr(cx);
+    fn props(&self) -> Props {
+        let name = self.name.clone();
+        let pr = self.pr();
         let branch = match pr {
             Some(n) => tf("wt.from_pr", &[("n", &n.to_string())]),
             None if name.trim().is_empty() => t("wt.generated_name"),
@@ -394,6 +391,10 @@ impl NewWorktree {
             run_setup: self.run_setup,
             sync,
             shortcodes,
+            name: self.name.clone(),
+            name_rev: self.name_rev,
+            name_focus: self.name_focus,
+            search: self.search.clone(),
         }
     }
 }
@@ -405,6 +406,10 @@ enum Msg {
     Menu,
     MenuClose,
     Pick { name: String },
+    /// Enter in the search: its first match.
+    PickFirst,
+    Name { text: String },
+    Search { text: String },
     NoParent,
     Start { v: String },
     Setup,
@@ -453,14 +458,17 @@ struct Props {
     run_setup: bool,
     sync: Option<SyncRow>,
     shortcodes: Vec<Shortcode>,
+    name: String,
+    name_rev: u64,
+    name_focus: u64,
+    search: String,
 }
 
 impl Render for NewWorktree {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::overlays::task_natives::put("wt-name", &self.name);
-        crate::overlays::task_natives::put("wt-search", &self.search);
+        crate::overlays::task_natives::put_focus("worktree", &self.focus);
         let me = cx.entity().downgrade();
-        crate::jsui::surface("worktree", "worktree-surface").props(self.props(cx)).on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
+        crate::jsui::surface("worktree", "worktree-surface").props(self.props()).on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
             Ok(m) => {
                 let _ = me.update(cx, |this, cx| this.handle(m, window, cx));
             }

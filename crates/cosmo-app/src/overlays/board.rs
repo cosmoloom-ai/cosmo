@@ -20,7 +20,6 @@ use crate::ui::{Status, blocking};
 use cosmo_core::workspace_status::{self as ws_status, Board, StatusDef};
 use cosmo_core::worktree_create::CardPr;
 use cosmo_core::worktree_meta;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -82,11 +81,12 @@ pub struct WorkspaceBoard {
     state: Entity<AppState>,
     data: Vec<JumpData>,
     board: Board,
-    query: Entity<InputState>,
+    /// The search as typed.
+    query: String,
     prs: HashMap<PathBuf, HashMap<String, CardPr>>,
     settings: bool,
-    /// A status being renamed in the settings: (id, field).
-    rename: Option<(String, Entity<InputState>)>,
+    /// The status being renamed in the settings.
+    rename: Option<String>,
     /// A lane resize under way: (pointer x at start, width at start).
     resizing: Option<(f32, u32)>,
     focus: FocusHandle,
@@ -136,17 +136,11 @@ pub fn status_text(s: &StatusDef) -> String {
 }
 
 impl WorkspaceBoard {
-    pub fn new(state: Entity<AppState>, data: Vec<JumpData>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, data: Vec<JumpData>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::overlays::task_natives::register(cx);
         register_natives(cx.entity().downgrade(), cx);
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder(t("board.search")));
-        let sub = cx.subscribe(&query, |_, _, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change) {
-                cx.notify();
-            }
-        });
         let obs = cx.observe(&state, |_, _, cx| cx.notify());
-        let mut this = Self { state, data, board: Board::load(), query, prs: HashMap::new(), settings: false, rename: None, resizing: None, focus: cx.focus_handle(), _subs: vec![sub, obs] };
+        let mut this = Self { state, data, board: Board::load(), query: String::new(), prs: HashMap::new(), settings: false, rename: None, resizing: None, focus: cx.focus_handle(), _subs: vec![obs] };
         this.load_prs(cx);
         this.load_data(cx);
         this
@@ -254,34 +248,6 @@ impl WorkspaceBoard {
         cx.notify();
     }
 
-    fn start_rename(&mut self, s: &StatusDef, window: &mut Window, cx: &mut Context<Self>) {
-        let label = status_text(s);
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(label));
-        let id = s.id.clone();
-        let sub = cx.subscribe_in(&input, window, move |this, input, ev: &InputEvent, window, cx| match ev {
-            InputEvent::PressEnter { .. } | InputEvent::Blur => {
-                if this.rename.as_ref().is_none_or(|(rid, _)| *rid != id) {
-                    return;
-                }
-                let v = input.read(cx).value().to_string();
-                let id = id.clone();
-                this.rename = None;
-                this.edit_board(|b| b.rename(&id, &v), cx);
-                // The field is gone: the board keeps the keyboard (Escape).
-                if !matches!(ev, InputEvent::Blur) {
-                    window.focus(&this.focus, cx);
-                }
-            }
-            _ => {}
-        });
-        input.update(cx, |s, cx| s.focus(window, cx));
-        // Typing replaces the old name (the field is drawn by the next frame).
-        cx.on_next_frame(window, |_, window, cx| window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx));
-        self._subs.push(sub);
-        self.rename = Some((s.id.clone(), input));
-        cx.notify();
-    }
-
     fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
         match msg {
             Msg::Open { root, path } => {
@@ -304,11 +270,22 @@ impl WorkspaceBoard {
                 self.rename = None;
                 window.focus(&self.focus, cx);
             }
-            Msg::Rename { id } => {
-                if let Some(s) = self.board.statuses.iter().find(|s| s.id == id).cloned() {
-                    self.start_rename(&s, window, cx);
+            Msg::Rename { id } => self.rename = Some(id),
+            // Enter (and the keyboard back to the board) or a click elsewhere.
+            Msg::Renamed { id, text, enter } => {
+                if self.rename.as_deref() == Some(id.as_str()) {
+                    self.rename = None;
+                    self.edit_board(|b| b.rename(&id, &text), cx);
+                    if enter {
+                        window.focus(&self.focus, cx);
+                    }
                 }
             }
+            Msg::RenameCancel => {
+                self.rename = None;
+                window.focus(&self.focus, cx);
+            }
+            Msg::Query { text } => self.query = text,
             Msg::Icon { id } => self.edit_board(|b| b.cycle_icon(&id), cx),
             Msg::Color { id } => self.edit_board(|b| b.cycle_color(&id), cx),
             Msg::Shift { id, by } => self.edit_board(|b| b.shift(&id, by.signum()), cx),
@@ -343,7 +320,7 @@ impl WorkspaceBoard {
     }
 
     fn props(&self, cx: &App) -> Props {
-        let query = self.query.read(cx).value().to_string();
+        let query = self.query.clone();
         let filtering = !query.trim().is_empty();
         let cards = self.cards(cx);
         let statuses = self.board.statuses.clone();
@@ -392,7 +369,7 @@ impl WorkspaceBoard {
             matches: tf("board.matches", &[("n", &matched.to_string()), ("total", &total.to_string())]),
             lanes,
             settings: self.settings,
-            statuses: statuses.iter().map(|st| StatusProps { id: st.id.clone(), label: status_text(st), icon: status_icon(&st.icon), color: status_color(&st.color), renaming: self.rename.as_ref().is_some_and(|(id, _)| *id == st.id) }).collect(),
+            statuses: statuses.iter().map(|st| StatusProps { id: st.id.clone(), label: status_text(st), icon: status_icon(&st.icon), color: status_color(&st.color), renaming: self.rename.as_deref() == Some(st.id.as_str()) }).collect(),
         }
     }
 }
@@ -406,6 +383,9 @@ enum Msg {
     Settings,
     SettingsClose,
     Rename { id: String },
+    Renamed { id: String, text: String, enter: bool },
+    RenameCancel,
+    Query { text: String },
     Icon { id: String },
     Color { id: String },
     Shift { id: String, by: i32 },
@@ -566,11 +546,7 @@ impl Render for WorkspaceBoard {
             self.resizing = None;
             let _ = self.board.save();
         }
-        crate::overlays::task_natives::put("board-query", &self.query);
         crate::overlays::task_natives::put_focus("board", &self.focus);
-        if let Some((_, input)) = &self.rename {
-            crate::overlays::task_natives::put("board-rename", input);
-        }
         let size = window.viewport_size();
         let mut props = self.props(cx);
         (props.vw, props.vh) = (f32::from(size.width).round(), f32::from(size.height).round());

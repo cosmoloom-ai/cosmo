@@ -1,5 +1,5 @@
-// New task (Ctrl+N) and New session: the text (a Rust field: the launcher
-// focuses it when it opens; Enter and Ctrl+Enter start), the agent with its
+// New task (Ctrl+N) and New session: the text (kit `field`: it takes the
+// keyboard when it opens; Enter and Ctrl+Enter start), the agent with its
 // model and effort, or a crew; the access mode; where it runs (a new
 // worktree or the current branch) and the branch it will get.
 //
@@ -8,8 +8,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, btn, col, hit, ico, modal, probe, row, segmented } from "../lib/kit.js";
-import { Menus, agentGlyph, crewGlyph, field, float, iconTip, menuItem, menuLabel, popMenu, segIcon, tip } from "../lib/tasks.js";
+import { MEDIUM, btn, field, col, hit, ico, modal, probe, row, segmented } from "../lib/kit.js";
+import { Menus, agentGlyph, crewGlyph, float, focusPoint, iconTip, menuItem, menuLabel, popMenu, segIcon, tip } from "../lib/tasks.js";
 
 const ACCESS = [
   ["access.default", ""],
@@ -81,7 +81,18 @@ export default class Launcher extends Surface {
       .border_b_1()
       .border_color(p.line)
       .child(ico(s.session ? "square-terminal" : "sparkles", 16, p.accent_text))
-      .child(div().flex_1().min_w_0().child(field("la-text", "launcher", { look: "bare", size: "large" })))
+      .child(div().flex_1().min_w_0().child(field(this, "la-text", {
+              look: "bare",
+              size: "large",
+              value: s.text,
+              rev: s.text_rev,
+              focus: s.refocus,
+              placeholder: s.placeholder,
+              autofocus: true,
+              onChange: (text) => this.emit("do", { op: "text", text }),
+              // Enter and Ctrl+Enter start it.
+              onEnter: () => this.emit("do", { op: "start" }),
+            })))
       .child(iconTip("la-attach", "paperclip", t("chat.attach"), 28, 14, p, () => this.emit("do", { op: "attach" })));
 
     const footer = row()
@@ -103,6 +114,7 @@ export default class Launcher extends Surface {
       .min_h_0()
       .flex_shrink(1)
       .on_key_down((e, cx) => this.key(e, cx))
+      .child(focusPoint("launcher"))
       .child(top)
       .child(div().id("la-list").flex_1().min_h_0().overflow_y_scrollbar().child(list))
       .child(footer);

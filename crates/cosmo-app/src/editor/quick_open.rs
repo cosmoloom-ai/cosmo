@@ -5,10 +5,8 @@
 //! files come as a second pass after the tracked matches; a stale search is
 //! dropped (a newer query wins).
 
-use crate::i18n::t;
 use crate::ui::blocking;
 use cosmo_core::files;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
 use serde::Serialize;
 use std::path::PathBuf;
@@ -23,7 +21,10 @@ pub enum QuickOpenEvent {
 impl EventEmitter<QuickOpenEvent> for QuickOpenView {}
 
 pub struct QuickOpenView {
-    input: Entity<InputState>,
+    /// The query as typed (the script's field reports it).
+    query: String,
+    /// What the app focuses when it opens (the field takes over).
+    focus: FocusHandle,
     files: Arc<Vec<String>>,
     ignored: Arc<Vec<String>>,
     history: Vec<String>,
@@ -31,19 +32,12 @@ pub struct QuickOpenView {
     selected: usize,
     /// The query the results belong to (a newer one makes older work stale).
     query_gen: u64,
-    _subs: Vec<Subscription>,
 }
 
 impl QuickOpenView {
-    pub fn new(root: PathBuf, files: Arc<Vec<String>>, history: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(root: PathBuf, files: Arc<Vec<String>>, history: Vec<String>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::overlays::task_natives::register(cx);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("quick_open.placeholder")));
-        let subs = vec![cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::Change => this.refresh(cx),
-            InputEvent::PressEnter { .. } => this.pick(this.selected, cx),
-            _ => {}
-        })];
-        let mut this = Self { input, files: files.clone(), ignored: Arc::new(vec![]), history, results: vec![], selected: 0, query_gen: 0, _subs: subs };
+        let mut this = Self { query: String::new(), focus: cx.focus_handle(), files: files.clone(), ignored: Arc::new(vec![]), history, results: vec![], selected: 0, query_gen: 0 };
         this.refresh(cx);
         // The ignored files, listed in the background for the second pass.
         let job = blocking(cx, move || {
@@ -63,13 +57,14 @@ impl QuickOpenView {
     }
 
     pub fn input_focus(&self, cx: &App) -> FocusHandle {
-        self.input.read(cx).focus_handle(cx)
+        let _ = cx;
+        self.focus.clone()
     }
 
     fn refresh(&mut self, cx: &mut Context<Self>) {
         self.query_gen += 1;
         let gen_now = self.query_gen;
-        let q = self.input.read(cx).value().to_string();
+        let q = self.query.clone();
         let target = files::parse_target(&q);
         let (files, ignored, history) = (self.files.clone(), self.ignored.clone(), self.history.clone());
         let job = blocking(cx, move || {
@@ -97,7 +92,7 @@ impl QuickOpenView {
     }
 
     fn pick(&mut self, ix: usize, cx: &mut Context<Self>) {
-        let q = self.input.read(cx).value().to_string();
+        let q = self.query.clone();
         let target = files::parse_target(&q);
         if let Some((path, _)) = self.results.get(ix) {
             cx.emit(QuickOpenEvent::Open(path.clone(), target.line, target.column));
@@ -113,6 +108,9 @@ enum Msg {
     /// The keyboard's row (Up / Down).
     Select { n: usize },
     Close,
+    Query { text: String },
+    /// Enter in the query: the keyboard's row.
+    Enter,
 }
 
 #[derive(Serialize)]
@@ -139,6 +137,11 @@ impl QuickOpenView {
                 cx.notify();
             }
             Msg::Close => cx.emit(QuickOpenEvent::Dismiss),
+            Msg::Query { text } => {
+                self.query = text;
+                self.refresh(cx);
+            }
+            Msg::Enter => self.pick(self.selected, cx),
         }
     }
 
@@ -160,7 +163,7 @@ impl QuickOpenView {
 
 impl Render for QuickOpenView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::overlays::task_natives::put("quick-open", &self.input);
+        crate::overlays::task_natives::put_focus("quick-open", &self.focus);
         let me = cx.entity().downgrade();
         let surface = crate::jsui::surface("quick_open", "quick-open-surface").props(self.props()).on("do", move |v, _, cx| match serde_json::from_value::<Msg>(v) {
             Ok(m) => {

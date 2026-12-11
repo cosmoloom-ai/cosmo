@@ -9,7 +9,6 @@ use crate::ui::crew_tone;
 use cosmo_core::crew::{self, Crew, Seat, Workplace, templates};
 use cosmo_core::providers::models::ModelEntry;
 use cosmo_core::providers::{AgentKind, Effort, Permission, detect};
-use gpui_kit::component::input::{InputState, TextareaState};
 use gpui_kit::*;
 use serde::Serialize;
 
@@ -19,9 +18,10 @@ pub enum CrewEvent {
 
 impl EventEmitter<CrewEvent> for CrewEditor {}
 
+/// A seat's row: its role as typed (applied on save; blank keeps the old
+/// one) and whether its instructions show.
 struct SeatRow {
-    role: Entity<InputState>,
-    instructions: Entity<TextareaState>,
+    role: String,
     show_note: bool,
 }
 
@@ -29,12 +29,18 @@ pub struct CrewEditor {
     state: Entity<AppState>,
     crew: Crew,
     is_new: bool,
-    name: Entity<InputState>,
+    /// The name as typed.
+    name: String,
     rows: Vec<SeatRow>,
+    /// Bumped when the rows are made again (a template, a removal): the
+    /// script's fields start over from the seats.
+    generation: u64,
+    /// What the app focuses when the editor opens (the name takes over).
+    focus: FocusHandle,
 }
 
 impl CrewEditor {
-    pub fn new(state: Entity<AppState>, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, id: Option<String>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::overlays::task_natives::register(cx);
         let existing = id.and_then(|id| state.read(cx).ws.as_ref().and_then(|w| crew::load(&w.store).into_iter().find(|c| c.id == id)));
         let is_new = existing.is_none();
@@ -45,22 +51,18 @@ impl CrewEditor {
             let others: Vec<crew::Badge> = state.read(cx).ws.as_ref().map(|w| crew::load(&w.store).iter().map(Crew::badge).collect()).unwrap_or_default();
             crew.badge = Some(if is_new { crew::Badge::pick(&crew.id, &others) } else { crew.badge() });
         }
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder(t("crew.name_placeholder")).default_value(crew.name.clone()));
-        let rows = std::iter::once(&crew.leader).chain(crew.members.iter()).map(|s| Self::seat_row(s, window, cx)).collect();
+        let name = crew.name.clone();
+        let rows = std::iter::once(&crew.leader).chain(crew.members.iter()).map(Self::seat_row).collect();
         state.update(cx, |s, cx| s.refresh_models(None, false, cx));
-        Self { state, crew, is_new, name, rows }
+        Self { state, crew, is_new, name, rows, generation: 0, focus: cx.focus_handle() }
     }
 
-    pub fn focus_target(&self, cx: &App) -> FocusHandle {
-        self.name.read(cx).focus_handle(cx)
+    pub fn focus_target(&self, _cx: &App) -> FocusHandle {
+        self.focus.clone()
     }
 
-    fn seat_row(s: &Seat, window: &mut Window, cx: &mut Context<Self>) -> SeatRow {
-        SeatRow {
-            role: cx.new(|cx| InputState::new(window, cx).placeholder(t("crew.role_placeholder")).default_value(s.role.clone())),
-            instructions: cx.new(|cx| TextareaState::new(window, cx).auto_grow(2, 6).placeholder(t("crew.instructions_placeholder")).default_value(s.instructions.clone())),
-            show_note: false,
-        }
+    fn seat_row(s: &Seat) -> SeatRow {
+        SeatRow { role: s.role.clone(), show_note: false }
     }
 
     fn seat_mut(&mut self, ix: usize) -> &mut Seat {
@@ -71,20 +73,20 @@ impl CrewEditor {
         if ix == 0 { &self.crew.leader } else { &self.crew.members[ix - 1] }
     }
 
-    fn apply_template(&mut self, crew: Crew, window: &mut Window, cx: &mut Context<Self>) {
+    fn apply_template(&mut self, crew: Crew, cx: &mut Context<Self>) {
         let (keep_id, keep_badge) = (self.crew.id.clone(), self.crew.badge);
         self.crew = crew;
         self.crew.id = keep_id;
         self.crew.badge = keep_badge;
-        self.rows = std::iter::once(&self.crew.leader).chain(self.crew.members.iter()).cloned().collect::<Vec<_>>().iter().map(|s| Self::seat_row(s, window, cx)).collect();
-        let n = self.crew.name.clone();
-        self.name.update(cx, |s, cx| s.set_value(n, window, cx));
+        self.rows = std::iter::once(&self.crew.leader).chain(self.crew.members.iter()).map(Self::seat_row).collect();
+        self.name = self.crew.name.clone();
+        self.generation += 1;
         cx.notify();
     }
 
-    fn add_member(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_member(&mut self, cx: &mut Context<Self>) {
         let seat = Seat { role: format!("member-{}", self.crew.members.len() + 1), model: "default".into(), effort: Effort::Default, permission: Permission::Inherit, ..self.crew.leader.clone() };
-        let row = Self::seat_row(&seat, window, cx);
+        let row = Self::seat_row(&seat);
         self.crew.members.push(seat);
         self.rows.push(row);
         cx.notify();
@@ -93,18 +95,16 @@ impl CrewEditor {
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(w) = self.state.read(cx).ws.clone() else { return };
         let mut crew = self.crew.clone();
-        crew.name = self.name.read(cx).value().trim().to_string();
+        crew.name = self.name.trim().to_string();
         if crew.name.is_empty() {
             crew.name = t("crew.unnamed");
         }
         for (i, r) in self.rows.iter().enumerate() {
-            let role = r.role.read(cx).value().trim().to_string();
-            let instructions = r.instructions.read(cx).value().to_string();
+            let role = r.role.trim().to_string();
             let seat = if i == 0 { &mut crew.leader } else { &mut crew.members[i - 1] };
             if !role.is_empty() {
                 seat.role = role;
             }
-            seat.instructions = instructions;
         }
         crate::ui::note_crews(std::slice::from_ref(&crew));
         let res = crew::upsert(&w.store, crew);
@@ -132,7 +132,7 @@ impl CrewEditor {
         cx.emit(CrewEvent::Done);
     }
 
-    fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+    fn handle(&mut self, msg: Msg, _window: &mut Window, cx: &mut Context<Self>) {
         match msg {
             Msg::Agent { ix, id } => {
                 if let Some(k) = AgentKind::from_id(&id)
@@ -161,11 +161,15 @@ impl CrewEditor {
             Msg::Remove { ix } if ix > 0 && ix < self.rows.len() => {
                 self.crew.members.remove(ix - 1);
                 self.rows.remove(ix);
+                self.generation += 1;
             }
-            Msg::Add => return self.add_member(window, cx),
+            Msg::Name { text } => self.name = text,
+            Msg::Role { ix, text } if ix < self.rows.len() => self.rows[ix].role = text,
+            Msg::Notes { ix, text } if ix < self.rows.len() => self.seat_mut(ix).instructions = text,
+            Msg::Add => return self.add_member(cx),
             Msg::Template { id } => {
                 if let Some(tpl) = templates().into_iter().find(|t| t.id == id) {
-                    return self.apply_template(tpl.crew, window, cx);
+                    return self.apply_template(tpl.crew, cx);
                 }
             }
             Msg::Icon { i } => {
@@ -211,6 +215,8 @@ impl CrewEditor {
         let inherit = |perm: Permission| if perm == Permission::Inherit { t("crew.as_lead") } else { access_label(perm) };
         SeatProps {
             lead: ix == 0,
+            role: self.rows[ix].role.clone(),
+            notes: seat.instructions.clone(),
             show_note: self.rows[ix].show_note,
             agent: seat.agent.id().to_string(),
             agent_label: seat.agent.label().to_string(),
@@ -229,6 +235,8 @@ impl CrewEditor {
         let badge = self.crew.badge().clamped();
         Props {
             is_new: self.is_new,
+            name: self.name.clone(),
+            generation: self.generation,
             icon: badge.icon as usize,
             tone: badge.tone as usize,
             icons: CREW_ICON_NAMES.to_vec(),
@@ -254,6 +262,9 @@ enum Msg {
     Access { ix: usize, p: usize },
     Workplace { worktree: bool },
     Note { ix: usize },
+    Name { text: String },
+    Role { ix: usize, text: String },
+    Notes { ix: usize, text: String },
     Remove { ix: usize },
     Add,
     Template { id: String },
@@ -276,6 +287,8 @@ struct Opt {
 #[derive(Serialize)]
 struct SeatProps {
     lead: bool,
+    role: String,
+    notes: String,
     show_note: bool,
     agent: String,
     agent_label: String,
@@ -293,6 +306,9 @@ struct SeatProps {
 #[derive(Serialize)]
 struct Props {
     is_new: bool,
+    name: String,
+    /// The fields' generation (see `CrewEditor::generation`).
+    generation: u64,
     /// The badge: an index into `icons` and one into `tones`.
     icon: usize,
     tone: usize,
@@ -306,11 +322,7 @@ struct Props {
 
 impl Render for CrewEditor {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::overlays::task_natives::put("crew-name", &self.name);
-        for (i, r) in self.rows.iter().enumerate() {
-            crate::overlays::task_natives::put(format!("crew-role-{i}"), &r.role);
-            crate::overlays::task_natives::put_area(format!("crew-note-{i}"), &r.instructions);
-        }
+        crate::overlays::task_natives::put_focus("crew", &self.focus);
         let me = cx.entity().downgrade();
         crate::jsui::surface("crew", "crew-surface").props(self.props(cx)).on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
             Ok(m) => {

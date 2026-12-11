@@ -118,3 +118,44 @@ fn palette_filters_moves_and_runs() {
     assert!(ui.bounds("la-start").is_some());
     assert!(ui.close());
 }
+
+/// What is typed in the dialogs' fields reaches their controllers: a board
+/// status renamed with Enter, a crew saved under the name typed.
+#[test]
+fn typed_text_reaches_the_dialogs() {
+    let Some(_g) = setup() else { return };
+    let root = repo();
+    let board_file = cosmo_core::config::AppConfig::dir().join("workspace-board.json");
+    let _ = std::fs::remove_file(&board_file);
+    let tools = temp("cosmo-ui-tools");
+    let mut ui = Ui::open(config(&fake_agent(&tools), &temp("cosmo-ui-wt")), &root);
+    dispatch(&mut ui, Box::new(crate::overlays::board::ToggleWorkspaceBoard));
+    ui.wait("the board", 15, |ui| ui.bounds("board-settings").is_some());
+    ui.click("board-settings");
+    ui.wait("the board settings", 15, |ui| ui.bounds("bs-name-0").is_some());
+    ui.click("bs-name-0");
+    ui.pump(200);
+    // The old name is selected: typing replaces it.
+    ui.type_text("Later");
+    ui.keys("enter");
+    ui.wait("the status renamed", 15, |_| cosmo_core::workspace_status::Board::load().statuses.first().is_some_and(|s| s.label == "Later"));
+    // Escape closes the settings, then the board: the keyboard stayed in it.
+    ui.keys("escape");
+    ui.pump(200);
+    assert!(ui.bounds("bs-add").is_none(), "the settings closed");
+    ui.keys("escape");
+    ui.pump(200);
+    assert!(ui.bounds("board-settings").is_none(), "the board closed");
+    let _ = std::fs::remove_file(&board_file);
+
+    ui.click("nav-agents");
+    ui.click("hub-t-crews");
+    ui.click("hub-new-crew");
+    ui.wait("the crew editor", 15, |ui| ui.bounds("crew-save").is_some());
+    ui.keys("ctrl-a");
+    ui.type_text("Night shift");
+    ui.click("crew-save");
+    let store = cosmo_core::store::Store::new(&root);
+    ui.wait("the crew saved", 15, |_| cosmo_core::crew::load(&store).iter().any(|c| c.name == "Night shift"));
+    assert!(ui.close());
+}
