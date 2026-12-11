@@ -526,7 +526,7 @@ export default class Sidebar extends Surface {
             .text_size(12)
             .text_color(p.fg3)
             .child(ico("eye-off", 13, p.fg4))
-            .child(div().flex_1().min_w_0().truncate().child(t("side.hidden_n", { n: w.hidden })))
+            .child(div().flex_1().min_w_0().truncate().child(w.hidden === 1 ? t("side.hidden_one") : t("side.hidden_n", { n: w.hidden })))
             .on_click((_e, cx) => this.openExternals(root, cx)),
         );
         heights.push(ROW);

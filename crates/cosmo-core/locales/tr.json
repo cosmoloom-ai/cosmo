@@ -986,5 +986,9 @@
   "cleanup.keep_archive_script": "arşiv betiği var",
   "cleanup.reason_merged": "birleştirildi",
   "cleanup.reason_unchanged": "değişiklik yok",
-  "cleanup.reason_inactive": "etkin değil"
+  "cleanup.reason_inactive": "etkin değil",
+  "ago.now": "şimdi",
+  "ago.minutes": "{n} dk",
+  "ago.hours": "{n} sa",
+  "ago.days": "{n} g"
 }

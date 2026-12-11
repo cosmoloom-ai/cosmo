@@ -38,6 +38,18 @@ pub fn keys_of(id: &str) -> Option<String> {
     (!chords.is_empty()).then(|| crate::keymap::shown(&chords))
 }
 
+thread_local! {
+    /// The headless UI tests draw no tips (a card over the page would take
+    /// their clicks) except in the test about them.
+    static SHOWN_IN_TESTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// The tips' own UI test: tips show on this thread.
+#[cfg(test)]
+pub fn show_in_tests() {
+    SHOWN_IN_TESTS.with(|s| s.set(true));
+}
+
 /// What the card shows (`ui/surfaces/tip.js`, drawn by the window's
 /// script as part of it).
 #[derive(Serialize)]
@@ -51,7 +63,7 @@ pub struct Props {
 /// The card, bottom centre over the page, while a tip is left; empty (id
 /// "") while something is over the page (`show` false).
 pub fn props(state: &Entity<AppState>, show: bool, cx: &App) -> Option<Props> {
-    if cfg!(test) {
+    if cfg!(test) && !SHOWN_IN_TESTS.with(std::cell::Cell::get) {
         return None;
     }
     let tip = next(&state.read(cx).prefs.tips_seen)?;

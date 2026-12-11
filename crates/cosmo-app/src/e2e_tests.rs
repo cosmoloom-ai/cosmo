@@ -1260,6 +1260,7 @@ mod automations;
 mod chat_keys;
 mod control;
 mod design;
+mod layers;
 mod look;
 mod perf;
 mod pickers;

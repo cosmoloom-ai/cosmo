@@ -76,7 +76,9 @@ export default class Emulator extends Surface {
       .child(modalHeader(t("emulator.title"), ico("smartphone", 16, p.accent_text), [], iconButton("emu-close", "x", t("common.close"), 28, 14, p, () => this.do("close")), p))
       .when(s.devices.length > 0, (d) => d.child(div().id("emu-devices").flex_none().px(16).py(8).overflow_x_scrollbar().child(devices)))
       .child(screen)
-      .child(controls)
-      .child(div().px(16).pb(10).flex_none().child(muted(t("emulator.tap_hint"), p)));
+      // The keys and Attach (an empty bar without a device or an error).
+      .when(s.android || s.has_device || !!s.error, (d) => d.child(controls))
+      // How to tap, under a screen (nothing to tap without one).
+      .when(!!s.screen, (d) => d.child(div().px(16).pb(10).flex_none().child(muted(t("emulator.tap_hint"), p))));
   }
 }

@@ -1,7 +1,8 @@
 // In-app confirmation: a small modal over the whole window (never an OS
 // dialog). `ui::confirm_dialog` places it in a full-window layer while its
 // caller is asking. Props: { title, body, action, danger }.
-// Callbacks: cancel() (Cancel and a click on the scrim), ok().
+// Callbacks: shown() (once, when it comes: Rust gives it the keyboard, so
+// Escape cancels), cancel() (Cancel and a click on the scrim), ok().
 
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
@@ -10,6 +11,10 @@ import { QUICK, SEMIBOLD, SLOW, btn, col, enter, fade, hit, modal, modalFooter, 
 
 export default class Confirm extends Surface {
   render(cx) {
+    if (!this.shown) {
+      this.shown = true;
+      this.emit("shown");
+    }
     const th = this.theme();
     const p = th.colors;
     const { title = "", body = "", action = "", danger = false } = this.props();
@@ -41,7 +46,7 @@ export default class Confirm extends Surface {
       // Nothing under the dialog takes the mouse while it is open.
       .child(shield("confirm-block"))
       .child(fade(this, cx, hit("confirm-scrim").absolute().inset_0().bg(p.scrim).on_click(() => this.emit("cancel")), "confirm-scrim-in", QUICK))
-            // The card itself is the column's item (a wrapper without a width would
+      // The card itself is the column's item (a wrapper without a width would
       // measure its text at the narrowest width).
       .child(col().absolute().inset_0().items_center().child(enter(this, cx, probe(card.mt(160), "confirm"), "confirm-in", 0, 8, SLOW)));
   }

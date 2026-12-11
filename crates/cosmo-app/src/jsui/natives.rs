@@ -7,6 +7,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_shell::HostValue;
 
+thread_local! {
+    /// Presses on elements with a hover label (`tip`): a press cancels a
+    /// label still waiting to show.
+    static TIP_PRESSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn num(p: &HostValue, key: &str, default: f32) -> f32 {
     p.get(key).and_then(|v| v.as_number()).map(|n| n as f32).unwrap_or(default)
 }
@@ -78,13 +84,20 @@ pub fn register(cx: &mut App) {
     bridge::native(cx, "tip", |p, _, _, _| {
         let tip = SharedString::from(text(p, "text"));
         // Where the element is (its label shows only if it is not under an
-        // open menu, wherever the pointer went meanwhile).
+        // open menu, wherever the pointer went meanwhile), what was over the
+        // window and how many presses there were when the pointer came: a
+        // label that was still waiting to show when a dialog or menu came up
+        // (the click on this element opened it), or when the element was
+        // pressed, stays hidden.
         let here: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>> = Default::default();
         let seen = here.clone();
+        let covers = crate::ui::webview::cover_gen();
+        let presses = TIP_PRESSES.with(std::cell::Cell::get);
         div()
             .id(SharedString::from(format!("tip-{}", text(p, "key"))))
             .absolute()
             .inset_0()
+            .on_any_mouse_down(|_, _, _| TIP_PRESSES.with(|n| n.set(n.get() + 1)))
             .when(!tip.is_empty(), |d| {
                 d.child(canvas(move |bounds, _, _| seen.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0()).tooltip(move |window, cx| {
                     // A menu is open elsewhere (this element's own context
@@ -93,7 +106,8 @@ pub fn register(cx: &mut App) {
                     // was waiting when a right-click opened a menu at the
                     // pointer stays hidden.
                     let at = here.get().map(|b| b.center()).unwrap_or_else(|| window.mouse_position());
-                    if crate::ui::webview::outside_menu(at) || crate::ui::webview::outside_menu(window.mouse_position()) {
+                    let covered = crate::ui::webview::outside_menu(at) || crate::ui::webview::outside_menu(window.mouse_position());
+                    if covered || crate::ui::webview::cover_gen() != covers || TIP_PRESSES.with(std::cell::Cell::get) != presses {
                         return cx.new(|_| NoTip).into();
                     }
                     let tip = tip.clone();

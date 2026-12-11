@@ -60,6 +60,21 @@ impl Overlay {
         }
     }
 
+    /// Where the keyboard goes back inside the dialog (when the element
+    /// that had it went away): the dialog's own focus point.
+    fn focus_target(&self, cx: &App) -> Option<FocusHandle> {
+        match self {
+            Overlay::Palette(v) => Some(v.read(cx).input_focus(cx)),
+            Overlay::Launcher(v) => Some(v.read(cx).focus_target(cx)),
+            Overlay::Crew(v) => Some(v.read(cx).focus_target(cx)),
+            Overlay::Worktree(v) => Some(v.read(cx).focus_target(cx)),
+            Overlay::Board(v) => Some(v.read(cx).focus_target()),
+            Overlay::Resources(v) => Some(v.read(cx).focus_target()),
+            Overlay::Emulator(v) => Some(v.read(cx).focus_target()),
+            Overlay::Settings(_) | Overlay::Keymap(_) | Overlay::Ports(_) => None,
+        }
+    }
+
     fn view(&self) -> AnyView {
         match self {
             Overlay::Palette(v) => v.clone().into(),
@@ -182,6 +197,19 @@ impl CosmoApp {
         Some(OverlaySnapshot { kind: o.kind(), top: o.top(), closable: !matches!(o, Overlay::Settings(_)), n: self.overlay_n })
     }
 
+    /// The element with the keyboard went away (a dialog, a panel, a field
+    /// that closed without handing it back): the closest focusable element
+    /// around it takes it, else the top layer (onboarding, the open
+    /// dialog), else the app, so the keys keep working.
+    pub(super) fn focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = window
+            .focus_lost_restore_target(cx)
+            .or_else(|| self.onboarding.as_ref().map(|o| o.read(cx).focus_target()))
+            .or_else(|| self.overlay.as_ref().and_then(|o| o.focus_target(cx)))
+            .unwrap_or_else(|| self.focus_handle.clone());
+        window.focus(&target, cx);
+    }
+
     /// Open `o` (in place of the one open).
     pub(super) fn set_overlay(&mut self, o: Overlay, cx: &mut Context<Self>) {
         self.overlay = Some(o);
@@ -235,8 +263,21 @@ impl CosmoApp {
         let anim = self.side_anim.map(|toggle| SideAnim { toggle, opening: !self.sidebar_hidden, width: self.sidebar.read(cx).width(cx) });
         let status = show_status.then(|| self.status.update(cx, |b, cx| b.props(cx)));
         // The tip waits while anything is over the page (a dialog, the
-        // Inbox drawer, the bell panel) or a toast shows where it would.
-        let clear = self.overlay.is_none() && self.onboarding.is_none() && self.whats_new.is_none() && !self.inbox && self.bell.is_none() && self.needs.is_empty() && self.state.read(cx).toast.is_none();
+        // Inbox drawer, the bell panel, a page's own layer such as Quick
+        // Open, a menu) or a toast shows where it would, and on the pages
+        // whose bottom is where one types (a session's message box, a
+        // terminal's prompt): it would sit over them.
+        let typing = {
+            let s = self.state.read(cx);
+            match s.place {
+                Place::Agents => s.selected_run.is_some(),
+                Place::Terminal | Place::Tabs => true,
+                _ => false,
+            }
+        };
+        let clear = !typing
+            && !crate::ui::webview::covered_last_frame()
+            && self.overlay.is_none() && self.onboarding.is_none() && self.whats_new.is_none() && !self.inbox && self.bell.is_none() && self.needs.is_empty() && self.state.read(cx).toast.is_none();
         let tip = crate::tips::props(&self.state, has_ws && clear, cx);
         RootProps {
             has_ws,
@@ -361,7 +402,9 @@ impl CosmoApp {
             "onboarding" => self.onboarding.clone().map(|v| v.into_any_element()),
             // Pet companion (Settings › Appearance › Pet).
             "pet" => {
-                let show = self.has_ws(cx) && self.overlay.is_none();
+                // Not while a dialog, a menu, a layer, the Inbox or the bell panel is
+                // over the window.
+                let show = self.has_ws(cx) && self.overlay.is_none() && self.onboarding.is_none() && self.whats_new.is_none() && !self.inbox && self.bell.is_none() && !crate::ui::webview::covered_last_frame();
                 crate::pet::overlay(&self.state, show, cx)
             }
             _ => None,

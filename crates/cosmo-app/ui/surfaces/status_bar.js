@@ -44,8 +44,10 @@ export default class StatusBar extends Surface {
       .min_w_0()
       .overflow_hidden()
       .text_color(p.fg3)
-      .when(s.usage !== null && s.usage !== undefined, (d) => d.child(this.segment("sb-usage", "gauge", t("status.context", { pct: s.usage }), false, p)))
-      .when(!!s.limit, (d) => d.child(this.segment("sb-limit", "clock", t("status.limit_resets", { time: s.limit }), false, p)))
+      // In a narrow window the session's two segments give way first (cut
+      // short, whole on hover); the controls on the right always show.
+      .when(s.usage !== null && s.usage !== undefined, (d) => d.child(this.segment("sb-usage", "gauge", t("status.context", { pct: s.usage }), false, p, true)))
+      .when(!!s.limit, (d) => d.child(this.segment("sb-limit", "clock", t("status.limit_resets", { time: s.limit }), false, p, true)))
       .child(div().flex_1().min_w_0())
       .when(!!s.pill, (d) => d.child(pill(null, null, s.pill)))
       // "Restart to update" once an update is ready (`updater`).
@@ -55,8 +57,8 @@ export default class StatusBar extends Surface {
       .child(this.segment("sb-awake", "coffee", s.awake?.text ?? "", !!s.awake?.on, p).on_click(() => this.emit("awake")));
   }
 
-  /** A 22 px segment: icon and a short text, accent while `on`. */
-  segment(id, icon, text, on, p) {
+  /** A 22 px segment: icon and a short text, accent while `on`; `shrink`: cut short when there is no room. */
+  segment(id, icon, text, on, p, shrink = false) {
     const color = on ? p.accent_text : p.fg3;
     return hit(id)
       .h(22)
@@ -65,14 +67,15 @@ export default class StatusBar extends Surface {
       .flex_row()
       .items_center()
       .gap(5)
-      .flex_none()
+      .when(!shrink, (d) => d.flex_none())
+      .when(shrink, (d) => d.flex_shrink(1).min_w_0().tooltip(text))
       .rounded(5)
       .cursor_pointer()
       .text_size(11)
       .whitespace_nowrap()
       .text_color(color)
       .hover((s) => s.bg(p.hover))
-      .child(ico(icon, 12, color))
-      .child(text);
+      .child(div().flex_none().child(ico(icon, 12, color)))
+      .child(shrink ? div().min_w_0().truncate().child(text) : text);
   }
 }

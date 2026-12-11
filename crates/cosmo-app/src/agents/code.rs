@@ -437,6 +437,11 @@ impl CodeViewer {
                 let _ = this.update(cx, |this, cx| {
                     this.tree = Dir::build(&entries);
                     this.entries = Arc::new(entries.into_iter().filter(|e| !e.dir).map(|e| e.path).collect());
+                    // Quick Open opened before the files were listed (Ctrl+P from another place).
+                    if let Some(q) = this.quick.clone() {
+                        let files = this.entries.clone();
+                        q.update(cx, |q, cx| q.set_files(files, cx));
+                    }
                     if this.path.is_none()
                         && let Some(first) = changed.first().map(|c| c.change.path.clone())
                     {

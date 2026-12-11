@@ -412,13 +412,18 @@ impl Palette {
         if self.jump {
             return self.jump_matches(q);
         }
-        self.entries
-            .iter()
-            .enumerate()
-            .filter(|(_, e)| q.is_empty() || fuzzy(&e.label.to_lowercase(), q) || e.detail.to_lowercase().contains(q) || e.hint.to_lowercase().contains(q))
-            .map(|(i, _)| i)
-            .take(200)
-            .collect()
+        let hits: Vec<(u8, usize)> = self.entries.iter().enumerate().filter_map(|(i, e)| tier(e, q).map(|t| (t, i))).collect();
+        if q.is_empty() {
+            return hits.into_iter().map(|(_, i)| i).take(200).collect();
+        }
+        // The best match first: the groups in the order of their best row
+        // (each group stays together under its title), the rows of a group
+        // by how well they match, the list's own order after that. "Ports"
+        // runs Ports, not the first command whose letters it contains.
+        let best = |g: Group| hits.iter().filter(|(_, i)| self.entries[*i].group == g).map(|(t, i)| (*t, *i)).min().unwrap_or((u8::MAX, usize::MAX));
+        let mut ranked: Vec<((u8, usize), u8, usize)> = hits.iter().map(|&(t, i)| (best(self.entries[i].group), t, i)).collect();
+        ranked.sort();
+        ranked.into_iter().map(|(_, _, i)| i).take(200).collect()
     }
 
     /// Jump mode: recent rows on an empty query; typed, worktrees then
@@ -480,6 +485,32 @@ fn project_icon(v: ProjectView) -> &'static str {
         ProjectView::Manifest => "file-text",
         ProjectView::Memory => "book-open",
         ProjectView::Skills => "puzzle",
+    }
+}
+
+/// How well an entry matches the query (lower is better; `None`: not at
+/// all): the label itself, a label that starts with it, a word of the label
+/// that does, the label holding it, its letters in order, then the detail
+/// or the key hint.
+fn tier(e: &Entry, q: &str) -> Option<u8> {
+    if q.is_empty() {
+        return Some(0);
+    }
+    let label = e.label.to_lowercase();
+    if label == q {
+        Some(0)
+    } else if label.starts_with(q) {
+        Some(1)
+    } else if label.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(q)) {
+        Some(2)
+    } else if label.contains(q) {
+        Some(3)
+    } else if fuzzy(&label, q) {
+        Some(4)
+    } else if e.detail.to_lowercase().contains(q) || e.hint.to_lowercase().contains(q) {
+        Some(5)
+    } else {
+        None
     }
 }
 
@@ -646,5 +677,18 @@ mod tests {
         assert!(super::fuzzy("pull requests", "prq"));
         assert!(super::fuzzy("new task", "nt"));
         assert!(!super::fuzzy("memory", "mx"));
+    }
+
+    #[test]
+    fn the_label_typed_ranks_before_scattered_letters() {
+        use super::{Command, Entry, Group, Lead, tier};
+        let e = |label: &str| Entry::new(Group::Suggested, Lead::Icon("x"), label.into(), "", false, Command::NewTask);
+        let q = "ports";
+        let jump = tier(&e("Jump to worktree or session"), q);
+        assert!(tier(&e("Ports"), q) < tier(&e("Ports panel"), q));
+        assert!(tier(&e("Ports panel"), q) < tier(&e("Open ports"), q));
+        assert!(tier(&e("Open ports"), q) < jump);
+        assert_eq!(jump, Some(4), "scattered letters still match");
+        assert_eq!(tier(&e("Memory"), q), None);
     }
 }

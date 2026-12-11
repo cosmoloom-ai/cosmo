@@ -10,7 +10,7 @@ import { div } from "gpui-kit";
 import { Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, QUICK, enter, fade, field, ico, kbd, modal, probe, row, sectionLabel, shield } from "../lib/kit.js";
+import { QUICK, SLOW, enter, fade, field, ico, kbd, modal, probe, row, sectionLabel, shield } from "../lib/kit.js";
 import { focusPoint } from "../lib/tasks.js";
 
 const HEAD = 30;
@@ -121,7 +121,8 @@ export default class QuickOpen extends Surface {
       )
       .child(list);
 
-    // The scrim fades in; the dialog settles from just above.
+    // The scrim fades in; the dialog rises 8 px into place, as every
+    // dialog of the window's overlay layer (the palette's) does.
     return fade(
       this,
       cx,
@@ -133,7 +134,7 @@ export default class QuickOpen extends Surface {
         .items_center()
         .child(shield("qo-shield"))
         .child(probe(div().id("qo-scrim").absolute().inset_0(), "qo-scrim").on_click(() => this.do("close")))
-        .child(div().mt(96).max_h_full().flex().flex_col().min_h_0().pb(16).child(enter(this, cx, box, "quick-open-in", 0, -6, BASE))),
+        .child(div().mt(96).max_h_full().flex().flex_col().min_h_0().pb(16).child(enter(this, cx, box, "quick-open-in", 0, 8, SLOW))),
       "quick-open-scrim-in",
       QUICK,
     );

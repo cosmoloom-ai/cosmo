@@ -99,6 +99,17 @@ fn glyph(item: &InboxItem, run: Option<&RunInfo>) -> Glyph {
     }
 }
 
+/// An answer the app wrote itself (stored in English) in the language
+/// shown; what the user typed stays as typed.
+fn reply_text(r: &str) -> String {
+    match r {
+        "Allowed once" => t("chat.allowed_once"),
+        "Denied" => t("chat.denied"),
+        "Answered in the terminal" => t("inbox.answered_in_terminal"),
+        _ => r.to_string(),
+    }
+}
+
 fn item(root: &Path, ws: &str, i: &InboxItem, run: Option<&RunInfo>) -> Item {
     let name = run.map(|r| if r.crew_id.is_some() && r.parent.is_none() { r.role.clone() } else { r.agent.label().to_string() }).unwrap_or_else(|| i.from.split(" \u{b7} ").last().unwrap_or(&i.from).to_string());
     let place = [ws.to_string(), run.and_then(|r| r.branch.clone()).unwrap_or_default()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" \u{b7} ");
@@ -115,7 +126,7 @@ fn item(root: &Path, ws: &str, i: &InboxItem, run: Option<&RunInfo>) -> Item {
         place,
         text,
         full: long.then_some(full),
-        reply: i.reply.clone(),
+        reply: i.reply.as_deref().map(reply_text),
         ago: ago(i.created),
         glyph: glyph(i, run),
         options: i.body.lines().filter_map(|l| l.trim().strip_prefix("- ").map(str::to_string)).take(4).collect(),

@@ -986,5 +986,9 @@
   "cleanup.keep_archive_script": "has an archive script",
   "cleanup.reason_merged": "merged",
   "cleanup.reason_unchanged": "no changes",
-  "cleanup.reason_inactive": "inactive"
+  "cleanup.reason_inactive": "inactive",
+  "ago.now": "now",
+  "ago.minutes": "{n}m",
+  "ago.hours": "{n}h",
+  "ago.days": "{n}d"
 }
