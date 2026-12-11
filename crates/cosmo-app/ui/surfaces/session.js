@@ -18,7 +18,7 @@ import { div } from "gpui-kit";
 import { MessageScroller, MessageScrollerState } from "gpui-component";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, MEDIUM, SEMIBOLD, agentGlyph, avatar, btn, btnIcon, chip, col, crewGlyph, empty, enter, field, floatMenu, hit, ico, iconButton, menuLabel, menuRow, Menus, menuSep, modal, modalFooter, probe, row, seg, segmented, shield, withTip } from "../lib/kit.js";
+import { BASE, MEDIUM, SEMIBOLD, agentGlyph, avatar, btn, btnIcon, chip, col, crewGlyph, empty, enter, field, floatMenu, hit, ico, iconButton, menuLabel, menuRow, Menus, menuSep, modal, modalFooter, overWindow, probe, row, seg, segmented, shield, withTip } from "../lib/kit.js";
 import { nums, selText } from "../lib/session.js";
 import { Rows } from "../session/chat.js";
 import { composer } from "../session/composer.js";
@@ -73,13 +73,27 @@ export default class Session extends Surface {
     const glyph = r.crew ? crewGlyph(r.crew, 20, "head") : agentGlyph(r.agent, 20, "head");
     const sep = () => div().size(3).rounded_full().bg(p.fg4).flex_none();
     const stateColor = { working: p.accent_text, waiting: p.st_wait_text, error: p.st_err }[r.status] ?? p.fg3;
-    // Each part gives way (cut with an ellipsis, whole in its hover label)
-    // in a narrow header instead of being clipped at the edge.
-    const part = (icon, text) => withTip(row().gap(4).min_w(28).flex_shrink(2).child(ico(icon, 12, p.fg3)).child(div().min_w_0().truncate().child(text)), text);
-    let meta = row().gap(6).mt(1).text_size(12).line_height("18px").text_color(p.fg3).whitespace_nowrap().overflow_hidden().child(div().flex_none().font_weight(MEDIUM).text_color(stateColor).child(r.state));
-    if (r.branch) meta = meta.child(sep()).child(withTip(row().gap(4).min_w(48).flex_shrink(1).child(ico("git-branch", 12, p.fg3)).child(div().min_w_0().truncate().child(r.branch)), r.branch));
-    meta = meta.child(sep()).child(withTip(div().min_w(24).flex_shrink(3).truncate().child(r.agent_line), r.agent_line)).child(sep()).child(part("shield", r.access)).child(sep()).child(div().flex_none().child(r.ago));
-    if (r.sleeping) meta = meta.child(sep()).child(part("moon-star", t("session.sleeping")));
+    // The state and the branch come first (a long branch is cut with an
+    // ellipsis, whole in its hover label); the agent, the access mode, the
+    // time and "sleeping" follow as whole parts, each with its dot, and a
+    // part with no room left drops out of sight (it wraps onto a hidden
+    // line) instead of being clipped half-way at the edge.
+    const unit = (el) => row().flex_none().gap(6).child(sep()).child(el);
+    const part = (icon, text) => withTip(row().gap(4).child(ico(icon, 12, p.fg3)).child(div().child(text)), text);
+    let lead = row().flex_shrink(1).min_w_0().gap(6).child(div().flex_none().font_weight(MEDIUM).text_color(stateColor).child(r.state));
+    if (r.branch) lead = lead.child(sep()).child(withTip(row().gap(4).min_w(48).flex_shrink(1).child(ico("git-branch", 12, p.fg3)).child(div().min_w_0().truncate().child(r.branch)), r.branch));
+    const tail = row()
+      .flex_1()
+      .min_w_0()
+      .h(18)
+      .flex_wrap()
+      .gap_x(6)
+      .overflow_hidden()
+      .child(unit(withTip(div().max_w(180).truncate().child(r.agent_line), r.agent_line)))
+      .child(unit(part("shield", r.access)))
+      .child(unit(div().child(r.ago)))
+      .when(r.sleeping, (d) => d.child(unit(part("moon-star", t("session.sleeping")))));
+    const meta = row().gap(6).mt(1).text_size(12).line_height("18px").text_color(p.fg3).whitespace_nowrap().overflow_hidden().child(lead).child(tail);
     const title = r.renaming
       ? field(this, `rename-${r.id}`, {
           value: r.title,
@@ -233,7 +247,7 @@ export default class Session extends Surface {
       .text_size(12)
       .text_color(p.fg3)
       .child(ico("chevron-right", 12, p.fg3))
-      .child(div().min_w_0().truncate().child(mm.command));
+      .child(withTip(div().min_w_0().truncate().child(mm.command), mm.command));
     const pane = div()
       .flex_1()
       .min_w_0()
@@ -431,7 +445,7 @@ export default class Session extends Surface {
     const head = row()
       .gap(8)
       .child(btnIcon("sub-back", "arrow-left", t("chat.back_to_chat"), "ghost", true, th).on_click(() => this.op("sub_back")))
-      .child(div().flex_1().min_w_0().truncate().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(s.title));
+      .child(withTip(div().flex_1().min_w_0().truncate().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(s.title), s.title));
     const turns = s.turns.map((turn, i) => {
       const el = div().text_size(13).line_height("22px").whitespace_normal().child(selText(`sub${i}`, turn.text));
       return turn.user ? div().px(12).py(8).rounded(10).bg(p.bubble).text_color(p.fg).child(el) : div().text_color(p.fg).child(el);
@@ -495,6 +509,7 @@ export default class Session extends Surface {
                 placeholder: t("chat.annotate_note", { n: mk.n }),
                 onChange: (text) => this.op("an_note", { id: mk.id, text }),
                 onEnter: () => this.op("an_done"),
+                onEscape: () => this.op("an_close"),
               }),
             ),
         )
@@ -523,9 +538,10 @@ export default class Session extends Surface {
           .gap(6)
           .child(tool("tool-pin", false, "map-pin", t("chat.annotate_pin")))
           .child(tool("tool-box", true, "square-dashed", t("chat.annotate_box")))
-          .child(div().flex_1().min_w_0().text_size(12).text_color(p.fg3).truncate().child(t("chat.annotate_hint"))),
+          .child(withTip(div().flex_1().min_w_0().text_size(12).text_color(p.fg3).truncate().child(t("chat.annotate_hint")), t("chat.annotate_hint"))),
       )
-      .child(div().flex().justify_center().bg(p.bg_sunk).rounded(8).p(8).child(div().w(a.w).h(a.h).flex_none().child(Native.new("annotate-canvas", { kind: "annotate_canvas", v: this.v }))))
+      // The picture at most at its fitted size, smaller in a small window.
+      .child(div().flex().justify_center().bg(p.bg_sunk).rounded(8).p(8).child(div().w_full().max_w(a.w).flex().justify_center().child(probe(div().w_full().flex().justify_center(), "annotate-canvas").child(Native.new("annotate-canvas", { kind: "annotate_canvas", v: this.v })))))
       .children(notes);
     const footer = modalFooter(
       div(),
@@ -535,17 +551,10 @@ export default class Session extends Surface {
         .child(btn("annotate-done", t(a.saving ? "chat.annotate_saving" : "chat.annotate_done"), "primary", true, th).on_click(() => this.op("an_done"))),
       p,
     );
-    const box = modal(th).w(808).max_h(760).child(head).child(body).child(footer);
-    return div()
-      .absolute()
-      .inset_0()
-      .bg(p.scrim)
-      .flex()
-      .flex_col()
-      .items_center()
-      .justify_center()
-      .child(shield("annotate-scrim"))
-      .child(enter(this, cx, box, "annotate-in", 0, 8, BASE));
+    // Over the whole window (not only the chat column, which can be
+    // narrow beside Changes), fitting inside it.
+    const box = modal(th).w(808).max_w_full().max_h(760).max_h_full().min_h_0().child(head).child(body).child(footer);
+    return overWindow(this, cx, "annotate", box, th, { pad: 16 });
   }
 
   emptyState(e, th) {

@@ -537,7 +537,9 @@ impl AgentsView {
         } else {
             None
         };
-        let images: Vec<Value> = self.waiting_images(&r.id, cx).into_iter().map(|(p, removable)| json!({ "path": p.to_string_lossy(), "removable": removable })).collect();
+        // `path` as the draft names it (the ops take it back), `file` the
+        // picture's file (a name relative to the session's folder).
+        let images: Vec<Value> = self.waiting_images(&r.id, cx).into_iter().map(|(p, removable)| json!({ "path": p.to_string_lossy(), "file": self.image_file(&p, cx).to_string_lossy(), "removable": removable })).collect();
         json!({
             "fs": self.chat_text(cx),
             "width": self.state.read(cx).prefs.chat.width.px(),

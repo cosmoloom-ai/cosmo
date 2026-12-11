@@ -48,6 +48,8 @@ pub(crate) enum Tool {
 pub(crate) struct Annotation {
     /// The path as the draft names it.
     source: String,
+    /// The file it names (a relative name is under the session's folder).
+    file: PathBuf,
     image: Arc<Image>,
     pub(super) size: (u32, u32),
     /// Each mark: its shape, its note, and the number its note field is
@@ -166,8 +168,18 @@ impl AgentsView {
         pasted.into_iter().map(|p| (p, true)).chain(named.into_iter().map(|p| (p, false))).collect()
     }
 
+    /// The file an image the draft names is: a relative name (`@shot.png`)
+    /// is under the session's folder, where the agent reads it.
+    pub(super) fn image_file(&self, path: &Path, cx: &App) -> PathBuf {
+        if path.is_absolute() {
+            return path.to_path_buf();
+        }
+        self.run(cx).map(|r| r.cwd.join(path)).unwrap_or_else(|| path.to_path_buf())
+    }
+
     pub(super) fn open_annotation(&mut self, path: String, cx: &mut Context<Self>) {
-        let read = std::fs::read(&path);
+        let file = self.image_file(Path::new(&path), cx);
+        let read = std::fs::read(&file);
         let loaded = read.ok().and_then(|bytes| {
             let size = crate::editor::viewers::image_size(&bytes)?;
             let format = crate::editor::viewers::image_format(&path)?;
@@ -175,7 +187,7 @@ impl AgentsView {
         });
         match loaded {
             Some((image, size)) => {
-                self.extras.annotate = Some(Annotation { source: path, image, size, marks: vec![], next_mark: 0, tool: Tool::Pin, drag: None, bounds: Rc::new(Cell::new(Bounds::default())), saving: false });
+                self.extras.annotate = Some(Annotation { source: path, file, image, size, marks: vec![], next_mark: 0, tool: Tool::Pin, drag: None, bounds: Rc::new(Cell::new(Bounds::default())), saving: false });
             }
             None => self.state.update(cx, |s, _| s.toast(t("chat.annotate_unreadable"), true)),
         }
@@ -229,7 +241,7 @@ impl AgentsView {
         }
         a.saving = true;
         let marks: Vec<Mark> = a.marks.iter().map(|(shape, note, _)| Mark { shape: *shape, note: note.clone() }).collect();
-        let (source, size) = (PathBuf::from(&a.source), a.size);
+        let (source, size) = (a.file.clone(), a.size);
         let original = a.source.clone();
         let dir = self.state.read(cx).ws.as_ref().map(|w| w.store.runs_dir()).unwrap_or_else(std::env::temp_dir);
         let job = blocking(cx, move || -> anyhow::Result<(PathBuf, String)> {
@@ -275,8 +287,12 @@ impl AgentsView {
     pub(super) fn annotate_canvas(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(a) = self.extras.annotate.as_ref() else { return div().into_any_element() };
         let (w, h) = (a.size.0.max(1) as f32, a.size.1.max(1) as f32);
-        let s = (AREA.0 / w).min(AREA.1 / h).min(1.);
-        let (dw, dh) = (w * s, h * s);
+        let fit = (AREA.0 / w).min(AREA.1 / h).min(1.);
+        let (dw, dh) = (w * fit, h * fit);
+        // At most that size; narrower in a narrow window (the dialog fits
+        // the window): the marks scale with the width the image was drawn at.
+        let drawn = f32::from(a.bounds.get().size.width);
+        let s = if drawn > 1. { (drawn / w).min(fit) } else { fit };
         let red = crate::theme::hex(0xff3b30);
         let white = crate::theme::hex(0xffffff);
         let badge = |n: usize, x: f32, y: f32| {
@@ -314,7 +330,11 @@ impl AgentsView {
         }
         let cell = a.bounds.clone();
         let tracker = canvas(
-            move |bounds, _, _| {
+            move |bounds, window, _| {
+                // A new size draws the marks again at its scale.
+                if cell.get().size != bounds.size {
+                    window.refresh();
+                }
                 cell.set(bounds);
                 bounds
             },
@@ -325,9 +345,10 @@ impl AgentsView {
         div()
             .id("annotate-image")
             .relative()
-            .flex_none()
-            .w(px(dw))
-            .h(px(dh))
+            .w_full()
+            .max_w(px(dw))
+            .max_h(px(dh))
+            .aspect_ratio(w / h)
             .cursor_crosshair()
             .child(img(a.image.clone()).size_full())
             .child(tracker)

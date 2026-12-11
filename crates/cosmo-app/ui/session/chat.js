@@ -9,7 +9,7 @@
 
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
-import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, card, col, dots, hit, ico, kbd, probe, row, statusDot } from "../lib/kit.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, card, col, dots, hit, ico, kbd, probe, row, statusDot, withTip } from "../lib/kit.js";
 import { askCard, nums, selText } from "../lib/session.js";
 
 /** The ✓ / doing / to-do steps of a plan at text size `size`. */
@@ -48,7 +48,7 @@ function noteRow(r, p) {
     .text_size(12)
     .text_color(p.fg3)
     .child(ico(r.ok ? "check" : "x", 12, p.fg3))
-    .child(div().flex_1().min_w_0().truncate().child(selText(`n${r.ix}`, r.text)));
+    .child(withTip(div().flex_1().min_w_0().truncate().child(selText(`n${r.ix}`, r.text)), r.text));
 }
 
 /** Code quoted into a message: header (file · lines) above the code. */
@@ -71,7 +71,7 @@ function quoteCard(q, th) {
         .text_size(12)
         .text_color(p.fg2)
         .child(ico("file-text", 12, p.fg3))
-        .child(div().min_w_0().truncate().child(q.name))
+        .child(withTip(div().min_w_0().truncate().child(q.name), q.name))
         .child(div().flex_none().font_family(th.fonts.mono).text_size(11).text_color(p.fg3).child(q.range)),
     )
     .child(
@@ -189,7 +189,7 @@ export class Rows {
           .hover((s) => s.text_color(p.fg2))
           .child(ico(r.open ? "chevron-down" : "chevron-right", 12, p.fg3))
           .child(div().flex_none().child(r.label))
-          .when(!!r.last, (d) => d.child(div().flex_1().min_w_0().truncate().font_family(this.th.fonts.mono).child(r.last)))
+          .when(!!r.last, (d) => d.child(withTip(div().flex_1().min_w_0().truncate().font_family(this.th.fonts.mono).child(r.last), r.last)))
           .on_click(() => this.op("steps", { ix: r.ix }));
       case "starting":
         return hit("chat-starting").flex().gap(8).items_center().text_size(13).text_color(p.fg3).child(ico("square-terminal", 14, p.fg3)).child(r.label);
@@ -211,7 +211,7 @@ export class Rows {
           .text_size(13)
           .text_color(p.fg2)
           .child(dots("working"))
-          .child(div().min_w_0().truncate().child(r.label))
+          .child(withTip(div().min_w_0().truncate().child(r.label), r.label))
           .child(div().flex_none().text_color(p.fg3).child(r.ago))
           .child(kbd("Esc", this.th));
       case "twait":
@@ -389,7 +389,9 @@ export class Rows {
               .border_b_1()
               .border_color(p.card_line)
               .child(ico("file-text", 14, p.fg3))
-              // The folder gives way first; the counts never overlap the name.
+              // The folder gives way first (it shrinks twenty times as fast),
+              // then the name, cut with an ellipsis; the counts never
+              // overlap it.
               .child(
                 row()
                   .flex_1()
@@ -398,8 +400,9 @@ export class Rows {
                   .whitespace_nowrap()
                   .font_weight(MEDIUM)
                   .text_size(13)
-                  .child(div().min_w_0().flex_shrink(1).truncate().text_color(p.fg3).font_weight(400).child(r.dir))
-                  .child(div().min_w_0().flex_shrink_0().truncate().text_color(p.fg).child(r.name)),
+                  .child(div().min_w_0().flex_shrink(20).truncate().text_color(p.fg3).font_weight(400).child(r.dir))
+                  .child(div().min_w_0().flex_shrink(1).truncate().text_color(p.fg).child(r.name))
+                  .tooltip(`${r.dir}${r.name}`),
               )
               .child(nums(r.added, r.removed, th)),
           )
@@ -540,8 +543,8 @@ export class Rows {
       .when(r.has_output, (d) => d.cursor_pointer().hover((s) => s.bg(p.hover)))
       .when(r.marked, (d) => d.bg(p.active))
       .child(div().w(14).flex().justify_center().child(lead))
-      .child(div().flex_shrink_0().max_w(260).truncate().font_weight(SEMIBOLD).text_size(13).child(selText(`tn${r.ix}`, r.name)))
-      .child(div().flex_1().min_w_0().truncate().font_family(th.fonts.mono).text_size(12).text_color(p.fg2).child(selText(`ti${r.ix}`, r.input)));
+      .child(withTip(div().flex_shrink_0().max_w(260).truncate().font_weight(SEMIBOLD).text_size(13).child(selText(`tn${r.ix}`, r.name)), r.name))
+      .child(withTip(div().flex_1().min_w_0().truncate().font_family(th.fonts.mono).text_size(12).text_color(p.fg2).child(selText(`ti${r.ix}`, r.input)), r.input));
     if (r.sub) {
       head = head.child(
         btn(`sub-open-${r.ix}`, t("chat.open_subagent"), "ghost", true, th).on_click((_e, cx) => {
