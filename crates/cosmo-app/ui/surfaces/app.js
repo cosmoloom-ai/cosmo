@@ -40,6 +40,22 @@ export default class App extends Surface {
     /** The page's enter animation: the kind of place last drawn, and how many switches. */
     this.place = null;
     this.placeSwitches = 0;
+    /** The one-shot animation key each slot uses now (`slotKey`). */
+    this.slotKeys = new Map();
+  }
+
+  /**
+   * `key` is now the one-shot animation key of `slot` (the open dialog,
+   * its scrim, the page, the sidebar's slide). Each carries a counter that
+   * only moves on, so the key it replaces never comes back: it leaves
+   * `entered`, which would otherwise grow by one for every dialog opened
+   * while the window lives.
+   */
+  slotKey(slot, key) {
+    const prev = this.slotKeys.get(slot);
+    if (prev !== undefined && prev !== key) this.entered.delete(prev);
+    this.slotKeys.set(slot, key);
+    return key;
   }
 
   op(op, extra) {
@@ -120,7 +136,7 @@ export default class App extends Surface {
     const column = div().h_full().flex_none().overflow_hidden().child(view("sidebar"));
     const a = side.anim;
     if (!a) return column;
-    const key = `side-slide-${a.toggle}`;
+    const key = this.slotKey("side", `side-slide-${a.toggle}`);
     const started = this.entered.has(key);
     if (!started) {
       this.pendingEnter = this.pendingEnter ?? [];
@@ -149,7 +165,7 @@ export default class App extends Surface {
     }
     const page = view("place");
     if (!motion) return page;
-    return enter(this, cx, div().size_full().child(page), `${motion}-${this.placeSwitches}`, 0, 6, BASE);
+    return enter(this, cx, div().size_full().child(page), this.slotKey("page", `${motion}-${this.placeSwitches}`), 0, 6, BASE);
   }
 
   /**
@@ -164,8 +180,8 @@ export default class App extends Surface {
       .absolute()
       .inset_0()
       .when(!!ov.closable, (d) => d.on_click(() => this.op("close_overlay")));
-    const dialog = enter(this, cx, col().pt(top).pb(16).max_h(vh).child(view("overlay")), `overlay-in-${ov.kind}-${ov.n}`, 0, 8, SLOW);
-    return fade(this, cx, this.layer(th, "overlay").child(scrim).child(dialog), `scrim-in-${ov.kind}-${ov.n}`, QUICK);
+    const dialog = enter(this, cx, col().pt(top).pb(16).max_h(vh).child(view("overlay")), this.slotKey("overlay", `overlay-in-${ov.kind}-${ov.n}`), 0, 8, SLOW);
+    return fade(this, cx, this.layer(th, "overlay").child(scrim).child(dialog), this.slotKey("scrim", `scrim-in-${ov.kind}-${ov.n}`), QUICK);
   }
 
   /** A full-window layer on the scrim colour that keeps the mouse from what is under it. */
