@@ -19,9 +19,11 @@ Code: `ui/surfaces/app.js, app/root.rs`. Wave 10 (group 10a).
 - Welcome screen: at 1000x680 a long recent list ran off the bottom of the window. Cause: the list's column could not shrink; it now scrolls in the room left.
 - When the focused element left the tree (a field closing, the agent picker's step ending) no element had the keyboard: shortcuts and Escape died until a click. Cause: nothing handled GPUI's focus-lost; `CosmoApp::focus_lost` gives the keyboard to the closest focusable ancestor, else onboarding, else the open dialog, else the app.
 - The pet stayed over the crash report, confirmations, onboarding, What's new, the Inbox drawer and the bell panel. Cause: its `show` only looked at the overlay; it now also waits for those and for anything drawn over the window.
+- Page menus (a place's `viewMenu`, the sidebar's menus, a composer chip's menu) closed on a press outside but not on Escape (wave 11b). Cause: the keyboard stays at the app root while such a menu is open, so no key handler of the menu heard Escape. Fixed in the kit: every kit menu notes itself while drawn (`menu_esc`), and one keystroke interceptor closes the topmost one on Escape before the focused element sees the key; with no menu open Escape is unchanged.
 
 ## Tests
 
+- `e2e_tests/menus.rs` › `escape_closes_page_menus_and_a_select_before_its_dialog` (wave 11b: Plan's more menu, Git's branch menu, a select in Settings)
 - e2e_tests::shell::the_window_script_lays_out_its_layers (existing)
 - e2e_tests::layers::the_welcome_screen_opens_a_recent_folder (new)
 - e2e_tests::layers::onboarding_keeps_the_keyboard_and_its_confirmation_answers_escape (new)
