@@ -56,18 +56,6 @@ impl ProjectView {
         }
     }
 
-    pub fn icon(self) -> gpui_kit::assets::IconName {
-        use gpui_kit::assets::IconName as I;
-        match self {
-            ProjectView::Plan => I::ListChecks,
-            ProjectView::Diagrams => I::Shapes,
-            ProjectView::Screens => I::Monitor,
-            ProjectView::Code => I::FileCode,
-            ProjectView::Manifest => I::FileText,
-            ProjectView::Memory => I::BookOpen,
-            ProjectView::Skills => I::Puzzle,
-        }
-    }
 }
 
 /// How an Allow once / Deny card is answered.

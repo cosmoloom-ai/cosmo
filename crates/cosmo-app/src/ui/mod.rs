@@ -124,22 +124,6 @@ pub fn ref_chip(text: impl Into<SharedString>, head: bool, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// Monospace code chip, e.g. a rule code.
-pub fn code(text: impl Into<SharedString>, cx: &App) -> Div {
-    let p = pal(cx);
-    row()
-        .h(px(20.))
-        .px(px(6.))
-        .rounded(px(4.))
-        .bg(p.bubble)
-        .font_family(MONO)
-        .text_size(px(11.))
-        .text_color(p.fg2)
-        .flex_none()
-        .whitespace_nowrap()
-        .child(text.into())
-}
-
 /// Keyboard hint: 18 px, outlined, 11 px.
 pub fn kbd(text: impl Into<SharedString>, cx: &App) -> Div {
     let p = pal(cx);
@@ -331,11 +315,6 @@ pub fn clickable(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful
         .when(!selected, |d| d.hover(|s| s.bg(p.hover)))
 }
 
-/// Square 28 px icon button with a tooltip.
-pub fn icon_button(id: impl Into<ElementId>, name: IconName, tip: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
-    icon_button_sized(id, name, tip, 28., 16., cx)
-}
-
 pub fn icon_button_sized(id: impl Into<ElementId>, name: IconName, tip: impl Into<SharedString>, size: f32, icon_size: f32, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     let tip: SharedString = tip.into();
@@ -400,32 +379,6 @@ pub fn btn_icon(id: impl Into<ElementId>, name: IconName, label: impl Into<Share
     btn(id, "", kind, small, cx).child(ico(name, if small { 12. } else { 14. }, color)).child(label)
 }
 
-/// Older call sites: primary or outlined, with an optional leading icon.
-pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, name: Option<IconName>, primary: bool, cx: &App) -> Stateful<Div> {
-    let p = pal(cx);
-    let kind = if primary { Btn::Primary } else { Btn::Secondary };
-    let label: SharedString = label.into();
-    hit(id)
-        .h(px(28.))
-        .px(px(12.))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.))
-        .rounded(px(6.))
-        .text_size(px(13.))
-        .font_weight(if primary { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .flex_none()
-        .map(|d| match kind {
-            Btn::Primary => d.bg(p.accent).text_color(p.accent_fg).hover(|s| s.bg(p.accent_hover)),
-            _ => d.when(!p.dark, |d| d.bg(p.sheet)).text_color(p.fg).border_1().border_color(p.line_strong).hover(|s| s.bg(p.hover)),
-        })
-        .when_some(name, |d, n| d.child(icon(n).size(px(14.)).text_color(if primary { p.accent_fg } else { p.fg2 })))
-        .child(label)
-}
-
 /// Chip, 24 px: outlined or ghost.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum ChipKind {
@@ -458,30 +411,6 @@ pub fn chip(id: impl Into<ElementId>, label: impl Into<SharedString>, lead: Opti
         .hover(|s| s.bg(p.hover))
         .when_some(lead, |d, n| d.child(ico(n, 12., fg)))
         .child(label.into())
-}
-
-/// Switch, 32×18, teal when on.
-pub fn switch(id: impl Into<ElementId>, on: bool, cx: &App) -> Stateful<Div> {
-    let p = pal(cx);
-    let knob = if on && p.dark { crate::theme::hex(0x062320) } else { crate::theme::hex(0xffffff) };
-    hit(id)
-        .w(px(32.))
-        .h(px(18.))
-        .flex_none()
-        .rounded(px(9.))
-        .relative()
-        .cursor_pointer()
-        .bg(if on { p.accent } else { p.line_strong })
-        .child(
-            div()
-                .absolute()
-                .top(px(2.))
-                .left(px(if on { 16. } else { 2. }))
-                .size(px(14.))
-                .rounded_full()
-                .bg(knob)
-                .shadow(vec![BoxShadow { color: alpha(crate::theme::hex(0x000000), 0.2), offset: point(px(0.), px(1.)), blur_radius: px(2.), spread_radius: px(0.), inset: false }]),
-        )
 }
 
 /// A text field drawn as the design's input: 32 px, inset border,

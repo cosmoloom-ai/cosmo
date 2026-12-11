@@ -16,22 +16,9 @@
 use crate::state::AppState;
 use crate::ui::*;
 use cosmo_core::integrations::{self as integ, Auth, Connection, Credential, Integrations, Keychain, Provider, Ureq};
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
-
-/// The icon of a provider.
-pub fn provider_icon(p: Provider) -> IconName {
-    match p {
-        Provider::Linear => IconName::ListTodo,
-        Provider::Jira => IconName::Layers,
-        Provider::GitLab => IconName::GitMerge,
-        Provider::Bitbucket => IconName::Box,
-        Provider::AzureDevOps => IconName::Cloud,
-        Provider::Gitea => IconName::Server,
-    }
-}
 
 /// The same icon as the script names it.
 fn icon_name(p: Provider) -> &'static str {

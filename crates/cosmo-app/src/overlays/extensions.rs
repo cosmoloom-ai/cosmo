@@ -16,14 +16,11 @@
 
 use crate::pages::report;
 use crate::state::AppState;
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::skill_places::{self, Action, Mode, Plan, Reason, Scope};
 use cosmo_core::skills::{self, SkillSource};
 use cosmo_core::plugins::PreviewKind;
 use cosmo_core::user_plugins::{self, Prepared, UserPlugin};
-use gpui_kit::component::Sizable as _;
-use gpui_kit::component::switch::Switch;
 use gpui_kit::*;
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -50,60 +47,6 @@ fn action_label(a: Action) -> String {
         Action::LeftAlone(Reason::Changed) => "skills.left_changed",
         Action::LeftAlone(Reason::Other) => "skills.left_other",
     })
-}
-
-/// Install review: every location, the agents that read it, and
-/// what happens to each skill there; a Replace switch on each copy that is
-/// left alone. `toggle` records a Replace choice.
-pub fn plan_sections<V: 'static>(plan: &Plan, replace: &BTreeSet<PathBuf>, toggle: impl Fn(&mut V, PathBuf, bool, &mut Context<V>) + Clone + 'static, cx: &mut Context<V>) -> Vec<AnyElement> {
-    let p = pal(cx);
-    let mut sections: Vec<AnyElement> = vec![];
-    for (di, d) in plan.destinations.iter().enumerate() {
-        let ops: Vec<_> = plan.at(d).collect();
-        if ops.is_empty() {
-            continue;
-        }
-        let same = ops.iter().filter(|o| o.action == Action::NoChange).count();
-        let mut rows: Vec<AnyElement> = vec![];
-        for (oi, op) in ops.iter().filter(|o| o.action != Action::NoChange).enumerate() {
-            let left = matches!(op.action, Action::LeftAlone(_));
-            let on = replace.contains(&op.path);
-            let path = op.path.clone();
-            let toggle = toggle.clone();
-            rows.push(
-                row()
-                    .h(px(30.))
-                    .gap(px(10.))
-                    .child(div().w(px(190.)).flex_none().truncate().font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg).child(op.skill.clone()))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(if left { p.st_wait_text } else { p.fg2 }).child(action_label(op.action)))
-                    .when(left, |r| {
-                        r.child(
-                            row()
-                                .gap(px(6.))
-                                .flex_none()
-                                .child(div().text_size(px(12.)).text_color(p.fg3).child(t("skills.replace")))
-                                .child(Switch::new(SharedString::from(format!("rep-{di}-{oi}"))).checked(on).with_size(gpui_kit::component::Size::Small).tooltip(t("skills.replace_hint")).on_click(cx.listener(move |this, v: &bool, _, cx| {
-                                    toggle(this, path.clone(), *v, cx);
-                                    cx.notify();
-                                }))),
-                        )
-                    })
-                    .into_any_element(),
-            );
-        }
-        if same > 0 {
-            rows.push(div().h(px(26.)).flex().items_center().text_size(px(12.)).text_color(p.fg3).child(tf("skills.up_to_date_n", &[("n", &same.to_string())])).into_any_element());
-        }
-        sections.push(
-            col()
-                .gap(px(2.))
-                .child(div().font_family(crate::fonts::MONO).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(root_label(plan, &d.root)))
-                .when(!d.agents.is_empty(), |c| c.child(div().text_size(px(12.)).text_color(p.fg3).whitespace_normal().child(d.agents.join(", "))))
-                .child(col().pt(px(6.)).children(rows))
-                .into_any_element(),
-        );
-    }
-    sections
 }
 
 /// The toast after applying a plan.
