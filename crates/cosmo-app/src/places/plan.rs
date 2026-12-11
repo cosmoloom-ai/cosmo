@@ -1,12 +1,17 @@
-//! Project › Plan: Intent → Requirements → Tasks in three columns, plus the
-//! optional design steps the user adds (architecture & diagrams, database,
-//! API contracts, UI design, documents), each on its own page.
+//! Project › Plan: Manifest → Intent → Requirements → Tasks, each on its own
+//! page, plus the optional design steps the user adds (architecture &
+//! diagrams, database, API contracts, UI design, documents), also pages of
+//! their own. The pages are listed under Plan in the Project column and in
+//! the stepper at the top.
 //!
-//! The intent can come from a short interview (questions answered inline);
-//! requirements are edited in place and keep their ids; tasks are generated
-//! without duplicates. Selecting a requirement highlights its tasks and the
-//! other way round. A folder with code and no plan offers "Analyse this
-//! project" in place — never a popup.
+//! The Manifest comes first: it picks the platform (web, mobile, desktop)
+//! and the rules every later step is made for (`pages::standards`, placed
+//! here as `plan-manifest`). The intent can come from a short interview
+//! (questions answered inline); requirements are edited in place and keep
+//! their ids; tasks are generated without duplicates. Traceability crosses
+//! the pages: a requirement links to its tasks (the Tasks page marks them),
+//! a task to its requirements. A folder with code and no plan offers
+//! "Analyse this project" on the Intent page — never a popup.
 //!
 //! Drawn by the UI script `ui/surfaces/plan.js`; this entity is its
 //! controller. The text fields (intent, answers, a requirement's text and
@@ -15,12 +20,14 @@
 
 use super::natives::{self, on};
 use crate::jsui;
+use crate::pages::standards::ManifestPage;
 use crate::state::{AppState, Place};
 use crate::ui::*;
 use cosmo_core::model::ago;
 use cosmo_core::pipeline::{self, Fresh, Interview, Job, Need, PipelineState, Priority, ProjectType, ReqKind, Requirement, Step};
 use cosmo_core::tasks::{self, Task, TaskStatus};
-use cosmo_core::{manifest, providers};
+use cosmo_core::manifest::{self, Platform};
+use cosmo_core::providers;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -31,15 +38,50 @@ pub enum PlanEvent {
     OpenDiagram(String),
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum View {
-    Flow,
+/// The Plan's pages, in the order of the flow.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Page {
+    Manifest,
+    Intent,
+    Requirements,
     Step(Step),
+    Tasks,
+}
+
+impl Page {
+    /// The name the scripts and the Project column use.
+    pub fn key(self) -> String {
+        match self {
+            Page::Step(s) => format!("{s:?}"),
+            p => format!("{p:?}"),
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Page> {
+        [Page::Manifest, Page::Intent, Page::Requirements, Page::Tasks].into_iter().find(|p| p.key() == key).or_else(|| step_of(key).map(Page::Step))
+    }
+}
+
+/// A Plan page as the Project column lists it.
+#[derive(Serialize)]
+pub struct PageItem {
+    pub page: String,
+    pub label: String,
+    pub icon: &'static str,
+    pub count: usize,
+    /// Made (a manifest, an intent, requirements, tasks, a step that ran).
+    pub done: bool,
+    /// Its sources changed since it was made.
+    pub stale: bool,
 }
 
 pub struct PlanView {
     state: Entity<AppState>,
-    view: View,
+    page: Page,
+    /// The Manifest page, made when it is first shown.
+    manifest: Option<Entity<ManifestPage>>,
+    manifest_in_use: bool,
+    platforms: Vec<Platform>,
     /// The intent field's text, its `rev` (bumped when Rust sets it) and
     /// whether it has the keyboard (a change on disk waits until it is left).
     intent: String,
@@ -97,13 +139,17 @@ fn step_of(key: &str) -> Option<Step> {
     Step::ALL.into_iter().find(|s| format!("{s:?}") == key)
 }
 
-fn step_from_env(name: &str) -> Option<Step> {
+fn page_from_env(name: &str) -> Option<Page> {
     Some(match name.to_ascii_lowercase().as_str() {
-        "architecture" | "diagrams" => Step::Architecture,
-        "database" | "erd" => Step::Database,
-        "api" => Step::Api,
-        "ui" => Step::UiDesign,
-        "docs" | "documents" => Step::Documents,
+        "manifest" => Page::Manifest,
+        "intent" => Page::Intent,
+        "requirements" | "reqs" => Page::Requirements,
+        "tasks" => Page::Tasks,
+        "architecture" | "diagrams" => Page::Step(Step::Architecture),
+        "database" | "erd" => Page::Step(Step::Database),
+        "api" => Page::Step(Step::Api),
+        "ui" => Page::Step(Step::UiDesign),
+        "docs" | "documents" => Page::Step(Step::Documents),
         _ => return None,
     })
 }
@@ -117,11 +163,14 @@ impl PlanView {
                 this.reload(cx);
             }
         })];
-        // Developer aid for screenshots: open a step page directly.
-        let view = std::env::var("COSMO_PLAN_VIEW").ok().and_then(|v| step_from_env(&v)).map(View::Step).unwrap_or(View::Flow);
+        // Developer aid for screenshots: open a page directly.
+        let forced = std::env::var("COSMO_PLAN_VIEW").ok().and_then(|v| page_from_env(&v));
         let mut this = Self {
             state,
-            view,
+            page: forced.unwrap_or(Page::Intent),
+            manifest: None,
+            manifest_in_use: false,
+            platforms: vec![],
             intent,
             intent_rev: 0,
             intent_focused: false,
@@ -148,8 +197,76 @@ impl PlanView {
             _subs: subs,
         };
         this.reload(cx);
+        if forced.is_none() {
+            this.page = this.first_open_page();
+        }
         this.check_offer(cx);
         this
+    }
+
+    /// Where the Plan opens: the first part of the flow not made yet
+    /// (a new project starts at the Manifest, to pick its platform).
+    fn first_open_page(&self) -> Page {
+        let has_intent = !self.intent.trim().is_empty();
+        if !self.manifest_in_use && !has_intent && self.reqs.is_empty() {
+            Page::Manifest
+        } else if !has_intent {
+            Page::Intent
+        } else if self.reqs.is_empty() {
+            Page::Requirements
+        } else {
+            Page::Tasks
+        }
+    }
+
+    pub fn page(&self) -> Page {
+        self.page
+    }
+
+    /// Show a page (the Project column, a link between pages).
+    pub fn show(&mut self, page: Page, cx: &mut Context<Self>) {
+        if page != self.page {
+            self.save_intent(cx);
+            self.save_req_edits(cx);
+            self.page = page;
+        }
+        cx.notify();
+    }
+
+    /// The pages in flow order: Manifest, Intent, Requirements, the optional
+    /// steps the user added, Tasks.
+    pub fn pages(&self) -> Vec<Page> {
+        let mut v = vec![Page::Manifest, Page::Intent, Page::Requirements];
+        v.extend(self.pstate.enabled().into_iter().map(Page::Step));
+        v.push(Page::Tasks);
+        v
+    }
+
+    /// The pages for the Project column.
+    pub fn page_items(&self, cx: &App) -> Vec<PageItem> {
+        let ws = self.state.read(cx).ws.clone();
+        self.pages()
+            .into_iter()
+            .map(|p| {
+                let (label, icon, count, done, stale) = match p {
+                    Page::Manifest => (t("project.manifest"), "file-text", 0, self.manifest_in_use, false),
+                    Page::Intent => (t("flow.step_intent"), "lightbulb", 0, !self.intent.trim().is_empty(), false),
+                    Page::Requirements => {
+                        let stale = ws.as_ref().is_some_and(|w| pipeline::requirements_fresh(&w.store, &self.pstate) == Fresh::Update);
+                        (t("flow.step_reqs"), "list-todo", self.reqs.len(), !self.reqs.is_empty(), stale)
+                    }
+                    Page::Tasks => {
+                        let stale = ws.as_ref().is_some_and(|w| pipeline::tasks_fresh(&w.store, &self.pstate) == Fresh::Update);
+                        (t("flow.step_tasks"), "list-checks", self.tasks.len(), !self.tasks.is_empty(), stale)
+                    }
+                    Page::Step(s) => {
+                        let stale = ws.as_ref().is_some_and(|w| pipeline::step_fresh(&w.store, &self.pstate, s) == Fresh::Update);
+                        (t(s.key()), step_icon(s), 0, self.pstate.step(s).ran_at > 0, stale)
+                    }
+                };
+                PageItem { page: p.key(), label, icon, count, done, stale }
+            })
+            .collect()
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
@@ -157,6 +274,9 @@ impl PlanView {
         if let Some(w) = self.state.read(cx).ws.clone() {
             self.reqs = pipeline::requirements(&w.store);
             self.tasks = tasks::load(&w.store);
+            let m = manifest::load(&w.store);
+            self.manifest_in_use = m.in_use();
+            self.platforms = m.platforms();
             self.pstate = pipeline::state(&w.store);
             self.ptype = self.pstate.project_type.unwrap_or(self.ptype);
             let interview = pipeline::interview(&w.store);
@@ -488,12 +608,12 @@ impl PlanView {
     fn set_step_enabled(&mut self, step: Step, on: bool, cx: &mut Context<Self>) {
         let Some(w) = self.state.read(cx).ws.clone() else { return };
         let _ = pipeline::update_state(&w.store, |s| s.steps.entry(step).or_default().enabled = on);
-        self.view = if on {
-            View::Step(step)
-        } else if self.view == View::Step(step) {
-            View::Flow
+        self.page = if on {
+            Page::Step(step)
+        } else if self.page == Page::Step(step) {
+            Page::Requirements
         } else {
-            self.view
+            self.page
         };
         self.reload(cx);
     }
@@ -659,31 +779,87 @@ impl PlanView {
 
     // ---- what the script draws ---------------------------------------------
 
+    /// The stepper: every page of the flow, the current one active.
     fn stepper(&self, cx: &App) -> Vec<StepSnap> {
-        let has_intent = !self.intent.trim().is_empty();
-        let ws = self.state.read(cx).ws.clone();
-        let flow = |label: String, done: bool, num: &str, is_tasks: bool| StepSnap { label, icon: None, done, num: num.into(), view: "flow".into(), stale: false, active: false, removable: None, is_tasks };
-        let mut steps = vec![flow(t("flow.step_intent"), has_intent, "1", false), flow(t("flow.step_reqs"), !self.reqs.is_empty(), "2", false)];
-        for s in self.pstate.enabled() {
-            let stale = ws.as_ref().is_some_and(|w| pipeline::step_fresh(&w.store, &self.pstate, s) == Fresh::Update);
-            steps.push(StepSnap {
-                label: t(s.key()),
-                icon: Some(step_icon(s)),
-                done: self.pstate.step(s).ran_at > 0,
-                num: String::new(),
-                view: format!("{s:?}"),
-                stale,
-                active: self.view == View::Step(s),
-                removable: Some(format!("{s:?}")),
-                is_tasks: false,
-            });
+        let mut n = 0;
+        self.page_items(cx)
+            .into_iter()
+            .map(|it| {
+                let page = Page::from_key(&it.page).unwrap_or(Page::Intent);
+                let step = matches!(page, Page::Step(_));
+                if !step {
+                    n += 1;
+                }
+                StepSnap {
+                    label: it.label,
+                    icon: step.then_some(it.icon),
+                    done: it.done,
+                    num: if step { String::new() } else { n.to_string() },
+                    active: page == self.page,
+                    removable: step.then(|| it.page.clone()),
+                    is_tasks: page == Page::Tasks,
+                    stale: it.stale,
+                    view: it.page,
+                }
+            })
+            .collect()
+    }
+
+    /// The page's way on: make the next part when it is missing, else go to it.
+    fn next(&self) -> Option<NextSnap> {
+        let go = |page: Page, label: String| Some(NextSnap { label, icon: "arrow-right", primary: false, page: page.key() });
+        match self.page {
+            Page::Manifest => go(Page::Intent, t("flow.step_intent")),
+            Page::Intent if self.reqs.is_empty() => Some(NextSnap { label: t("plan.derive"), icon: "sparkles", primary: true, page: Page::Requirements.key() }),
+            Page::Intent => go(Page::Requirements, t("flow.step_reqs")),
+            Page::Requirements if self.tasks.is_empty() && !self.reqs.is_empty() => {
+                Some(NextSnap { label: t("flow.generate_tasks"), icon: "list-checks", primary: true, page: Page::Tasks.key() })
+            }
+            Page::Requirements | Page::Step(_) => {
+                let pages = self.pages();
+                let at = pages.iter().position(|p| *p == self.page)?;
+                let to = *pages.get(at + 1)?;
+                go(to, self.page_label(to))
+            }
+            Page::Tasks => None,
         }
-        steps.push(flow(t("flow.step_tasks"), !self.tasks.is_empty(), "3", true));
-        let current_flow = if !has_intent { 0 } else if self.reqs.is_empty() { 1 } else { steps.len() - 1 };
-        if self.view == View::Flow {
-            steps[current_flow].active = true;
+    }
+
+    fn page_label(&self, p: Page) -> String {
+        match p {
+            Page::Manifest => t("project.manifest"),
+            Page::Intent => t("flow.step_intent"),
+            Page::Requirements => t("flow.step_reqs"),
+            Page::Tasks => t("flow.step_tasks"),
+            Page::Step(s) => t(s.key()),
         }
-        steps
+    }
+
+    /// "Next" on a page: make what is missing (requirements from the
+    /// intent, tasks from the requirements), then show the next page.
+    fn go_next(&mut self, cx: &mut Context<Self>) {
+        let Some(next) = self.next() else { return };
+        let Some(page) = Page::from_key(&next.page) else { return };
+        if next.primary {
+            match page {
+                Page::Requirements => {
+                    // No intent: say so and stay.
+                    let empty = self.intent.trim().is_empty();
+                    self.derive(cx);
+                    if empty {
+                        return;
+                    }
+                }
+                Page::Tasks => self.generate(cx),
+                _ => {}
+            }
+        }
+        self.show(page, cx);
+    }
+
+    /// The platform the Manifest fixed, for the header.
+    fn platform_snap(&self) -> PlatformSnap {
+        PlatformSnap { label: self.platforms.iter().map(|p| t(p.key())).collect::<Vec<_>>().join(" + "), none: self.platforms.is_empty() }
     }
 
     fn intent_snap(&self) -> IntentSnap {
@@ -769,6 +945,7 @@ impl PlanView {
                 let run = runs.iter().find(|r| r.task_id.as_deref() == Some(&task.id));
                 rows.push(TaskSnap {
                     i: ix,
+                    reqs: task.requirements.clone(),
                     id: task.id.clone(),
                     title: task.title.clone(),
                     status: natives::status_key(status),
@@ -853,20 +1030,25 @@ impl PlanView {
     }
 
     fn props(&self, cx: &App) -> Props {
+        let filter = self.selected_req.as_ref().and_then(|id| self.reqs.iter().find(|r| &r.id == id)).map(|r| FilterSnap {
+            id: r.id.clone(),
+            text: r.text.clone(),
+            n: self.tasks.iter().filter(|t| t.requirements.contains(&r.id)).count(),
+        });
         Props {
-            view: match self.view {
-                View::Flow => "flow".into(),
-                View::Step(s) => format!("{s:?}"),
-            },
+            page: self.page.key(),
             busy: self.busy.as_ref().map(|b| b.to_string()),
+            platform: self.platform_snap(),
+            next: self.next(),
+            filter,
             stepper: self.stepper(cx),
             steps_menu: Step::ALL.iter().map(|&s| StepMenu { key: format!("{s:?}"), label: t(s.key()), icon: step_icon(s), on: self.pstate.step(s).enabled }).collect(),
             intent: self.intent_snap(),
             reqs: self.reqs_snap(cx),
             tasks: self.tasks_snap(cx),
-            step: match self.view {
-                View::Step(s) => Some(self.step_snap(s, cx)),
-                View::Flow => None,
+            step: match self.page {
+                Page::Step(s) => Some(self.step_snap(s, cx)),
+                _ => None,
             },
         }
     }
@@ -883,6 +1065,29 @@ struct StepSnap {
     active: bool,
     removable: Option<String>,
     is_tasks: bool,
+}
+
+#[derive(Serialize)]
+struct NextSnap {
+    label: String,
+    icon: &'static str,
+    /// Makes the next part first (requirements, tasks).
+    primary: bool,
+    page: String,
+}
+
+#[derive(Serialize)]
+struct PlatformSnap {
+    label: String,
+    none: bool,
+}
+
+/// The requirement whose tasks the Tasks page marks.
+#[derive(Serialize)]
+struct FilterSnap {
+    id: String,
+    text: String,
+    n: usize,
 }
 
 #[derive(Serialize)]
@@ -958,6 +1163,8 @@ struct ReqsSnap {
 #[derive(Serialize)]
 struct TaskSnap {
     i: usize,
+    /// The requirement ids it traces to (links on the selected task).
+    reqs: Vec<String>,
     id: String,
     title: String,
     status: &'static str,
@@ -1030,8 +1237,11 @@ struct StepPage {
 
 #[derive(Serialize)]
 struct Props {
-    view: String,
+    page: String,
     busy: Option<String>,
+    platform: PlatformSnap,
+    next: Option<NextSnap>,
+    filter: Option<FilterSnap>,
     stepper: Vec<StepSnap>,
     steps_menu: Vec<StepMenu>,
     intent: IntentSnap,
@@ -1132,27 +1342,51 @@ impl Render for PlanView {
             self.intent = text;
             self.intent_rev += 1;
         }
-        if let View::Step(s) = self.view
+        if let Page::Step(s) = self.page
             && !self.pstate.step(s).enabled
             && std::env::var("COSMO_PLAN_VIEW").is_err()
         {
-            self.view = View::Flow;
+            self.page = Page::Requirements;
+        }
+        // The Manifest page is a page of its own, placed inside the Plan's.
+        if self.page == Page::Manifest {
+            let m = match &self.manifest {
+                Some(m) => m.clone(),
+                None => {
+                    let m = cx.new(|cx| ManifestPage::new(self.state.clone(), window, cx));
+                    self.manifest = Some(m.clone());
+                    m
+                }
+            };
+            natives::put_view("plan-manifest", m);
         }
         let me = cx.entity().downgrade();
         let surface = jsui::surface("plan", "plan")
             .props(self.props(cx))
             .on("view", on(&me, |this, p: ViewArg, _, cx| {
-                this.view = step_of(&p.view).map(View::Step).unwrap_or(View::Flow);
-                cx.notify();
+                if let Some(page) = Page::from_key(&p.view) {
+                    this.show(page, cx);
+                }
             }))
-            .on("regen", on(&me, |this, _: Value, _, cx| if this.reqs.is_empty() { this.derive(cx) } else { this.generate(cx) }))
+            .on("next", on(&me, |this, _: Value, _, cx| this.go_next(cx)))
+            .on("show_tasks", on(&me, |this, p: Id, _, cx| {
+                // The requirement stays selected: the Tasks page marks its tasks.
+                this.save_req_edits(cx);
+                this.selected_task = None;
+                this.selected_req = Some(p.id);
+                this.show(Page::Tasks, cx);
+            }))
+            .on("show_req", on(&me, |this, p: Id, _, cx| {
+                this.show(Page::Requirements, cx);
+                this.select_req(Some(p.id), cx);
+            }))
+            .on("clear_filter", on(&me, |this, _: Value, _, cx| this.select_req(None, cx)))
             .on("ask", on(&me, |this, _: Value, _, cx| this.ask_questions(cx)))
             .on("derive", on(&me, |this, _: Value, _, cx| this.derive(cx)))
             .on("generate", on(&me, |this, _: Value, _, cx| this.generate(cx)))
             .on("offer", on(&me, |this, _: Value, _, cx| {
                 this.offer = true;
-                this.view = View::Flow;
-                cx.notify();
+                this.show(Page::Intent, cx);
             }))
             .on("step_enabled", on(&me, |this, p: StepOn, _, cx| {
                 if let Some(s) = step_of(&p.step) {

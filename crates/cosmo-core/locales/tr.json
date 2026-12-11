@@ -734,6 +734,8 @@
   "rules.pick_first": "Kurallarını görmek için bir proje türü seçin.",
   "rules.preset": "Proje türü",
   "rules.preset_hint": "Bir ya da daha fazlasını seçin",
+  "rules.platform": "{platform} için: diyagramlar, ekranlar, gereksinimler ve görevler bu platforma göre yapılır.",
+  "rules.no_platform": "Henüz platform yok: ajanlar tahmin etmesin diye Web, Mobil ya da Masaüstü'nü işaretleyin.",
   "rules.project_folder": "Klasörler",
   "rules.project_hint": "Bu klasörlerdeki dosyalar bu projenin kurallarına uyar; en özel klasör kazanır. Klasörleri virgülle ayırın.",
   "rules.project_name": "Ad",

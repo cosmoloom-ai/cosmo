@@ -671,10 +671,11 @@ fn corrupt_tasks_file_is_kept_aside_without_a_popup() {
     assert!(ui.close());
 }
 
-/// The design flow with a fake one-shot agent: the intent from a short
-/// interview, requirements from the intent, tasks from the requirements
-/// (each traced to its requirement); selecting a requirement marks its
-/// task. Nothing calls a real model.
+/// The design flow with a fake one-shot agent, page by page: a new
+/// project opens at the Manifest; the intent from a short interview,
+/// requirements from the intent, tasks from the requirements (each traced
+/// to its requirement); a requirement links to its task on the Tasks page
+/// and the task back to it. Nothing calls a real model.
 #[test]
 fn plan_intent_requirements_tasks_and_traceability() {
     let Some(_g) = setup() else { return };
@@ -704,6 +705,10 @@ fn plan_intent_requirements_tasks_and_traceability() {
     ui.pump(300);
     let store = ui.read(|s| s.ws.clone()).unwrap().store;
 
+    // A new project starts at the Manifest (the platform first); every
+    // page is listed under Plan.
+    assert!(ui.bounds("page-intent").is_none() && ui.bounds("plan-manifest").is_some(), "the Manifest page opens first");
+    ui.click("plan-Intent");
     ui.click_text("intent-text");
     ui.type_text("A todo app");
     ui.click("ask-q");
@@ -712,23 +717,34 @@ fn plan_intent_requirements_tasks_and_traceability() {
     ui.wait("the intent", 30, |_| cosmo_core::pipeline::intent(&store).contains("todo app for small teams"));
     assert!(cosmo_core::pipeline::interview(&store).questions.is_empty(), "the interview is cleared");
     ui.pump(300);
-    ui.click("derive");
+    // "Write requirements" at the intent's foot writes them and goes on.
+    ui.click("intent-next");
     ui.wait("the requirements", 30, |_| cosmo_core::pipeline::requirements(&store).len() == 3);
     ui.pump(300);
-    ui.click("gen");
+    assert!(ui.bounds("page-reqs").is_some(), "the Requirements page shows");
+    ui.click("reqs-next");
     ui.wait("the tasks", 30, |_| cosmo_core::tasks::load(&store).len() == 3);
     let tasks = cosmo_core::tasks::load(&store);
     assert!(tasks.iter().all(|t| t.requirements.len() == 1), "every task traces to a requirement");
     assert!(cosmo_core::pipeline::uncovered(&cosmo_core::pipeline::requirements(&store), &tasks).is_empty());
 
-    // Traceability: R-001 marks exactly its one task; clicking again clears it.
+    // Traceability across pages: R-001's link opens the Tasks page with
+    // exactly its one task marked; clearing the marks clears them.
     ui.pump(300);
     let marked = |ui: &mut Ui| (0..6).filter(|i| ui.bounds(&format!("linked-{i}")).is_some()).count();
+    assert!(ui.bounds("page-tasks").is_some(), "the Tasks page shows");
     assert_eq!(marked(&mut ui), 0);
+    ui.click("plan-Requirements");
     ui.click("req-head-0");
-    assert_eq!(marked(&mut ui), 1, "the selected requirement's task is marked");
-    ui.click("req-head-0");
+    ui.click("show-tasks");
+    assert!(ui.bounds("page-tasks").is_some(), "the link goes to the Tasks page");
+    assert_eq!(marked(&mut ui), 1, "the requirement's task is marked");
+    ui.click("clear-filter");
     assert_eq!(marked(&mut ui), 0);
+    // And back: a selected task links to its requirement, opened on its page.
+    ui.click("task-0");
+    ui.click("task-req-0");
+    assert!(ui.bounds("page-reqs").is_some() && ui.bounds("show-tasks").is_some(), "the task's requirement is open");
     assert!(ui.read(|s| s.toast.as_ref().is_none_or(|(_, err)| !err)), "no error: {:?}", ui.read(|s| s.toast.clone()));
     assert!(ui.close());
 }

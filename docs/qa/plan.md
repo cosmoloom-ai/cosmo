@@ -1,6 +1,9 @@
 # QA: Project › Plan
 
-Intent, Requirements and Tasks as columns (or a step page), the stepper, Regenerate and the more menu.
+Manifest, Intent, Requirements, the optional design steps and Tasks, each a page of its own (listed
+under Plan in the Project column and in the stepper), the platform chip, the way on at each page's
+foot, Regenerate and the more menu. Until the Plan pages, Intent, Requirements and Tasks were three
+columns of one page and the Manifest a Project item of its own.
 
 ## Checked
 
@@ -12,7 +15,9 @@ Intent, Requirements and Tasks as columns (or a step page), the stepper, Regener
 - [x] Hover, active and disabled states of every button, segment, toggle and row; menus drop in (kit `enter`), reduced motion turns them off (kit motion)
 - [x] Shortcuts (Ctrl+K, Ctrl+N, Ctrl+,) work after the surface's dialogs and menus close
 - [x] The columns fit the page: in a narrow window they shrink to their minimums and the Project column gives way; nothing scrolls sideways (wave 11b)
-- [x] Requirement selection marks its tasks
+- [x] Requirement selection marks its tasks; across pages since the Plan pages: an open requirement's
+  "n tasks" link opens Tasks with them marked (a banner to clear the marks), a selected task links to
+  its requirements
 
 ## Defects found and fixed
 
@@ -20,10 +25,13 @@ Intent, Requirements and Tasks as columns (or a step page), the stepper, Regener
 
 - Wave 11b: beside the Project column at 1000x680 (sidebar showing) the three columns needed 800 px of 490 and the page scrolled sideways. Root cause: fixed column widths in a sideways-scrolling box. Fixed: the columns shrink (Intent 260 → 150, Requirements 300 → 190, Tasks the rest, at least 190) and the Project column gives way for Plan (200 → 150); headers cut their title and button labels (whole in tooltips), Refine's label is cut, a ready task's Run button shows over the row's end on hover instead of taking room from the title.
 
+- Plan pages: the "next" button at a page's foot sat at the bottom right, under the app's notices
+  ("3 requirements"), and a click went to the notice. Fixed: it is on the left.
+
 ## Tests
 
 - `e2e_tests.rs` › `plan_intent_requirements_tasks_and_traceability`; `e2e_tests/design.rs` (existing)
-- `e2e_tests/fit.rs` › `git_and_plan_fit_the_smallest_window_beside_the_sidebar` (wave 11b): the three columns end inside the page and keep their minimums, the Project column's rows fit it
+- `e2e_tests/fit.rs` › `git_and_plan_fit_the_smallest_window_beside_the_sidebar` (wave 11b; since the Plan pages): each page ends inside the page beside the Project column, whose rows fit it
 
 ## Screenshots
 

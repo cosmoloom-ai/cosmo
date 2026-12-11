@@ -1,6 +1,8 @@
 //! Manifest: the engineering rules agents follow, picked per project type
-//! (Web, Desktop, Library, CLI, Embedded, FPGA, AI/ML), each rule Required
-//! or Recommended. Optional: without a manifest agents work like a plain
+//! (Web, Mobile, Desktop, Library, CLI, Embedded, FPGA, AI/ML), each rule
+//! Required or Recommended. Web, Mobile and Desktop also fix the platform
+//! every diagram, screen, requirement and task is made for. The first page
+//! of the Plan (placed by `places::plan`). Optional: without a manifest agents work like a plain
 //! editor. A workspace can hold several projects (folder + presets); agents
 //! get the rules of the project their task touches. Nothing is enforced.
 
@@ -9,7 +11,7 @@ use crate::jsui;
 use crate::places::natives::{self, on};
 use crate::state::AppState;
 use crate::ui::*;
-use cosmo_core::manifest::{self, Group, Level, Manifest, Preset, Project, Scope};
+use cosmo_core::manifest::{self, Group, Level, Manifest, Platform, Preset, Project, Scope};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -103,6 +105,8 @@ struct Props {
     scanning: bool,
     presets: Vec<PresetTile>,
     pick_any: bool,
+    /// The platforms the ticked presets fix ("" when none does).
+    platform: String,
     changed: bool,
     apply_label: String,
     found: Option<Vec<Found>>,
@@ -389,6 +393,12 @@ impl ManifestPage {
             scanning: self.scanning,
             presets,
             pick_any: !self.pick.is_empty(),
+            platform: {
+                let mut ps: Vec<Platform> = self.pick.iter().filter_map(|p| Platform::of(*p)).collect();
+                ps.sort();
+                ps.dedup();
+                ps.iter().map(|p| t(p.key())).collect::<Vec<_>>().join(" + ")
+            },
             changed: self.pick != scope_presets,
             apply_label: if scope_presets.is_empty() { t("rules.use_presets") } else { t("rules.apply") },
             found,

@@ -734,6 +734,8 @@
   "rules.pick_first": "Pick a project type to see its rules.",
   "rules.preset": "Project type",
   "rules.preset_hint": "Pick one or more",
+  "rules.platform": "Made for {platform}: diagrams, screens, requirements and tasks follow this platform.",
+  "rules.no_platform": "No platform yet: tick Web, Mobile or Desktop so agents design for it instead of guessing.",
   "rules.project_folder": "Folders",
   "rules.project_hint": "Files in these folders follow this project's rules; the most specific folder wins. Separate folders with commas.",
   "rules.project_name": "Name",
