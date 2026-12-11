@@ -15,6 +15,7 @@ describes the architecture; `crates/cosmo-app/src/jsui/` is the code.
 - [Tests and selectors](#tests-and-selectors)
 - [Scripts ship inside the binary](#scripts-ship-inside-the-binary)
 - [Working on scripts](#working-on-scripts)
+- [Performance](#performance)
 - [Rules](#rules)
 
 ## What runs where
@@ -45,8 +46,16 @@ crate::jsui::surface("confirm", "confirm-surface")
     .on("ok", move |_payload, window, cx| ok(window, cx)) // the call site's callbacks
 ```
 
-The element keeps its script view alive while it is drawn under that id and drops it when it is
-not. Props are compared every frame; a change re-renders the surface.
+The element keeps its script view while it is drawn under that id. When it is not drawn any more
+the script view waits in a pool (per window and script) and the next surface of the same script
+takes it: the script starts afresh, as after a load, but nothing is loaded again (a load is a new
+module generation, which the script engine keeps until the app quits). `Surface` does it: the
+mounted instance draws through a fresh instance of its class (`renew`; the surface draws nothing
+for the one frame until it exists), and the one that drew before runs its optional `dispose()`
+when the surface leaves the screen (`park`): a surface that holds timers or retained fields lets
+them go there (the Inbox's reply fields, the pet's timer). While pooled a surface reads no topic,
+hears no event and keeps no callbacks. Props are compared every frame; a change re-renders the
+surface.
 
 ```js
 import { Surface } from "../lib/surface.js";
@@ -166,9 +175,9 @@ no workspace open it draws the welcome screen (Open folder with its shortcut, re
 
 Script loads (debug build, `perf_root`): 5 at start before the window was a script (sidebar,
 strip, toasts, status bar, page; a feature tip made 6), 3 now (window, sidebar, page). A page
-of another kind, an overlay or the Inbox drawer still loads its own script when it opens: a
-surface's script view lives while it is drawn (`jsui::surface`), so a place switched away from
-loads again when it comes back.
+of another kind, an overlay or the Inbox drawer loads its script the first time it shows; after
+that its script view comes from the pool (see [A surface](#a-surface)): a place switched back
+to, a dialog opened again load nothing (`perf_root`: 0 loads per place switch and per reopen).
 
 ## The bridge
 
@@ -332,9 +341,12 @@ surface was last given (`e2e_tests/chat_keys.rs` reads the session's find bar th
 ## Scripts ship inside the binary
 
 `build.rs` embeds every `ui/**/*.js`. The runtime loads applications from a folder, so a load
-writes the embedded scripts into a new folder with an unguessable name under the user's own Cosmo
-folder (owner-only on Unix, every file created new), loads them and removes the folder. What runs
-is always what was built in; scripts never use dynamic `import()`. Users change colours only
+writes the embedded scripts its entry needs (the surface's script and everything it imports,
+directly or not: `bundle::needed`) into a new folder with an unguessable name under the user's own
+Cosmo folder (owner-only on Unix, every file created new), loads them and removes the folder. What
+runs is always what was built in; scripts never use dynamic `import()`. Every load is a new module
+generation that the script engine keeps until the app quits, which is why surfaces are pooled
+rather than loaded again (see [A surface](#a-surface)). Users change colours only
 (theme and overrides), never layouts or scripts.
 
 ## Working on scripts
@@ -344,6 +356,85 @@ Debug builds only: `COSMO_UI_DEV=1` loads `crates/cosmo-app/ui/` straight from t
 to load keeps the view that worked, with the error over it; an error in `render` shows on the
 surface; nothing takes the app down. In dev mode the runtime writes `ui/gpui-kit.d.ts`
 (git-ignored) with every element, style method and the `cosmo` module's types for editors.
+
+## Performance
+
+`e2e_tests/perf.rs` measures the script layer (`cargo test [--release] -p cosmo-app --bin
+cosmo-desktop -- --ignored perf_ --nocapture --test-threads 1`): app start, the Inbox drawer, the
+window's surfaces and loads (`perf_root`), a sidebar with 50 sessions, a chat of 2 000 items,
+Settings, a file tree of 10 000 files, a theme fade and `COSMO_PERF_CYCLES` (1 000) open/close
+cycles of 13 overlays. Each phase reports the draw alone and the whole cycle (the app's own work
+included) as average/p95, the script renders and what they were for, named spans (`jsui::prof`)
+and blocking work on the drawing thread (`cosmo_core::perf`, every file read included). Release
+builds record no selectors, so there the tests check the app's state instead. The test platform
+draws headless: a frame here is layout, prepaint and paint without the GPU.
+
+Wave 9 (Windows, release build, the JIT on; "before" is `a477cd3` with the same tests, "after"
+the branch's end). Single runs vary by ±15 % (the system scans every file the staging writes).
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Cold start, process start → first frame (real binary, median of 6; pre-script UI `ebf5ffe`: 348 ms) | 712 ms | 470 ms |
+| Script loads at start (staging / evaluation of 3 surfaces) | 164.7 / 38 ms | 14 / 65 ms |
+| One surface load (stage + evaluate + mount) | 71–161 ms | 25–55 ms |
+| Settings opened again (key → frame) | 85–132 ms | 7–9 ms |
+| Inbox drawer, first open | 85 ms | 42 ms |
+| Loads per place switch / per overlay reopened (`perf_root`) | 1–2 / 1 | 0 / 0 |
+| 1 000 cycles × 13 overlays: loads | 3 903 after 300 cycles | 14 |
+| … open, average (p95) per overlay | 180–260 ms (535–711), growing | 14–37 ms (20–54) |
+| … private memory after 10 cycles → at the end | 54 → 858 MB after 300 cycles (+2.7 GB at 1 000 by its slope) | 37 → 55.5 MB |
+| Idle frame, no session on screen | 0.45–0.52 ms | 0.48–0.53 ms |
+| Idle frame, session + Changes + 50-session sidebar (p95) | 4.94 ms (6.51) | 5.39 ms (7.29) |
+| Chat of 2 000 items: still / scroll frame (p95) | 3.02 (3.78) / 2.89 (3.56) ms | 2.80 (3.54) / 2.33 (2.57) ms |
+| Chat: state notify, whole cycle (p95) | 6.59 (7.85) ms | 5.00 (6.25) ms |
+| Settings still / notify frame | 2.35 / 1.55 ms | 1.28 / 1.24 ms |
+| File tree of 10 000: place open / listed / still frame | 143 / 887 / 0.69 ms | 61 / 665 / 0.92 ms |
+| Theme fade, ms per frame (worst) | 8.29 (10.93) | 9.17 (12.98) |
+| Script renders with nothing changed (still, notify, scroll phases) | 0 | 0 |
+| File reads on the drawing thread per frame with a session on screen | 1 (`computer-use.json`) | 0 |
+| Processes started for the setup guide's CLI check | PowerShell every 30 s | none (registry read) |
+
+What changed and why:
+
+- **Staging writes only what the entry imports** (`bundle::needed`). Every load wrote all 82
+  scripts and removed them again; file creation, the system's scan and removal were most of a
+  load. Sharing one staged folder between the loads of one frame was measured too (start: 12.9
+  against 15.9 ms median) and left out: within the noise.
+- **Surfaces are pooled** (see [A surface](#a-surface)). Every load is a module generation the
+  engine keeps until the app quits (~206 KB each): reopening dialogs and switching places grew the
+  app by ~0.8 GB per 300 cycles and slowed every open. A pooled script view reads no topic, hears
+  no event and keeps no callbacks; its retained handles are released when it leaves the screen
+  (the runtime holds at most 10 000).
+- **The session header** read `computer-use.json` on every draw; it reads it again only when the
+  file changed (`computer::session_allowed_cached`). The gate that answers an agent still reads
+  the file each time.
+- **The CLI-on-PATH check** started PowerShell every half minute; it reads `HKCU\Environment`.
+- **An overlay's subscription** is held in one slot (`overlay_sub`, `bell_sub`) instead of a list
+  that grew by one per opening.
+
+Measured and left as it is (the gain is small or the cost is elsewhere):
+
+- Topic snapshots: a sidebar snapshot of 50 sessions costs 0.3 ms to build and compare;
+  `serde_json::Value` equality and the per-frame props compare (≤ 0.1 ms) do not justify hashing
+  or per-field versions. A state notify that changes nothing renders no script; the one render in
+  the first notifies after start is the sidebar's worktree list arriving from the background.
+- Per-frame Rust work around the scripts is ≤ 0.35 ms (the session's model 0.2 ms, the window's
+  props 0.02 ms); the rest of a frame is materializing descriptions (1–2 ms with a session) and
+  GPUI's layout and paint.
+- HostValue copies per `state()` read: only during script renders, which cost milliseconds.
+- Theme fade: every frame re-renders the surfaces on screen (9 ms per frame with four); resolving
+  colours natively would need the scripts to use token names.
+- The `activity`/`git`/`ports` producers and the 400 ms tick: no blocking work on the drawing
+  thread was recorded with an agent running (`gh pr list`, every two minutes, runs off it).
+
+Build times seen on the way (16 cores, not on an idle machine; a clean and an incremental dev
+build on an idle machine were not measured): a release build of the app and the CLI with every
+dependency built 7 min 18 s (12 jobs); a release rebuild after a change in `cosmo-app` 2 min 7 s;
+a debug test build after a change in `cosmo-app` 32–42 s.
+
+Open: cold start is 122 ms over the pre-script UI (three script loads, 80 ms, and the first
+script renders); after 1 000 cycles of every overlay private memory still grows by ~1.4 KB per
+opening (+18 MB over 12 870 openings).
 
 ## Rules
 
