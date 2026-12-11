@@ -167,9 +167,9 @@ pub fn ghostty_config_paths() -> Vec<PathBuf> {
     let xdg = std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from).filter(|p| !p.as_os_str().is_empty());
     let mut dirs = Vec::new();
     if cfg!(windows) {
-        dirs.push(xdg.or_else(|| std::env::var_os("LOCALAPPDATA").map(PathBuf::from)).unwrap_or(home.clone()).join("ghostty"));
-        if let Some(roaming) = std::env::var_os("APPDATA") {
-            dirs.push(PathBuf::from(roaming).join("ghostty"));
+        dirs.push(xdg.or_else(crate::home::local_app_data).unwrap_or(home.clone()).join("ghostty"));
+        if let Some(roaming) = crate::home::app_data() {
+            dirs.push(roaming.join("ghostty"));
         }
     } else {
         dirs.push(xdg.unwrap_or_else(|| home.join(".config")).join("ghostty"));
@@ -272,8 +272,8 @@ pub fn import_ghostty() -> Option<GhosttyImport> {
 /// `~/.warp/themes`, `$XDG_DATA_HOME/warp-terminal/themes`.
 pub fn warp_theme_dirs() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        dirs.push(PathBuf::from(appdata).join("warp").join("Warp").join("data").join("themes"));
+    if let Some(appdata) = crate::home::app_data() {
+        dirs.push(appdata.join("warp").join("Warp").join("data").join("themes"));
     }
     if let Some(home) = crate::term_settings::home() {
         dirs.push(home.join(".warp").join("themes"));

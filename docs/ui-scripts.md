@@ -214,7 +214,8 @@ ellipsis), `shield` (swallows the mouse over its parent, Rust's `occlude`), `flo
 precedes it in a column, just over it with `up`, or at `{ x, y }`; a menu with no room below opens
 over its trigger, `above` px up, never covering it; `priority` orders layers),
 `layer` (its children over the whole window, sized as it: dialogs), `dots` (the working dots, with
-a label), `tip` (a tooltip) and `field` (a text field, `jsui/field.rs`). Every surface's menus,
+a label), `tip` (a tooltip), `field` (a text field, `jsui/field.rs`) and `menu_esc` (an open
+menu that Escape closes, see [The kit](#the-kit)). Every surface's menus,
 pickers, dialogs and busy markers use these through the kit (`float`, `floatMenu`, `layer`,
 `overWindow`, `dialog`, `dots`, `busy`); `tip` and `field` are what the kit's tooltips and `field`
 place (below). Heavy views (terminal, code editor, diff, diagram canvas, web view) are registered by
@@ -270,12 +271,23 @@ durations, the type and spacing scales, `row`/`col`, the selectors `probe`/`hit`
 fields), `kit/controls.js` (buttons, icon buttons, segments and segmented choices, switches, check
 boxes, select triggers, chips, tags, keyboard hints), `kit/menus.js` (the menu box, menu rows,
 labels and separators, `float`, `layer`, `popMenu`, `floatMenu` and the `Menus` bookkeeping: a
-press outside shuts a menu, and the click on its own trigger that follows does not open it again)
+press outside shuts a menu, and the click on its own trigger that follows does not open it again;
+Escape shuts the topmost open menu wherever the keyboard is, see below)
 and `kit/blocks.js` (text styles, cards, empty states, modal headers and footers, `overWindow` and
 `dialog` over the window, status dots, avatars, agent and crew logos, working dots and the busy
 marker). A piece only one area draws stays in that area's file (`lib/forms.js`, `lib/tasks.js`,
 `lib/places.js`, `lib/session.js`, `lib/sidebar.js`, `lib/work.js`, `lib/shell.js`); a piece a
 second area needs moves into the kit.
+
+**Escape on menus.** A page's menus open while the keyboard stays at the app root, so no key
+handler of the menu's own would hear Escape. Every menu drawn with `popMenu` / `floatMenu` (or
+`menu` with `opts.view`) carries the `menu_esc` native (kit `escapes`): while the menu is drawn
+it is noted with its surface and its index in that surface's last render (`view.escMenus`). One
+keystroke interceptor (`jsui/natives.rs`) sees Escape before the focused element does: when a menu
+is open in that window it posts `menu_escape` to the topmost one's surface, which runs the menu's
+`onClose` as a press outside would, and Escape goes no further (a select's menu in Settings closes
+before Settings). With no menu open Escape goes on as before (dialogs, the composer, terminals).
+Shut by Escape, the next click on the trigger opens the menu again (`shutByPress`).
 
 One scale for every surface (`TEXT`, `LINE`, `SPACE` in `kit/base.js`): text is 10, 11, 12, 13, 14,
 15, 16 or 20 px; wrapping text is 16 px apart at 11 px, 18 px at 12, 20 px at 13 (22 px for
@@ -366,7 +378,10 @@ rather than loaded again (see [A surface](#a-surface)). Users change colours onl
 Debug builds only: `COSMO_UI_DEV=1` loads `crates/cosmo-app/ui/` straight from the source tree
 (or `COSMO_UI_DEV=<folder>`) and reloads every surface when a script is saved. A script that fails
 to load keeps the view that worked, with the error over it; an error in `render` shows on the
-surface; nothing takes the app down. In dev mode the runtime writes `ui/gpui-kit.d.ts`
+surface; nothing takes the app down. A reload of the window's script gives the surfaces inside it a
+new place in the tree, so they take a script view from the pool and load it again: each load hears
+its events on a channel of its own (`bridge::fresh_events`), so the view it replaces, still waiting
+for its `renew`, cannot take that event and leave the new one blank. In dev mode the runtime writes `ui/gpui-kit.d.ts`
 (git-ignored) with every element, style method and the `cosmo` module's types for editors.
 
 ## Performance
@@ -450,6 +465,12 @@ opening (+18 MB over 12 870 openings).
 
 ## Rules
 
+- A page fits its width; it never scrolls sideways as a whole (a sideways-scrolling box lays its
+  row out at its widest content, pushing what follows past the edge). Columns shrink to a
+  minimum and the less important ones give way; a strip of tabs or steps may scroll inside itself.
+- A scrolling list in a column that shrinks fills a box that has the width
+  (`div().w(200).flex_shrink(1).child(list.size_full().overflow_y_scrollbar())`): a scrolling box
+  with its own width keeps its rows at that width.
 - Logic stays in Rust. A script formats and lays out; anything that decides, persists or talks to
   the system is an action or a topic.
 - Every colour from the `theme` topic, every string through `t`.

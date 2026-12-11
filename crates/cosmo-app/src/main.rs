@@ -1,7 +1,9 @@
 //! Cosmo desktop app.
 //!
 //! Settings live in the user's config folder; `COSMO_CONFIG_DIR=<dir>` keeps
-//! them in another folder (a clean profile for tests and screenshots).
+//! them in another folder (a clean profile for tests and screenshots), and
+//! in debug builds `COSMO_HOME_DIR=<dir>` stands for the user's home
+//! (`cosmo_core::home`: the agents' own settings are read there).
 //!
 //! Release builds are a GUI program on Windows (no console window). Warnings
 //! and panics go to `<config dir>/cosmo/cosmo.log` (stderr too, when there is

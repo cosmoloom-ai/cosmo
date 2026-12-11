@@ -17,11 +17,13 @@ Code: `ui/surfaces/onboarding.js, overlays/onboarding.rs`. Wave 10 (group 10a).
 - Escape did nothing. Cause: it now asks to skip (finishes on the last step).
 - Back/Next moved down on the Skills step. Cause: the card grew with a two-line subtitle; it has one height now.
 - After the agent step the keyboard was lost (Escape did nothing). Cause: see app root (`focus_lost`).
+- Wave 11b, the one-off seen in wave 10a: an empty Settings scrim with no dialog after Ctrl+, and "Show again". Reproduced headless only after a dev reload (`COSMO_UI_DEV=1`, a script saved meanwhile): Settings' script view then came from the pool and loaded again, its old listener took the `renew` and the new view drew nothing, so only the window's scrim showed. Same root cause as the blank sidebar and page after a save; fixed in `jsui` (`bridge::fresh_events`, see `docs/ui-scripts.md` › Working on scripts). Without a reload it did not reproduce (headless, and in the app: Ctrl+, then Show again at once, three times).
 
 ## Tests
 
 - e2e_tests::pickers::onboarding_walks_its_steps_with_the_agent_picker (existing)
 - e2e_tests::layers::onboarding_keeps_the_keyboard_and_its_confirmation_answers_escape (new)
+- e2e_tests::layers::show_again_right_after_opening_settings_shows_the_onboarding (wave 11b: Ctrl+, then Show again, three rounds, a dev reload before the last; fails without the fix)
 
 ## Screenshots
 

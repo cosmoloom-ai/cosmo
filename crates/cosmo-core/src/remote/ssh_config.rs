@@ -53,11 +53,11 @@ pub struct HostEntry {
 
 /// `~/.ssh/config`.
 pub fn user_config() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".ssh").join("config"))
+    crate::home::dir().map(|h| h.join(".ssh").join("config"))
 }
 
 fn user_ssh_dir() -> PathBuf {
-    dirs::home_dir().unwrap_or_default().join(".ssh")
+    crate::home::dir().unwrap_or_default().join(".ssh")
 }
 
 /// A line as (keyword in lower case, arguments); `None` for comments and
@@ -131,7 +131,7 @@ pub fn block_matches(patterns: &[String], alias: &str) -> bool {
 /// relative path is under `base`, a `*` or `?` in the last part matches
 /// files of that folder (in name order).
 fn include_targets(arg: &str, base: &Path) -> Vec<PathBuf> {
-    let home = || dirs::home_dir().unwrap_or_default();
+    let home = || crate::home::dir().unwrap_or_default();
     let path = match arg.strip_prefix('~') {
         Some("") => home(),
         Some(rest) if rest.starts_with(['/', '\\']) => home().join(&rest[1..]),

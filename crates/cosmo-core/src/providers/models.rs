@@ -178,7 +178,7 @@ pub fn list(settings: &ProviderSettings) -> Result<Vec<ModelEntry>> {
         bail!("{} is not installed", kind.label());
     }
     // Outside any project, so no project config changes the answer.
-    let folder = dirs::home_dir().unwrap_or_else(std::env::temp_dir);
+    let folder = crate::home::dir().unwrap_or_else(std::env::temp_dir);
     let env = api_key_env(kind, settings);
     let env_pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
     let found = match listing.reply {

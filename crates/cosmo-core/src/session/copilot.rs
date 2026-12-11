@@ -21,7 +21,7 @@ use std::time::SystemTime;
 const EVENTS: &str = "events.jsonl";
 
 pub fn reader(ctx: ReaderContext) -> JsonlReader<Copilot> {
-    let base = std::env::var_os("COPILOT_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| dirs::home_dir().unwrap_or_default().join(".copilot"));
+    let base = std::env::var_os("COPILOT_HOME").filter(|v| !v.is_empty()).map(PathBuf::from).unwrap_or_else(|| crate::home::dir_or_default().join(".copilot"));
     JsonlReader::new(ctx, Copilot { sessions: base.join("session-state") })
 }
 

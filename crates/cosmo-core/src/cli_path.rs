@@ -43,7 +43,7 @@ pub fn path_with(path_value: &str, dir: &Path, windows: bool) -> String {
 
 #[cfg(not(windows))]
 fn link_path() -> Option<PathBuf> {
-    dirs::home_dir().map(|h| h.join(".local").join("bin").join("cosmo"))
+    crate::home::dir().map(|h| h.join(".local").join("bin").join("cosmo"))
 }
 
 /// The user's `Path` (`HKCU\Environment`, `%VARS%` expanded), read from the

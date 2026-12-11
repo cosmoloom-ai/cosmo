@@ -138,6 +138,8 @@ pub struct CleanupSettings {
     ask: Option<Ask>,
     open_run: Option<String>,
     pub query: String,
+    /// Draws its own title; off inside Settings, whose pane title already names it.
+    pub titled: bool,
 }
 
 /// Plain words for an evaluation ("delete · merged", "keep · uncommitted changes").
@@ -153,7 +155,7 @@ impl CleanupSettings {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         crate::overlays::task_natives::register(cx);
         let s = Settings::load();
-        Self { state, rules: s.rules, runs: s.runs, preview: None, busy: None, ask: None, open_run: None, query: String::new() }
+        Self { state, rules: s.rules, runs: s.runs, preview: None, busy: None, ask: None, open_run: None, query: String::new(), titled: true }
     }
 
     fn reload(&mut self) {
@@ -336,7 +338,7 @@ impl CleanupSettings {
                 }
             })
             .collect();
-        Props { rules, keep_any: r.keep_when == KeepWhen::AnyLocalFiles, project, busy: self.busy.map(t), any_enabled: r.any_enabled(), preview, runs }
+        Props { titled: self.titled, rules, keep_any: r.keep_when == KeepWhen::AnyLocalFiles, project, busy: self.busy.map(t), any_enabled: r.any_enabled(), preview, runs }
     }
 
     fn handle(&mut self, msg: Msg, cx: &mut Context<Self>) {
@@ -471,6 +473,7 @@ struct RunProps {
 
 #[derive(Serialize)]
 struct Props {
+    titled: bool,
     rules: Vec<RuleProps>,
     keep_any: bool,
     project: Option<ProjectProps>,

@@ -108,6 +108,9 @@ impl Slot {
     }
 
     fn load(&mut self, window: &mut Window, cx: &mut App) {
+        // Loaded again (dev): the new script view hears on a channel of
+        // its own and needs no renew (`bridge::fresh_events`).
+        let old = if self.view.is_some() { bridge::fresh_events(cx, self.sid) } else { None };
         match mount(self.name, self.sid, window, cx) {
             Ok(view) => {
                 if let Some(e) = bridge::inner(cx).surfaces.borrow_mut().get_mut(&self.sid) {
@@ -117,6 +120,9 @@ impl Slot {
                 self.error = None;
             }
             Err(e) => {
+                if let Some(old) = old {
+                    bridge::restore_events(cx, self.sid, old);
+                }
                 let msg = format!("{e:#}");
                 cosmo_core::store::log_warn(&format!("ui script `{}`: {msg}", self.name));
                 // A failed reload keeps the view that worked.

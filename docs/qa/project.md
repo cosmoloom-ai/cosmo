@@ -15,7 +15,7 @@ The Project place's column (Plan, Diagrams with its diagrams, Screens, Manifest,
 
 ## Defects found and fixed
 
-- None found.
+- Wave 11b: Plan beside this column did not fit a 1000x680 window (see plan.md). Fixed: for Plan the column gives way (200 → 150 px). Its list now fills a box that shrinks: a scrolling box with its own width kept its rows at that width, which hid the Diagrams count when it was narrower.
 
 ## Tests
 

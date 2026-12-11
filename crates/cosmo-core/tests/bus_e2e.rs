@@ -25,6 +25,7 @@ fn isolate() {
         // SAFETY: set once, before this process starts any agent.
         unsafe {
             std::env::set_var("COSMO_CONFIG_DIR", home.join("config"));
+            std::env::set_var("COSMO_HOME_DIR", home.join("home"));
             std::env::set_var("CLAUDE_CONFIG_DIR", home.join("claude"));
             std::env::set_var("CODEX_HOME", home.join("codex"));
         }

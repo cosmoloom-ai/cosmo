@@ -48,13 +48,13 @@ fn bundled(command: &str) -> Vec<PathBuf> {
     if cfg!(windows) {
         let dir = if insiders { "Microsoft VS Code Insiders" } else { "Microsoft VS Code" };
         let cli = PathBuf::from(dir).join("bin").join(format!("{command}.cmd"));
-        for base in [std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("Programs")), std::env::var_os("ProgramFiles").map(PathBuf::from)].into_iter().flatten() {
+        for base in [crate::home::local_app_data().map(|l| l.join("Programs")), std::env::var_os("ProgramFiles").map(PathBuf::from)].into_iter().flatten() {
             v.push(base.join(&cli));
         }
     } else if cfg!(target_os = "macos") {
         let app = if insiders { "Visual Studio Code - Insiders.app" } else { "Visual Studio Code.app" };
         v.push(PathBuf::from("/Applications").join(app).join("Contents/Resources/app/bin").join(command));
-        if let Some(home) = dirs::home_dir() {
+        if let Some(home) = crate::home::dir() {
             v.push(home.join("Applications").join(app).join("Contents/Resources/app/bin").join(command));
         }
     }

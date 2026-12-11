@@ -19,10 +19,13 @@ export default class Project extends Surface {
     const s = this.props();
     if (!s.current) return div();
 
-    const page = enter(this, cx, div().flex_1().h_full().min_w_0().flex().flex_col().child(view("project-view")), `project-step-${s.current}`, 0, 4, BASE);
+    // Plan's three columns need 530 px: in a narrow window this column
+    // gives way for them (down to 150 px).
+    const least = s.current === "Plan" ? 530 : 0;
+    const page = enter(this, cx, div().flex_1().h_full().min_w(least).flex().flex_col().child(view("project-view")), `project-step-${s.current}`, 0, 4, BASE);
     if (!s.nav) return row().size_full().items_start().child(page);
 
-    let nav = col().id("project-nav").w(200).h_full().flex_none().p(8).gap(1).border_r_1().border_color(p.sheet_line).overflow_y_scrollbar();
+    let nav = col().id("project-nav").size_full().p(8).gap(1).overflow_y_scrollbar();
     for (const v of s.nav) {
       nav = nav.child(
         hit(v.key)
@@ -39,7 +42,7 @@ export default class Project extends Surface {
           .when(!v.on, (d) => d.text_color(v.active ? p.fg : p.fg2).hover((x) => x.bg(p.hover)))
           .child(ico(v.icon, 14, v.active ? p.accent_text : p.fg3))
           .child(div().flex_1().min_w_0().truncate().child(t(v.key)))
-          .when(v.count > 0, (d) => d.child(count(v.count, p)))
+          .when(v.count > 0, (d) => d.child(count(v.count, p).flex_none()))
           .on_click(() => this.emit("go", { view: v.view })),
       );
       if (v.view === "Diagrams" && s.current === "Diagrams") {
@@ -65,6 +68,9 @@ export default class Project extends Surface {
         });
       }
     }
-    return row().size_full().items_start().child(nav).child(page);
+    // The scrolling list fills a box that gives way (a scrolling box sized
+    // itself would keep its rows at its first width).
+    const side = div().w(200).h_full().flex_shrink(1).min_w(150).border_r_1().border_color(p.sheet_line).child(nav);
+    return row().size_full().items_start().child(side).child(page);
   }
 }

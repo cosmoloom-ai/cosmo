@@ -10,7 +10,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { btn, col, field, float, ico, iconButton, labeled, menuLabel, menuRow, Menus, modal, modalFooter, modalHeader, popMenu, probe, row, seg, segmented, selectBox, toggle } from "../lib/kit.js";
+import { btn, col, field, float, ico, iconButton, labeled, menuLabel, menuRow, Menus, modal, modalFooter, modalHeader, popMenu, probe, row, seg, segmented, selectBox, shutByPress, toggle } from "../lib/kit.js";
 import { focusPoint } from "../lib/tasks.js";
 
 export default class Worktree extends Surface {
@@ -174,8 +174,10 @@ export default class Worktree extends Surface {
     });
     if (s.refs.length === 0) items.push(menuLabel(t("palette.no_results"), p));
     return popMenu(this, cx, `wt-from-menu-${this.menus.seq}`, items, 420, th, () => {
-      this.menus.closed = "from";
-      this.menus.closedAt = Date.now();
+      if (shutByPress()) {
+        this.menus.closed = "from";
+        this.menus.closedAt = Date.now();
+      }
       this.do("menu_close");
     }, { maxW: 460, maxH: 380 });
   }

@@ -11,6 +11,47 @@ thread_local! {
     /// Presses on elements with a hover label (`tip`): a press cancels a
     /// label still waiting to show.
     static TIP_PRESSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// The menus drawn with an Escape (`menu_esc`); a menu's entry lives
+    /// while the menu is drawn.
+    static ESC_MENUS: std::cell::RefCell<Vec<WeakEntity<EscMenu>>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// Counts the open menus' paints: the last painted is the topmost.
+    static ESC_PAINTS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+/// An open menu that Escape closes (kit.js `escapes`): which surface drew
+/// it, its index in that surface's `escMenus`, its window, and when it was
+/// last painted. Element state of the `menu_esc` native, so it is released
+/// with the first frame that no longer draws the menu.
+struct EscMenu {
+    sid: u64,
+    n: u64,
+    window: AnyWindowHandle,
+    painted: u64,
+}
+
+/// Escape closes the topmost open menu of the window it is pressed in,
+/// wherever the keyboard is: a page's menus open while the focus stays at
+/// the app root, so no key handler of the menu's own would hear it. Runs
+/// before the key reaches the focused element; with no menu open, Escape
+/// goes on as before (dialogs, the composer, terminals).
+fn close_menu_on_escape(cx: &mut App) {
+    cx.intercept_keystrokes(|ev, window, cx| {
+        let k = &ev.keystroke;
+        if k.key != "escape" || k.modifiers.modified() {
+            return;
+        }
+        let here = window.window_handle();
+        let top = ESC_MENUS.with(|l| {
+            let mut l = l.borrow_mut();
+            l.retain(|m| m.upgrade().is_some());
+            l.iter().filter_map(WeakEntity::upgrade).map(|m| m.read(cx)).filter(|m| m.window == here).max_by_key(|m| m.painted).map(|m| (m.sid, m.n))
+        });
+        if let Some((sid, n)) = top {
+            bridge::post(cx, sid, super::values::to_host(&serde_json::json!({ "kind": "menu_escape", "n": n })));
+            cx.stop_propagation();
+        }
+    })
+    .detach();
 }
 
 fn num(p: &HostValue, key: &str, default: f32) -> f32 {
@@ -50,6 +91,37 @@ impl Render for NoTip {
 }
 
 pub fn register(cx: &mut App) {
+    close_menu_on_escape(cx);
+    // A menu Escape closes (kit.js `escapes`): `{ sid, n }`, the surface
+    // that drew it and the menu's index in its last render.
+    bridge::native(cx, "menu_esc", |p, _, window, cx| {
+        let int = |k: &str| p.get(k).and_then(|v| v.as_number()).unwrap_or(0.) as u64;
+        let (sid, n) = (int("sid"), int("n"));
+        let here = window.window_handle();
+        let menu = window.use_keyed_state(SharedString::from(format!("menu-esc-{sid}-{n}")), cx, move |_, _| EscMenu { sid, n, window: here, painted: 0 });
+        menu.update(cx, |m, _| (m.sid, m.n) = (sid, n));
+        let id = menu.entity_id();
+        ESC_MENUS.with(|l| {
+            let mut l = l.borrow_mut();
+            if !l.iter().any(|m| m.entity_id() == id) {
+                l.push(menu.downgrade());
+            }
+        });
+        let weak = menu.downgrade();
+        canvas(
+            |_, _, _| {},
+            move |_, _, _, cx| {
+                let at = ESC_PAINTS.with(|c| {
+                    c.set(c.get() + 1);
+                    c.get()
+                });
+                let _ = weak.update(cx, |m, _| m.painted = at);
+            },
+        )
+        .absolute()
+        .size_0()
+        .into_any_element()
+    });
     // An agent's logo: `{ agent: "<agent id>", size }`.
     bridge::native(cx, "agent_glyph", |p, _, _, cx| match cosmo_core::providers::AgentKind::from_id(&text(p, "agent")) {
         Some(k) => crate::ui::agent_glyph(k, num(p, "size", 18.), cx),

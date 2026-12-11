@@ -222,7 +222,7 @@ impl MachinesSettings {
                 cx.notify();
                 return;
             };
-            let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(PathBuf::from).filter(|h| h.is_dir()).unwrap_or_else(std::env::temp_dir);
+            let home = cosmo_core::home::dir().filter(|h| h.is_dir()).unwrap_or_else(std::env::temp_dir);
             if let Some(id) = s.open_shell_in(&root, &home, Some(cmd)) {
                 s.selected_shell = Some(id);
                 s.place = crate::state::Place::Terminal;

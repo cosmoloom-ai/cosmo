@@ -31,7 +31,9 @@ function refChip(name, head, th) {
     .px(6)
     .gap(4)
     .rounded(4)
-    .flex_none()
+    // A narrow list cuts the name (the subject keeps its room).
+    .flex_shrink(1)
+    .min_w(44)
     .max_w(180)
     .font_family(th.fonts.mono)
     .text_size(11)
@@ -83,28 +85,22 @@ export default class Git extends Surface {
     }
     const main = col()
       .flex_1()
-      .min_w(320)
+      .min_w(380)
       .h_full()
       .child(this.toolbar(s, th, cx))
       .child(enter(this, cx, div().flex_1().min_h_0().w_full().flex().flex_col().child(body), `git-tab-${s.view}`, 0, 4, BASE));
-    // While a detail panel is open the branches column steps aside; a page
-    // narrower than the columns' minimums (the list's 320 px and the
-    // panel's) scrolls sideways instead of cutting the panel off.
-    const least = 320 + (detail ? (s.view === "history" ? 240 : 260) : s.view !== "changes" ? 150 : 0);
-    return div()
+    // While a detail panel is open the branches column steps aside. The
+    // columns fit the page: the list keeps its 380 px, the branches and the
+    // panel give way down to their minimums. Nothing scrolls sideways: in a
+    // sideways-scrolling box the row took its widest content's width (a
+    // long diff line, the toolbar), which pushed the panel past the edge.
+    return row()
       .id("git-page")
       .size_full()
-      .overflow_x_scrollbar()
-      .child(
-        row()
-          .h_full()
-          .w_full()
-          .min_w(least)
-          .items_start()
-          .when(s.view !== "changes" && !detail, (d) => d.child(this.side(s.side, th)))
-          .child(main)
-          .when(!!detail, (d) => d.child(detail)),
-      );
+      .items_start()
+      .when(s.view !== "changes" && !detail, (d) => d.child(this.side(s.side, th)))
+      .child(main)
+      .when(!!detail, (d) => d.child(detail));
   }
 
   // ---- side and toolbar ---------------------------------------------------
@@ -140,7 +136,9 @@ export default class Git extends Surface {
     if (sd.tags.length > 0) {
       c = c.child(div().px(8).pt(16).pb(4).child(sectionLabel(t("git.tags"), p))).children(sd.tags.map((tg) => row().h(28).px(8).text_size(13).text_color(p.fg2).child(div().min_w_0().truncate().child(tg))));
     }
-    return div().id("git-side").w(200).min_w(150).flex_shrink(1).h_full().border_r_1().border_color(p.sheet_line).overflow_y_scrollbar().child(c);
+    // The scrolling list fills a box that gives way (a scrolling box sized
+    // itself would keep its rows at its first width).
+    return div().w(200).min_w(150).flex_shrink(1).h_full().border_r_1().border_color(p.sheet_line).child(div().id("git-side").size_full().overflow_y_scrollbar().child(c));
   }
 
   toolbar(s, th, cx) {
@@ -173,7 +171,15 @@ export default class Git extends Surface {
       r = r.child(withTip(div().id("gh-budget").flex_none().px(6).text_size(11).font_family(th.fonts.mono).text_color(tb.budget.low ? p.st_err : p.fg3).child(tb.budget.text), tb.budget.tip));
     }
     if (s.view === "history") {
-      let br = col().flex_none().child(chip("g-branch", tb.branch_label, "git-branch", false, p).child(ico("chevron-down", 12, p.fg4)).on_click((_e, cx) => toggleMenu(this, "branch", cx)));
+      // Compact (a panel is open), the branch filter shows its icon only,
+      // as the other tabs do (its name in a tooltip); else a narrow
+      // toolbar cuts its name.
+      const trigger = chip("g-branch", "", "git-branch", false, p)
+        .flex_shrink(1)
+        .min_w_0()
+        .when(!compact, (d) => d.child(div().min_w_0().truncate().child(tb.branch_label)))
+        .child(ico("chevron-down", 12, p.fg4));
+      let br = col().flex_shrink(1).min_w(48).child(withTip(trigger, compact ? tb.branch_label : "").on_click((_e, cx) => toggleMenu(this, "branch", cx)));
       if (this.menu === "branch") {
         const items = [menuRow("gb-all", null, t("git.all_branches"), th.colors, { selected: !tb.only_branch }).on_click(pick(this, () => this.emit("branch", { name: null })))].concat(
           tb.branches.map((b) => menuRow(`gb-${b}`, null, b, th.colors, { selected: tb.only_branch === b }).on_click(pick(this, () => this.emit("branch", { name: b })))),
@@ -233,7 +239,7 @@ export default class Git extends Surface {
         .when(!c.sel, (d) => d.hover((x) => x.bg(p.hover)))
         .child(this.graph(c.g, h.gw, p))
         .children(c.refs.map((r) => refChip(r.name, r.head, th)))
-        .child(div().flex_1().min_w_0().child(cutText(c.subject, p)))
+        .child(div().flex_1().min_w(60).child(cutText(c.subject, p)))
         .child(div().size(20).flex_none().flex().items_center().justify_center().child(c.agent ? agentGlyph(c.agent, 16) : person(c.author, 20)))
         .child(div().w(32).flex_none().text_right().text_size(12).text_color(p.fg3).child(c.ago))
         .on_click(() => this.emit("select", { hash: c.hash }));

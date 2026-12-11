@@ -136,3 +136,32 @@ fn the_welcome_screen_opens_a_recent_folder() {
     assert!(ui.bounds("jsui-error").is_none());
     assert!(ui.close());
 }
+
+/// Settings › General › Welcome tour "Show again" right after Ctrl+,: the
+/// onboarding replaces Settings, its card on its scrim. Again after it was
+/// skipped once (its script view then comes from the pool) and after a dev
+/// reload meanwhile (the pooled view loads again): the card is drawn, never
+/// an empty scrim.
+#[test]
+fn show_again_right_after_opening_settings_shows_the_onboarding() {
+    let Some(_g) = setup() else { return };
+    let mut ui = open_app();
+    for round in 0..3 {
+        if round == 2 {
+            // A script saved meanwhile (dev): every surface loads again.
+            ui.cx.update(|_, cx| cx.global_mut::<crate::jsui::JsUi>().generation += 1);
+            ui.frame();
+        }
+        ui.keys("ctrl-,");
+        ui.click("ob-reopen");
+        ui.pump(300);
+        assert!(ui.bounds("set-close").is_none(), "round {round}: Settings made way");
+        assert!(ui.bounds("onboarding-scrim").is_some() && ui.bounds("ob-next").is_some(), "round {round}: the onboarding's card is on its scrim");
+        ui.click("ob-skip");
+        ui.click("confirm-ok");
+        ui.pump(200);
+        assert!(ui.bounds("onboarding-scrim").is_none() && ui.bounds("scrim").is_none(), "round {round}: nothing is left over the window");
+    }
+    assert!(ui.bounds("jsui-error").is_none());
+    assert!(ui.close());
+}

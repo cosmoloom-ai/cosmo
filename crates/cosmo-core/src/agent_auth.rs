@@ -247,7 +247,7 @@ const PROBE_LIMIT: Duration = Duration::from_secs(20);
 
 /// Check now (blocking: off the UI thread).
 pub fn check(probe: &Probe) -> AuthStatus {
-    let home = dirs::home_dir().unwrap_or_default();
+    let home = crate::home::dir_or_default();
     let env = command_env(probe.kind, &probe.settings, probe.account.as_deref());
     check_with(probe, &home, &env, &|k| std::env::var(k).ok())
 }

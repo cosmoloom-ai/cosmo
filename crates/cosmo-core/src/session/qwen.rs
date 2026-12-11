@@ -20,7 +20,7 @@ use std::time::SystemTime;
 
 /// `~/.qwen/projects`.
 pub fn projects_dir() -> PathBuf {
-    dirs::home_dir().unwrap_or_default().join(".qwen").join("projects")
+    crate::home::dir_or_default().join(".qwen").join("projects")
 }
 
 pub fn reader(ctx: ReaderContext) -> JsonlReader<Qwen> {

@@ -73,6 +73,7 @@ fn the_core_process_keeps_sessions_across_clients() {
     // The core reads settings and logs in the test's own config folder.
     // SAFETY: before this test starts any process or thread.
     unsafe { std::env::set_var("COSMO_CONFIG_DIR", root.join("config")) };
+    unsafe { std::env::set_var("COSMO_HOME_DIR", root.join("home")) };
     let (program, args): (String, Vec<String>) = if cfg!(windows) { ("cmd.exe".into(), vec!["/q".into()]) } else { ("/bin/sh".into(), vec![]) };
 
     // The app starts the core on demand.

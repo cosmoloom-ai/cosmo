@@ -260,7 +260,7 @@ impl Homes {
     /// This user's.
     pub fn user() -> Self {
         let env = LOCATION_VARS.iter().filter_map(|n| Some((n.to_string(), std::env::var(n).ok().filter(|v| !v.trim().is_empty())?))).collect();
-        Homes { home: dirs::home_dir().unwrap_or_default(), env }
+        Homes { home: crate::home::dir_or_default(), env }
     }
 
     fn dir_var(&self, name: &str) -> Option<PathBuf> {

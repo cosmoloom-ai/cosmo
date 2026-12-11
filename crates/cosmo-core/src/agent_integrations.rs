@@ -61,7 +61,7 @@ impl Home {
     /// This user's home folder and environment.
     pub fn current() -> Home {
         let env = FOLDER_VARS.iter().filter_map(|k| Some((k.to_string(), std::env::var(k).ok().filter(|v| !v.is_empty())?))).collect();
-        Home { root: dirs::home_dir().unwrap_or_default(), env }
+        Home { root: crate::home::dir_or_default(), env }
     }
 
     /// A home folder with an empty environment (tests).

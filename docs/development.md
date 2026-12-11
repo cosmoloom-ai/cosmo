@@ -24,6 +24,15 @@ cargo run -p cosmo-app --example terminal -- dark   # the terminal alone, with y
 Without the submodules the build stops at `ghostty-sys` ("vendor/ghostty missing") or `cosmo-core`
 ("cosmo-plugins missing").
 
+**A clean profile for tests and manual runs.** `COSMO_CONFIG_DIR=<dir>` moves Cosmo's settings and
+`COSMO_PTYD_DIR=<dir>` its terminal daemon. Debug and test builds also honour `COSMO_HOME_DIR=<dir>`:
+every read or write under the user's home (the agents' own settings with their MCP servers, skills,
+sign-in files and transcripts, `~/.ssh`, the default worktree folder, terminal themes in the
+application data folders) goes through `cosmo_core::home`, which then uses that folder. On Windows
+the home comes from the system, so setting `HOME` or `USERPROFILE` alone does not move it. The UI
+tests set it (and clear the variables that move single agents' folders), so no test reads the
+user's real files.
+
 **Zig.** `crates/ghostty-sys/build/main.rs` runs `zig build` in `vendor/ghostty` (ReleaseFast, for the
 Rust target, static library only). It looks for Zig in this order:
 

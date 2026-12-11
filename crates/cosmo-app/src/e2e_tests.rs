@@ -89,8 +89,14 @@ fn sweep_old_temp() {
     }
 }
 
-/// One test at a time, with the app's settings, Claude's folder and the
-/// CLI location pointed at temp folders. `None` when the CLI is not built.
+/// Variables that move an agent's own folders: the tests' agents read
+/// theirs under the tests' home instead.
+const AGENT_FOLDER_VARS: [&str; 11] =
+    ["XDG_CONFIG_HOME", "XDG_DATA_HOME", "OPENCODE_CONFIG_DIR", "OPENCODE_CONFIG", "COPILOT_HOME", "CURSOR_CONFIG_DIR", "FACTORY_HOME_OVERRIDE", "GROK_HOME", "GROK_CONFIG_DIR", "PI_CODING_AGENT_DIR", "KIMI_CODE_HOME"];
+
+/// One test at a time, with the app's settings, the home folder, Claude's
+/// and Codex's folders and the CLI location pointed at temp folders.
+/// `None` when the CLI is not built.
 fn setup() -> Option<Serial> {
     let guard = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
     // Blocking work on the thread that draws is recorded (`COSMO_PERF_TRACE`).
@@ -104,6 +110,14 @@ fn setup() -> Option<Serial> {
             std::env::set_var("COSMO_CONFIG_DIR", home.join("config"));
             std::env::set_var("CLAUDE_CONFIG_DIR", home.join("claude"));
             std::env::set_var("CODEX_HOME", home.join("codex"));
+            // Nothing under the user's home is read (agents' MCP servers,
+            // skills, sign-in files, transcripts, ~/.ssh): on Windows the
+            // home comes from the system, so `HOME` alone would not move it.
+            std::fs::create_dir_all(home.join("home")).unwrap();
+            std::env::set_var(cosmo_core::home::VAR, home.join("home"));
+            for k in AGENT_FOLDER_VARS {
+                std::env::remove_var(k);
+            }
             std::env::set_var("COSMO_CLI_DIR", &cli);
             // Opening a picker must not ask real agent CLIs for their models.
             std::env::set_var("COSMO_NO_MODEL_LISTING", "1");
@@ -1271,6 +1285,8 @@ mod tabs;
 mod work;
 mod shell;
 mod pages;
+mod menus;
+mod fit;
 
 /// Is process `pid` still running (zombies count as gone)?
 fn pid_alive(pid: u32) -> bool {

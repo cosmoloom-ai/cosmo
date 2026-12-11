@@ -312,6 +312,45 @@ pub(crate) fn renew(cx: &mut App, sid: u64) {
     }
 }
 
+/// What a surface's script hears on, kept aside while its script loads
+/// again ([`fresh_events`]).
+pub(crate) struct Events {
+    events: UnboundedSender<HostValue>,
+    receiver: Arc<futures::lock::Mutex<UnboundedReceiver<HostValue>>>,
+    renewing: bool,
+}
+
+/// Surface `sid` loads its script again (a dev reload): the new script view
+/// starts afresh, so it needs no renew, and it hears its events on a
+/// channel of its own. The view it replaces still waits for events on the
+/// old channel (a view taken from the pool waits for its `renew`); its
+/// channel closes, so it stops listening instead of taking the new view's
+/// events: it took the renew, and the new view drew nothing. Returns the
+/// old channel, for [`restore_events`] when the load fails.
+pub(crate) fn fresh_events(cx: &mut App, sid: u64) -> Option<Events> {
+    let inner = inner(cx);
+    let mut surfaces = inner.surfaces.borrow_mut();
+    let s = surfaces.get_mut(&sid)?;
+    let (events, rx) = unbounded();
+    let old = Events {
+        events: std::mem::replace(&mut s.events, events),
+        receiver: std::mem::replace(&mut s.receiver, Arc::new(futures::lock::Mutex::new(rx))),
+        renewing: std::mem::take(&mut s.renewing),
+    };
+    s.stale = true;
+    Some(old)
+}
+
+/// The load after [`fresh_events`] failed: the view that worked keeps
+/// listening where it did.
+pub(crate) fn restore_events(cx: &mut App, sid: u64, old: Events) {
+    if let Some(s) = inner(cx).surfaces.borrow_mut().get_mut(&sid) {
+        s.events = old.events;
+        s.receiver = old.receiver;
+        s.renewing = old.renewing;
+    }
+}
+
 /// Send `event` to surface `sid`'s script (natives use it: a text field
 /// says it changed). The script's `Surface` hands it to the native's handler.
 pub(crate) fn post(cx: &mut App, sid: u64, event: HostValue) {

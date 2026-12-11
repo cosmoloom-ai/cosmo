@@ -28,6 +28,7 @@ fn broadcast_reaches_every_live_session_and_no_finished_one() {
     // SAFETY: set before this test process starts any agent (one test here).
     unsafe {
         std::env::set_var("COSMO_CONFIG_DIR", home.join("config"));
+        std::env::set_var("COSMO_HOME_DIR", home.join("home"));
         std::env::set_var("CLAUDE_CONFIG_DIR", home.join("claude"));
         std::env::set_var("CODEX_HOME", home.join("codex"));
         std::env::set_var("COSMO_CLI_DIR", &bin);

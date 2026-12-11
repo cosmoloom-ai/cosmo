@@ -14,10 +14,12 @@ Code: `ui/surfaces/cleanup.js`. Wave 10 (group 10a).
 ## Defects found and fixed
 
 - Ages were English in Turkish. Cause: see sidebar (`ago`).
+- Inside Settings the pane repeated its title under the pane's header (wave 11b). Cause: the script always drew its title, which only the Resource Manager's tab needs. Fixed: `titled` in the props (off in Settings).
 
 ## Tests
 
-- e2e_tests::pickers::resource_manager_tabs_and_cleanup_rules (existing)
+- e2e_tests::pickers::resource_manager_tabs_and_cleanup_rules (existing; the title shows in the manager)
+- e2e_tests::pages::settings_panes_open_their_controls_and_close (no second title in Settings)
 
 ## Screenshots
 

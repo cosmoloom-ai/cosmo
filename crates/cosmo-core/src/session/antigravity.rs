@@ -21,7 +21,7 @@ use std::time::SystemTime;
 const TRANSCRIPTS: [&str; 2] = ["transcript_full.jsonl", "transcript.jsonl"];
 
 pub fn reader(ctx: ReaderContext) -> JsonlReader<Agy> {
-    let home = dirs::home_dir().unwrap_or_default().join(".gemini").join("antigravity-cli");
+    let home = crate::home::dir_or_default().join(".gemini").join("antigravity-cli");
     JsonlReader::new(ctx, Agy::at(home))
 }
 
