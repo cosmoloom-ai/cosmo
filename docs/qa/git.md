@@ -17,12 +17,16 @@ The Git place's toolbar, branches column, history graph with the commit panel, p
 
 - Tabs cut / shifted (see Agents; same `place_tabs` fix).
 - With a commit or PR panel open the page needed 710 px and the panel was cut off at 1000x680. Fixed: the branches column steps aside while a panel is open, the panel's buttons wrap, and a page narrower than list + panel scrolls sideways instead of cutting it.
+- Wave 11b: at 1000x680 with the sidebar showing, Git › Changes was cut on the right and History with a commit's panel scrolled sideways, the panel cut. Root cause: the page was a sideways-scrolling box, and such a box lays its row out at its widest content (the longest diff line, the toolbar at its natural width), so the list took ~450 px and pushed the panel past the edge. Fixed: no sideways scrolling; the list keeps 380 px, the branches column and the panel give way down to their minimums; with a panel open the branch filter shows its icon only (as the other tabs do), ref chips cut their names before the subject. The branches column's list fills a box that shrinks (a scrolling box with its own width kept its rows at that width).
 
 ## Tests
 
 - `e2e_tests/source_control.rs`, `e2e_tests/review.rs` (existing)
+- `e2e_tests/fit.rs` › `git_and_plan_fit_the_smallest_window_beside_the_sidebar` (wave 11b): Changes with a long diff line and History with a commit's panel end inside the page at 1000x680
 
 ## Screenshots
+
+Wave 11b, in `C:\Users\coredumpdev\AppData\Local\Temp\claude\s\675372071113\scratchpad\js\w11\11b\shots`: `git-changes-before-1000.png`, `history-before-1000.png` (before), `git-changes-after2-1000.png`, `history-after3-1000.png`, `history-after-light-tr-1000.png`, `history-after-light-tr-large.png`, `final-git-dark-en-1000.png`, `final-git-dark-en-large.png`, `final-history-dark-en-1000.png`, `final-history-dark-en-large.png`.
 
 In `C:\Users\coredumpdev\AppData\Local\Temp\claude\s\675372071113\scratchpad\js\w10\10b` (not in the repository):
 

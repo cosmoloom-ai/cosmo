@@ -14,7 +14,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, checkBox, chip, code, col, dot, field, hit, ico, iconButton, menuLabel, menuRow, menuSep, muted, row, sectionLabel, seg, segmented, statusDot, withTip } from "../lib/kit.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, checkBox, chip, code, col, dot, field, hit, ico, iconButton, menuLabel, menuRow, menuSep, muted, probe, row, sectionLabel, seg, segmented, statusDot, withTip } from "../lib/kit.js";
 import { badge, grid, marker, pick, select, toggleMenu, viewMenu } from "../lib/places.js";
 
 export default class Plan extends Surface {
@@ -129,10 +129,13 @@ export default class Plan extends Surface {
 
   // ---- flow ---------------------------------------------------------------
 
-  column(title, n, actions, body, width, p) {
-    let c = col().h_full().min_w_0();
-    // Narrow windows shrink the columns to a minimum, then scroll sideways.
-    c = width ? c.flex_none().w(width).border_r_1().border_color(p.sheet_line) : c.flex_1().min_w(240);
+  /**
+   * A column of the flow: `width` wide (the last one takes the rest), and
+   * in a narrow page down to `least`, so the three always fit the page.
+   */
+  column(key, title, n, actions, body, width, least, p) {
+    let c = probe(col().h_full().min_w(least), `flow-${key}`);
+    c = width ? c.w(width).flex_shrink(1).border_r_1().border_color(p.sheet_line) : c.flex_1();
     return c
       .child(
         row()
@@ -141,16 +144,19 @@ export default class Plan extends Surface {
           .pl(20)
           .pr(12)
           .gap(8)
-          .child(div().flex_none().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(title))
-          .when(n !== null, (d) => d.child(div().text_size(13).text_color(p.fg3).child(String(n))))
+          // Narrow, the title and the buttons' labels are cut (whole in
+          // tooltips); the icons stay.
+          .child(withTip(div().flex_shrink(1).min_w(40).truncate().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(title), title.length > 10 ? title : ""))
+          .when(n !== null, (d) => d.child(div().flex_none().text_size(13).text_color(p.fg3).child(String(n))))
           .child(div().flex_1())
-          .child(row().flex_none().gap(4).children(actions)),
+          .child(row().flex_shrink(1).min_w_0().gap(4).children(actions)),
       )
       .child(div().flex_1().min_h_0().child(body));
   }
 
   updateChip(id, ev, p) {
-    return withTip(chip(id, t("plan.update"), "refresh-cw", true, p), t("plan.update_hint")).on_click(() => this.emit(ev));
+    const c = chip(id, "", "refresh-cw", true, p).flex_shrink(1).min_w_0().child(div().min_w_0().truncate().child(t("plan.update")));
+    return withTip(c, t("plan.update_hint")).on_click(() => this.emit(ev));
   }
 
   flow(s, th, cx) {
@@ -161,22 +167,22 @@ export default class Plan extends Surface {
     reqActions.push(iconButton("req-add", "plus", t("flow.add_req"), 24, 14, p).on_click(() => this.emit("adding", { on: true })));
     const taskActions = [];
     if (idle && s.tasks.update) taskActions.push(this.updateChip("tasks-update", "generate", p));
-    if (s.tasks.n_ready > 0) taskActions.push(btnIcon("run-ready", "play", t("plan.run_n", { n: s.tasks.n_ready }), "primary", true, th).on_click(() => this.emit("run_ready")));
-    return div()
+    if (s.tasks.n_ready > 0) {
+      const label = t("plan.run_n", { n: s.tasks.n_ready });
+      const run = btnIcon("run-ready", "play", div().min_w_0().truncate().child(label), "primary", true, th).flex_shrink(1).min_w_0();
+      taskActions.push(withTip(run, label.length > 12 ? label : "").on_click(() => this.emit("run_ready")));
+    }
+    // The columns fit the page (the Project column gives way for them in
+    // a narrow window); nothing scrolls sideways.
+    return row()
       .id("plan-flow")
       .flex_1()
       .min_h_0()
       .w_full()
-      .overflow_x_scrollbar()
-      .child(
-        row()
-          .h_full()
-          .min_w_full()
-          .items_start()
-          .child(this.column(t("flow.step_intent"), null, [], this.intent(s, th), 260, p))
-          .child(this.column(t("flow.step_reqs"), s.reqs.rows.length, reqActions, this.reqs(s, th), 300, p))
-          .child(this.column(t("flow.step_tasks"), s.tasks.count, taskActions, this.tasks(s, th), null, p)),
-      );
+      .items_start()
+      .child(this.column("intent", t("flow.step_intent"), null, [], this.intent(s, th), 260, 150, p))
+      .child(this.column("reqs", t("flow.step_reqs"), s.reqs.rows.length, reqActions, this.reqs(s, th), 300, 190, p))
+      .child(this.column("tasks", t("flow.step_tasks"), s.tasks.count, taskActions, this.tasks(s, th), null, 190, p));
   }
 
   intent(s, th) {
@@ -233,13 +239,13 @@ export default class Plan extends Surface {
           ),
       );
       if (!s.busy) {
-        body = body.child(
-          row()
-            .px(20)
-            .pt(8)
-            .gap(8)
-            .child(btnIcon("ask-q", "message-circle-question-mark", t(it.has_intent ? "plan.refine" : "plan.ask_questions"), it.has_intent ? "ghost" : "secondary", true, th).on_click(() => this.emit("ask"))),
-        );
+        // A narrow column cuts the button's label (the whole one in a tooltip).
+        const label = t(it.has_intent ? "plan.refine" : "plan.ask_questions");
+        const ask = btnIcon("ask-q", "message-circle-question-mark", div().min_w_0().truncate().child(label), it.has_intent ? "ghost" : "secondary", true, th)
+          .flex_shrink(1)
+          .min_w_0()
+          .on_click(() => this.emit("ask"));
+        body = body.child(row().px(20).pt(8).gap(8).child(withTip(ask, label.length > 16 ? label : "")));
       }
     }
     return div().id("intent").size_full().overflow_y_scrollbar().child(body);
@@ -448,7 +454,9 @@ export default class Plan extends Surface {
         d.child(
           div()
             .flex_none()
-            .when(!r.sel, (x) => x.invisible().group_hover(group, (y) => y.visible()))
+            // Shown on hover over the row's end, it takes no room from the
+            // title meanwhile (a narrow column).
+            .when(!r.sel, (x) => x.absolute().right(12).invisible().group_hover(group, (y) => y.visible()))
             .child(
               btnIcon(`run-task-${r.i}`, "play", t("tasks.run"), "secondary", true, th).on_click((_e, cx) => {
                 cx.stop_propagation();

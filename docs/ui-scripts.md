@@ -464,6 +464,12 @@ opening (+18 MB over 12 870 openings).
 
 ## Rules
 
+- A page fits its width; it never scrolls sideways as a whole (a sideways-scrolling box lays its
+  row out at its widest content, pushing what follows past the edge). Columns shrink to a
+  minimum and the less important ones give way; a strip of tabs or steps may scroll inside itself.
+- A scrolling list in a column that shrinks fills a box that has the width
+  (`div().w(200).flex_shrink(1).child(list.size_full().overflow_y_scrollbar())`): a scrolling box
+  with its own width keeps its rows at that width.
 - Logic stays in Rust. A script formats and lays out; anything that decides, persists or talks to
   the system is an action or a topic.
 - Every colour from the `theme` topic, every string through `t`.

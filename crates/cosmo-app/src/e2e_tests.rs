@@ -1286,6 +1286,7 @@ mod work;
 mod shell;
 mod pages;
 mod menus;
+mod fit;
 
 /// Is process `pid` still running (zombies count as gone)?
 fn pid_alive(pid: u32) -> bool {
