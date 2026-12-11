@@ -8,14 +8,12 @@
 //! after a trust prompt. Every change is written back as nbformat by the
 //! Code place's autosave (`NotebookEvent::Changed`).
 
-use gpui_kit::component::scroll::ScrollableElement as _;
 use super::kernel::{self, Frame, Kernel, Python};
 use super::notebook::{self, CellKind, Notebook, Shown};
 use crate::agents::highlight::{self, Kind};
 use crate::theme::{Pal, pal};
 use crate::ui::*;
 use base64::Engine as _;
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{Editor, EditorState, InputEvent, RopeExt as _};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::*;
@@ -525,139 +523,15 @@ impl NotebookView {
             .clone()
     }
 
-    fn toolbar(&self, cx: &mut Context<Self>) -> AnyElement {
+    /// A cell's body (the `notebook_cell` native): its editor while it is
+    /// edited, else its Markdown drawn, its code coloured, or its raw text.
+    fn cell_body(&mut self, uid: u64, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
-        let busy = self.running.is_some() || !self.queue.is_empty();
-        let py_label = self.pythons.get(self.python).map(|p| p.label.clone()).unwrap_or_else(|| t("nb.no_python_short"));
-        let (dot, status) = match self.kstate {
-            KernelState::Off => (p.fg4, t("nb.kernel_off")),
-            KernelState::Starting => (p.st_wait, t("nb.kernel_starting")),
-            KernelState::Ready if busy => (p.st_wait, t("nb.kernel_busy")),
-            KernelState::Ready => (p.st_done, t("nb.kernel_idle")),
-        };
-        let mut py_items = vec![];
-        for (i, py) in self.pythons.iter().enumerate() {
-            py_items.push(
-                menu_row(("nb-py", i), None, py.label.clone(), None, i == self.python, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.py_menu = false;
-                        if this.python != i {
-                            this.python = i;
-                            this.kernel = None;
-                            this.kstate = KernelState::Off;
-                            this.queue.clear();
-                            this.running = None;
-                        }
-                        cx.notify();
-                    }))
-                    .into_any_element(),
-            );
-        }
-        row()
-            .h(px(36.))
-            .flex_none()
-            .px(px(12.))
-            .gap(px(4.))
-            .border_b_1()
-            .border_color(p.sheet_line)
-            .child(btn_icon("nb-run-all", IconName::Play, t("nb.run_all"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                let all = this.nb.as_ref().map(|nb| nb.cells.iter().map(|c| c.uid).collect()).unwrap_or_default();
-                this.run(all, false, cx);
-            })))
-            .child(icon_button_sized("nb-interrupt", IconName::Square, t("nb.interrupt"), 28., 13., cx).on_click(cx.listener(|this, _, _, cx| this.interrupt(cx))))
-            .child(icon_button_sized("nb-restart", IconName::RefreshCw, t("nb.restart"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.restart(cx))))
-            .child(btn("nb-clear", t("nb.clear_outputs"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.mutate(cx, |nb| nb.clear_outputs(None)))))
-            .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(p.sheet_line))
-            .child(btn_icon("nb-add-code", IconName::Plus, t("nb.code"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.add_cell(CellKind::Code, cx))))
-            .child(btn_icon("nb-add-md", IconName::Plus, t("nb.markdown"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.add_cell(CellKind::Markdown, cx))))
-            .child(div().flex_1())
-            .child(row().gap(px(6.)).text_size(px(12.)).text_color(p.fg3).child(dot_el(dot)).child(status))
-            .child(
-                col().child(dropdown("nb-python", py_label, None, cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.pythons = kernel::interpreters(&this.path, &this.root);
-                    this.py_menu = !this.py_menu;
-                    cx.notify();
-                })))
-                .when(self.py_menu && !py_items.is_empty(), |d| {
-                    d.child(menu_w(
-                        py_items,
-                        240.,
-                        cx.listener(|this, _, _, cx| {
-                            this.py_menu = false;
-                            cx.notify();
-                        }),
-                        cx,
-                    ))
-                }),
-            )
-            .into_any_element()
-    }
-
-    fn banners(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let p = pal(cx);
-        let bar = |id: &'static str| row().id(id).flex_none().px(px(16.)).py(px(8.)).gap(px(10.)).bg(p.bg_sunk).border_b_1().border_color(p.sheet_line).text_size(px(12.)).text_color(p.fg2);
-        let mut out = vec![];
-        if self.ask_trust.is_some() {
-            let py = self.pythons.get(self.python).map(|p| p.label.clone()).unwrap_or_default();
-            out.push(
-                bar("nb-trust")
-                    .child(ico(IconName::ShieldCheck, 14., p.st_wait))
-                    .child(div().flex_1().child(tf("nb.trust", &[("python", &py)])))
-                    .child(btn("nb-trust-no", t("nb.cancel"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.ask_trust = None;
-                        cx.notify();
-                    })))
-                    .child(btn("nb-trust-yes", t("nb.trust_run"), Btn::Primary, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                        trust(this.path.clone());
-                        if let Some(code) = this.ask_trust.take() {
-                            this.enqueue(code, cx);
-                        }
-                    })))
-                    .into_any_element(),
-            );
-        }
-        if self.missing {
-            let py = self.pythons.get(self.python).map(|p| p.label.clone()).unwrap_or_default();
-            out.push(
-                bar("nb-missing")
-                    .child(ico(IconName::Info, 14., p.t_blue))
-                    .child(div().flex_1().child(tf("nb.missing", &[("python", &py)])))
-                    .child(if self.installing { busy(t("nb.installing"), cx).into_any_element() } else { btn("nb-install", t("nb.install"), Btn::Primary, true, cx).on_click(cx.listener(|this, _, _, cx| this.install(cx))).into_any_element() })
-                    .into_any_element(),
-            );
-        }
-        if let Some(n) = &self.notice {
-            out.push(
-                bar("nb-notice")
-                    .child(div().flex_1().whitespace_normal().child(n.clone()))
-                    .child(icon_button_sized("nb-notice-x", IconName::Close, t("nb.dismiss"), 22., 12., cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.notice = None;
-                        cx.notify();
-                    })))
-                    .into_any_element(),
-            );
-        }
-        out
-    }
-
-    fn cell_view(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let Some(cell) = self.nb.as_ref().and_then(|nb| nb.cells.get(i)).cloned() else { return div().into_any_element() };
-        let n_cells = self.nb.as_ref().map_or(0, |nb| nb.cells.len());
-        let uid = cell.uid;
+        let Some(cell) = self.nb.as_ref().and_then(|nb| nb.cells.iter().find(|c| c.uid == uid)).cloned() else { return Empty.into_any_element() };
         let selected = self.selected == Some(uid);
-        let editing = self.editing == Some(uid);
-        let running = self.running == Some(uid);
-        let queued = self.queue.contains(&uid);
-        let lang = self.nb.as_ref().map(|nb| nb.language()).unwrap_or_else(|| "python".into());
-        let gutter = match cell.kind {
-            CellKind::Code if running || queued => "[*]:".to_string(),
-            CellKind::Code => format!("[{}]:", cell.execution_count.map(|n| n.to_string()).unwrap_or_else(|| " ".into())),
-            _ => String::new(),
-        };
-        let body: AnyElement = if editing {
+        if self.editing == Some(uid) {
             let lines = self.editor.read(cx).text().lines_len().max(1);
-            div()
+            return div()
                 .key_context(CELL_CONTEXT)
                 .w_full()
                 .h(px(lines as f32 * 20. + 14.))
@@ -666,89 +540,49 @@ impl NotebookView {
                 .border_color(p.accent)
                 .bg(p.bg_sunk)
                 .child(Editor::new(&self.editor).bordered(false).font_family(crate::fonts::MONO).text_size(px(12.5)).size_full())
-                .into_any_element()
-        } else {
-            match cell.kind {
-                CellKind::Markdown if cell.source.trim().is_empty() => div().py(px(6.)).text_size(px(12.)).text_color(p.fg4).child(t("nb.empty_markdown")).into_any_element(),
-                CellKind::Markdown => {
-                    let md = self.markdown(&cell.source, cx);
-                    div().w_full().child(TextView::new(&md).markdown_extensions(super::viewers::extensions()).selectable(true).w_full()).into_any_element()
-                }
-                CellKind::Code => div()
-                    .id(("nb-src", uid as usize))
-                    .w_full()
-                    .px(px(10.))
-                    .py(px(7.))
-                    .rounded(px(6.))
-                    .border_1()
-                    .border_color(if selected { p.line_strong } else { p.sheet_line })
-                    .bg(p.bg_sunk)
-                    .font_family(crate::fonts::MONO)
-                    .text_size(px(12.5))
-                    .line_height(px(20.))
-                    .text_color(p.fg)
-                    .cursor_text()
-                    .child(code_text(&cell.source, &lang, &p))
-                    .on_click(cx.listener(move |this, _, _, cx| this.edit(uid, cx)))
-                    .into_any_element(),
-                CellKind::Raw => div().w_full().px(px(10.)).py(px(7.)).font_family(crate::fonts::MONO).text_size(px(12.5)).text_color(p.fg2).child(cell.source.clone()).into_any_element(),
-            }
-        };
-        let mut outputs = col().gap(px(6.)).w_full().min_w_0();
-        let mut has_out = false;
-        for (k, out) in cell.outputs.iter().enumerate() {
-            for shown in notebook::shown(out) {
-                has_out = true;
-                outputs = outputs.child(self.output_view(uid, k, shown, window, cx));
-            }
+                .into_any_element();
         }
-        let tools = row()
-            .gap(px(2.))
-            .when(cell.kind == CellKind::Code, |d| d.child(icon_button_sized(("nb-run", uid as usize), IconName::Play, t("nb.run"), 24., 12., cx).on_click(cx.listener(move |this, _, _, cx| this.run(vec![uid], false, cx)))))
-            .child(
-                btn(("nb-kind", uid as usize), t(if cell.kind == CellKind::Code { "nb.markdown" } else { "nb.code" }), Btn::Ghost, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    let to = if cell.kind == CellKind::Code { CellKind::Markdown } else { CellKind::Code };
-                    this.mutate(cx, |nb| nb.set_kind(uid, to));
-                })),
-            )
-            .when(i > 0, |d| d.child(icon_button_sized(("nb-up", uid as usize), IconName::ArrowUp, t("nb.move_up"), 24., 12., cx).on_click(cx.listener(move |this, _, _, cx| this.mutate(cx, |nb| nb.shift(uid, -1))))))
-            .when(i + 1 < n_cells, |d| d.child(icon_button_sized(("nb-down", uid as usize), IconName::ArrowDown, t("nb.move_down"), 24., 12., cx).on_click(cx.listener(move |this, _, _, cx| this.mutate(cx, |nb| nb.shift(uid, 1))))))
-            .child(icon_button_sized(("nb-del", uid as usize), IconName::Delete, t("nb.delete"), 24., 12., cx).on_click(cx.listener(move |this, _, _, cx| this.delete_cell(uid, cx))));
-        let kind = cell.kind;
-        div()
-            .id(("nb-cell", uid as usize))
-            .group("nb-cell")
-            .flex()
-            .flex_row()
-            .w_full()
-            .gap(px(8.))
-            .px(px(8.))
-            .py(px(6.))
-            .rounded(px(8.))
-            .border_l_2()
-            .border_color(if selected { p.accent } else { gpui_kit::transparent_black() })
-            .when(selected, |d| d.bg(crate::theme::alpha(p.accent, 0.04)))
-            .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                this.selected = Some(uid);
-                if kind == CellKind::Markdown && ev.click_count() > 1 {
-                    this.edit(uid, cx);
-                }
-                cx.notify();
-            }))
-            .child(div().w(px(48.)).flex_none().pt(px(8.)).text_right().font_family(crate::fonts::MONO).text_size(px(11.)).text_color(if running { p.st_wait } else { p.fg4 }).child(gutter))
-            .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(6.))
-                    .child(row().h(px(24.)).gap(px(6.)).text_size(px(11.)).text_color(p.fg4).child(t(kind.key())).child(div().flex_1()).child(div().invisible().group_hover("nb-cell", |s| s.visible()).when(selected, |d| d.visible()).child(tools)))
-                    .child(body)
-                    .when(has_out, |d| d.child(outputs)),
-            )
-            .into_any_element()
+        let lang = self.nb.as_ref().map(|nb| nb.language()).unwrap_or_else(|| "python".into());
+        match cell.kind {
+            CellKind::Markdown if cell.source.trim().is_empty() => div().py(px(6.)).text_size(px(12.)).text_color(p.fg4).child(t("nb.empty_markdown")).into_any_element(),
+            CellKind::Markdown => {
+                let md = self.markdown(&cell.source, cx);
+                div().w_full().child(TextView::new(&md).markdown_extensions(super::viewers::extensions()).selectable(true).w_full()).into_any_element()
+            }
+            CellKind::Code => div()
+                .id(("nb-src", uid as usize))
+                .w_full()
+                .px(px(10.))
+                .py(px(7.))
+                .rounded(px(6.))
+                .border_1()
+                .border_color(if selected { p.line_strong } else { p.sheet_line })
+                .bg(p.bg_sunk)
+                .font_family(crate::fonts::MONO)
+                .text_size(px(12.5))
+                .line_height(px(20.))
+                .text_color(p.fg)
+                .cursor_text()
+                .child(code_text(&cell.source, &lang, &p))
+                .on_click(cx.listener(move |this, _, _, cx| this.edit(uid, cx)))
+                .into_any_element(),
+            CellKind::Raw => div().w_full().px(px(10.)).py(px(7.)).font_family(crate::fonts::MONO).text_size(px(12.5)).text_color(p.fg2).child(cell.source.clone()).into_any_element(),
+        }
     }
 
-    fn output_view(&mut self, uid: u64, k: usize, shown: Shown, _window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// A cell's outputs (the `nb_outputs` native).
+    fn cell_outputs(&mut self, uid: u64, cx: &mut Context<Self>) -> AnyElement {
+        let Some(cell) = self.nb.as_ref().and_then(|nb| nb.cells.iter().find(|c| c.uid == uid)).cloned() else { return Empty.into_any_element() };
+        let mut outputs = col().gap(px(6.)).w_full().min_w_0();
+        for (k, out) in cell.outputs.iter().enumerate() {
+            for shown in notebook::shown(out) {
+                outputs = outputs.child(self.output_view(uid, k, shown, cx));
+            }
+        }
+        outputs.into_any_element()
+    }
+
+    fn output_view(&mut self, uid: u64, k: usize, shown: Shown, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         match shown {
             Shown::Text { text, error } => {
@@ -792,6 +626,181 @@ impl NotebookView {
             None => div().into_any_element(),
         }
     }
+
+    // ---- what the script draws -----------------------------------------------------------
+
+    fn props(&self, cx: &App) -> Props {
+        let busy = self.running.is_some() || !self.queue.is_empty();
+        let (tone, status) = match self.kstate {
+            KernelState::Off => ("fg4", t("nb.kernel_off")),
+            KernelState::Starting => ("st_wait", t("nb.kernel_starting")),
+            KernelState::Ready if busy => ("st_wait", t("nb.kernel_busy")),
+            KernelState::Ready => ("st_done", t("nb.kernel_idle")),
+        };
+        let py = self.pythons.get(self.python).map(|p| p.label.clone());
+        let cells = self
+            .nb
+            .as_ref()
+            .map(|nb| {
+                let n = nb.cells.len();
+                nb.cells
+                    .iter()
+                    .enumerate()
+                    .map(|(i, cell)| {
+                        let running = self.running == Some(cell.uid);
+                        let queued = self.queue.contains(&cell.uid);
+                        CellProps {
+                            uid: cell.uid,
+                            code: cell.kind == CellKind::Code,
+                            markdown: cell.kind == CellKind::Markdown,
+                            kind: t(cell.kind.key()),
+                            gutter: match cell.kind {
+                                CellKind::Code if running || queued => "[*]:".to_string(),
+                                CellKind::Code => format!("[{}]:", cell.execution_count.map(|n| n.to_string()).unwrap_or_else(|| " ".into())),
+                                _ => String::new(),
+                            },
+                            running,
+                            selected: self.selected == Some(cell.uid),
+                            editing: self.editing == Some(cell.uid),
+                            outputs: cell.outputs.iter().any(|o| !notebook::shown(o).is_empty()),
+                            first: i == 0,
+                            last: i + 1 == n,
+                        }
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let _ = cx;
+        Props {
+            owner: 0,
+            py_label: py.clone().unwrap_or_else(|| t("nb.no_python_short")),
+            status,
+            tone,
+            py_menu: self.py_menu.then(|| self.pythons.iter().enumerate().map(|(i, p)| PyRow { label: p.label.clone(), on: i == self.python }).collect()),
+            trust: self.ask_trust.as_ref().map(|_| tf("nb.trust", &[("python", py.as_deref().unwrap_or_default())])),
+            missing: self.missing.then(|| tf("nb.missing", &[("python", py.as_deref().unwrap_or_default())])),
+            installing: self.installing,
+            notice: self.notice.clone(),
+            error: self.error.clone(),
+            loaded: self.nb.is_some(),
+            cells,
+        }
+    }
+
+    fn handle(&mut self, m: Msg, cx: &mut Context<Self>) {
+        match m {
+            Msg::RunAll => {
+                let all = self.nb.as_ref().map(|nb| nb.cells.iter().map(|c| c.uid).collect()).unwrap_or_default();
+                self.run(all, false, cx);
+            }
+            Msg::Interrupt => self.interrupt(cx),
+            Msg::Restart => self.restart(cx),
+            Msg::Clear => self.mutate(cx, |nb| nb.clear_outputs(None)),
+            Msg::Add { code } => self.add_cell(if code { CellKind::Code } else { CellKind::Markdown }, cx),
+            Msg::PyMenu => {
+                self.pythons = kernel::interpreters(&self.path, &self.root);
+                self.py_menu = !self.py_menu;
+            }
+            Msg::PyClose => self.py_menu = false,
+            Msg::Py { i } => {
+                self.py_menu = false;
+                if self.python != i && i < self.pythons.len() {
+                    self.python = i;
+                    self.kernel = None;
+                    self.kstate = KernelState::Off;
+                    self.queue.clear();
+                    self.running = None;
+                }
+            }
+            Msg::TrustNo => self.ask_trust = None,
+            Msg::TrustYes => {
+                trust(self.path.clone());
+                if let Some(code) = self.ask_trust.take() {
+                    self.enqueue(code, cx);
+                }
+            }
+            Msg::Install => self.install(cx),
+            Msg::NoticeClose => self.notice = None,
+            Msg::Select { uid, double } => {
+                self.selected = Some(uid);
+                let markdown = self.nb.as_ref().and_then(|nb| nb.cells.iter().find(|c| c.uid == uid)).is_some_and(|c| c.kind == CellKind::Markdown);
+                if markdown && double {
+                    self.edit(uid, cx);
+                }
+            }
+            Msg::Run { uid } => self.run(vec![uid], false, cx),
+            Msg::Kind { uid } => {
+                let to = match self.nb.as_ref().and_then(|nb| nb.cells.iter().find(|c| c.uid == uid)).map(|c| c.kind) {
+                    Some(CellKind::Code) => CellKind::Markdown,
+                    _ => CellKind::Code,
+                };
+                self.mutate(cx, |nb| nb.set_kind(uid, to));
+            }
+            Msg::Move { uid, by } => self.mutate(cx, |nb| nb.shift(uid, by)),
+            Msg::Delete { uid } => self.delete_cell(uid, cx),
+        }
+        cx.notify();
+    }
+}
+
+#[derive(serde::Serialize)]
+struct PyRow {
+    label: String,
+    on: bool,
+}
+
+#[derive(serde::Serialize)]
+struct CellProps {
+    uid: u64,
+    code: bool,
+    markdown: bool,
+    kind: String,
+    gutter: String,
+    running: bool,
+    selected: bool,
+    editing: bool,
+    outputs: bool,
+    first: bool,
+    last: bool,
+}
+
+#[derive(serde::Serialize)]
+struct Props {
+    owner: u64,
+    py_label: String,
+    status: String,
+    /// The kernel dot's colour (a palette name).
+    tone: &'static str,
+    py_menu: Option<Vec<PyRow>>,
+    trust: Option<String>,
+    missing: Option<String>,
+    installing: bool,
+    notice: Option<String>,
+    error: Option<String>,
+    loaded: bool,
+    cells: Vec<CellProps>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    RunAll,
+    Interrupt,
+    Restart,
+    Clear,
+    Add { code: bool },
+    PyMenu,
+    PyClose,
+    Py { i: usize },
+    TrustNo,
+    TrustYes,
+    Install,
+    NoticeClose,
+    Select { uid: u64, double: bool },
+    Run { uid: u64 },
+    Kind { uid: u64 },
+    Move { uid: u64, by: isize },
+    Delete { uid: u64 },
 }
 
 /// A file extension for a notebook language (the colourer's key).
@@ -816,10 +825,6 @@ fn hash(s: &str) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     s.hash(&mut h);
     h.finish()
-}
-
-fn dot_el(color: Hsla) -> Div {
-    div().w(px(7.)).h(px(7.)).rounded_full().bg(color)
 }
 
 /// A code cell's source, coloured like the editor.
@@ -850,7 +855,6 @@ fn code_text(src: &str, lang: &str, p: &Pal) -> AnyElement {
 
 impl Render for NotebookView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
         if let Some(text) = self.apply.take() {
             self.editor.update(cx, |e, cx| {
                 e.set_value(text, window, cx);
@@ -861,23 +865,6 @@ impl Render for NotebookView {
             let h = self.editor.read(cx).focus_handle(cx);
             window.focus(&h, cx);
         }
-        let toolbar = self.toolbar(cx);
-        let banners = self.banners(cx);
-        let body: AnyElement = match (&self.nb, &self.error) {
-            (Some(nb), _) => {
-                let n = nb.cells.len();
-                let mut list = col().w_full().max_w(px(1100.)).mx_auto().px(px(16.)).py(px(12.)).gap(px(4.));
-                for i in 0..n {
-                    list = list.child(self.cell_view(i, window, cx));
-                }
-                if n == 0 {
-                    list = list.child(empty(IconName::BookOpen, t("nb.empty"), t("nb.empty_hint"), cx));
-                }
-                div().id("nb-cells").flex_1().min_h_0().overflow_y_scrollbar().child(list).into_any_element()
-            }
-            (None, Some(e)) => empty(IconName::TriangleAlert, t("nb.unreadable"), e.clone(), cx).into_any_element(),
-            (None, None) => div().flex_1().into_any_element(),
-        };
         // Drawn Markdown no longer in the notebook goes.
         if self.md.len() > 512 {
             self.md.clear();
@@ -885,18 +872,90 @@ impl Render for NotebookView {
         if self.images.len() > 256 {
             self.images.clear();
         }
-        col()
+        let me = cx.entity().downgrade();
+        register_natives(&me, cx);
+        let owner = cx.entity_id().as_u64();
+        let mut props = self.props(cx);
+        props.owner = owner;
+        crate::jsui::surface("notebook", SharedString::from(format!("notebook-{owner}"))).props(props).on("do", move |v, _, cx| match serde_json::from_value::<Msg>(v) {
+            Ok(m) => {
+                let _ = me.update(cx, |this, cx| this.handle(m, cx));
+            }
+            Err(e) => cosmo_core::store::log_warn(&format!("notebook: {e}")),
+        })
+    }
+}
+
+// ---- natives ------------------------------------------------------------------------
+//
+// What the notebook's script (`ui/surfaces/notebook.js`) places but Rust
+// draws: `nb_frame` (the notebook's key context and run keys),
+// `notebook_cell` (a cell's editor or its drawn source) and `nb_outputs`
+// (a cell's outputs: text, Markdown, images).
+
+struct Natives;
+impl Global for Natives {}
+
+thread_local! {
+    static BOOKS: std::cell::RefCell<HashMap<u64, WeakEntity<NotebookView>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+fn owner(p: &gpui_shell::HostValue) -> Option<Entity<NotebookView>> {
+    let id = p.get("owner").and_then(|v| v.as_number())? as u64;
+    BOOKS.with(|m| m.borrow().get(&id).and_then(|w| w.upgrade()))
+}
+
+fn uid(p: &gpui_shell::HostValue) -> u64 {
+    p.get("uid").and_then(|v| v.as_number()).unwrap_or(0.) as u64
+}
+
+fn register_natives(me: &WeakEntity<NotebookView>, cx: &mut App) {
+    let id = me.entity_id().as_u64();
+    BOOKS.with(|m| {
+        let mut m = m.borrow_mut();
+        m.retain(|_, w| w.upgrade().is_some());
+        m.insert(id, me.clone());
+    });
+    if cx.has_global::<Natives>() {
+        return;
+    }
+    cx.set_global(Natives);
+    crate::overlays::task_natives::register(cx);
+    crate::jsui::bridge::native(cx, "nb_frame", |p, children, _, _| {
+        let Some(this) = owner(p) else { return div().size_full().children(children).into_any_element() };
+        let (m1, m2, m3) = (this.downgrade(), this.downgrade(), this.downgrade());
+        div()
             .id("notebook")
             .key_context("Notebook")
             .size_full()
-            .bg(p.sheet)
-            .on_action(cx.listener(Self::run_action))
-            .on_action(cx.listener(Self::run_advance_action))
-            .on_action(cx.listener(Self::stop_editing))
-            .child(toolbar)
-            .children(banners)
-            .child(body)
-    }
+            .flex()
+            .flex_col()
+            .on_action(move |a: &RunCell, w, cx| {
+                let _ = m1.update(cx, |this, cx| this.run_action(a, w, cx));
+            })
+            .on_action(move |a: &RunCellAdvance, w, cx| {
+                let _ = m2.update(cx, |this, cx| this.run_advance_action(a, w, cx));
+            })
+            .on_action(move |a: &StopEditingCell, w, cx| {
+                let _ = m3.update(cx, |this, cx| this.stop_editing(a, w, cx));
+            })
+            .children(children)
+            .into_any_element()
+    });
+    crate::jsui::bridge::native(cx, "notebook_cell", |p, _, _, cx| match owner(p) {
+        Some(this) => {
+            let u = uid(p);
+            this.update(cx, |v, cx| v.cell_body(u, cx))
+        }
+        None => Empty.into_any_element(),
+    });
+    crate::jsui::bridge::native(cx, "nb_outputs", |p, _, _, cx| match owner(p) {
+        Some(this) => {
+            let u = uid(p);
+            this.update(cx, |v, cx| v.cell_outputs(u, cx))
+        }
+        None => Empty.into_any_element(),
+    });
 }
 
 #[cfg(test)]
