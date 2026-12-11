@@ -2,7 +2,7 @@
 // agent (the agent picker, its own surface placed with `task_view`), the
 // look, the notifications, Cosmo's skills for the agents, and a first
 // folder. Every step is saved as it is chosen; Skip (asked once) ends it.
-// The language switcher sits in the corner.
+// The language switcher sits in the corner. Escape asks to skip.
 //
 // Props: see `overlays/onboarding.rs` (`Props`). Callbacks: do({ op, ... }).
 
@@ -54,6 +54,15 @@ export default class Onboarding extends Surface {
 
     const card = probe(modal(th).id("onboarding"), "onboarding")
       .w(640)
+      // One height for every step (a subtitle of two lines included), so
+      // the buttons stay put.
+      .h(452)
+      // Escape asks to skip (on the last step it finishes).
+      .on_key_down((e, cx) => {
+        if (e.key !== "escape") return;
+        cx.stop_propagation();
+        this.do(last ? "finish" : "skip");
+      })
       .child(focusPoint("onboarding"))
       .child(row().px(24).pt(20).gap(12).child(logo(22, p)).child(div().flex_1().min_w_0().truncate().text_size(12).text_color(p.fg3).child(s.counter)).child(langs))
       .child(
@@ -65,8 +74,8 @@ export default class Onboarding extends Surface {
           .child(div().text_size(20).font_weight(SEMIBOLD).text_color(p.fg).child(s.title))
           .child(div().text_size(13).text_color(p.fg3).whitespace_normal().child(s.subtitle)),
       )
-      // One height for every step, so the buttons stay put; each step slides in.
-      .child(div().id("onboarding-body").px(24).py(16).h(260).child(enter(this, cx, this.body(s, th), `ob-step-${s.kind}`, 12, 0, BASE)))
+      // Each step slides in.
+      .child(div().id("onboarding-body").px(24).py(16).flex_1().min_h_0().child(enter(this, cx, this.body(s, th), `ob-step-${s.kind}`, 12, 0, BASE)))
       .child(modalFooter(left, right, p));
 
     return div()

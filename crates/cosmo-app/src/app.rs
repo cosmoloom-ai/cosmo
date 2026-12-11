@@ -1138,6 +1138,13 @@ impl CosmoApp {
         self.state.read(cx).ws.is_some()
     }
 
+    /// Onboarding is over everything and has the keyboard: the shortcuts
+    /// that open a dialog, a panel or a picker wait until it ends (they
+    /// would open under it).
+    fn onboarding_shown(&self) -> bool {
+        self.onboarding.is_some()
+    }
+
     fn close_overlay(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.overlay = None;
         window.focus(&self.focus_handle, cx);
@@ -1145,6 +1152,9 @@ impl CosmoApp {
     }
 
     fn open_launcher(&mut self, opts: LaunchOpts, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if !self.has_ws(cx) {
             return;
         }
@@ -1171,6 +1181,9 @@ impl CosmoApp {
     }
 
     fn new_worktree(&mut self, _: &NewWorktreeAction, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         let Some(ws) = self.state.read(cx).ws.clone() else { return };
         // A multi-repo project folder makes task folders.
         if !ws.is_git() && !cosmo_core::task_folders::is_multi_repo(&ws.root) {
@@ -1195,6 +1208,9 @@ impl CosmoApp {
     }
 
     fn open_crew(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if !self.has_ws(cx) {
             return;
         }
@@ -1206,6 +1222,9 @@ impl CosmoApp {
     }
 
     fn open_settings(&mut self, _: &OpenSettings, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::Settings(_))) {
             self.close_overlay(window, cx);
             return;
@@ -1218,6 +1237,9 @@ impl CosmoApp {
 
     /// Keybinds help: every shortcut in an overlay (again: closes).
     fn show_keymap(&mut self, _: &ShowKeymap, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::Keymap(_))) {
             self.close_overlay(window, cx);
             return;
@@ -1285,6 +1307,9 @@ impl CosmoApp {
     }
 
     fn toggle_inbox(&mut self, _: &ToggleInbox, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if !self.has_ws(cx) {
             return;
         }
@@ -1317,6 +1342,9 @@ impl CosmoApp {
 
     /// Worktree Jump Palette (Ctrl+Shift+J / Cmd+J).
     fn toggle_jump(&mut self, _: &crate::shell::ToggleJump, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::Palette(_))) {
             self.close_overlay(window, cx);
             return;
@@ -1335,6 +1363,9 @@ impl CosmoApp {
     }
 
     fn toggle_palette(&mut self, _: &TogglePalette, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::Palette(_))) {
             self.close_overlay(window, cx);
             return;
@@ -1452,6 +1483,9 @@ impl CosmoApp {
     /// "What's new": this version's notes (or the offered
     /// one's), else its release page.
     fn show_whats_new(&mut self, _: &crate::ShowWhatsNew, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if let Some(n) = crate::updater::current_notes() {
             self.open_whats_new(n.version, &n.notes, window, cx);
             return;
@@ -1486,6 +1520,9 @@ impl CosmoApp {
 
     /// Bell: the notification history panel (again: closes).
     fn toggle_notifications(&mut self, _: &ToggleNotifications, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if self.bell.take().is_some() {
             window.focus(&self.focus_handle, cx);
             cx.notify();
@@ -1569,6 +1606,9 @@ impl CosmoApp {
 
     /// Workspace Board ("Toggle Workspace Board").
     fn toggle_board(&mut self, _: &crate::overlays::board::ToggleWorkspaceBoard, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::Board(_))) {
             self.close_overlay(window, cx);
             return;
@@ -1583,6 +1623,9 @@ impl CosmoApp {
 
     /// Resource Manager.
     fn show_resources(&mut self, _: &crate::overlays::resources::ShowResources, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::Resources(_))) {
             self.close_overlay(window, cx);
             return;
@@ -1596,6 +1639,9 @@ impl CosmoApp {
 
     /// Mobile emulator pane.
     fn show_emulator(&mut self, _: &crate::overlays::emulator::ShowEmulator, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::Emulator(_))) {
             self.close_overlay(window, cx);
             return;
@@ -1609,6 +1655,9 @@ impl CosmoApp {
 
     /// Ports panel.
     fn show_ports(&mut self, _: &ShowPorts, window: &mut Window, cx: &mut Context<Self>) {
+        if self.onboarding_shown() {
+            return;
+        }
         if matches!(self.overlay, Some(Overlay::Ports(_))) {
             self.close_overlay(window, cx);
             return;
@@ -2050,10 +2099,16 @@ impl Render for CosmoApp {
             // Quick Open (Ctrl+P) and Search in files (Ctrl+Shift+F)
             // open the Code place when focus is elsewhere.
             .on_action(cx.listener(|this, _: &crate::editor::QuickOpen, window, cx| {
+                if this.onboarding_shown() {
+                    return;
+                }
                 let p = this.project_view(cx);
                 p.update(cx, |p, cx| p.quick_open(window, cx));
             }))
             .on_action(cx.listener(|this, _: &crate::editor::FindInFiles, window, cx| {
+                if this.onboarding_shown() {
+                    return;
+                }
                 let p = this.project_view(cx);
                 p.update(cx, |p, cx| p.find_in_files(window, cx));
             }))
