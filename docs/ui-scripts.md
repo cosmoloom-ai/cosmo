@@ -377,7 +377,10 @@ rather than loaded again (see [A surface](#a-surface)). Users change colours onl
 Debug builds only: `COSMO_UI_DEV=1` loads `crates/cosmo-app/ui/` straight from the source tree
 (or `COSMO_UI_DEV=<folder>`) and reloads every surface when a script is saved. A script that fails
 to load keeps the view that worked, with the error over it; an error in `render` shows on the
-surface; nothing takes the app down. In dev mode the runtime writes `ui/gpui-kit.d.ts`
+surface; nothing takes the app down. A reload of the window's script gives the surfaces inside it a
+new place in the tree, so they take a script view from the pool and load it again: each load hears
+its events on a channel of its own (`bridge::fresh_events`), so the view it replaces, still waiting
+for its `renew`, cannot take that event and leave the new one blank. In dev mode the runtime writes `ui/gpui-kit.d.ts`
 (git-ignored) with every element, style method and the `cosmo` module's types for editors.
 
 ## Performance

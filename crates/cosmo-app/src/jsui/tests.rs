@@ -451,3 +451,83 @@ fn a_surface_placed_again_reuses_its_script_view_afresh() {
     assert!(!has(&mut v, "jsui-error"));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+const OUTER: &str = r#"
+import { div } from "gpui-kit";
+import { Native } from "cosmo";
+import { Surface } from "../lib/surface.js";
+export default class Outer extends Surface {
+  render() {
+    return div().size_full().child(Native.new("inner-host", { kind: "test_inner" }));
+  }
+}
+"#;
+
+/// An inner surface (`v<N>` names the save) that hears a watched topic.
+fn inner(version: u32) -> String {
+    format!(
+        r#"
+import {{ Surface }} from "../lib/surface.js";
+import {{ hit }} from "../lib/kit.js";
+export default class Inner extends Surface {{
+  setup(cx) {{
+    this.seen = 0;
+    this.watch("count", (cx) => {{
+      this.seen = this.state("count").n;
+      cx.notify();
+    }}, cx);
+  }}
+  render() {{
+    return hit(`inner-v{version}-${{this.seen}}`).size(50);
+  }}
+}}
+"#
+    )
+}
+
+/// A Rust view drawing the `inner` surface, as the app's sidebar and page
+/// views do inside the window's script.
+struct InnerHost;
+
+impl Render for InnerHost {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size(px(100.)).relative().child(surface("inner", "inner"))
+    }
+}
+
+/// Dev reload of surfaces drawn inside another surface (the window's
+/// script around the sidebar and the page): every save shows the saved
+/// script, the inner surface never goes blank (a reload of the outer one
+/// gives the inner one a new place in the tree, and its old script view
+/// waits in the pool), and the reloaded script hears its events.
+#[test]
+fn a_dev_reload_keeps_surfaces_inside_surfaces_drawn() {
+    let dir = scripts(&[("outer", OUTER), ("inner", &inner(1))]);
+    let (mut v, counter) = open(&dir, vec!["outer"]);
+    let host = v.update(|_, cx| cx.new(|_| InnerHost));
+    v.update(|_, cx| bridge::native(cx, "test_inner", move |_, _, _, _| host.clone().into_any_element()));
+    let bump = |v: &mut VisualTestContext| v.update(|_, cx| cx.global_mut::<JsUi>().generation += 1);
+    assert!(has(&mut v, "inner-v1-0"), "the inner surface draws");
+    for version in 2..=4 {
+        // A save of the inner script, then one of the outer script.
+        write(&dir, "surfaces/inner.js", &inner(version));
+        bump(&mut v);
+        frame(&mut v);
+        assert!(has(&mut v, Box::leak(format!("inner-v{version}-0").into_boxed_str())), "save {version}: the saved inner script draws ({})", v.update(|_, cx| bridge::describe(cx)));
+        write(&dir, "surfaces/outer.js", &format!("{OUTER}\n// save {version}\n"));
+        bump(&mut v);
+        frame(&mut v);
+        assert!(has(&mut v, Box::leak(format!("inner-v{version}-0").into_boxed_str())), "save {version} of the outer script: the inner one still draws ({})", v.update(|_, cx| bridge::describe(cx)));
+    }
+    // The reloaded script hears what it watches.
+    v.update(|_, cx| {
+        counter.update(cx, |c, cx| {
+            c.n = 7;
+            cx.notify();
+        })
+    });
+    frame(&mut v);
+    assert!(has(&mut v, "inner-v4-7"), "the reloaded script hears its topic");
+    assert!(!has(&mut v, "jsui-error"));
+    let _ = std::fs::remove_dir_all(dir);
+}
