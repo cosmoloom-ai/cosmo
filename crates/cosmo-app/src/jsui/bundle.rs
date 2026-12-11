@@ -27,6 +27,9 @@ pub enum Source {
     /// The scripts in the binary (always, in release builds).
     Embedded,
     /// A source folder, read on every load (debug builds, `COSMO_UI_DEV`).
+    /// Never made in a release build, where the scripts are always the
+    /// embedded ones.
+    #[cfg_attr(not(debug_assertions), allow(dead_code))]
     Dev(PathBuf),
 }
 
