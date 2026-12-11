@@ -314,6 +314,9 @@ impl CosmoApp {
         // the status bar it draws follows the bar's own changes.
         Self::register_root(cx);
         this._subs.push(cx.observe(&this.status, |_, _, cx| cx.notify()));
+        // The element with the keyboard went away: something else takes it,
+        // so the keys keep working (`focus_lost`).
+        this._subs.push(cx.on_focus_lost(window, Self::focus_lost));
         cosmo_core::perf::phase("app fields");
         // Tabs: the global tab actions and pop-out windows act on this window.
         crate::places::tabs::register(&this.state, window, cx);

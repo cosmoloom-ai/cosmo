@@ -60,6 +60,21 @@ impl Overlay {
         }
     }
 
+    /// Where the keyboard goes back inside the dialog (when the element
+    /// that had it went away): the dialog's own focus point.
+    fn focus_target(&self, cx: &App) -> Option<FocusHandle> {
+        match self {
+            Overlay::Palette(v) => Some(v.read(cx).input_focus(cx)),
+            Overlay::Launcher(v) => Some(v.read(cx).focus_target(cx)),
+            Overlay::Crew(v) => Some(v.read(cx).focus_target(cx)),
+            Overlay::Worktree(v) => Some(v.read(cx).focus_target(cx)),
+            Overlay::Board(v) => Some(v.read(cx).focus_target()),
+            Overlay::Resources(v) => Some(v.read(cx).focus_target()),
+            Overlay::Emulator(v) => Some(v.read(cx).focus_target()),
+            Overlay::Settings(_) | Overlay::Keymap(_) | Overlay::Ports(_) => None,
+        }
+    }
+
     fn view(&self) -> AnyView {
         match self {
             Overlay::Palette(v) => v.clone().into(),
@@ -180,6 +195,19 @@ impl CosmoApp {
     fn overlay_snapshot(&self) -> Option<OverlaySnapshot> {
         let o = self.overlay.as_ref()?;
         Some(OverlaySnapshot { kind: o.kind(), top: o.top(), closable: !matches!(o, Overlay::Settings(_)), n: self.overlay_n })
+    }
+
+    /// The element with the keyboard went away (a dialog, a panel, a field
+    /// that closed without handing it back): the closest focusable element
+    /// around it takes it, else the top layer (onboarding, the open
+    /// dialog), else the app, so the keys keep working.
+    pub(super) fn focus_lost(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let target = window
+            .focus_lost_restore_target(cx)
+            .or_else(|| self.onboarding.as_ref().map(|o| o.read(cx).focus_target()))
+            .or_else(|| self.overlay.as_ref().and_then(|o| o.focus_target(cx)))
+            .unwrap_or_else(|| self.focus_handle.clone());
+        window.focus(&target, cx);
     }
 
     /// Open `o` (in place of the one open).
