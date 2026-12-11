@@ -65,7 +65,8 @@ export function empty(icon, title, hint, p) {
     .gap(8)
     .p(32)
     .child(ico(icon, 20, p.fg4))
-    .child(div().text_size(13).font_weight(MEDIUM).text_color(p.fg2).child(title))
+    // A long title (a message) wraps centred, as the hint does.
+    .child(div().text_size(13).font_weight(MEDIUM).text_color(p.fg2).text_center().child(title))
     .when(!!hint, (d) => d.child(div().text_size(12).line_height("18px").text_color(p.fg3).max_w(360).text_center().whitespace_normal().child(hint)));
 }
 
