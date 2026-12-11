@@ -427,6 +427,7 @@ pub fn text_field(state: &Entity<InputState>, focused: bool, cx: &App) -> Div {
 }
 
 /// Whether an input currently has the keyboard.
+#[allow(dead_code)] // No Rust view uses it now; the Rust kit goes with the last of them.
 pub fn is_focused(state: &Entity<InputState>, window: &Window, cx: &App) -> bool {
     state.read(cx).focus_handle(cx).is_focused(window)
 }
@@ -516,6 +517,7 @@ pub fn select(id: impl Into<ElementId>, label: impl Into<SharedString>, lead: Op
 }
 
 /// Older trigger name.
+#[allow(dead_code)] // No Rust view uses it now; the Rust kit goes with the last of them.
 pub fn dropdown(id: impl Into<ElementId>, label: impl Into<SharedString>, lead: Option<IconName>, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     select(id, label, lead.map(|n| ico(n, 14., p.fg3).into_any_element()), false, cx)

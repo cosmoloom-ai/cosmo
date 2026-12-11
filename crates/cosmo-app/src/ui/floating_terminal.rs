@@ -8,14 +8,12 @@
 //! as tabs with the pane's title; a popup with a `width` / `height` sizes
 //! the panel while its tab is the active one.
 
-use crate::theme::pal;
 use crate::ui::terminal::TerminalView;
-use crate::ui::*;
+
 use cosmo_core::plugin_runtime::PaneLaunch;
 use cosmo_core::plugins::{PanePlacement, PopupSize};
 use cosmo_core::term::{self, TermSession};
 use cosmo_core::term_settings;
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use std::sync::Arc;
 use std::time::Duration;
@@ -90,7 +88,7 @@ pub fn render(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
             }
         };
         let shown = cx.global::<Floating>().shown;
-        let focused = panel.read(cx).focus.contains_focused(window, cx);
+        let focused = panel.read(cx).tabs.iter().any(|t| t.view.read(cx).focus_handle(cx).contains_focused(window, cx));
         if shown && focused {
             cx.global_mut::<Floating>().shown = false;
         } else {
@@ -126,6 +124,8 @@ pub fn render(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
 /// One tab: its session, its view, and for a plugin pane its title and
 /// popup size.
 struct Tab {
+    /// Its key in the script (the `terminal` native's).
+    uid: u64,
     session: Arc<TermSession>,
     view: Entity<TerminalView>,
     title: Option<String>,
@@ -133,8 +133,8 @@ struct Tab {
 }
 
 pub struct FloatingTerminal {
-    focus: FocusHandle,
     tabs: Vec<Tab>,
+    next_uid: u64,
     active: usize,
     focus_pending: bool,
     _tasks: Vec<Task<()>>,
@@ -160,7 +160,7 @@ impl FloatingTerminal {
                 }
             }
         });
-        Self { focus: cx.focus_handle(), tabs: Vec::new(), active: 0, focus_pending: true, _tasks: vec![reap] }
+        Self { tabs: Vec::new(), next_uid: 0, active: 0, focus_pending: true, _tasks: vec![reap] }
     }
 
     fn add_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -176,7 +176,8 @@ impl FloatingTerminal {
                     v.set_cwd(dir.clone());
                     v
                 });
-                self.tabs.push(Tab { session, view, title: None, size: None });
+                self.next_uid += 1;
+                self.tabs.push(Tab { uid: self.next_uid, session, view, title: None, size: None });
                 self.active = self.tabs.len() - 1;
                 self.focus_pending = true;
             }
@@ -197,7 +198,8 @@ impl FloatingTerminal {
                     v
                 });
                 let size = (launch.placement == PanePlacement::Popup && (launch.width.is_some() || launch.height.is_some())).then(|| (launch.width.clone(), launch.height.clone()));
-                self.tabs.push(Tab { session, view, title: Some(launch.title.clone()), size });
+                self.next_uid += 1;
+                self.tabs.push(Tab { uid: self.next_uid, session, view, title: Some(launch.title.clone()), size });
                 self.active = self.tabs.len() - 1;
                 self.focus_pending = true;
             }
@@ -223,9 +225,49 @@ impl FloatingTerminal {
     }
 }
 
+/// What the panel's script asks for (`emit("do", { op, ... })`).
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    Pick { i: usize },
+    Close { i: usize },
+    New,
+    Hide,
+}
+
+#[derive(serde::Serialize)]
+struct TabProps {
+    key: String,
+    title: String,
+}
+
+#[derive(serde::Serialize)]
+struct Props {
+    tabs: Vec<TabProps>,
+    active: usize,
+    keys: &'static str,
+}
+
+impl FloatingTerminal {
+    fn handle(&mut self, m: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        match m {
+            Msg::Pick { i } => {
+                self.active = i.min(self.tabs.len().saturating_sub(1));
+                self.focus_pending = true;
+            }
+            Msg::Close { i } => self.close_tab(i, cx),
+            Msg::New => self.add_tab(window, cx),
+            Msg::Hide => {
+                cx.default_global::<Floating>().shown = false;
+                cx.refresh_windows();
+            }
+        }
+        cx.notify();
+    }
+}
+
 impl Render for FloatingTerminal {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
         let active = self.tabs.get(self.active).map(|t| t.view.clone());
         if self.focus_pending
             && let Some(v) = &active
@@ -234,65 +276,26 @@ impl Render for FloatingTerminal {
             let h = v.read(cx).focus_handle(cx);
             window.focus(&h, cx);
         }
-        let tabs = self.tabs.iter().enumerate().map(|(i, tab)| {
-            let on = i == self.active;
-            div()
-                .id(("float-tab", i))
-                .h(px(28.))
-                .pl(px(10.))
-                .pr(px(4.))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.))
-                .rounded(px(6.))
-                .cursor_pointer()
-                .text_size(px(12.))
-                .when(on, |d| d.bg(p.lift).text_color(p.fg))
-                .when(!on, |d| d.text_color(p.fg3).hover(|s| s.bg(p.hover)))
-                .child(ico(IconName::SquareTerminal, 12., if on { p.accent_text } else { p.fg3 }))
-                .child(tab.title.clone().map(SharedString::from).unwrap_or_else(|| crate::places::terminal::shell_label(i as u32 + 1).into()))
-                .child(icon_button_sized(("float-tab-close", i), IconName::X, t("term.close"), 20., 11., cx).on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.close_tab(i, cx);
-                })))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.active = i;
-                    this.focus_pending = true;
-                    cx.notify();
-                }))
-        });
+        let tabs = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(i, tab)| {
+                let key = format!("float-{}", tab.uid);
+                crate::ui::terminal::put(key.clone(), &tab.view);
+                TabProps { key, title: tab.title.clone().unwrap_or_else(|| crate::places::terminal::shell_label(i as u32 + 1)) }
+            })
+            .collect();
+        // Web views under the panel make room for it.
         crate::ui::webview::note_cover();
-        col()
-            .id("floating-terminal")
-            .debug_selector(|| "floating-terminal".into())
-            .track_focus(&self.focus)
-            .size_full()
-            .bg(p.raised)
-            .rounded(px(12.))
-            .shadow(p.pop_shadow())
-            .border_1()
-            .border_color(p.line_strong)
-            .overflow_hidden()
-            .occlude()
-            .child(
-                row()
-                    .h(px(40.))
-                    .flex_none()
-                    .px(px(8.))
-                    .gap(px(4.))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(div().px(px(6.)).text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg2).child(t("term.floating")))
-                    .children(tabs)
-                    .child(icon_button_sized("float-new", IconName::Plus, t("term.new"), 24., 13., cx).on_click(cx.listener(|this, _, window, cx| this.add_tab(window, cx))))
-                    .child(div().flex_1())
-                    .child(div().text_size(px(11.)).text_color(p.fg4).child(if cfg!(target_os = "macos") { "Cmd Option A" } else { "Ctrl Alt A" }))
-                    .child(icon_button_sized("float-hide", IconName::Minimize2, t("term.floating_hide"), 24., 13., cx).on_click(|_, _, cx| {
-                        cx.default_global::<Floating>().shown = false;
-                        cx.refresh_windows();
-                    })),
-            )
-            .child(div().flex_1().min_h_0().flex().children(active))
+        let me = cx.entity().downgrade();
+        crate::jsui::surface("floating_terminal", "floating-terminal-surface")
+            .props(Props { tabs, active: self.active, keys: if cfg!(target_os = "macos") { "Cmd Option A" } else { "Ctrl Alt A" } })
+            .on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
+                Ok(m) => {
+                    let _ = me.update(cx, |this, cx| this.handle(m, window, cx));
+                }
+                Err(e) => cosmo_core::store::log_warn(&format!("floating terminal: {e}")),
+            })
     }
 }

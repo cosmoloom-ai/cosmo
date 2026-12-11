@@ -224,6 +224,46 @@ pub enum TerminalEvent {
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
 
+thread_local! {
+    /// Terminal views scripts may place, by key (see [`put`]).
+    static PLACED: std::cell::RefCell<HashMap<String, WeakEntity<TerminalView>>> = std::cell::RefCell::new(HashMap::new());
+}
+
+/// Make terminal `view` placeable by scripts under `key` (the `terminal`
+/// native: `Native.new(id, { kind: "terminal", key })`). The owner keeps the
+/// view alive; a dropped one is skipped.
+pub fn put(key: impl Into<String>, view: &Entity<TerminalView>) {
+    PLACED.with(|m| {
+        let mut m = m.borrow_mut();
+        if m.len() > 64 {
+            m.retain(|_, v| v.upgrade().is_some());
+        }
+        m.insert(key.into(), view.downgrade());
+    });
+}
+
+struct NativeRegistered;
+impl Global for NativeRegistered {}
+
+/// The `terminal` native, shared by every surface that shows a terminal:
+/// the view registered under `key` ([`put`]), filling its box. Painting,
+/// keys, the find bar, copy mode, menus and inline images are the view's own.
+/// Props: `key`; `pad` (inner padding, px) and `bg` (`true`: the terminal's
+/// background colour around the grid).
+pub fn register_native(cx: &mut App) {
+    if cx.has_global::<NativeRegistered>() {
+        return;
+    }
+    cx.set_global(NativeRegistered);
+    crate::jsui::bridge::native(cx, "terminal", |p, _, _, cx| {
+        let key = p.get("key").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let Some(view) = PLACED.with(|m| m.borrow().get(&key).and_then(|v| v.upgrade())) else { return Empty.into_any_element() };
+        let pad = p.get("pad").and_then(|v| v.as_number()).unwrap_or(0.) as f32;
+        let bg = p.get("bg").and_then(|v| v.as_bool()).unwrap_or(false);
+        div().size_full().min_w_0().min_h_0().flex().p(px(pad)).when(bg, |d| d.bg(pal(cx).term_bg)).child(view).into_any_element()
+    });
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Metrics {
     cell_w: Pixels,
@@ -382,6 +422,7 @@ fn is_image(p: &Path) -> bool {
 
 impl TerminalView {
     pub fn new(session: Arc<TermSession>, live: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        register_native(cx);
         let focus = cx.focus_handle();
         let subs = vec![
             cx.on_focus(&focus, window, |this, _, cx| {

@@ -39,7 +39,7 @@ use cosmo_core::tabs::{TabKind, Zone};
 use cosmo_core::shells::ShellEntry;
 use cosmo_core::term_settings::{self, QuickCommand, ShellChoice};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{InputEvent, InputState};
+use serde::Serialize;
 use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -208,6 +208,15 @@ impl Render for DraggedPane {
     }
 }
 
+/// What the rows of the open header menu stand for (see `menu_rows`).
+#[derive(Default)]
+struct MenuRows {
+    layouts: Vec<String>,
+    others: Vec<PathBuf>,
+    shells: Vec<ShellChoice>,
+    quick: Vec<QuickCommand>,
+}
+
 /// The header's menus.
 enum HeaderMenu {
     /// Pane menu (a right-click on the header).
@@ -230,9 +239,14 @@ pub struct TerminalPlace {
     /// drag measures against.
     boxes: Rc<RefCell<HashMap<Vec<usize>, Bounds<Pixels>>>>,
     drag: Option<Drag>,
-    /// The pane being renamed and its field.
-    renaming: Option<(String, Entity<InputState>)>,
+    /// The pane being renamed, and which rename it is (the field's key).
+    renaming: Option<(String, u64)>,
+    rename_n: u64,
     menu: Option<HeaderMenu>,
+    /// What the open menu's rows stand for, as last drawn (rows are picked
+    /// by index): other layouts' first panes, other workspaces, shells,
+    /// Quick Commands.
+    menu_rows: MenuRows,
     /// A pane being dragged is over this pane and drop zone (pane
     /// drag: the middle swaps, an edge docks beside).
     pane_hover: Option<(String, Zone)>,
@@ -253,7 +267,21 @@ impl TerminalPlace {
             }
             cx.notify();
         });
-        Self { state, views: HashMap::new(), focused: None, previous: None, zoomed: None, boxes: Rc::default(), drag: None, renaming: None, menu: None, pane_hover: None, _subs: vec![sub] }
+        Self {
+            state,
+            views: HashMap::new(),
+            focused: None,
+            previous: None,
+            zoomed: None,
+            boxes: Rc::default(),
+            drag: None,
+            renaming: None,
+            rename_n: 0,
+            menu: None,
+            menu_rows: MenuRows::default(),
+            pane_hover: None,
+            _subs: vec![sub],
+        }
     }
 
     fn selected(&self, cx: &App) -> Option<String> {
@@ -481,25 +509,12 @@ impl TerminalPlace {
         }
     }
 
-    fn start_rename(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let current = self.state.read(cx).shells.as_ref().and_then(|s| s.get(&id)).and_then(|s| s.entry.name.clone()).unwrap_or_default();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(current).placeholder(t("term.rename_placeholder")));
-        let pane = id.clone();
-        let sub = cx.subscribe_in(&input, window, move |this, input, ev: &InputEvent, window, cx| match ev {
-            InputEvent::PressEnter { .. } => {
-                let name = input.read(cx).value().to_string();
-                this.finish_rename(&pane, Some(name), window, cx);
-            }
-            InputEvent::Blur => {
-                let name = input.read(cx).value().to_string();
-                this.finish_rename(&pane, Some(name), window, cx);
-            }
-            _ => {}
-        });
-        self._subs.push(sub);
-        let h = input.read(cx).focus_handle(cx).clone();
-        window.focus(&h, cx);
-        self.renaming = Some((id, input));
+    /// Rename the pane in place: the header's title becomes a field (the
+    /// script's), which takes the keyboard.
+    fn start_rename(&mut self, id: String, _window: &mut Window, cx: &mut Context<Self>) {
+        self.rename_n += 1;
+        self.renaming = Some((id, self.rename_n));
+        self.menu = None;
         cx.notify();
     }
 
@@ -748,303 +763,324 @@ impl TerminalPlace {
         });
     }
 
-    // ---- rendering ------------------------------------------------------------
+    // ---- what the script draws -------------------------------------------------
 
-    fn render_pane(&mut self, pane: &Pane, path: Vec<usize>, selected: &str, several: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The pane tree as the script lays it out (the zoomed pane alone).
+    fn tree(pane: &Pane, path: Vec<usize>) -> Tree {
         match &pane.node {
-            Node::Terminal(id) => self.render_terminal(id, selected, several, window, cx),
-            Node::Split { axis, children } => {
-                let axis = *axis;
-                let p = pal(cx);
-                let boxes = self.boxes.clone();
-                let key = path.clone();
-                let mut el = div().relative().size_full().min_w_0().min_h_0().flex().when(axis == Axis::Column, |d| d.flex_col()).child(
-                    canvas(
-                        move |b, _, _| {
-                            boxes.borrow_mut().insert(key.clone(), b);
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full(),
-                );
-                for (i, child) in children.iter().enumerate() {
-                    if i > 0 {
-                        let (anchor, split_path) = (selected.to_string(), path.clone());
-                        let dragging = self.drag.as_ref().is_some_and(|d| d.path == path && d.index == i - 1);
-                        let name = format!("pane-divider-{}-{}", path.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("."), i - 1);
-                        let handle = div()
-                            .id(SharedString::from(name.clone()))
-                            .debug_selector(move || name.clone())
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .map(|d| match axis {
-                                Axis::Row => d.w(px(8.)).h_full().cursor_col_resize(),
-                                Axis::Column => d.h(px(8.)).w_full().cursor_row_resize(),
-                            })
-                            .child(div().map(|d| match axis {
-                                Axis::Row => d.w(px(2.)).h_full(),
-                                Axis::Column => d.h(px(2.)).w_full(),
-                            }))
-                            .when(dragging, |d| d.child(div().absolute().size_full().bg(p.accent).opacity(0.25)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.start_drag(&anchor, split_path.clone(), i - 1, axis, ev.position, cx);
-                                }),
-                            );
-                        el = el.child(handle);
-                    }
-                    let mut child_path = path.clone();
-                    child_path.push(i);
-                    let inner = self.render_pane(child, child_path, selected, several, window, cx);
-                    el = el.child(div().flex().flex_basis(px(0.)).flex_grow(child.weight.max(0.01)).min_w_0().min_h_0().child(inner));
-                }
-                el.into_any_element()
-            }
+            Node::Terminal(id) => Tree::Pane { pane: id.clone() },
+            Node::Split { axis, children } => Tree::Split {
+                axis: if *axis == Axis::Row { "row" } else { "column" },
+                children: children
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        let mut p = path.clone();
+                        p.push(i);
+                        Self::tree(c, p)
+                    })
+                    .collect(),
+                path,
+            },
         }
     }
 
-    fn render_terminal(&mut self, id: &str, selected: &str, several: bool, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let shell = self.state.read(cx).shells.as_ref().and_then(|s| s.get(id)).map(|s| s.error.clone());
-        let view = self.view(id, window, cx);
-        let focused = id == selected;
-        let body: AnyElement = match view {
-            Some(view) => div().flex_1().min_h_0().flex().child(view).into_any_element(),
-            None => {
-                let error = shell.flatten().unwrap_or_default();
-                let pane = id.to_string();
-                div()
-                    .id(SharedString::from(format!("shell-failed-{id}")))
-                    .flex_1()
-                    .on_click(cx.listener(move |this, _, _, cx| this.select(pane.clone(), cx)))
-                    .child(empty(IconName::SquareTerminal, t("term.failed"), error, cx))
-                    .into_any_element()
-            }
-        };
-        // Veil: the panes without the keys fade a little.
-        let veil = (several && !focused && term_settings::get().pane_veil).then(|| div().absolute().inset_0().bg(p.sheet).opacity(0.22));
-        // Pane grip: drag it onto another pane to swap, or near
-        // its edge to dock beside it.
-        let label: SharedString = self.state.read(cx).shells.as_ref().and_then(|s| s.get(id)).map(|s| shell_name(&s.entry)).unwrap_or_default().into();
-        let grip = several.then(|| {
-            let drag = DraggedPane { id: id.to_string(), label };
-            let gname = format!("pane-grip-{id}");
-            div().absolute().top(px(2.)).left_0().right_0().flex().justify_center().child(
-                div()
-                    .id(SharedString::from(gname.clone()))
-                    .debug_selector(move || gname.clone())
-                    .w(px(44.))
-                    .h(px(12.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(4.))
-                    .cursor_grab()
-                    .opacity(0.4)
-                    .hover(|s| s.opacity(1.).bg(p.hover))
-                    .tooltip(|window, cx| gpui_kit::component::tooltip::Tooltip::new(t("term.drag_pane")).build(window, cx))
-                    .child(ico(IconName::GripHorizontal, 12., p.fg3))
-                    .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone())),
-            )
-        });
-        let zone = self.pane_hover.as_ref().filter(|(h, _)| h == id).map(|(_, z)| *z).filter(|_| cx.has_active_drag());
-        let accent = p.accent;
-        let highlight = zone.map(|z| {
-            let base = div().absolute().bg(accent.opacity(0.14)).border_2().border_color(accent.opacity(0.6)).rounded(px(8.));
-            match z {
-                Zone::Center => base.inset_0(),
-                Zone::Left => base.top_0().bottom_0().left_0().w(relative(0.5)),
-                Zone::Right => base.top_0().bottom_0().right_0().w(relative(0.5)),
-                Zone::Up => base.left_0().right_0().top_0().h(relative(0.5)),
-                Zone::Down => base.left_0().right_0().bottom_0().h(relative(0.5)),
-            }
-        });
-        let (over, onto) = (id.to_string(), id.to_string());
-        let name = format!("shell-pane-{id}");
-        col()
-            .id(SharedString::from(name.clone()))
-            .debug_selector(move || name.clone())
-            .relative()
-            .flex_1()
-            .min_w_0()
-            .min_h_0()
-            .rounded(px(10.))
-            .bg(p.term_bg)
-            .border_1()
-            .border_color(if focused { p.accent } else { p.card_line })
-            .overflow_hidden()
-            .child(body)
-            .children(veil)
-            .children(grip)
-            .children(highlight)
-            .on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<DraggedPane>, _, cx| {
-                if !ev.bounds.contains(&ev.event.position) {
-                    return;
-                }
-                let b = ev.bounds;
-                let r = Rect { x: f32::from(b.origin.x), y: f32::from(b.origin.y), w: f32::from(b.size.width), h: f32::from(b.size.height) };
-                let zone = cosmo_core::tabs::zone_at(r, f32::from(ev.event.position.x), f32::from(ev.event.position.y));
-                if this.pane_hover.as_ref() != Some(&(over.clone(), zone)) {
-                    this.pane_hover = Some((over.clone(), zone));
-                    cx.notify();
-                }
-            }))
-            .on_drop(cx.listener(move |this, d: &DraggedPane, window, cx| {
-                cx.stop_propagation();
-                let zone = this.pane_hover.as_ref().filter(|(h, _)| *h == onto).map(|(_, z)| *z).unwrap_or(Zone::Center);
-                this.drop_pane(&d.id.clone(), &onto, zone, window, cx);
-            }))
-            .into_any_element()
-    }
-
-    fn render_header_menu(&mut self, id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The open menu's rows (and what they stand for, kept for the pick).
+    fn menu_props(&mut self, id: &str, cx: &App) -> Option<MenuProps> {
         let menu = self.menu.as_ref()?;
-        let p = pal(cx);
-        let close = cx.listener(|this, _, _, cx| {
-            this.menu = None;
-            cx.notify();
-        });
-        let mut items: Vec<AnyElement> = Vec::new();
-        match menu {
+        Some(match menu {
             HeaderMenu::Pane(at) => {
-                let at = *at;
-                let entries: [(&'static str, IconName, &'static str, PaneAction); 8] = [
-                    ("hm-split-right", IconName::SquareSplitHorizontal, "term.split_right", PaneAction::SplitRight),
-                    ("hm-split-down", IconName::SquareSplitVertical, "term.split_down", PaneAction::SplitDown),
-                    ("hm-rename", IconName::Pencil, "term.rename", PaneAction::Rename),
-                    ("hm-zoom", IconName::Maximize2, "term.zoom", PaneAction::Zoom),
-                    ("hm-equalize", IconName::Columns3, "term.equalize", PaneAction::Equalize),
-                    ("hm-last", IconName::Undo2, "term.last_pane", PaneAction::LastPane),
-                    ("hm-edit-scrollback", IconName::FilePen, "term.edit_scrollback", PaneAction::EditScrollback),
-                    ("hm-close", IconName::X, "term.close_pane", PaneAction::Close),
-                ];
-                for (key, icon, label, action) in entries {
-                    let pane = id.to_string();
-                    items.push(
-                        menu_row(key, Some(ico(icon, 14., p.fg3).into_any_element()), t(label), None, false, cx)
-                            .on_click(cx.listener(move |this, _, window, cx| this.pane_action(pane.clone(), action, window, cx)))
-                            .into_any_element(),
-                    );
-                }
-                items.push(menu_sep(cx));
-                for (key, icon, label, dir) in [("hm-swap-left", IconName::ArrowLeft, "term.swap_left", Dir::Left), ("hm-swap-right", IconName::ArrowRight, "term.swap_right", Dir::Right)] {
-                    items.push(
-                        menu_row(key, Some(ico(icon, 14., p.fg3).into_any_element()), t(label), None, false, cx)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                this.menu = None;
-                                this.swap(dir, window, cx);
-                            }))
-                            .into_any_element(),
-                    );
-                }
-                for (key, icon, label, by) in [("hm-move-up", IconName::ArrowUp, "term.move_up", -1isize), ("hm-move-down", IconName::ArrowDown, "term.move_down", 1)] {
-                    items.push(
-                        menu_row(key, Some(ico(icon, 14., p.fg3).into_any_element()), t(label), None, false, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.menu = None;
-                                this.move_tab(by, cx);
-                            }))
-                            .into_any_element(),
-                    );
-                }
-                // `pane move`: into another tab, out to a new one, to
-                // another workspace (the shell keeps running).
-                // (first pane, name) of the other layouts; (root, name) of the other workspaces.
-                type Named<T> = Vec<(T, String)>;
-                let (layouts, several, others): (Named<String>, bool, Named<PathBuf>) = {
-                    let s = self.state.read(cx);
-                    let shells = s.shells.as_ref();
-                    let mine = shells.and_then(|x| x.layout(id)).cloned();
-                    let layouts = shells
-                        .map(|x| {
-                            x.layouts()
-                                .iter()
-                                .filter(|l| !l.contains(id))
-                                .filter_map(|l| {
-                                    let first = l.terminals().first()?.to_string();
-                                    let name = x.get(&first).map(|t| shell_name(&t.entry))?;
-                                    Some((first, name))
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default();
-                    let others = s.open_list().into_iter().filter(|w| !w.active).map(|w| (w.root().to_path_buf(), w.ws.name())).collect();
-                    (layouts, mine.is_some_and(|l| l.terminals().len() > 1), others)
+                let s = self.state.read(cx);
+                let shells = s.shells.as_ref();
+                let mine = shells.and_then(|x| x.layout(id)).cloned();
+                let layouts: Vec<(String, String)> = shells
+                    .map(|x| {
+                        x.layouts()
+                            .iter()
+                            .filter(|l| !l.contains(id))
+                            .filter_map(|l| {
+                                let first = l.terminals().first()?.to_string();
+                                let name = x.get(&first).map(|t| shell_name(&t.entry))?;
+                                Some((first, name))
+                            })
+                            .take(9)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let others: Vec<(PathBuf, String)> = s.open_list().into_iter().filter(|w| !w.active).map(|w| (w.root().to_path_buf(), w.ws.name())).take(9).collect();
+                let several = mine.is_some_and(|l| l.terminals().len() > 1);
+                let props = MenuProps {
+                    kind: "pane",
+                    x: f32::from(at.x),
+                    y: f32::from(at.y),
+                    several,
+                    layouts: layouts.iter().map(|(_, n)| tf("term.move_into", &[("name", n)])).collect(),
+                    others: others.iter().map(|(_, n)| tf("term.move_workspace", &[("name", n)])).collect(),
+                    shells: vec![],
+                    quick: vec![],
                 };
-                items.push(menu_sep(cx));
-                {
-                    let pane = id.to_string();
-                    items.push(
-                        menu_row("hm-open-tabs", Some(ico(IconName::PanelsTopLeft, 14., p.fg3).into_any_element()), t("term.open_in_tabs"), None, false, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| this.open_in_tabs(pane.clone(), cx)))
-                            .into_any_element(),
-                    );
-                }
-                if several {
-                    let pane = id.to_string();
-                    items.push(
-                        menu_row("hm-move-new-tab", Some(ico(IconName::SquareArrowOutUpRight, 14., p.fg3).into_any_element()), t("term.move_new_tab"), None, false, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| this.move_pane(pane.clone(), None, cx)))
-                            .into_any_element(),
-                    );
-                }
-                for (i, (target, name)) in layouts.into_iter().take(9).enumerate() {
-                    let pane = id.to_string();
-                    items.push(
-                        menu_row(("hm-move-into", i), Some(ico(IconName::ArrowRightLeft, 14., p.fg3).into_any_element()), tf("term.move_into", &[("name", &name)]), None, false, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| this.move_pane(pane.clone(), Some((target.clone(), Axis::Row, false)), cx)))
-                            .into_any_element(),
-                    );
-                }
-                for (i, (root, name)) in others.into_iter().take(9).enumerate() {
-                    let pane = id.to_string();
-                    items.push(
-                        menu_row(("hm-move-ws", i), Some(ico(IconName::FolderGit2, 14., p.fg3).into_any_element()), tf("term.move_workspace", &[("name", &name)]), None, false, cx)
-                            .on_click(cx.listener(move |this, _, _, cx| this.move_to_workspace(pane.clone(), root.clone(), cx)))
-                            .into_any_element(),
-                    );
-                }
-                Some(menu_at(at, items, 230., close, cx).into_any_element())
+                self.menu_rows.layouts = layouts.into_iter().map(|(t, _)| t).collect();
+                self.menu_rows.others = others.into_iter().map(|(r, _)| r).collect();
+                props
             }
             HeaderMenu::New => {
-                items.push(
-                    menu_row("nm-default", Some(ico(IconName::SquareTerminal, 14., p.fg3).into_any_element()), t("term.new"), None, false, cx)
-                        .on_click(cx.listener(|this, _, window, cx| this.new_terminal(None, None, window, cx)))
-                        .into_any_element(),
-                );
                 let shells: Vec<ShellChoice> = cosmo_core::shells::shell_choices().into_iter().filter(|(c, ok)| *ok == Some(true) && *c != ShellChoice::System && (*c != ShellChoice::Custom || !term_settings::get().custom_shell.trim().is_empty())).map(|(c, _)| c).collect();
-                if !shells.is_empty() {
-                    items.push(menu_label(t("term.new_in_shell"), cx));
-                    for (i, c) in shells.into_iter().enumerate() {
-                        items.push(
-                            menu_row(("nm-shell", i), Some(ico(IconName::Terminal, 14., p.fg3).into_any_element()), shell_choice_label(c), None, false, cx)
-                                .on_click(cx.listener(move |this, _, window, cx| this.new_terminal(Some(c), None, window, cx)))
-                                .into_any_element(),
-                        );
-                    }
-                }
                 let quick = self.quick_commands(cx);
-                items.push(menu_label(t("term.quick_commands"), cx));
-                if quick.is_empty() {
-                    items.push(div().px(px(12.)).py(px(6.)).max_w(px(260.)).text_size(px(12.)).text_color(p.fg3).whitespace_normal().child(t("term.quick_commands_empty")).into_any_element());
-                }
-                for (i, q) in quick.into_iter().enumerate() {
-                    let label = if q.label.trim().is_empty() { q.command.clone() } else { q.label.clone() };
-                    items.push(
-                        menu_row(("nm-quick", i), Some(ico(IconName::Zap, 14., p.fg3).into_any_element()), label, Some(div().text_size(px(11.)).text_color(p.fg4).max_w(px(120.)).truncate().child(q.command.clone()).into_any_element()), false, cx)
-                            .on_click(cx.listener(move |this, _, window, cx| this.new_terminal(None, Some(q.clone()), window, cx)))
-                            .into_any_element(),
-                    );
-                }
-                Some(menu_w(items, 260., close, cx).into_any_element())
+                let props = MenuProps {
+                    kind: "new",
+                    x: 0.,
+                    y: 0.,
+                    several: false,
+                    layouts: vec![],
+                    others: vec![],
+                    shells: shells.iter().map(|c| shell_choice_label(*c)).collect(),
+                    quick: quick.iter().map(|q| QuickRow { label: if q.label.trim().is_empty() { q.command.clone() } else { q.label.clone() }, command: q.command.clone() }).collect(),
+                };
+                self.menu_rows.shells = shells;
+                self.menu_rows.quick = quick;
+                props
             }
+        })
+    }
+
+    /// What the script asked for (`emit("do", { op, ... })`).
+    fn handle(&mut self, m: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        let selected = self.selected(cx);
+        match m {
+            Msg::NewMenu => {
+                self.menu = if matches!(self.menu, Some(HeaderMenu::New)) { None } else { Some(HeaderMenu::New) };
+            }
+            Msg::PaneMenu { x, y } => {
+                self.menu = Some(HeaderMenu::Pane(point(px(x), px(y))));
+            }
+            Msg::MenuClose => self.menu = None,
+            Msg::Pane { action } => {
+                let action = match action.as_str() {
+                    "split_right" => PaneAction::SplitRight,
+                    "split_down" => PaneAction::SplitDown,
+                    "rename" => PaneAction::Rename,
+                    "zoom" => PaneAction::Zoom,
+                    "equalize" => PaneAction::Equalize,
+                    "last" => PaneAction::LastPane,
+                    "edit_scrollback" => PaneAction::EditScrollback,
+                    _ => PaneAction::Close,
+                };
+                if let Some(id) = selected {
+                    self.pane_action(id, action, window, cx);
+                }
+            }
+            Msg::Swap { left } => {
+                self.menu = None;
+                self.swap(if left { Dir::Left } else { Dir::Right }, window, cx);
+            }
+            Msg::MoveTab { by } => {
+                self.menu = None;
+                self.move_tab(by, cx);
+            }
+            Msg::OpenTabs => {
+                if let Some(id) = selected {
+                    self.open_in_tabs(id, cx);
+                }
+            }
+            Msg::MoveNewTab => {
+                if let Some(id) = selected {
+                    self.move_pane(id, None, cx);
+                }
+            }
+            Msg::MoveInto { i } => {
+                if let (Some(id), Some(target)) = (selected, self.menu_rows.layouts.get(i).cloned()) {
+                    self.move_pane(id, Some((target, Axis::Row, false)), cx);
+                }
+            }
+            Msg::MoveWs { i } => {
+                if let (Some(id), Some(root)) = (selected, self.menu_rows.others.get(i).cloned()) {
+                    self.move_to_workspace(id, root, cx);
+                }
+            }
+            Msg::NewTerminal { shell, quick } => {
+                let shell = shell.and_then(|i| self.menu_rows.shells.get(i).copied());
+                let quick = quick.and_then(|i| self.menu_rows.quick.get(i).cloned());
+                self.new_terminal(shell, quick, window, cx);
+            }
+            Msg::Split { down } => self.split(if down { Axis::Column } else { Axis::Row }, cx),
+            Msg::Zoom => self.toggle_zoom(cx),
+            Msg::Close => {
+                if let Some(id) = selected {
+                    self.close(id, cx);
+                }
+            }
+            Msg::Select { id } => self.select(id, cx),
+            Msg::Rename => {
+                if let Some(id) = selected {
+                    self.start_rename(id, window, cx);
+                }
+            }
+            Msg::RenameDone { text } => {
+                if let Some((id, _)) = self.renaming.clone() {
+                    self.finish_rename(&id, Some(text), window, cx);
+                }
+            }
+            Msg::RenameCancel => {
+                if let Some((id, _)) = self.renaming.clone() {
+                    self.finish_rename(&id, None, window, cx);
+                }
+            }
+            Msg::OpenImage { path } => crate::ui::system::open(std::path::Path::new(&path), cx),
+        }
+        cx.notify();
+    }
+
+    fn props(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> Props {
+        let layout = self.layout(id, cx);
+        let several = layout.terminals().len() > 1;
+        let zoomed = self.zoomed.clone();
+        let shown: Vec<String> = match &zoomed {
+            Some(z) => vec![z.clone()],
+            None => layout.terminals().iter().map(|t| t.to_string()).collect(),
+        };
+        let veil = term_settings::get().pane_veil;
+        let mut panes = Vec::new();
+        for t in &shown {
+            let view = self.view(t, window, cx);
+            if let Some(v) = &view {
+                crate::ui::terminal::put(format!("shell-{t}"), v);
+            }
+            let (name, error) = self.state.read(cx).shells.as_ref().and_then(|s| s.get(t)).map(|s| (shell_name(&s.entry), s.error.clone())).unwrap_or_default();
+            let alone = zoomed.is_some() || !several;
+            panes.push(PaneProps { id: t.clone(), name, failed: view.is_none(), error: error.unwrap_or_default(), focused: t == id, grip: !alone, veil: !alone && veil && t != id });
+        }
+        let s = self.state.read(cx);
+        let entry = s.shells.as_ref().and_then(|x| x.get(id)).map(|x| x.entry.clone());
+        // An agent started by hand here (foreground detection): its
+        // name and state under the title, as a session's header shows them.
+        let agent = s.shells.as_ref().and_then(|x| Some((x.agents.get(id)?.clone(), x.agents.level(id)?))).map(|(a, l)| {
+            let status = Status::of_level(l);
+            let name = a.kind.map(|k| k.label().to_string()).unwrap_or(a.label);
+            let mut text = format!("{name} \u{b7} {}", t(status.key()));
+            if let Some(m) = a.message {
+                text.push_str(&format!(" \u{b7} {m}"));
+            }
+            AgentLine { status: crate::overlays::task_natives::status_name(status), text }
+        });
+        let images: Vec<Chip> = self.views.get(id).map(|(v, _)| v.read(cx).images().iter().rev().map(|p| Chip { name: p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), path: p.display().to_string() }).collect()).unwrap_or_default();
+        let tree = match &zoomed {
+            Some(z) => Tree::Pane { pane: z.clone() },
+            None => Self::tree(&layout, Vec::new()),
+        };
+        let renaming = self.renaming.as_ref().filter(|(r, _)| r == id).map(|(_, n)| *n);
+        let menu = self.menu_props(id, cx);
+        Props {
+            owner: cx.entity_id().as_u64(),
+            id: id.to_string(),
+            name: entry.as_ref().map(shell_name).unwrap_or_default(),
+            raw_name: entry.as_ref().and_then(|e| e.name.clone()).unwrap_or_default(),
+            cwd: entry.map(|e| e.cwd.display().to_string()).unwrap_or_default(),
+            agent,
+            renaming,
+            images,
+            several,
+            zoomed: zoomed.is_some(),
+            tree,
+            panes,
+            menu,
         }
     }
+}
+
+/// A pane tree node for the script.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Tree {
+    Pane { pane: String },
+    Split { axis: &'static str, path: Vec<usize>, children: Vec<Tree> },
+}
+
+#[derive(Serialize)]
+struct PaneProps {
+    id: String,
+    name: String,
+    /// The shell could not start (its error is shown).
+    failed: bool,
+    error: String,
+    focused: bool,
+    /// The drag grip (several panes, not zoomed).
+    grip: bool,
+    /// Faded a little (a pane without the keys).
+    veil: bool,
+}
+
+#[derive(Serialize)]
+struct AgentLine {
+    status: &'static str,
+    text: String,
+}
+
+#[derive(Serialize)]
+struct Chip {
+    name: String,
+    path: String,
+}
+
+#[derive(Serialize)]
+struct QuickRow {
+    label: String,
+    command: String,
+}
+
+#[derive(Serialize)]
+struct MenuProps {
+    kind: &'static str,
+    x: f32,
+    y: f32,
+    several: bool,
+    layouts: Vec<String>,
+    others: Vec<String>,
+    shells: Vec<String>,
+    quick: Vec<QuickRow>,
+}
+
+#[derive(Serialize)]
+struct Props {
+    owner: u64,
+    id: String,
+    name: String,
+    /// The name the user gave (the rename field starts from it).
+    raw_name: String,
+    cwd: String,
+    agent: Option<AgentLine>,
+    /// The rename under way (its number: the field's key).
+    renaming: Option<u64>,
+    images: Vec<Chip>,
+    several: bool,
+    zoomed: bool,
+    tree: Tree,
+    panes: Vec<PaneProps>,
+    menu: Option<MenuProps>,
+}
+
+/// What the script asks for.
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    NewMenu,
+    PaneMenu { x: f32, y: f32 },
+    MenuClose,
+    Pane { action: String },
+    Swap { left: bool },
+    MoveTab { by: isize },
+    OpenTabs,
+    MoveNewTab,
+    MoveInto { i: usize },
+    MoveWs { i: usize },
+    NewTerminal { shell: Option<usize>, quick: Option<usize> },
+    Split { down: bool },
+    Zoom,
+    Close,
+    Select { id: String },
+    Rename,
+    RenameDone { text: String },
+    RenameCancel,
+    OpenImage { path: String },
 }
 
 /// A shell's name in menus and settings.
@@ -1060,27 +1096,11 @@ pub fn shell_choice_label(c: ShellChoice) -> String {
 
 impl Render for TerminalPlace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let s = self.state.read(cx);
-        let Some(id) = s.selected_shell.clone() else { return div().size_full().into_any_element() };
-        let Some(shell) = s.shells.as_ref().and_then(|x| x.get(&id)) else { return div().size_full().into_any_element() };
-        let entry = shell.entry.clone();
-        // An agent started by hand here (foreground detection): its
-        // name and state under the title, as a session's header shows them.
-        let agent_line = s.shells.as_ref().and_then(|x| Some((x.agents.get(&id)?.clone(), x.agents.level(&id)?))).map(|(a, l)| {
-            let status = Status::of_level(l);
-            let name = a.kind.map(|k| k.label().to_string()).unwrap_or(a.label);
-            let mut text = format!("{name} \u{b7} {}", t(status.key()));
-            if let Some(m) = a.message {
-                text.push_str(&format!(" \u{b7} {m}"));
-            }
-            (status, text)
-        });
-        let layout = self.layout(&id, cx);
-        if self.zoomed.as_ref().is_some_and(|z| !layout.contains(z)) {
+        register_natives(&cx.entity().downgrade(), cx);
+        let Some(id) = self.selected(cx).filter(|id| self.state.read(cx).shells.as_ref().is_some_and(|x| x.get(id).is_some())) else { return div().size_full().into_any_element() };
+        if self.zoomed.as_ref().is_some_and(|z| !self.layout(&id, cx).contains(z)) {
             self.zoomed = None;
         }
-        let several = layout.terminals().len() > 1;
         // The selected terminal gets the keyboard when it comes on screen
         // (opened, split, picked in the sidebar).
         if self.focused.as_deref() != Some(id.as_str())
@@ -1091,136 +1111,111 @@ impl Render for TerminalPlace {
             let h = view.read(cx).focus_handle(cx);
             window.focus(&h, cx);
         }
-        let close_id = id.clone();
-        let tabs_id = id.clone();
-        let zoomed = self.zoomed.is_some();
-        let images: Vec<PathBuf> = self.views.get(&id).map(|(v, _)| v.read(cx).images().to_vec()).unwrap_or_default();
-        let title: AnyElement = match &self.renaming {
-            Some((rid, input)) if *rid == id => {
-                let focused = is_focused(input, window, cx);
-                let rid = rid.clone();
-                div()
-                    .w(px(240.))
-                    .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
-                        if ev.keystroke.key == "escape" {
-                            this.finish_rename(&rid, None, window, cx);
-                            cx.stop_propagation();
-                        }
-                    }))
-                    .child(text_field(input, focused, cx))
-                    .into_any_element()
-            }
-            _ => {
-                let rename_id = id.clone();
-                div()
-                    .id("term-title")
-                    .text_size(px(14.))
-                    .line_height(px(20.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(p.fg)
-                    .truncate()
-                    .child(shell_name(&entry))
-                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                        if ev.click_count() >= 2 {
-                            this.start_rename(rename_id.clone(), window, cx);
-                        }
-                    }))
-                    .into_any_element()
-            }
-        };
-        // Image chips: the four newest images pasted or dropped here.
-        let chips = (!images.is_empty()).then(|| {
-            row().gap(px(4.)).flex_none().children(images.iter().rev().enumerate().map(|(i, path)| {
-                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                let open = path.clone();
-                let tip = path.display().to_string();
-                div()
-                    .id(("term-image", i))
-                    .h(px(24.))
-                    .max_w(px(140.))
-                    .px(px(8.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(4.))
-                    .rounded(px(6.))
-                    .bg(p.hover)
-                    .cursor_pointer()
-                    .text_size(px(11.))
-                    .text_color(p.fg2)
-                    .child(ico(IconName::Image, 12., p.fg3))
-                    .child(div().truncate().child(name))
-                    .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
-                    .on_click(move |_, _, cx| crate::ui::system::open(&open, cx))
-            }))
+        let props = self.props(&id, window, cx);
+        let me = cx.entity().downgrade();
+        crate::jsui::surface("terminal_place", "terminal-place")
+            .props(props)
+            .on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
+                Ok(m) => {
+                    let _ = me.update(cx, |this, cx| this.handle(m, window, cx));
+                }
+                Err(e) => cosmo_core::store::log_warn(&format!("terminal place: {e}")),
+            })
+            .into_any_element()
+    }
+}
+
+// ---- natives ------------------------------------------------------------------------
+//
+// What the place's script (`ui/surfaces/terminal_place.js`) places but Rust
+// draws: `term_frame` (the place's keys, its actions and the pointer while a
+// divider drags), `term_split` (a split's children with the dividers between
+// them, sized from the live layout), `term_drop` (a pane taking a dragged
+// pane, with the drop zone shown) and `term_grip` (what drags a pane). The
+// terminals are the shared `terminal` native (`ui::terminal`).
+
+struct Natives;
+impl Global for Natives {}
+
+thread_local! {
+    static PLACE: RefCell<Option<WeakEntity<TerminalPlace>>> = const { RefCell::new(None) };
+}
+
+fn place(cx: &App) -> Option<Entity<TerminalPlace>> {
+    let _ = cx;
+    PLACE.with(|p| p.borrow().as_ref().and_then(|w| w.upgrade()))
+}
+
+fn prop_text(p: &gpui_shell::HostValue, key: &str) -> String {
+    p.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string()
+}
+
+fn prop_path(p: &gpui_shell::HostValue) -> Vec<usize> {
+    p.get("path").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_number()).map(|n| n as usize).collect()).unwrap_or_default()
+}
+
+fn register_natives(me: &WeakEntity<TerminalPlace>, cx: &mut App) {
+    PLACE.with(|p| *p.borrow_mut() = Some(me.clone()));
+    if cx.has_global::<Natives>() {
+        return;
+    }
+    cx.set_global(Natives);
+    crate::ui::terminal::register_native(cx);
+    crate::overlays::task_natives::register(cx);
+
+    crate::jsui::bridge::native(cx, "term_frame", |p, children, _, cx| {
+        let Some(this) = place(cx) else { return div().children(children).into_any_element() };
+        let id = prop_text(p, "id");
+        let me = this.downgrade();
+        let dragging = this.read(cx).drag.is_some();
+        macro_rules! on {
+            ($d:expr, $a:ty, |$t:ident, $w:ident, $c:ident| $body:expr) => {{
+                let me = me.clone();
+                $d.on_action(move |_: &$a, $w: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |$t, $c| {
+                        let _ = &$w;
+                        $body
+                    });
+                })
+            }};
+        }
+        let mut d = div().id("shell").debug_selector(move || format!("shell-view-{id}")).key_context(CONTEXT).size_full().relative().flex().flex_col();
+        d = on!(d, SplitRight, |t, w, c| t.split(Axis::Row, c));
+        d = on!(d, SplitDown, |t, w, c| t.split(Axis::Column, c));
+        d = on!(d, ClosePane, |t, w, c| if let Some(id) = t.selected(c) {
+            t.close(id, c)
         });
-        let header_menu = self.render_header_menu(&id, cx);
-        let (new_menu, pane_menu) = if matches!(self.menu, Some(HeaderMenu::New)) { (header_menu, None) } else { (None, header_menu) };
-        let menu_id = id.clone();
-        let header = row()
-            .id("term-header")
-            .debug_selector(|| "term-header".into())
-            .h(px(64.))
-            .flex_none()
-            .pl(px(16.))
-            .pr(px(12.))
-            .gap(px(12.))
-            .border_b_1()
-            .border_color(p.sheet_line)
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    this.select(menu_id.clone(), cx);
-                    this.menu = Some(HeaderMenu::Pane(ev.position));
-                    cx.notify();
-                }),
-            )
-            .child(avatar(ico(IconName::SquareTerminal, 18., p.fg2).into_any_element(), None, 36., cx))
-            .child(
-                col()
-                    .min_w_0()
-                    .flex_1()
-                    .child(title)
-                    .child(row().gap(px(4.)).mt(px(1.)).text_size(px(12.)).line_height(px(18.)).text_color(p.fg3).whitespace_nowrap().child(ico(IconName::Folder, 12., p.fg3)).child(div().truncate().child(entry.cwd.display().to_string())))
-                    .children(agent_line.map(|(status, text)| row().id("term-agent").gap(px(4.)).text_size(px(12.)).line_height(px(18.)).text_color(status.text_color(&p)).whitespace_nowrap().child(status_dot(status, cx)).child(div().truncate().child(text)))),
-            )
-            .children(chips)
-            .child(
-                row()
-                    .gap(px(2.))
-                    .child(
-                        col()
-                            .child(icon_button_sized("term-new", IconName::Plus, t("term.new_menu"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                                this.menu = if matches!(this.menu, Some(HeaderMenu::New)) { None } else { Some(HeaderMenu::New) };
-                                cx.notify();
-                            })))
-                            .children(new_menu),
-                    )
-                    .child(icon_button_sized("term-split-right", IconName::SquareSplitHorizontal, t("term.split_right"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.split(Axis::Row, cx))))
-                    .child(icon_button_sized("term-split-down", IconName::SquareSplitVertical, t("term.split_down"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.split(Axis::Column, cx))))
-                    .when(several, |d| {
-                        d.child(
-                            icon_button_sized("term-zoom", if zoomed { IconName::Minimize2 } else { IconName::Maximize2 }, t(if zoomed { "term.unzoom" } else { "term.zoom" }), 28., 14., cx)
-                                .on_click(cx.listener(|this, _, _, cx| this.toggle_zoom(cx))),
-                        )
-                    })
-                    .child(icon_button_sized("term-open-tabs", IconName::PanelsTopLeft, t("term.open_in_tabs"), 28., 14., cx).on_click(cx.listener(move |this, _, _, cx| this.open_in_tabs(tabs_id.clone(), cx))))
-                    .child(icon_button_sized("term-close", IconName::X, t("term.close"), 28., 14., cx).on_click(cx.listener(move |this, _, _, cx| this.close(close_id.clone(), cx)))),
-            );
-        let body = match self.zoomed.clone() {
-            Some(z) => self.render_terminal(&z, &id, false, window, cx),
-            None => self.render_pane(&layout, Vec::new(), &id, several, window, cx),
-        };
+        d = on!(d, ZoomPane, |t, w, c| t.toggle_zoom(c));
+        d = on!(d, FocusPaneLeft, |t, w, c| t.go(Dir::Left, w, c));
+        d = on!(d, FocusPaneRight, |t, w, c| t.go(Dir::Right, w, c));
+        d = on!(d, FocusPaneUp, |t, w, c| t.go(Dir::Up, w, c));
+        d = on!(d, FocusPaneDown, |t, w, c| t.go(Dir::Down, w, c));
+        d = on!(d, SwapPaneLeft, |t, w, c| t.swap(Dir::Left, w, c));
+        d = on!(d, SwapPaneRight, |t, w, c| t.swap(Dir::Right, w, c));
+        d = on!(d, SwapPaneUp, |t, w, c| t.swap(Dir::Up, w, c));
+        d = on!(d, SwapPaneDown, |t, w, c| t.swap(Dir::Down, w, c));
+        d = on!(d, ResizePaneLeft, |t, w, c| t.resize(Dir::Left, c));
+        d = on!(d, ResizePaneRight, |t, w, c| t.resize(Dir::Right, c));
+        d = on!(d, ResizePaneUp, |t, w, c| t.resize(Dir::Up, c));
+        d = on!(d, ResizePaneDown, |t, w, c| t.resize(Dir::Down, c));
+        d = on!(d, NextPane, |t, w, c| t.cycle(true, w, c));
+        d = on!(d, PreviousPane, |t, w, c| t.cycle(false, w, c));
+        d = on!(d, NextTab, |t, w, c| t.tab(1, w, c));
+        d = on!(d, PreviousTab, |t, w, c| t.tab(-1, w, c));
+        d = on!(d, CloseTab, |t, w, c| t.close_tab(c));
+        d = on!(d, RenamePane, |t, w, c| if let Some(id) = t.selected(c) {
+            t.start_rename(id, w, c)
+        });
         // While a divider drags, the pointer is followed anywhere in the window.
-        let drag_listener = self.drag.is_some().then(|| {
-            let e = cx.entity();
+        let follow = dragging.then(|| {
+            let (m2, m3) = (me.clone(), me.clone());
             canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
-                    let e2 = e.clone();
+                    let m2 = m2.clone();
                     window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
                         if phase == DispatchPhase::Capture {
-                            e2.update(cx, |this, cx| {
+                            let _ = m2.update(cx, |this, cx| {
                                 if ev.pressed_button == Some(MouseButton::Left) {
                                     this.drag_to(ev.position, cx);
                                 } else {
@@ -1229,10 +1224,10 @@ impl Render for TerminalPlace {
                             });
                         }
                     });
-                    let e3 = e.clone();
+                    let m3 = m3.clone();
                     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                         if phase == DispatchPhase::Capture {
-                            e3.update(cx, |this, cx| this.end_drag(cx));
+                            let _ = m3.update(cx, |this, cx| this.end_drag(cx));
                         }
                     });
                 },
@@ -1240,46 +1235,125 @@ impl Render for TerminalPlace {
             .absolute()
             .size_full()
         });
-        col()
-            .id("shell")
-            .debug_selector(move || format!("shell-view-{id}"))
-            .key_context(CONTEXT)
-            .on_action(cx.listener(|this, _: &SplitRight, _, cx| this.split(Axis::Row, cx)))
-            .on_action(cx.listener(|this, _: &SplitDown, _, cx| this.split(Axis::Column, cx)))
-            .on_action(cx.listener(|this, _: &ClosePane, _, cx| {
-                if let Some(id) = this.selected(cx) {
-                    this.close(id, cx);
+        d.children(children).children(follow).into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "term_split", |p, children, _, cx| {
+        let Some(this) = place(cx) else { return div().children(children).into_any_element() };
+        let anchor = prop_text(p, "anchor");
+        let path = prop_path(p);
+        let axis = if prop_text(p, "axis") == "column" { Axis::Column } else { Axis::Row };
+        let (weights, dragging, boxes) = {
+            let t = this.read(cx);
+            let layout = t.layout(&anchor, cx);
+            let mut node = &layout;
+            for i in &path {
+                match &node.node {
+                    Node::Split { children, .. } if *i < children.len() => node = &children[*i],
+                    _ => break,
                 }
-            }))
-            .on_action(cx.listener(|this, _: &ZoomPane, _, cx| this.toggle_zoom(cx)))
-            .on_action(cx.listener(|this, _: &FocusPaneLeft, window, cx| this.go(Dir::Left, window, cx)))
-            .on_action(cx.listener(|this, _: &FocusPaneRight, window, cx| this.go(Dir::Right, window, cx)))
-            .on_action(cx.listener(|this, _: &FocusPaneUp, window, cx| this.go(Dir::Up, window, cx)))
-            .on_action(cx.listener(|this, _: &FocusPaneDown, window, cx| this.go(Dir::Down, window, cx)))
-            .on_action(cx.listener(|this, _: &SwapPaneLeft, window, cx| this.swap(Dir::Left, window, cx)))
-            .on_action(cx.listener(|this, _: &SwapPaneRight, window, cx| this.swap(Dir::Right, window, cx)))
-            .on_action(cx.listener(|this, _: &SwapPaneUp, window, cx| this.swap(Dir::Up, window, cx)))
-            .on_action(cx.listener(|this, _: &SwapPaneDown, window, cx| this.swap(Dir::Down, window, cx)))
-            .on_action(cx.listener(|this, _: &ResizePaneLeft, _, cx| this.resize(Dir::Left, cx)))
-            .on_action(cx.listener(|this, _: &ResizePaneRight, _, cx| this.resize(Dir::Right, cx)))
-            .on_action(cx.listener(|this, _: &ResizePaneUp, _, cx| this.resize(Dir::Up, cx)))
-            .on_action(cx.listener(|this, _: &ResizePaneDown, _, cx| this.resize(Dir::Down, cx)))
-            .on_action(cx.listener(|this, _: &NextPane, window, cx| this.cycle(true, window, cx)))
-            .on_action(cx.listener(|this, _: &PreviousPane, window, cx| this.cycle(false, window, cx)))
-            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.tab(1, window, cx)))
-            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.tab(-1, window, cx)))
-            .on_action(cx.listener(|this, _: &CloseTab, _, cx| this.close_tab(cx)))
-            .on_action(cx.listener(|this, _: &RenamePane, window, cx| {
-                if let Some(id) = this.selected(cx) {
-                    this.start_rename(id, window, cx);
-                }
-            }))
-            .size_full()
+            }
+            let weights: Vec<f32> = match &node.node {
+                Node::Split { children, .. } => children.iter().map(|c| c.weight).collect(),
+                _ => vec![],
+            };
+            (weights, t.drag.as_ref().filter(|d| d.path == path).map(|d| d.index), t.boxes.clone())
+        };
+        let accent = pal(cx).accent;
+        let key = path.clone();
+        let mut el = div().relative().size_full().min_w_0().min_h_0().flex().when(axis == Axis::Column, |d| d.flex_col()).child(
+            canvas(
+                move |b, _, _| {
+                    boxes.borrow_mut().insert(key.clone(), b);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
+        let me = this.downgrade();
+        for (i, child) in children.into_iter().enumerate() {
+            if i > 0 {
+                let (anchor, split_path, me) = (anchor.clone(), path.clone(), me.clone());
+                let name = format!("pane-divider-{}-{}", path.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("."), i - 1);
+                el = el.child(
+                    div()
+                        .id(SharedString::from(name.clone()))
+                        .debug_selector(move || name.clone())
+                        .relative()
+                        .flex_none()
+                        .map(|d| match axis {
+                            Axis::Row => d.w(px(8.)).h_full().cursor_col_resize(),
+                            Axis::Column => d.h(px(8.)).w_full().cursor_row_resize(),
+                        })
+                        .when(dragging == Some(i - 1), |d| d.child(div().absolute().size_full().rounded(px(4.)).bg(accent).opacity(0.25)))
+                        .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
+                            cx.stop_propagation();
+                            let _ = me.update(cx, |this, cx| this.start_drag(&anchor, split_path.clone(), i - 1, axis, ev.position, cx));
+                        }),
+                );
+            }
+            let w = weights.get(i).copied().unwrap_or(1.).max(0.01);
+            el = el.child(div().flex().flex_basis(px(0.)).flex_grow(w).min_w_0().min_h_0().child(child));
+        }
+        el.into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "term_drop", |p, children, _, cx| {
+        let Some(this) = place(cx) else { return div().children(children).into_any_element() };
+        let id = prop_text(p, "id");
+        let zone = this.read(cx).pane_hover.as_ref().filter(|(h, _)| *h == id).map(|(_, z)| *z).filter(|_| cx.has_active_drag());
+        let accent = pal(cx).accent;
+        let highlight = zone.map(|z| {
+            let base = div().absolute().bg(accent.opacity(0.14)).border_2().border_color(accent.opacity(0.6)).rounded(px(8.));
+            match z {
+                Zone::Center => base.inset_0(),
+                Zone::Left => base.top_0().bottom_0().left_0().w(relative(0.5)),
+                Zone::Right => base.top_0().bottom_0().right_0().w(relative(0.5)),
+                Zone::Up => base.left_0().right_0().top_0().h(relative(0.5)),
+                Zone::Down => base.left_0().right_0().bottom_0().h(relative(0.5)),
+            }
+        });
+        let (m1, m2) = (this.downgrade(), this.downgrade());
+        let (over, onto) = (id.clone(), id.clone());
+        div()
+            .id(SharedString::from(format!("term-drop-{id}")))
             .relative()
-            .child(header)
-            .child(div().flex_1().min_h_0().p(px(12.)).bg(p.sheet).flex().child(body))
-            .children(drag_listener)
-            .children(pane_menu)
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .children(children)
+            .children(highlight)
+            .on_drag_move(move |ev: &DragMoveEvent<DraggedPane>, _, cx| {
+                if !ev.bounds.contains(&ev.event.position) {
+                    return;
+                }
+                let b = ev.bounds;
+                let r = Rect { x: f32::from(b.origin.x), y: f32::from(b.origin.y), w: f32::from(b.size.width), h: f32::from(b.size.height) };
+                let zone = cosmo_core::tabs::zone_at(r, f32::from(ev.event.position.x), f32::from(ev.event.position.y));
+                let _ = m1.update(cx, |this, cx| {
+                    if this.pane_hover.as_ref() != Some(&(over.clone(), zone)) {
+                        this.pane_hover = Some((over.clone(), zone));
+                        cx.notify();
+                    }
+                });
+            })
+            .on_drop(move |d: &DraggedPane, window, cx| {
+                cx.stop_propagation();
+                let _ = m2.update(cx, |this, cx| {
+                    let zone = this.pane_hover.as_ref().filter(|(h, _)| *h == onto).map(|(_, z)| *z).unwrap_or(Zone::Center);
+                    this.drop_pane(&d.id.clone(), &onto, zone, window, cx);
+                });
+            })
             .into_any_element()
-    }
+    });
+
+    crate::jsui::bridge::native(cx, "term_grip", |p, children, _, _| {
+        let id = prop_text(p, "id");
+        let drag = DraggedPane { id: id.clone(), label: prop_text(p, "label").into() };
+        let name = format!("pane-grip-{id}");
+        div().id(SharedString::from(name.clone())).debug_selector(move || name.clone()).cursor_grab().on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone())).children(children).into_any_element()
+    });
 }

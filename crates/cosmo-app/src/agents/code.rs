@@ -38,11 +38,13 @@ use cosmo_core::git::{self, DiffLine, LineKind, numstat};
 use cosmo_core::orchestrator::RunSpec;
 use cosmo_core::session::Quote;
 use cosmo_core::tasks::Placement;
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{
     Copy as CopyText, Cut, Editor, EditorState, GutterDecoration, GutterDecorationCollection, Input, InputEvent, InputState, Paste, Position, RopeExt as _, SelectAll,
 };
-use gpui_kit::component::text::TextViewState;
+use gpui_kit::component::text::{TextView, TextViewState};
+use serde::Serialize;
+use crate::agents::changes::status_letter;
+use crate::editor::tree::{DragGhost, DraggedEntry};
 use gpui_kit::*;
 use std::collections::HashSet;
 use std::path::PathBuf;
@@ -56,7 +58,6 @@ pub enum CodeEvent {
 
 impl EventEmitter<CodeEvent> for CodeViewer {}
 
-const BAR_H: f32 = 44.;
 /// Saved after a short idle.
 const AUTOSAVE_AFTER: Duration = Duration::from_millis(1000);
 /// How often the open file is compared with the disk.
@@ -140,8 +141,10 @@ pub(crate) struct Inline {
     pub kind: InlineKind,
     /// The folder for a new entry; the entry for a rename.
     pub target: String,
-    pub input: Entity<InputState>,
-    pub _sub: Subscription,
+    /// The name it starts from (a rename's current name).
+    pub value: String,
+    /// Which one it is (the script's field key).
+    pub n: u64,
 }
 
 /// A table cell being edited.
@@ -169,8 +172,9 @@ pub(crate) struct CsvTable {
 type Picture = (Arc<Image>, Option<(u32, u32)>);
 /// The tree's right-click menu: the entry (`None`: empty space) and where.
 pub(crate) type TreeMenu = (Option<(String, bool)>, Point<Pixels>);
-/// The formatter dialog's command and include inputs.
-type FormatterInputs = (Entity<InputState>, Entity<InputState>);
+/// The formatter dialog: the command and the include globs it opens with,
+/// and which opening it is (its fields' keys).
+type FormatterDialog = (String, String, u64);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Side {
@@ -204,7 +208,9 @@ pub struct CodeViewer {
     pending_marks: Option<Vec<Mark>>,
     pending_sel: Option<(u32, u32)>,
     pending_pos: Option<(u32, u32)>,
-    focus_note: bool,
+    /// Give the note field the keyboard (a counter: the field takes it
+    /// whenever this moves on).
+    note_focus: u64,
     focus_editor: bool,
     dirty: bool,
     saving: bool,
@@ -217,7 +223,8 @@ pub struct CodeViewer {
     diff: Vec<DiffLine>,
     settings: EditorSettings,
     more_menu: bool,
-    formatter: Option<FormatterInputs>,
+    formatter: Option<FormatterDialog>,
+    formatter_n: u64,
     blame: Option<(String, u32, Option<Blame>)>,
     // Viewers.
     image: Option<Picture>,
@@ -248,6 +255,7 @@ pub struct CodeViewer {
     // Tree operations.
     pub(crate) menu: Option<TreeMenu>,
     pub(crate) inline: Option<Inline>,
+    pub(crate) inline_n: u64,
     pub(crate) confirm_delete: Option<String>,
     // Quick Open and Search.
     quick: Option<Entity<QuickOpenView>>,
@@ -256,7 +264,10 @@ pub struct CodeViewer {
     history: Vec<String>,
     // Sending lines.
     sel: Option<(u32, u32)>,
-    note: Entity<InputState>,
+    /// The note typed in the send box (the script's field reports it), and
+    /// which box it is (a new one starts empty).
+    note: String,
+    note_n: u64,
     send_menu: bool,
     target: Option<String>,
     sent: bool,
@@ -269,7 +280,6 @@ pub struct CodeViewer {
 
 impl CodeViewer {
     pub fn new(state: Entity<AppState>, run_id: Option<String>, root: PathBuf, since: Option<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let note = cx.new(|cx| InputState::new(window, cx).placeholder(t("code.note")));
         let settings = editor_settings::get();
         let colors = Colors::of(&pal(cx));
         let dark = pal(cx).dark;
@@ -280,11 +290,6 @@ impl CodeViewer {
             (e.create_gutter_decorations_collection(vec![], cx), e.create_gutter_decorations_collection(vec![], cx))
         });
         let mut subs = vec![
-            cx.subscribe_in(&note, window, |this, _, ev: &InputEvent, window, cx| {
-                if let InputEvent::PressEnter { .. } = ev {
-                    this.send_default(window, cx);
-                }
-            }),
             cx.subscribe(&editor, |this, _, ev: &InputEvent, cx| match ev {
                 InputEvent::Change => this.edited(cx),
                 InputEvent::Blur => this.save(false, cx),
@@ -322,7 +327,7 @@ impl CodeViewer {
             pending_marks: None,
             pending_sel: None,
             pending_pos: None,
-            focus_note: false,
+            note_focus: 0,
             focus_editor: false,
             dirty: false,
             saving: false,
@@ -334,6 +339,7 @@ impl CodeViewer {
             settings,
             more_menu: false,
             formatter: None,
+            formatter_n: 0,
             blame: None,
             image: None,
             zoom: None,
@@ -356,13 +362,15 @@ impl CodeViewer {
             pdf: None,
             menu: None,
             inline: None,
+            inline_n: 0,
             confirm_delete: None,
             quick: None,
             search: None,
             side: Side::Files,
             history: vec![],
             sel: None,
-            note,
+            note: String::new(),
+            note_n: 0,
             send_menu: false,
             target: None,
             sent: false,
@@ -891,22 +899,21 @@ impl CodeViewer {
         self.change_settings(|s| s.word_wrap = !s.word_wrap, window, cx);
     }
 
-    fn open_formatter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn open_formatter(&mut self, cx: &mut Context<Self>) {
         let f = self.settings.formatter(&self.root).cloned().unwrap_or_default();
         let include = if f.include.is_empty() { editor_settings::DEFAULT_INCLUDE.to_string() } else { f.include.join(", ") };
-        let cmd = cx.new(|cx| InputState::new(window, cx).placeholder(t("code.formatter_placeholder")).default_value(f.command.clone()));
-        let inc = cx.new(|cx| InputState::new(window, cx).default_value(include));
-        let h = cmd.read(cx).focus_handle(cx);
-        window.focus(&h, cx);
-        self.formatter = Some((cmd, inc));
+        self.formatter_n += 1;
+        self.formatter = Some((f.command.clone(), include, self.formatter_n));
         self.more_menu = false;
         cx.notify();
     }
 
-    fn save_formatter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((cmd, inc)) = self.formatter.take() else { return };
-        let command = cmd.read(cx).value().trim().to_string();
-        let include: Vec<String> = cosmo_core::search::split_globs(&inc.read(cx).value());
+    fn save_formatter(&mut self, command: String, include: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.formatter.take().is_none() {
+            return;
+        }
+        let command = command.trim().to_string();
+        let include: Vec<String> = cosmo_core::search::split_globs(&include);
         let key = editor_settings::project_key(&self.root);
         self.change_settings(
             move |s| {
@@ -1013,8 +1020,8 @@ impl CodeViewer {
         };
         self.sel = Some((a, b));
         self.send_menu = false;
-        let h = self.note.read(cx).focus_handle(cx);
-        window.focus(&h, cx);
+        self.note_focus += 1;
+        let _ = window;
         cx.notify();
     }
 
@@ -1081,7 +1088,8 @@ impl CodeViewer {
     fn clear_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sel = None;
         self.send_menu = false;
-        self.note.update(cx, |s, cx| s.set_value("", window, cx));
+        self.note.clear();
+        self.note_n += 1;
         let h = self.editor.read(cx).focus_handle(cx);
         window.focus(&h, cx);
         cx.notify();
@@ -1089,7 +1097,7 @@ impl CodeViewer {
 
     fn send_to_run(&mut self, run_id: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(quote) = self.quote(cx) else { return };
-        let note = self.note.read(cx).value().to_string();
+        let note = self.note.clone();
         let text = quote.prompt(&note);
         let ok = self.state.update(cx, |s, cx| {
             let res = s.send_to_run(&run_id, &text);
@@ -1116,7 +1124,7 @@ impl CodeViewer {
 
     fn send_to_new_task(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(quote) = self.quote(cx) else { return };
-        let note = self.note.read(cx).value().to_string();
+        let note = self.note.clone();
         self.state.update(cx, |s, cx| {
             s.request(UiRequest::NewTask(quote.prompt(&note)));
             cx.notify();
@@ -1126,7 +1134,7 @@ impl CodeViewer {
 
     fn send_to_crew(&mut self, crew_id: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(quote) = self.quote(cx) else { return };
-        let note = self.note.read(cx).value().to_string();
+        let note = self.note.clone();
         // A crew with sessions gets the lines in every session; otherwise
         // the crew starts with them as its task.
         let has_sessions = self.state.read(cx).runs.iter().any(|r| r.crew_id.as_deref() == Some(crew_id.as_str()));
@@ -1233,7 +1241,7 @@ impl CodeViewer {
                     let end = t.line_end_offset((b as usize - 1).min(n.saturating_sub(1)));
                     e.set_selected_range(s..end, cx);
                 });
-                self.focus_note = true;
+                self.note_focus += 1;
             }
             if let Some(marks) = self.pending_marks.take() {
                 let p = pal(cx);
@@ -1268,10 +1276,6 @@ impl CodeViewer {
                 self.sent_marks.set(decos, cx);
                 self.sent_shown = Some((path, sent));
             }
-        }
-        if std::mem::take(&mut self.focus_note) {
-            let h = self.note.read(cx).focus_handle(cx);
-            window.focus(&h, cx);
         }
         if std::mem::take(&mut self.focus_editor) && self.quick.is_none() {
             let h = self.editor.read(cx).focus_handle(cx);
@@ -1313,258 +1317,530 @@ impl CodeViewer {
         .detach();
     }
 
-    // ---- views ----------------------------------------------------------------------------
+    // ---- what the script draws ------------------------------------------------------------
 
-    fn bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let path = self.path.clone().unwrap_or_default();
-        let parts: Vec<String> = path.split('/').map(str::to_string).collect();
-        let n = parts.len();
-        let mut crumb = row().gap(px(4.)).min_w_0().overflow_hidden().text_size(px(13.)).text_color(p.fg3).whitespace_nowrap();
-        crumb = crumb.child(self.root.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default());
-        for (i, part) in parts.into_iter().enumerate() {
-            crumb = crumb.child(ico(IconName::ChevronRight, 12., p.fg4));
-            crumb = if i + 1 == n { crumb.child(div().text_color(p.fg).font_weight(FontWeight::MEDIUM).child(part)) } else { crumb.child(part) };
+    /// A cheap fingerprint of what the tree shows: the script asks for the
+    /// rows again (`code.tree`) only when it changes.
+    fn tree_sig(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (Arc::as_ptr(&self.entries) as usize).hash(&mut h);
+        self.entries.len().hash(&mut h);
+        let mut open: Vec<&String> = self.open_dirs.iter().collect();
+        open.sort();
+        open.hash(&mut h);
+        self.picked.hash(&mut h);
+        self.path.hash(&mut h);
+        for c in &self.changed {
+            c.change.path.hash(&mut h);
+            status_letter(&c.change).hash(&mut h);
         }
-        let stat = self.changed.iter().find(|c| c.change.path == path).map(|c| (c.added, c.removed));
-        let diff_mode = self.diff_mode;
-        let p1 = path.clone();
-        let p2 = path.clone();
-        let full = self.root.join(&path);
-        let in_session = self.run_id.is_some();
-        let md = (self.kind == DocKind::Markdown || (self.kind == DocKind::Mermaid && (self.image.is_some() || !self.md_preview))) && !diff_mode;
-        let csv = self.kind == DocKind::Csv && !diff_mode && !self.doc.as_ref().is_some_and(|d| d.large);
-        let image = self.kind == DocKind::Image || (self.kind == DocKind::Mermaid && self.md_preview && self.image.is_some());
-        row()
-            .h(px(BAR_H))
-            .flex_none()
-            .pl(px(if in_session { 8. } else { 16. }))
-            .pr(px(12.))
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(p.sheet_line)
-            .when(in_session, |d| d.child(icon_button_sized("cv-chat", IconName::MessageSquare, t("session.chat"), 28., 14., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(CodeEvent::Close)))))
-            .child(div().flex_1().min_w_0().child(crumb))
-            .when(md, |d| {
-                let preview = self.md_preview;
-                d.child(
-                    segmented(cx)
-                        .child(seg("cv-md-preview", t("code.preview"), preview, cx).on_click(cx.listener(|this, _, _, cx| {
-                            if !this.md_preview {
-                                this.toggle_md(cx);
-                            }
-                        })))
-                        .child(seg("cv-md-source", t("code.source"), !preview, cx).on_click(cx.listener(|this, _, _, cx| {
-                            if this.md_preview {
-                                this.toggle_md(cx);
-                            }
-                        }))),
-                )
-            })
-            .when(csv, |d| {
-                let raw = self.csv_raw;
-                d.child(
-                    segmented(cx)
-                        .child(seg("cv-csv-table", t("code.table"), !raw, cx).on_click(cx.listener(|this, _, _, cx| {
-                            this.csv_raw = false;
-                            let text = this.text(cx);
-                            if let Some(p) = this.path.clone() {
-                                this.parse_csv(&text, &p, false);
-                            }
-                            cx.notify();
-                        })))
-                        .child(seg("cv-csv-raw", t("code.source"), raw, cx).on_click(cx.listener(|this, _, _, cx| {
-                            this.csv_raw = true;
-                            this.focus_editor = true;
-                            cx.notify();
-                        }))),
-                )
-            })
-            .when(image, |d| {
-                d.child(icon_button_sized("cv-zoom-out", IconName::Minus, t("code.zoom_out"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.zoom = Some((this.zoom.unwrap_or(1.) / 1.25).max(0.05));
-                    cx.notify();
-                })))
-                .child(btn("cv-zoom-fit", if self.zoom.is_none() { t("code.fit") } else { format!("{}%", (self.zoom.unwrap_or(1.) * 100.).round()) }, Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.zoom = if this.zoom.is_none() { Some(1.) } else { None };
-                    cx.notify();
-                })))
-                .child(icon_button_sized("cv-zoom-in", IconName::Plus, t("code.zoom_in"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.zoom = Some((this.zoom.unwrap_or(1.) * 1.25).min(32.));
-                    cx.notify();
-                })))
-            })
-            .when_some(stat, |d, (a, r)| {
-                d.child(nums(a, r, cx)).child(
-                    segmented(cx)
-                        .child(seg("cv-file", t("code.file"), !diff_mode, cx).on_click(cx.listener(move |this, _, _, cx| this.open(p1.clone(), false, cx))))
-                        .child(seg("cv-diff", t("code.diff"), diff_mode, cx).on_click(cx.listener(move |this, _, _, cx| this.open(p2.clone(), true, cx)))),
-                )
-            })
-            .child(icon_button_sized("cv-ext", IconName::ExternalLink, t("code.open_external"), 28., 14., cx).on_click(move |_, _, cx| crate::ui::system::open(&full, cx)))
-            .child(
-                col().child(icon_button_sized("cv-more", IconName::Ellipsis, t("code.more"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.more_menu = !this.more_menu;
-                    cx.notify();
-                }))),
-            )
-            .into_any_element()
+        if let Some(i) = &self.inline {
+            i.n.hash(&mut h);
+        }
+        h.finish()
     }
 
-    fn more_menu_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        let s = &self.settings;
-        let check = |id: &'static str, label: String, on: bool, kbd_hint: Option<&'static str>, cx: &mut Context<Self>| menu_row(id, None, label, kbd_hint.map(|k| kbd(k, cx).into_any_element()), on, cx);
-        let mut items = vec![
-            check("cm-wrap", t("code.word_wrap"), s.word_wrap, Some("Alt Z"), cx).on_click(cx.listener(|this, _, w, cx| this.change_settings(|s| s.word_wrap = !s.word_wrap, w, cx))).into_any_element(),
-            check("cm-final", t("code.final_newline"), s.insert_final_newline, None, cx).on_click(cx.listener(|this, _, w, cx| this.change_settings(|s| s.insert_final_newline = !s.insert_final_newline, w, cx))).into_any_element(),
-            menu_label(t("code.eol"), cx),
-        ];
-        for (id, label, v) in [("cm-eol-auto", t("code.eol_auto"), EolPref::Auto), ("cm-eol-lf", "LF".to_string(), EolPref::Lf), ("cm-eol-crlf", "CRLF".to_string(), EolPref::Crlf)] {
-            items.push(check(id, label, s.eol == v, None, cx).on_click(cx.listener(move |this, _, w, cx| this.change_settings(move |s| s.eol = v, w, cx))).into_any_element());
+    /// The tree's visible rows, in order (folders first, natural order).
+    pub(crate) fn tree_rows(&self) -> Vec<TreeRow> {
+        let mut out = Vec::new();
+        if let Some(i) = self.inline.as_ref().filter(|i| !matches!(i.kind, InlineKind::Rename) && i.target.is_empty()) {
+            out.push(i.row(0));
         }
-        items.push(menu_sep(cx));
-        items.push(check("cm-format", t("code.format_on_save"), s.format_on_save, None, cx).on_click(cx.listener(|this, _, w, cx| this.change_settings(|s| s.format_on_save = !s.format_on_save, w, cx))).into_any_element());
-        items.push(menu_row("cm-formatter", None, t("code.formatter"), None, false, cx).on_click(cx.listener(|this, _, w, cx| this.open_formatter(w, cx))).into_any_element());
-        items.push(menu_sep(cx));
-        items.push(menu_row("cm-copy-path", None, t("code.copy_path"), None, false, cx).on_click(cx.listener(|this, _, _, cx| {
-            this.more_menu = false;
-            this.copy_path(None, false, cx);
-            cx.notify();
-        })).into_any_element());
-        items.push(menu_row("cm-copy-rel", None, t("code.copy_relative_path"), None, false, cx).on_click(cx.listener(|this, _, _, cx| {
-            this.more_menu = false;
-            this.copy_path(None, true, cx);
-            cx.notify();
-        })).into_any_element());
-        items.push(menu_row("cm-reveal", None, t(reveal_key()), None, false, cx).on_click(cx.listener(|this, _, _, cx| {
-            this.more_menu = false;
-            if let Some(p) = &this.path {
-                crate::ui::system::reveal(&this.root.join(p), cx);
+        self.tree_level(&self.tree, "", 0, &mut out);
+        out
+    }
+
+    fn tree_level(&self, dir: &Dir, prefix: &str, depth: usize, out: &mut Vec<TreeRow>) {
+        let renaming = self.inline.as_ref().filter(|i| matches!(i.kind, InlineKind::Rename));
+        for (name, sub) in &dir.dirs {
+            let full = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+            let open = self.open_dirs.contains(&full);
+            match renaming.filter(|i| i.target == full) {
+                Some(i) => out.push(i.row(depth)),
+                None => out.push(TreeRow::Dir { path: full.clone(), name: name.clone(), depth, open, picked: self.picked.as_ref().is_some_and(|(p, d)| *d && *p == full) }),
             }
-            cx.notify();
-        })).into_any_element());
-        div()
-            .absolute()
-            .top(px(BAR_H - 4.))
-            .right(px(12.))
-            .child(menu_w(
-                items,
-                240.,
-                cx.listener(|this, _, _, cx| {
-                    this.more_menu = false;
-                    cx.notify();
-                }),
-                cx,
-            ))
-            .into_any_element()
+            if open {
+                if let Some(i) = self.inline.as_ref().filter(|i| !matches!(i.kind, InlineKind::Rename) && i.target == full) {
+                    out.push(i.row(depth + 1));
+                }
+                self.tree_level(sub, &full, depth + 1, out);
+            }
+        }
+        for f in &dir.files {
+            if let Some(i) = renaming.filter(|i| i.target == *f) {
+                out.push(i.row(depth));
+                continue;
+            }
+            let status = self.changed.iter().find(|c| &c.change.path == f).map(|c| status_letter(&c.change));
+            out.push(TreeRow::File {
+                path: f.clone(),
+                name: f.rsplit('/').next().unwrap_or(f).to_string(),
+                depth,
+                sel: self.path.as_deref() == Some(f.as_str()),
+                status: status.map(|l| l.to_string()),
+                tone: status.map(status_tone),
+            });
+        }
     }
 
-    fn banner_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.banner.as_ref()?;
-        let p = pal(cx);
-        let comparing = self.compare.is_some();
-        Some(
-            row()
-                .h(px(40.))
-                .flex_none()
-                .px(px(16.))
-                .gap(px(8.))
-                .bg(p.st_wait_soft)
-                .border_b_1()
-                .border_color(p.sheet_line)
-                .child(ico(IconName::TriangleAlert, 14., p.st_wait_text))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(p.st_wait_text).child(t("code.changed_on_disk")))
-                .child(btn("cv-cmp", if comparing { t("code.hide_compare") } else { t("code.compare") }, Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.banner_action(0, cx))))
-                .child(btn("cv-reload", t("code.reload"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.banner_action(1, cx))))
-                .child(btn("cv-keep", t("code.keep"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.banner_action(2, cx))))
-                .child(btn("cv-overwrite", t("code.overwrite"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| this.banner_action(3, cx))))
-                .into_any_element(),
-        )
-    }
-
-    fn status_bar(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let pos = self.editor.read(cx).cursor_position();
-        let eol = match self.doc.as_ref().and_then(|d| d.eol) {
-            Some("\r\n") => "CRLF".to_string(),
-            Some(_) => "LF".to_string(),
-            None => match self.settings.eol {
-                EolPref::Lf => "LF".into(),
-                EolPref::Crlf => "CRLF".into(),
-                EolPref::Auto => files::default_eol(EolPref::Auto, self.path.as_deref().unwrap_or("")).replace("\r\n", "CRLF").replace('\n', "LF"),
-            },
-        };
-        let blame = self.blame.as_ref().and_then(|(_, _, b)| b.clone()).filter(|_| !self.dirty);
-        let blame_el = blame.map(|b| {
-            let text = if b.uncommitted { t("code.blame_uncommitted") } else { format!("{}, {}", b.author, cosmo_core::model::ago(b.time)) };
-            let tip = if b.uncommitted { String::new() } else { format!("{} \u{b7} {}", &b.sha[..b.sha.len().min(8)], b.summary) };
-            let sha = b.sha.clone();
-            div()
-                .id("cv-blame")
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(4.))
-                .min_w_0()
-                .cursor_pointer()
-                .hover(|s| s.text_color(p.fg))
-                .child(ico(IconName::GitCommitHorizontal, 12., p.fg4))
-                .child(div().truncate().child(text))
-                .when(!tip.is_empty(), |d| d.tooltip(move |w, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(w, cx)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(sha.clone()));
-                    this.state.update(cx, |s, cx| {
-                        s.toast(t("code.sha_copied"), false);
-                        cx.notify();
-                    });
-                }))
+    fn props(&mut self, window: &mut Window, cx: &mut Context<Self>) -> CodeProps {
+        let owner = cx.entity_id().as_u64();
+        let path = self.path.clone().unwrap_or_default();
+        let picture = matches!(self.kind, DocKind::Image | DocKind::Notebook | DocKind::Pdf) || (self.kind == DocKind::Mermaid && self.md_preview && self.image.is_some());
+        let diff_mode = self.diff_mode;
+        let side = (!self.sent && !self.bare).then(|| match (self.side, &self.search) {
+            (Side::Search, Some(s)) => {
+                let key = format!("code-{owner}-search");
+                crate::overlays::task_natives::put_view(key.clone(), s.clone().into());
+                SideProps { search: Some(key), tree_sig: 0 }
+            }
+            _ => SideProps { search: None, tree_sig: self.tree_sig() },
         });
-        let wrap = self.settings.word_wrap;
-        row()
-            .h(px(24.))
-            .flex_none()
-            .px(px(12.))
-            .gap(px(14.))
-            .border_t_1()
-            .border_color(p.sheet_line)
-            .text_size(px(11.))
-            .text_color(p.fg3)
-            .whitespace_nowrap()
-            .child(div().flex_1().min_w_0().flex().children(blame_el))
-            .when(self.paused, |d| d.child(div().text_color(p.st_wait_text).child(t("code.autosave_paused"))))
-            .child(div().child(tf("code.ln_col", &[("ln", &(pos.line + 1).to_string()), ("col", &(pos.character + 1).to_string())])))
-            .child(div().child(eol))
-            .child(div().id("cv-wrap").cursor_pointer().hover(|s| s.text_color(p.fg)).when(wrap, |d| d.text_color(p.fg2)).child(t("code.wrap")).on_click(cx.listener(|this, _, w, cx| this.change_settings(|s| s.word_wrap = !s.word_wrap, w, cx))))
-            .into_any_element()
+        let quick = self.quick.as_ref().map(|q| {
+            let key = format!("code-{owner}-quick");
+            crate::overlays::task_natives::put_view(key.clone(), q.clone().into());
+            key
+        });
+        let bar = self.path.as_ref().map(|_| {
+            let md = (self.kind == DocKind::Markdown || (self.kind == DocKind::Mermaid && (self.image.is_some() || !self.md_preview))) && !diff_mode;
+            let csv = self.kind == DocKind::Csv && !diff_mode && !self.doc.as_ref().is_some_and(|d| d.large);
+            let image = self.kind == DocKind::Image || (self.kind == DocKind::Mermaid && self.md_preview && self.image.is_some());
+            BarProps {
+                root: self.root.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default(),
+                parts: path.split('/').map(str::to_string).collect(),
+                full: self.root.join(&path).display().to_string(),
+                md: md.then_some(self.md_preview),
+                csv: csv.then_some(self.csv_raw),
+                zoom: image.then(|| match self.zoom {
+                    None => t("code.fit"),
+                    Some(z) => format!("{}%", (z * 100.).round()),
+                }),
+                stat: self.changed.iter().find(|c| c.change.path == path).map(|c| (c.added, c.removed)),
+                diff: diff_mode,
+            }
+        });
+        let banner = self.banner.as_ref().map(|_| self.compare.is_some());
+        let body = self.body_props(owner, cx);
+        let status = (self.path.is_some() && !diff_mode && !picture).then(|| {
+            let pos = self.editor.read(cx).cursor_position();
+            let eol = match self.doc.as_ref().and_then(|d| d.eol) {
+                Some("\r\n") => "CRLF".to_string(),
+                Some(_) => "LF".to_string(),
+                None => match self.settings.eol {
+                    EolPref::Lf => "LF".into(),
+                    EolPref::Crlf => "CRLF".into(),
+                    EolPref::Auto => files::default_eol(EolPref::Auto, self.path.as_deref().unwrap_or("")).replace("\r\n", "CRLF").replace('\n', "LF"),
+                },
+            };
+            let blame = self.blame.as_ref().and_then(|(_, _, b)| b.clone()).filter(|_| !self.dirty).map(|b| BlameProps {
+                text: if b.uncommitted { t("code.blame_uncommitted") } else { format!("{}, {}", b.author, cosmo_core::model::ago(b.time)) },
+                tip: if b.uncommitted { String::new() } else { format!("{} \u{b7} {}", &b.sha[..b.sha.len().min(8)], b.summary) },
+                sha: b.sha.clone(),
+            });
+            StatusProps { blame, paused: self.paused, pos: tf("code.ln_col", &[("ln", &(pos.line + 1).to_string()), ("col", &(pos.character + 1).to_string())]), eol, wrap: self.settings.word_wrap }
+        });
+        let more = self.more_menu.then(|| {
+            let s = &self.settings;
+            MoreProps { wrap: s.word_wrap, final_newline: s.insert_final_newline, eol: format!("{:?}", s.eol).to_lowercase(), format_on_save: s.format_on_save, reveal: t(reveal_key()) }
+        });
+        let send = self.send_props(window, cx);
+        let menu = self.menu.clone().map(|(entry, pos)| TreeMenuProps {
+            path: entry.as_ref().map(|(p, _)| p.clone()),
+            dir: entry.as_ref().is_none_or(|(_, d)| *d),
+            x: f32::from(pos.x),
+            y: f32::from(pos.y),
+            reveal: t(reveal_key()),
+        });
+        CodeProps {
+            owner,
+            in_session: self.run_id.is_some(),
+            side,
+            bar,
+            banner,
+            body,
+            status,
+            more,
+            send,
+            menu,
+            formatter: self.formatter.clone().map(|(command, include, n)| FormatterProps { command, include, n }),
+            confirm: self.confirm_delete.is_some(),
+            quick,
+            mac: cfg!(target_os = "macos"),
+        }
     }
 
-    fn editor_view(&self) -> AnyElement {
-        let readonly = self.doc.as_ref().is_some_and(|d| d.unreadable || d.large);
-        div()
-            .flex_1()
-            .min_h_0()
-            .child(
-                Editor::new(&self.editor)
-                    .bordered(false)
-                    .readonly(readonly)
-                    .font_family(crate::fonts::MONO)
-                    .text_size(px(12.5))
-                    .size_full()
-                    .context_menu(|menu, _, _| {
-                        menu.menu(t("code.send_selection"), Box::new(ed::SendSelection))
-                            .separator()
-                            .menu(t("code.cut"), Box::new(Cut))
-                            .menu(t("code.copy"), Box::new(CopyText))
-                            .menu(t("code.paste"), Box::new(Paste))
-                            .menu(t("code.select_all"), Box::new(SelectAll))
-                            .separator()
-                            .menu(t("code.find_in_files"), Box::new(ed::FindInFiles))
-                            .menu(t("code.copy_path"), Box::new(ed::CopyPath))
-                            .menu(t("code.copy_relative_path"), Box::new(ed::CopyRelativePath))
-                            .menu(t(reveal_key()), Box::new(ed::RevealFile))
-                    }),
-            )
-            .into_any_element()
+    fn body_props(&self, owner: u64, cx: &App) -> Body {
+        let _ = cx;
+        if self.path.is_none() {
+            return Body::Empty;
+        }
+        if self.diff_mode || self.compare.is_some() {
+            return Body::Diff;
+        }
+        if self.doc.as_ref().is_some_and(|d| d.unreadable) {
+            return Body::Unreadable;
+        }
+        match self.kind {
+            DocKind::Image | DocKind::Mermaid if self.image.is_some() && (self.kind == DocKind::Image || self.md_preview) => Body::Image,
+            DocKind::Image => Body::Blank,
+            DocKind::Markdown if self.md_preview => match &self.md {
+                Some(_) => Body::Markdown {
+                    front: self.doc.as_ref().is_some_and(|d| viewers::front_matter_len(&d.disk).is_some()).then_some(self.md_front),
+                    toc: if self.toc.len() < 2 {
+                        vec![]
+                    } else {
+                        let min = self.toc.iter().map(|h| h.level).min().unwrap_or(1);
+                        self.toc.iter().map(|h| TocRow { text: h.text.clone(), indent: h.level - min }).collect()
+                    },
+                },
+                None => Body::Blank,
+            },
+            DocKind::Csv if !self.csv_raw || self.doc.as_ref().is_some_and(|d| d.large) => Body::Csv(self.csv_props()),
+            DocKind::Notebook => match &self.nb {
+                Some((nb, _)) => {
+                    let key = format!("code-{owner}-nb");
+                    crate::overlays::task_natives::put_view(key.clone(), nb.clone().into());
+                    Body::View { key }
+                }
+                None => Body::Blank,
+            },
+            DocKind::Pdf => match &self.pdf {
+                None => Body::Blank,
+                Some(Err(e)) => Body::PdfError {
+                    key: match e {
+                        PdfError::NotPdf => "pdf.not_pdf",
+                        PdfError::Encrypted => "pdf.encrypted",
+                    },
+                },
+                Some(Ok(pages)) => Body::Pdf { pages: pages.len(), text: pages.iter().any(|t| !t.trim().is_empty()) },
+            },
+            _ => Body::Editor,
+        }
+    }
+
+    fn csv_props(&self) -> CsvProps {
+        let cols = self.csv.as_ref().map(|t| t.rows.iter().map(Vec::len).max().unwrap_or(0)).unwrap_or(0);
+        let editable = self.csv_doc.is_some();
+        let sel = self.csv_sel;
+        let sc = sel.map(|(_, c)| c).unwrap_or(0);
+        CsvProps {
+            editable,
+            sel: sel.is_some(),
+            sel_label: sel.map(|(r, c)| tf("csv.cell", &[("row", &r.to_string()), ("column", &(c + 1).to_string())])),
+            sorted: self.csv_sort.is_some(),
+            preview: (self.doc.as_ref().is_some_and(|d| d.large) || self.csv.as_ref().is_some_and(|t| t.more)).then(|| tf("code.csv_preview", &[("n", &viewers::CSV_PREVIEW_ROWS.to_string())])),
+            delim: self.csv_delim.key(),
+            delims: Delimiter::ALL.iter().map(|d| d.key()).collect(),
+            delim_menu: self.csv_delim_menu,
+            menu: self.csv_menu.map(|m| match m {
+                CsvMenu::Rows => "rows",
+                CsvMenu::Columns => "columns",
+                CsvMenu::Sort => "sort",
+            }),
+            row_delete: editable && sel.is_some_and(|(r, _)| r > 0),
+            col_left: editable && sc > 0,
+            col_right: editable && sc + 1 < cols,
+            col_delete: editable && sel.is_some(),
+        }
+    }
+
+    /// The send box under the selected lines.
+    fn send_props(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> Option<SendProps> {
+        let (a, b) = self.sel?;
+        let path = self.path.clone()?;
+        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+        // Under the selection when the editor knows where it is.
+        let at = {
+            let e = self.editor.read(cx);
+            let t = e.text();
+            let n = t.lines_len();
+            if n == 0 {
+                None
+            } else {
+                let end = t.line_end_offset((b as usize - 1).min(n - 1));
+                let start = t.line_start_offset((b as usize - 1).min(n - 1));
+                e.range_to_bounds(&(start..end)).map(|r| (f32::from(r.left().max(px(300.))), f32::from(r.bottom() + px(6.))))
+            }
+        };
+        let s = self.state.read(cx);
+        let run = self.target.as_ref().or(self.run_id.as_ref()).and_then(|id| s.run(id)).cloned();
+        let current = self.target.clone().or_else(|| self.run_id.clone()).unwrap_or_default();
+        let menu = self.send_menu.then(|| {
+            let crews = s.ws.as_ref().map(|w| cosmo_core::crew::load(&w.store)).unwrap_or_default();
+            crate::ui::note_crews(&crews);
+            SendMenu {
+                runs: s.runs.iter().filter(|r| r.state.is_live()).map(|r| RunRow { id: r.id.clone(), title: r.title.clone(), status: crate::overlays::task_natives::status_name(Status::of_run(r)), agent: r.agent.id(), current: r.id == current }).collect(),
+                crews: crews.iter().map(|c| CrewRow { id: c.id.clone(), name: c.name.clone() }).collect(),
+            }
+        });
+        // Web views under the box make room for it.
+        crate::ui::webview::note_cover();
+        Some(SendProps {
+            label: format!("{name} \u{b7} {}", if a == b { a.to_string() } else { format!("{a}-{b}") }),
+            agent: run.as_ref().map(|r| r.agent.id()),
+            send: match &run {
+                Some(r) => tf("code.send_to", &[("agent", r.agent.label().split_whitespace().next().unwrap_or(""))]),
+                None => t("code.send_to_label"),
+            },
+            x: at.map(|a| a.0),
+            y: at.map(|a| a.1),
+            note_n: self.note_n,
+            note_focus: self.note_focus,
+            menu,
+        })
+    }
+
+    /// What the script asked for (`emit("do", { op, ... })`).
+    fn handle(&mut self, m: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        match m {
+            Msg::Chat => cx.emit(CodeEvent::Close),
+            Msg::Md { preview } => {
+                if self.md_preview != preview {
+                    self.toggle_md(cx);
+                }
+            }
+            Msg::Front => {
+                self.md_front = !self.md_front;
+                let text = self.text(cx);
+                self.set_markdown(&text, cx);
+            }
+            Msg::Toc { i } => {
+                if let (Some(md), Some(h)) = (self.md.clone(), self.toc.get(i).cloned()) {
+                    md.update(cx, |m, cx| {
+                        if let Some(r) = m.rendered_text().range_for_source(h.range.clone()) {
+                            let _ = m.reveal_range(r.start..r.start, cx);
+                        }
+                    });
+                }
+            }
+            Msg::Csv { raw } => {
+                self.csv_raw = raw;
+                if raw {
+                    self.focus_editor = true;
+                } else {
+                    let text = self.text(cx);
+                    if let Some(p) = self.path.clone() {
+                        self.parse_csv(&text, &p, false);
+                    }
+                }
+            }
+            Msg::Zoom { by } => {
+                self.zoom = match by {
+                    0 => {
+                        if self.zoom.is_none() {
+                            Some(1.)
+                        } else {
+                            None
+                        }
+                    }
+                    b if b > 0 => Some((self.zoom.unwrap_or(1.) * 1.25).min(32.)),
+                    _ => Some((self.zoom.unwrap_or(1.) / 1.25).max(0.05)),
+                }
+            }
+            Msg::Diff { on } => {
+                if let Some(p) = self.path.clone() {
+                    self.open(p, on, cx);
+                }
+            }
+            Msg::External => {
+                if let Some(p) = &self.path {
+                    crate::ui::system::open(&self.root.join(p), cx);
+                }
+            }
+            Msg::More => self.more_menu = !self.more_menu,
+            Msg::MoreClose => self.more_menu = false,
+            Msg::Setting { which } => {
+                self.change_settings(
+                    move |s| match which.as_str() {
+                        "wrap" => s.word_wrap = !s.word_wrap,
+                        "final" => s.insert_final_newline = !s.insert_final_newline,
+                        "format" => s.format_on_save = !s.format_on_save,
+                        "eol_lf" => s.eol = EolPref::Lf,
+                        "eol_crlf" => s.eol = EolPref::Crlf,
+                        _ => s.eol = EolPref::Auto,
+                    },
+                    window,
+                    cx,
+                );
+            }
+            Msg::Formatter => self.open_formatter(cx),
+            Msg::FormatterSave { command, include } => self.save_formatter(command, include, window, cx),
+            Msg::FormatterClose => self.formatter = None,
+            Msg::CopyPath { relative } => {
+                self.more_menu = false;
+                self.copy_path(None, relative, cx);
+            }
+            Msg::Reveal => {
+                self.more_menu = false;
+                if let Some(p) = &self.path {
+                    crate::ui::system::reveal(&self.root.join(p), cx);
+                }
+            }
+            Msg::Banner { action } => self.banner_action(action, cx),
+            Msg::Blame { sha } => {
+                cx.write_to_clipboard(ClipboardItem::new_string(sha));
+                self.state.update(cx, |s, cx| {
+                    s.toast(t("code.sha_copied"), false);
+                    cx.notify();
+                });
+            }
+            Msg::Note { text } => self.note = text,
+            Msg::Send { note } => {
+                self.note = note;
+                self.send_default(window, cx);
+            }
+            Msg::SendMenu => self.send_menu = !self.send_menu,
+            Msg::SendMenuClose => self.send_menu = false,
+            Msg::SendTo { run, note } => {
+                self.note = note;
+                self.target = Some(run.clone());
+                self.send_menu = false;
+                self.send_to_run(run, window, cx);
+            }
+            Msg::SendCrew { crew, note } => {
+                self.note = note;
+                self.send_to_crew(crew, window, cx);
+            }
+            Msg::SendNew { note } => {
+                self.note = note;
+                self.send_to_new_task(window, cx);
+            }
+            Msg::ClearSel => self.clear_selection(window, cx),
+            Msg::CsvMenu { which } => {
+                self.csv_commit(cx);
+                let m = match which.as_str() {
+                    "rows" => Some(CsvMenu::Rows),
+                    "columns" => Some(CsvMenu::Columns),
+                    "sort" => Some(CsvMenu::Sort),
+                    _ => None,
+                };
+                self.csv_menu = if self.csv_menu == m { None } else { m };
+                self.csv_delim_menu = false;
+            }
+            Msg::CsvDelimMenu => {
+                self.csv_delim_menu = !self.csv_delim_menu;
+                self.csv_menu = None;
+            }
+            Msg::CsvMenusClose => {
+                self.csv_menu = None;
+                self.csv_delim_menu = false;
+            }
+            Msg::CsvDelim { i } => {
+                if let Some(d) = Delimiter::ALL.get(i).copied() {
+                    self.csv_delim = d;
+                    self.csv_delim_menu = false;
+                    let text = match &self.doc {
+                        Some(doc) if doc.large => doc.disk.clone(),
+                        _ => self.text(cx),
+                    };
+                    let large = self.doc.as_ref().is_some_and(|d| d.large);
+                    if let Some(p) = self.path.clone() {
+                        self.parse_csv(&text, &p, large);
+                    }
+                }
+            }
+            Msg::CsvEditCell => {
+                if let Some((r, c)) = self.csv_sel {
+                    self.csv_start_edit(r, c, None, window, cx);
+                }
+            }
+            Msg::CsvOp { what } => self.csv_op(&what, cx),
+            Msg::TreeNew { folder } => {
+                let dir = self.target_dir();
+                self.start_inline(if folder { InlineKind::NewFolder } else { InlineKind::NewFile }, dir, window, cx);
+            }
+            Msg::Search => {
+                let scope = self.picked.as_ref().filter(|(_, d)| *d).map(|(p, _)| p.clone());
+                self.find_in_files(scope, window, cx);
+            }
+            Msg::Refresh => self.load_lists(cx),
+            Msg::Collapse => self.open_dirs.clear(),
+            Msg::Dir { path } => {
+                if !self.open_dirs.remove(&path) {
+                    self.open_dirs.insert(path.clone());
+                }
+                self.picked = Some((path, true));
+            }
+            Msg::File { path } => self.open(path, false, cx),
+            Msg::TreeMenu { path, dir, x, y } => {
+                if let Some(p) = &path {
+                    self.picked = Some((p.clone(), dir));
+                }
+                self.menu = Some((path.map(|p| (p, dir)), point(px(x), px(y))));
+            }
+            Msg::TreeMenuClose => self.menu = None,
+            Msg::Tree { what } => self.tree_op(&what, window, cx),
+            Msg::InlineDone { text } => self.commit_inline(text, window, cx),
+            Msg::InlineCancel => self.inline = None,
+            Msg::ConfirmDelete { ok } => self.confirm_delete_done(ok, cx),
+        }
+        cx.notify();
+    }
+
+    /// A row, column or sort item of the table's menus, on the picked cell.
+    fn csv_op(&mut self, op: &str, cx: &mut Context<Self>) {
+        self.csv_menu = None;
+        let (r, c) = self.csv_sel.unwrap_or((0, 0));
+        let cols = self.csv.as_ref().map(|t| t.rows.iter().map(Vec::len).max().unwrap_or(0)).unwrap_or(0);
+        let editable = self.csv_doc.is_some();
+        match op {
+            // Rows go below the header.
+            "row_above" if editable => self.csv_apply(cx, |d| {
+                d.insert_row(r.max(1));
+                true
+            }),
+            "row_below" if editable => self.csv_apply(cx, |d| {
+                d.insert_row(r + 1);
+                true
+            }),
+            "row_delete" if editable && self.csv_sel.is_some_and(|(r, _)| r > 0) => {
+                self.csv_sel = None;
+                self.csv_apply(cx, |d| d.delete_row(r));
+            }
+            "col_before" if editable => {
+                let label = tf("csv.new_column", &[("n", &(self.csv_doc.as_ref().map_or(0, |d| d.columns()) + 1).to_string())]);
+                self.csv_apply(cx, |d| {
+                    d.insert_column(c, &label);
+                    true
+                });
+            }
+            "col_after" if editable => {
+                let n = self.csv_doc.as_ref().map_or(0, |d| d.columns());
+                let label = tf("csv.new_column", &[("n", &(n + 1).to_string())]);
+                self.csv_apply(cx, |d| {
+                    d.insert_column((c + 1).min(n), &label);
+                    true
+                });
+            }
+            "col_left" if editable && c > 0 => {
+                self.csv_apply(cx, |d| d.move_column(c, c - 1));
+                self.csv_sel = Some((r, c - 1));
+            }
+            "col_right" if editable && c + 1 < cols => {
+                self.csv_apply(cx, |d| d.move_column(c, c + 1));
+                self.csv_sel = Some((r, c + 1));
+            }
+            "col_delete" if editable && self.csv_sel.is_some() => {
+                self.csv_sel = None;
+                self.csv_apply(cx, |d| d.delete_column(c));
+            }
+            // Sort the view only: the file keeps its order.
+            "sort_asc" | "sort_desc" => {
+                let desc = op == "sort_desc";
+                self.csv_sort = Some((c, desc));
+                if let Some(t) = self.csv.as_mut() {
+                    t.order = viewers::sorted_order(&t.rows, c, desc);
+                }
+            }
+            "sort_none" => {
+                self.csv_sort = None;
+                if let Some(t) = self.csv.as_mut() {
+                    t.order = (0..t.rows.len()).collect();
+                }
+            }
+            _ => {}
+        }
     }
 
     /// Change the table's records (table edits): the new text goes
@@ -1624,12 +1900,6 @@ impl CodeViewer {
         cx.notify();
     }
 
-    fn close_csv_menus(&mut self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>) {
-        self.csv_menu = None;
-        self.csv_delim_menu = false;
-        cx.notify();
-    }
-
     /// Move the picked cell by rows (in the order shown) and columns.
     fn csv_move(&mut self, dr: isize, dc: isize) {
         let (Some((r, c)), Some(t)) = (self.csv_sel, &self.csv) else { return };
@@ -1680,20 +1950,21 @@ impl CodeViewer {
         true
     }
 
-    fn csv_view(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The table (CSV/TSV) grid: the header, the rows (virtual), the cell
+    /// being edited (the `code_csv` native; its toolbar is the script's).
+    fn csv_grid(this: &Entity<Self>, cx: &mut App) -> AnyElement {
         let p = pal(cx);
-        let Some(table) = &self.csv else { return div().into_any_element() };
+        let v = this.read(cx);
+        let Some(table) = &v.csv else { return div().into_any_element() };
         let cols = table.rows.iter().map(Vec::len).max().unwrap_or(0);
         let w = 160.;
         let order = table.order.clone();
         let rows = table.rows.clone();
         let header = rows.first().cloned().unwrap_or_default();
-        let large = self.doc.as_ref().is_some_and(|d| d.large);
-        let editable = self.csv_doc.is_some();
-        let delim = self.csv_delim;
-        let sel = self.csv_sel;
-        let edit = self.csv_edit.as_ref().map(|e| (e.row, e.col, e.input.clone()));
-        let this = cx.entity().downgrade();
+        let editable = v.csv_doc.is_some();
+        let sel = v.csv_sel;
+        let edit = v.csv_edit.as_ref().map(|e| (e.row, e.col, e.input.clone()));
+        let weak = this.downgrade();
         // One cell: picked with a click, edited with a double click.
         let cell = move |r: usize, c: usize, value: String, head: bool, cx: &App| -> AnyElement {
             let p = pal(cx);
@@ -1701,7 +1972,7 @@ impl CodeViewer {
             if let Some((_, _, input)) = edit.as_ref().filter(|(er, ec, _)| *er == r && *ec == c) {
                 return div().w(px(w)).flex_none().h_full().px(px(4.)).flex().items_center().border_1().border_color(p.accent).bg(p.sheet).child(div().flex_1().min_w_0().child(gpui_kit::component::Sizable::small(Input::new(input).appearance(false)))).into_any_element();
             }
-            let this = this.clone();
+            let weak = weak.clone();
             div()
                 .id(SharedString::from(format!("csv-c-{r}-{c}")))
                 .w(px(w))
@@ -1716,10 +1987,11 @@ impl CodeViewer {
                 .when(head, |d| d.font_weight(FontWeight::SEMIBOLD).text_color(p.fg))
                 .when(!head, |d| d.text_color(p.fg2))
                 .when(picked, |d| d.border_1().border_color(p.accent).bg(crate::theme::alpha(p.accent, 0.08)))
+                .when(!picked, |d| d.hover(|s| s.bg(p.hover)))
                 .child(div().flex_1().min_w_0().truncate().child(value.replace('\n', " ")))
                 .on_click(move |ev: &ClickEvent, window, cx| {
                     let double = ev.click_count() > 1;
-                    let _ = this.update(cx, |v, cx| {
+                    let _ = weak.update(cx, |v, cx| {
                         v.csv_commit(cx);
                         v.csv_sel = Some((r, c));
                         v.csv_menu = None;
@@ -1756,481 +2028,235 @@ impl CodeViewer {
         })
         .flex_1()
         .min_w(px(48. + cols as f32 * w));
-        let mut items = vec![];
-        for d in Delimiter::ALL {
-            items.push(menu_row(SharedString::from(format!("csv-d-{}", d.key())), None, t(d.key()), None, d == delim, cx).on_click(cx.listener(move |this, _, _, cx| {
-                this.csv_delim = d;
-                this.csv_delim_menu = false;
-                let text = match &this.doc {
-                    Some(doc) if doc.large => doc.disk.clone(),
-                    _ => this.text(cx),
-                };
-                let large = this.doc.as_ref().is_some_and(|d| d.large);
-                if let Some(p) = this.path.clone() {
-                    this.parse_csv(&text, &p, large);
-                }
-                cx.notify();
-            })).into_any_element());
-        }
-        let (sr, sc) = sel.unwrap_or((0, 0));
-        let menu_item = |id: &'static str, key: &'static str, enabled: bool, cx: &mut Context<Self>, f: fn(&mut Self, usize, usize, &mut Context<Self>)| {
-            menu_row(id, None, t(key), None, false, cx)
-                .when(!enabled, |d| d.opacity(0.45))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.csv_menu = None;
-                    if enabled {
-                        f(this, sr, sc, cx);
-                    }
-                    cx.notify();
-                }))
-                .into_any_element()
-        };
-        let menu_items: Vec<AnyElement> = match self.csv_menu {
-            Some(CsvMenu::Rows) => vec![
-                menu_item("csv-row-above", "csv.insert_row_above", editable, cx, |v, r, _, cx| {
-                    // Rows go below the header.
-                    v.csv_apply(cx, |d| {
-                        d.insert_row(r.max(1));
-                        true
-                    })
-                }),
-                menu_item("csv-row-below", "csv.insert_row_below", editable, cx, |v, r, _, cx| {
-                    v.csv_apply(cx, |d| {
-                        d.insert_row(r + 1);
-                        true
-                    })
-                }),
-                menu_item("csv-row-delete", "csv.delete_row", editable && sel.is_some_and(|(r, _)| r > 0), cx, |v, r, _, cx| {
-                    v.csv_sel = None;
-                    v.csv_apply(cx, |d| d.delete_row(r))
-                }),
-            ],
-            Some(CsvMenu::Columns) => vec![
-                menu_item("csv-col-before", "csv.insert_column_before", editable, cx, |v, _, c, cx| {
-                    let label = tf("csv.new_column", &[("n", &(v.csv_doc.as_ref().map_or(0, |d| d.columns()) + 1).to_string())]);
-                    v.csv_apply(cx, |d| {
-                        d.insert_column(c, &label);
-                        true
-                    })
-                }),
-                menu_item("csv-col-after", "csv.insert_column_after", editable, cx, |v, _, c, cx| {
-                    let n = v.csv_doc.as_ref().map_or(0, |d| d.columns());
-                    let label = tf("csv.new_column", &[("n", &(n + 1).to_string())]);
-                    v.csv_apply(cx, |d| {
-                        d.insert_column((c + 1).min(n), &label);
-                        true
-                    })
-                }),
-                menu_item("csv-col-left", "csv.move_column_left", editable && sc > 0, cx, |v, r, c, cx| {
-                    v.csv_apply(cx, |d| d.move_column(c, c - 1));
-                    v.csv_sel = Some((r, c - 1));
-                }),
-                menu_item("csv-col-right", "csv.move_column_right", editable && sc + 1 < cols, cx, |v, r, c, cx| {
-                    v.csv_apply(cx, |d| d.move_column(c, c + 1));
-                    v.csv_sel = Some((r, c + 1));
-                }),
-                menu_item("csv-col-delete", "csv.delete_column", editable && sel.is_some(), cx, |v, _, c, cx| {
-                    v.csv_sel = None;
-                    v.csv_apply(cx, |d| d.delete_column(c))
-                }),
-            ],
-            Some(CsvMenu::Sort) => {
-                // Sort the view only: the file keeps its order.
-                vec![
-                    menu_item("csv-sort-asc", "csv.sort_ascending", true, cx, |v, _, c, _| {
-                        v.csv_sort = Some((c, false));
-                        if let Some(t) = v.csv.as_mut() {
-                            t.order = viewers::sorted_order(&t.rows, c, false);
-                        }
-                    }),
-                    menu_item("csv-sort-desc", "csv.sort_descending", true, cx, |v, _, c, _| {
-                        v.csv_sort = Some((c, true));
-                        if let Some(t) = v.csv.as_mut() {
-                            t.order = viewers::sorted_order(&t.rows, c, true);
-                        }
-                    }),
-                    menu_item("csv-sort-none", "csv.original_order", self.csv_sort.is_some(), cx, |v, _, _, _| {
-                        v.csv_sort = None;
-                        if let Some(t) = v.csv.as_mut() {
-                            t.order = (0..t.rows.len()).collect();
-                        }
-                    }),
-                ]
-            }
-            None => vec![],
-        };
-        let menu_btn = |id: &'static str, key: &'static str, which: CsvMenu, cx: &mut Context<Self>| {
-            col()
-                .child(btn(id, t(key), Btn::Ghost, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    this.csv_commit(cx);
-                    this.csv_menu = if this.csv_menu == Some(which) { None } else { Some(which) };
-                    this.csv_delim_menu = false;
-                    cx.notify();
-                })))
-                .into_any_element()
-        };
-        let open = self.csv_menu;
-        let mut rows_btn = menu_btn("csv-rows-menu", "csv.rows", CsvMenu::Rows, cx);
-        let mut cols_btn = menu_btn("csv-cols-menu", "csv.columns", CsvMenu::Columns, cx);
-        let mut sort_btn = menu_btn("csv-sort-menu", "csv.sort", CsvMenu::Sort, cx);
-        if let Some(which) = open {
-            let m = menu_w(menu_items, 220., cx.listener(Self::close_csv_menus), cx).into_any_element();
-            let wrap = |b: AnyElement, m: AnyElement| col().child(b).child(m).into_any_element();
-            match which {
-                CsvMenu::Rows => rows_btn = wrap(rows_btn, m),
-                CsvMenu::Columns => cols_btn = wrap(cols_btn, m),
-                CsvMenu::Sort => sort_btn = wrap(sort_btn, m),
-            }
-        }
-        let sel_label = sel.map(|(r, c)| tf("csv.cell", &[("row", &r.to_string()), ("column", &(c + 1).to_string())]));
-        let toolbar = row()
-            .h(px(36.))
-            .flex_none()
-            .px(px(12.))
-            .gap(px(6.))
-            .border_b_1()
-            .border_color(p.sheet_line)
-            .text_size(px(12.))
-            .text_color(p.fg3)
-            .when(editable, |d| {
-                d.child(btn("csv-edit-cell", t("csv.edit_cell"), Btn::Ghost, true, cx).when(sel.is_none(), |b| b.opacity(0.45)).on_click(cx.listener(|this, _, window, cx| {
-                    if let Some((r, c)) = this.csv_sel {
-                        this.csv_start_edit(r, c, None, window, cx);
-                    }
-                })))
-                .child(rows_btn)
-                .child(cols_btn)
-            })
-            .child(sort_btn)
-            .child(div().w(px(1.)).h(px(16.)).mx(px(4.)).bg(p.sheet_line))
-            .child(div().child(t("code.delimiter")))
-            .child(col().child(dropdown("csv-delim", t(delim.key()), None, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.csv_delim_menu = !this.csv_delim_menu;
-                this.csv_menu = None;
-                cx.notify();
-            }))).when(self.csv_delim_menu, |d| d.child(menu_w(items, 160., cx.listener(Self::close_csv_menus), cx))))
-            .child(div().flex_1())
-            .children(sel_label.map(|l| div().text_color(p.fg4).child(l)))
-            .when(self.csv_sort.is_some(), |d| d.child(div().text_color(p.fg4).child(t("csv.inspection_only"))))
-            .when(large || table.more, |d| d.child(div().child(tf("code.csv_preview", &[("n", &viewers::CSV_PREVIEW_ROWS.to_string())]))));
-        let _ = window;
-        col()
-            .flex_1()
-            .min_h_0()
-            .child(toolbar)
-            .child(div().id("csv-scroll").flex_1().min_h_0().overflow_x_scroll().child(col().h_full().min_w(px(48. + cols as f32 * w)).child(head).child(list)))
-            .into_any_element()
-    }
-
-    /// A PDF as its text, page by page (see `editor::pdf`).
-    fn pdf_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let full = self.path.as_ref().map(|r| self.root.join(r));
-        let open_btn = |cx: &mut Context<Self>| {
-            let full = full.clone();
-            btn_icon("pdf-open", IconName::ExternalLink, t("pdf.open_viewer"), Btn::Primary, true, cx).on_click(move |_, _, cx| {
-                if let Some(f) = &full {
-                    crate::ui::system::open(f, cx);
-                }
-            })
-        };
-        let pages = match &self.pdf {
-            None => return div().flex_1().into_any_element(),
-            Some(Err(e)) => {
-                let key = match e {
-                    PdfError::NotPdf => "pdf.not_pdf",
-                    PdfError::Encrypted => "pdf.encrypted",
-                };
-                return empty(IconName::File, t(key), t("pdf.use_viewer"), cx).child(open_btn(cx)).into_any_element();
-            }
-            Some(Ok(pages)) => pages,
-        };
-        let has_text = pages.iter().any(|t| !t.trim().is_empty());
-        let note = row()
-            .flex_none()
-            .px(px(16.))
-            .py(px(8.))
-            .gap(px(10.))
-            .bg(p.bg_sunk)
-            .border_b_1()
-            .border_color(p.sheet_line)
-            .text_size(px(12.))
-            .text_color(p.fg2)
-            .child(ico(IconName::Info, 14., p.t_blue))
-            .child(div().flex_1().child(tf("pdf.text_only", &[("n", &pages.len().to_string())])))
-            .child(open_btn(cx));
-        if !has_text {
-            return col().flex_1().min_h_0().child(note).child(empty(IconName::File, t("pdf.no_text"), t("pdf.use_viewer"), cx)).into_any_element();
-        }
-        let mut list = col().w_full().max_w(px(900.)).mx_auto().px(px(24.)).py(px(16.)).gap(px(16.));
-        for (i, text) in pages.iter().enumerate() {
-            list = list.child(
-                col()
-                    .gap(px(8.))
-                    .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg4).child(tf("pdf.page", &[("n", &(i + 1).to_string())])))
-                    .child(div().p(px(16.)).rounded(px(8.)).border_1().border_color(p.sheet_line).bg(p.sheet).text_size(px(13.)).line_height(px(20.)).text_color(p.fg).child(selectable(SharedString::from(format!("pdf-page-{i}")), if text.trim().is_empty() { t("pdf.empty_page") } else { text.clone() }, cx))),
-            );
-        }
-        col().flex_1().min_h_0().child(note).child(div().id("pdf-pages").flex_1().min_h_0().overflow_y_scrollbar().bg(p.bg_sunk).child(list)).into_any_element()
-    }
-
-    fn body(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        if self.path.is_none() {
-            return empty(IconName::FileCode, t("code.pick"), t("code.pick_hint"), cx).into_any_element();
-        }
-        if self.diff_mode {
-            return super::chat::diff_list("cv-diffs", &self.diff);
-        }
-        if let Some(d) = &self.compare {
-            return super::chat::diff_list("cv-compare", d);
-        }
-        if self.doc.as_ref().is_some_and(|d| d.unreadable) {
-            return empty(IconName::File, t("code.unreadable"), "", cx).into_any_element();
-        }
-        match self.kind {
-            DocKind::Image => match &self.image {
-                Some((img, size)) => viewers::image_view(img, self.zoom, *size, cx),
-                None => div().flex_1().into_any_element(),
-            },
-            DocKind::Mermaid if self.md_preview && self.image.is_some() => match &self.image {
-                Some((img, size)) => viewers::image_view(img, self.zoom, *size, cx),
-                None => div().flex_1().into_any_element(),
-            },
-            DocKind::Markdown if self.md_preview => match &self.md {
-                Some(md) => {
-                    let has_front = self.doc.as_ref().is_some_and(|d| viewers::front_matter_len(&d.disk).is_some());
-                    let md2 = md.clone();
-                    let toc = self.toc.clone();
-                    let view = viewers::markdown_view(
-                        md,
-                        &self.toc,
-                        move |i, _, cx| {
-                            if let Some(h) = toc.get(i) {
-                                md2.update(cx, |m, cx| {
-                                    if let Some(r) = m.rendered_text().range_for_source(h.range.clone()) {
-                                        let _ = m.reveal_range(r.start..r.start, cx);
-                                    }
-                                });
-                            }
-                        },
-                        cx,
-                    );
-                    let front = self.md_front;
-                    col()
-                        .flex_1()
-                        .min_h_0()
-                        .when(has_front, |d| {
-                            d.child(row().h(px(28.)).flex_none().px(px(16.)).gap(px(6.)).text_size(px(12.)).text_color(p.fg3).child(div().flex_1()).child(btn("cv-front", if front { t("code.hide_front_matter") } else { t("code.show_front_matter") }, Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                                this.md_front = !this.md_front;
-                                let text = this.text(cx);
-                                this.set_markdown(&text, cx);
-                                cx.notify();
-                            }))))
-                        })
-                        .child(div().flex_1().min_h_0().child(view))
-                        .into_any_element()
-                }
-                None => div().flex_1().into_any_element(),
-            },
-            DocKind::Csv if !self.csv_raw || self.doc.as_ref().is_some_and(|d| d.large) => self.csv_view(window, cx),
-            DocKind::Notebook => match &self.nb {
-                Some((nb, _)) => div().flex_1().min_h_0().child(nb.clone()).into_any_element(),
-                None => div().flex_1().into_any_element(),
-            },
-            DocKind::Pdf => self.pdf_view(cx),
-            _ => {
-                let _ = window;
-                self.editor_view()
-            }
-        }
-    }
-
-    fn selection_box(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = pal(cx);
-        let (a, b) = self.sel?;
-        let path = self.path.clone()?;
-        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
-        // Under the selection when the editor knows where it is.
-        let anchor = {
-            let e = self.editor.read(cx);
-            let t = e.text();
-            let n = t.lines_len();
-            if n == 0 {
-                None
-            } else {
-                let end = t.line_end_offset((b as usize - 1).min(n - 1));
-                let start = t.line_start_offset((b as usize - 1).min(n - 1));
-                e.range_to_bounds(&(start..end)).map(|r| point(r.left().max(px(300.)), r.bottom() + px(6.)))
-            }
-        };
-        let run = self.target.as_ref().or(self.run_id.as_ref()).and_then(|id| self.state.read(cx).run(id)).cloned();
-        let agent = run.as_ref().map(|r| r.agent.label().split_whitespace().next().unwrap_or("").to_string()).unwrap_or_default();
-        let glyph = run.as_ref().map(|r| agent_glyph(r.agent, 14., cx));
-        let focused = is_focused(&self.note, window, cx);
-        let range = if a == b { a.to_string() } else { format!("{a}-{b}") };
-        let main = hit("send-main")
-            .h(px(24.))
-            .pl(px(8.))
-            .pr(px(10.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.))
-            .rounded_l(px(6.))
-            .bg(p.accent)
-            .text_color(p.accent_fg)
-            .text_size(px(12.))
-            .font_weight(FontWeight::SEMIBOLD)
-            .cursor_pointer()
-            .hover(|s| s.bg(p.accent_hover))
-            .children(glyph)
-            .child(if run.is_some() { tf("code.send_to", &[("agent", &agent)]) } else { t("code.send_to_label") })
-            .child(div().opacity(0.75).font_weight(FontWeight::MEDIUM).child("\u{21b5}"))
-            .on_click(cx.listener(|this, _, window, cx| this.send_default(window, cx)));
-        let more = hit("send-more")
-            .h(px(24.))
-            .w(px(24.))
-            .ml(px(1.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded_r(px(6.))
-            .bg(p.accent)
-            .text_color(p.accent_fg)
-            .cursor_pointer()
-            .hover(|s| s.bg(p.accent_hover))
-            .child(icon(IconName::ChevronDown).size(px(12.)))
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.send_menu = !this.send_menu;
-                cx.notify();
-            }));
-        let boxed = col()
-            .w(px(360.))
-            .p(px(10.))
-            .bg(p.raised)
-            .rounded(px(10.))
-            .shadow(p.pop_shadow())
-            .occlude()
-            .child(
-                row()
-                    .gap(px(8.))
-                    .mb(px(8.))
-                    .text_size(px(12.))
-                    .text_color(p.fg3)
-                    .child(ico(IconName::FileText, 12., p.fg3))
-                    .child(div().font_family(crate::fonts::MONO).text_size(px(11.)).child(format!("{name} \u{b7} {range}")))
-                    .child(div().flex_1())
-                    .child(kbd("Esc", cx)),
-            )
-            .child(text_field(&self.note, focused, cx))
-            .child(row().mt(px(8.)).child(main).child(col().child(more).when(self.send_menu, |d| d.child(self.send_menu_view(cx)))));
-        let boxed = crate::ui::motion::enter(boxed, "note-box-in", 0., 4., crate::ui::motion::QUICK);
-        crate::ui::webview::note_cover();
-        Some(match anchor {
-            Some(pos) => deferred(anchored().position(pos).snap_to_window_with_margin(px(8.)).child(boxed)).with_priority(1).into_any_element(),
-            None => div().absolute().bottom(px(36.)).left(px(300.)).child(boxed).into_any_element(),
-        })
-    }
-
-    fn send_menu_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let current = self.target.clone().or_else(|| self.run_id.clone()).unwrap_or_default();
-        let runs: Vec<_> = self.state.read(cx).runs.iter().filter(|r| r.state.is_live()).cloned().collect();
-        let crews = self.state.read(cx).ws.as_ref().map(|w| cosmo_core::crew::load(&w.store)).unwrap_or_default();
-        crate::ui::note_crews(&crews);
-        let mut items = vec![menu_label(t("code.send_to_label"), cx)];
-        for r in runs {
-            let id = r.id.clone();
-            let trail = row().gap(px(8.)).child(agent_glyph(r.agent, 14., cx)).into_any_element();
-            items.push(
-                menu_row(SharedString::from(format!("to-{}", r.id)), Some(status_dot(Status::of_run(&r), cx).into_any_element()), r.title.clone(), Some(trail), r.id == current, cx)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.target = Some(id.clone());
-                        this.send_menu = false;
-                        this.send_to_run(id.clone(), window, cx);
-                    }))
-                    .into_any_element(),
-            );
-        }
-        for c in crews {
-            let id = c.id.clone();
-            items.push(
-                menu_row(SharedString::from(format!("to-crew-{}", c.id)), Some(crew_glyph(c.badge(), 14., cx)), c.name.clone(), None, false, cx)
-                    .on_click(cx.listener(move |this, _, window, cx| this.send_to_crew(id.clone(), window, cx)))
-                    .into_any_element(),
-            );
-        }
-        items.push(menu_sep(cx));
-        items.push(
-            menu_row("to-new", Some(ico(IconName::Plus, 14., p.fg3).into_any_element()), t("task.new"), Some(kbd("Ctrl N", cx).into_any_element()), false, cx)
-                .on_click(cx.listener(|this, _, window, cx| this.send_to_new_task(window, cx)))
-                .into_any_element(),
-        );
-        menu_w(
-            items,
-            260.,
-            cx.listener(|this, _, _, cx| {
-                this.send_menu = false;
-                cx.notify();
-            }),
-            cx,
-        )
-        .into_any_element()
-    }
-
-    fn formatter_dialog(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (cmd, inc) = self.formatter.as_ref()?;
-        let p = pal(cx);
-        let size = window.viewport_size();
-        let (fc, fi) = (is_focused(cmd, window, cx), is_focused(inc, window, cx));
-        crate::ui::webview::note_cover();
-        Some(
-            deferred(
-                anchored().position(point(px(0.), px(0.))).child(crate::ui::motion::fade_in(
-                    div()
-                        .w(size.width)
-                        .h(size.height)
-                        .bg(p.scrim)
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .occlude()
-                        .child(crate::ui::motion::enter(
-                            modal(cx)
-                                .id("formatter-dialog")
-                                .mt(px(120.))
-                                .w(px(520.))
-                                .p(px(20.))
-                                .gap(px(12.))
-                                .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t("code.formatter_title")))
-                                .child(div().text_size(px(12.)).text_color(p.fg3).child(t("code.formatter_hint")))
-                                .child(field(t("code.formatter_command"), text_field(cmd, fc, cx), cx))
-                                .child(field(t("code.formatter_include"), text_field(inc, fi, cx), cx))
-                                .child(
-                                    row()
-                                        .gap(px(8.))
-                                        .child(div().flex_1())
-                                        .child(btn("fmt-cancel", t("common.cancel"), Btn::Ghost, false, cx).on_click(cx.listener(|this, _, _, cx| {
-                                            this.formatter = None;
-                                            cx.notify();
-                                        })))
-                                        .child(btn("fmt-save", t("code.formatter_save"), Btn::Primary, false, cx).on_click(cx.listener(|this, _, w, cx| this.save_formatter(w, cx)))),
-                                ),
-                            "formatter-in",
-                            0.,
-                            8.,
-                            crate::ui::motion::SLOW,
-                        )),
-                    "formatter-scrim-in",
-                    crate::ui::motion::QUICK,
-                )),
-            )
-            .with_priority(2)
-            .into_any_element(),
-        )
+        div().id("csv-scroll").size_full().min_h_0().overflow_x_scroll().child(col().h_full().min_w(px(48. + cols as f32 * w)).child(head).child(list)).into_any_element()
     }
 }
+
+/// A row of the file tree as the script draws it.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum TreeRow {
+    Dir { path: String, name: String, depth: usize, open: bool, picked: bool },
+    File { path: String, name: String, depth: usize, sel: bool, status: Option<String>, tone: Option<&'static str> },
+    /// A name being typed in place: a new file or folder, or a rename.
+    Inline { depth: usize, folder: bool, rename: bool, value: String, n: u64 },
+}
+
+/// A git status letter's colour, by palette name (`changes::status_color`).
+fn status_tone(code: char) -> &'static str {
+    match code {
+        'A' | 'U' | '?' => "add",
+        'D' => "del",
+        '!' => "st_err",
+        _ => "st_wait_text",
+    }
+}
+
+#[derive(Serialize)]
+struct SideProps {
+    /// Search in files instead of the tree: its view's key.
+    search: Option<String>,
+    /// The tree's fingerprint (the script reads the rows again when it moves).
+    tree_sig: u64,
+}
+
+#[derive(Serialize)]
+struct BarProps {
+    root: String,
+    parts: Vec<String>,
+    full: String,
+    /// Markdown or Mermaid: whether the preview shows.
+    md: Option<bool>,
+    /// A table: whether its source shows.
+    csv: Option<bool>,
+    /// An image: the zoom's label.
+    zoom: Option<String>,
+    stat: Option<(u32, u32)>,
+    diff: bool,
+}
+
+#[derive(Serialize)]
+struct TocRow {
+    text: String,
+    indent: usize,
+}
+
+#[derive(Serialize)]
+struct CsvProps {
+    editable: bool,
+    sel: bool,
+    sel_label: Option<String>,
+    sorted: bool,
+    preview: Option<String>,
+    delim: &'static str,
+    delims: Vec<&'static str>,
+    delim_menu: bool,
+    menu: Option<&'static str>,
+    row_delete: bool,
+    col_left: bool,
+    col_right: bool,
+    col_delete: bool,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Body {
+    /// No file picked yet.
+    Empty,
+    Blank,
+    Unreadable,
+    Diff,
+    Image,
+    Markdown { front: Option<bool>, toc: Vec<TocRow> },
+    Csv(CsvProps),
+    View { key: String },
+    Pdf { pages: usize, text: bool },
+    PdfError { key: &'static str },
+    Editor,
+}
+
+#[derive(Serialize)]
+struct BlameProps {
+    text: String,
+    tip: String,
+    sha: String,
+}
+
+#[derive(Serialize)]
+struct StatusProps {
+    blame: Option<BlameProps>,
+    paused: bool,
+    pos: String,
+    eol: String,
+    wrap: bool,
+}
+
+#[derive(Serialize)]
+struct MoreProps {
+    wrap: bool,
+    final_newline: bool,
+    eol: String,
+    format_on_save: bool,
+    reveal: String,
+}
+
+#[derive(Serialize)]
+struct RunRow {
+    id: String,
+    title: String,
+    status: &'static str,
+    agent: &'static str,
+    current: bool,
+}
+
+#[derive(Serialize)]
+struct CrewRow {
+    id: String,
+    name: String,
+}
+
+#[derive(Serialize)]
+struct SendMenu {
+    runs: Vec<RunRow>,
+    crews: Vec<CrewRow>,
+}
+
+#[derive(Serialize)]
+struct SendProps {
+    label: String,
+    agent: Option<&'static str>,
+    send: String,
+    x: Option<f32>,
+    y: Option<f32>,
+    note_n: u64,
+    note_focus: u64,
+    menu: Option<SendMenu>,
+}
+
+#[derive(Serialize)]
+struct TreeMenuProps {
+    path: Option<String>,
+    dir: bool,
+    x: f32,
+    y: f32,
+    reveal: String,
+}
+
+#[derive(Serialize)]
+struct FormatterProps {
+    command: String,
+    include: String,
+    n: u64,
+}
+
+#[derive(Serialize)]
+struct CodeProps {
+    owner: u64,
+    in_session: bool,
+    side: Option<SideProps>,
+    bar: Option<BarProps>,
+    banner: Option<bool>,
+    body: Body,
+    status: Option<StatusProps>,
+    more: Option<MoreProps>,
+    send: Option<SendProps>,
+    menu: Option<TreeMenuProps>,
+    formatter: Option<FormatterProps>,
+    confirm: bool,
+    quick: Option<String>,
+    mac: bool,
+}
+
+/// What the script asks for.
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    Chat,
+    Md { preview: bool },
+    Front,
+    Toc { i: usize },
+    Csv { raw: bool },
+    Zoom { by: i32 },
+    Diff { on: bool },
+    External,
+    More,
+    MoreClose,
+    Setting { which: String },
+    Formatter,
+    FormatterSave { command: String, include: String },
+    FormatterClose,
+    CopyPath { relative: bool },
+    Reveal,
+    Banner { action: u8 },
+    Blame { sha: String },
+    Note { text: String },
+    Send { note: String },
+    SendMenu,
+    SendMenuClose,
+    SendTo { run: String, note: String },
+    SendCrew { crew: String, note: String },
+    SendNew { note: String },
+    ClearSel,
+    CsvMenu { which: String },
+    CsvDelimMenu,
+    CsvMenusClose,
+    CsvDelim { i: usize },
+    CsvEditCell,
+    CsvOp { what: String },
+    TreeNew { folder: bool },
+    Search,
+    Refresh,
+    Collapse,
+    Dir { path: String },
+    File { path: String },
+    TreeMenu { path: Option<String>, dir: bool, x: f32, y: f32 },
+    TreeMenuClose,
+    Tree { what: String },
+    InlineDone { text: String },
+    InlineCancel,
+    ConfirmDelete { ok: bool },
+}
+
 
 /// What a file loads as.
 pub(crate) enum Loaded {
@@ -2348,51 +2374,265 @@ impl Focusable for CodeViewer {
 
 impl Render for CodeViewer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
+        let me = cx.entity().downgrade();
+        register_natives(&me, cx);
         self.apply_pending(window, cx);
         self.want_blame(cx);
-        let side = (!self.sent && !self.bare).then(|| match (self.side, &self.search) {
-            (Side::Search, Some(s)) => div().id("cv-side").w(px(280.)).h_full().flex_none().border_r_1().border_color(p.sheet_line).child(s.clone()).into_any_element(),
-            _ => self.side(window, cx),
-        });
-        let bar = self.bar(cx);
-        let banner = self.banner_view(cx);
-        let body = self.body(window, cx);
-        let picture = matches!(self.kind, DocKind::Image | DocKind::Notebook | DocKind::Pdf) || (self.kind == DocKind::Mermaid && self.md_preview && self.image.is_some());
-        let status = (self.path.is_some() && !self.diff_mode && !picture).then(|| self.status_bar(cx));
-        let popup = self.selection_box(window, cx);
-        let more = self.more_menu.then(|| self.more_menu_view(cx));
-        let quick = self.quick.clone();
-        let dialog = self.formatter_dialog(window, cx);
-        let tree_menu = self.tree_menu(cx);
-        let confirm = self.delete_dialog(window, cx);
-        row()
+        let props = self.props(window, cx);
+        crate::jsui::surface("code", SharedString::from(format!("code-surface-{}", cx.entity_id().as_u64()))).props(props).on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
+            Ok(m) => {
+                let _ = me.update(cx, |this, cx| this.handle(m, window, cx));
+            }
+            Err(e) => cosmo_core::store::log_warn(&format!("code viewer: {e}")),
+        })
+    }
+}
+
+// ---- natives ------------------------------------------------------------------------
+//
+// What the code viewer's script (`ui/surfaces/code.js`) places but Rust
+// draws: `code_frame` (the viewer's focus, keys and editor actions),
+// `code_editor` (the editable editor), `code_markdown` (the rendered
+// Markdown), `code_image`, `code_diff` (a file's diff, or the disk's
+// version against the editor's), `code_csv` (the table's grid with its cell
+// editor), `pdf` (a PDF's text, page by page, selectable), `code_confirm`
+// (delete for good?), and the tree's `tree_drag` (an entry that drags and
+// takes drops, also files from the system) and `tree_root` (the tree's
+// empty space, the checkout's root).
+
+struct Natives;
+impl Global for Natives {}
+
+thread_local! {
+    static VIEWERS: std::cell::RefCell<std::collections::HashMap<u64, WeakEntity<CodeViewer>>> = std::cell::RefCell::new(std::collections::HashMap::new());
+}
+
+fn owner(p: &gpui_shell::HostValue) -> Option<Entity<CodeViewer>> {
+    let id = p.get("owner").and_then(|v| v.as_number())? as u64;
+    VIEWERS.with(|m| m.borrow().get(&id).and_then(|w| w.upgrade()))
+}
+
+fn prop(p: &gpui_shell::HostValue, key: &str) -> String {
+    p.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string()
+}
+
+#[derive(serde::Deserialize)]
+struct OwnerArg {
+    owner: u64,
+}
+
+fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
+    let id = me.entity_id().as_u64();
+    VIEWERS.with(|m| {
+        let mut m = m.borrow_mut();
+        m.retain(|_, w| w.upgrade().is_some());
+        m.insert(id, me.clone());
+    });
+    if cx.has_global::<Natives>() {
+        return;
+    }
+    cx.set_global(Natives);
+    crate::overlays::task_natives::register(cx);
+
+    // The tree's rows (asked again when `tree_sig` moves on).
+    crate::jsui::bridge::query(cx, "code.tree", |a: OwnerArg, cx| VIEWERS.with(|m| m.borrow().get(&a.owner).and_then(|w| w.upgrade())).map(|v| v.read(cx).tree_rows()).unwrap_or_default());
+
+    crate::jsui::bridge::native(cx, "code_frame", |p, children, _, cx| {
+        let Some(this) = owner(p) else { return div().size_full().children(children).into_any_element() };
+        let focus = this.read(cx).focus.clone();
+        let me = this.downgrade();
+        macro_rules! on {
+            ($d:expr, $f:path, $a:ty) => {{
+                let me = me.clone();
+                $d.on_action(move |a: &$a, window: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |this, cx| $f(this, a, window, cx));
+                })
+            }};
+        }
+        let k = me.clone();
+        let mut d = div()
             .id("code-viewer")
             .size_full()
-            .bg(p.sheet)
-            .track_focus(&self.focus)
+            .flex()
+            .flex_row()
+            .track_focus(&focus)
             .key_context(ed::CONTEXT)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
-            .on_action(cx.listener(Self::quick_action))
-            .on_action(cx.listener(Self::find_action))
-            .on_action(cx.listener(Self::toggle_wrap))
-            .on_action(cx.listener(Self::save_action))
-            .on_action(cx.listener(Self::send_action))
-            .on_action(cx.listener(Self::copy_path_action))
-            .on_action(cx.listener(Self::copy_rel_action))
-            .on_action(cx.listener(Self::reveal_action))
-            .on_action(cx.listener(Self::md_action))
-            .children(side)
-            .child(col().flex_1().min_w_0().h_full().relative().child(bar).children(banner).child(div().flex_1().min_h_0().flex().flex_col().child(body)).children(status).children(popup).children(more))
-            .children(quick)
-            .children(dialog)
-            .children(tree_menu)
-            .children(confirm)
+            .on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                let _ = k.update(cx, |this, cx| this.key(ev, window, cx));
+            });
+        d = on!(d, CodeViewer::quick_action, ed::QuickOpen);
+        d = on!(d, CodeViewer::find_action, ed::FindInFiles);
+        d = on!(d, CodeViewer::toggle_wrap, ed::ToggleWordWrap);
+        d = on!(d, CodeViewer::save_action, ed::SaveFile);
+        d = on!(d, CodeViewer::send_action, ed::SendSelection);
+        d = on!(d, CodeViewer::copy_path_action, ed::CopyPath);
+        d = on!(d, CodeViewer::copy_rel_action, ed::CopyRelativePath);
+        d = on!(d, CodeViewer::reveal_action, ed::RevealFile);
+        d = on!(d, CodeViewer::md_action, ed::ToggleMarkdownPreview);
+        d.children(children)
             // The editor selects its own text: a press here clears the
             // window's text selection (the chat's) and a drag starts none.
             .keep_text_selection("code-keep-selection")
             .on_mouse_down(MouseButton::Left, |_, window, cx| gpui_kit::base::TextSelection::clear(window, cx))
-    }
+            .into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "code_editor", |p, _, _, cx| {
+        let Some(this) = owner(p) else { return Empty.into_any_element() };
+        let v = this.read(cx);
+        let readonly = v.doc.as_ref().is_some_and(|d| d.unreadable || d.large);
+        div()
+            .size_full()
+            .min_h_0()
+            .child(
+                Editor::new(&v.editor)
+                    .bordered(false)
+                    .readonly(readonly)
+                    .font_family(crate::fonts::MONO)
+                    .text_size(px(12.5))
+                    .size_full()
+                    .context_menu(|menu, _, _| {
+                        menu.menu(t("code.send_selection"), Box::new(ed::SendSelection))
+                            .separator()
+                            .menu(t("code.cut"), Box::new(Cut))
+                            .menu(t("code.copy"), Box::new(CopyText))
+                            .menu(t("code.paste"), Box::new(Paste))
+                            .menu(t("code.select_all"), Box::new(SelectAll))
+                            .separator()
+                            .menu(t("code.find_in_files"), Box::new(ed::FindInFiles))
+                            .menu(t("code.copy_path"), Box::new(ed::CopyPath))
+                            .menu(t("code.copy_relative_path"), Box::new(ed::CopyRelativePath))
+                            .menu(t(reveal_key()), Box::new(ed::RevealFile))
+                    }),
+            )
+            .into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "code_markdown", |p, _, _, cx| {
+        let Some(md) = owner(p).and_then(|v| v.read(cx).md.clone()) else { return Empty.into_any_element() };
+        div().size_full().min_w_0().child(TextView::new(&md).markdown_extensions(viewers::extensions()).scrollable(true).selectable(true).size_full().px(px(32.)).py(px(20.))).into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "code_image", |p, _, _, cx| {
+        let Some(this) = owner(p) else { return Empty.into_any_element() };
+        let v = this.read(cx);
+        match &v.image {
+            Some((img, size)) => viewers::image_view(img, v.zoom, *size, cx),
+            None => Empty.into_any_element(),
+        }
+    });
+
+    crate::jsui::bridge::native(cx, "code_diff", |p, _, _, cx| {
+        let Some(this) = owner(p) else { return Empty.into_any_element() };
+        let v = this.read(cx);
+        let list = if v.diff_mode {
+            super::chat::diff_list("cv-diffs", &v.diff)
+        } else {
+            match &v.compare {
+                Some(d) => super::chat::diff_list("cv-compare", d),
+                None => Empty.into_any_element(),
+            }
+        };
+        div().size_full().min_h_0().flex().flex_col().child(list).into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "code_csv", |p, _, _, cx| match owner(p) {
+        Some(this) => CodeViewer::csv_grid(&this, cx),
+        None => Empty.into_any_element(),
+    });
+
+    // A PDF's text, page by page (`editor::pdf`), each page selectable.
+    crate::jsui::bridge::native(cx, "pdf", |p, _, _, cx| {
+        let Some(this) = owner(p) else { return Empty.into_any_element() };
+        let pl = pal(cx);
+        let Some(Ok(pages)) = &this.read(cx).pdf else { return Empty.into_any_element() };
+        let mut list = col().w_full().max_w(px(900.)).mx_auto().px(px(24.)).py(px(16.)).gap(px(16.));
+        for (i, text) in pages.iter().enumerate() {
+            list = list.child(
+                col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(pl.fg4).child(tf("pdf.page", &[("n", &(i + 1).to_string())])))
+                    .child(div().p(px(16.)).rounded(px(8.)).border_1().border_color(pl.sheet_line).bg(pl.sheet).text_size(px(13.)).line_height(px(20.)).text_color(pl.fg).child(selectable(SharedString::from(format!("pdf-page-{i}")), if text.trim().is_empty() { t("pdf.empty_page") } else { text.clone() }, cx))),
+            );
+        }
+        div().id("pdf-pages").size_full().min_h_0().overflow_y_scrollbar().bg(pl.bg_sunk).child(list).into_any_element()
+    });
+
+    // A layer over the whole window (the formatter dialog).
+    crate::jsui::bridge::native(cx, "code_layer", |_, children, window, _| {
+        crate::ui::webview::note_cover();
+        let size = window.viewport_size();
+        deferred(anchored().position(point(px(0.), px(0.))).child(div().w(size.width).h(size.height).children(children))).with_priority(2).into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "code_confirm", |p, _, window, cx| {
+        let Some(this) = owner(p) else { return Empty.into_any_element() };
+        let Some(path) = this.read(cx).confirm_delete.clone() else { return Empty.into_any_element() };
+        let name = path.rsplit('/').next().unwrap_or(&path).to_string();
+        let (m1, m2) = (this.downgrade(), this.downgrade());
+        confirm_dialog(
+            Confirm { title: tf("code.delete_title", &[("name", &name)]), body: t("code.delete_body"), action: t("code.delete_forever"), danger: true },
+            move |_, _, cx| {
+                let _ = m1.update(cx, |this, cx| this.confirm_delete_done(false, cx));
+            },
+            move |_, _, cx| {
+                let _ = m2.update(cx, |this, cx| this.confirm_delete_done(true, cx));
+            },
+            window,
+            cx,
+        )
+        .into_any_element()
+    });
+
+    // A tree entry: it drags (onto a folder: moved there), and takes
+    // entries and files from the system (into the folder it is, or holds).
+    crate::jsui::bridge::native(cx, "tree_drag", |p, children, _, cx| {
+        let Some(this) = owner(p) else { return div().children(children).into_any_element() };
+        let path = prop(p, "path");
+        let is_dir = p.get("dir").and_then(|v| v.as_bool()).unwrap_or(false);
+        let into = if is_dir { path.clone() } else { path.rsplit_once('/').map(|(d, _)| d.to_string()).unwrap_or_default() };
+        let label: SharedString = path.rsplit('/').next().unwrap_or(&path).to_string().into();
+        let soft = pal(cx).accent_soft;
+        let (m1, m2) = (this.downgrade(), this.downgrade());
+        let (i1, i2) = (into.clone(), into);
+        div()
+            .id(SharedString::from(format!("tree-drag-{path}")))
+            .w_full()
+            .on_drag(DraggedEntry { path }, move |_, _, _, cx| cx.new(|_| DragGhost(label.clone())))
+            .when(is_dir, |d| d.drag_over::<DraggedEntry>(move |s, _, _, _| s.bg(soft).rounded(px(6.))).drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(soft).rounded(px(6.))))
+            .on_drop(move |d: &DraggedEntry, _, cx| {
+                cx.stop_propagation();
+                let _ = m1.update(cx, |this, cx| this.move_entry(d.path.clone(), i1.clone(), cx));
+            })
+            .on_drop(move |paths: &ExternalPaths, _, cx| {
+                cx.stop_propagation();
+                let _ = m2.update(cx, |this, cx| this.import(paths, i2.clone(), cx));
+            })
+            .children(children)
+            .into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "tree_root", |p, children, _, cx| {
+        let Some(this) = owner(p) else { return div().children(children).into_any_element() };
+        let hover = pal(cx).hover;
+        let (m1, m2) = (this.downgrade(), this.downgrade());
+        div()
+            .id("cv-tree-drop")
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .drag_over::<DraggedEntry>(move |s, _, _, _| s.bg(hover))
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.bg(hover))
+            .on_drop(move |d: &DraggedEntry, _, cx| {
+                let _ = m1.update(cx, |this, cx| this.move_entry(d.path.clone(), String::new(), cx));
+            })
+            .on_drop(move |paths: &ExternalPaths, _, cx| {
+                let _ = m2.update(cx, |this, cx| this.import(paths, String::new(), cx));
+            })
+            .children(children)
+            .into_any_element()
+    });
 }
 
 #[cfg(test)]
