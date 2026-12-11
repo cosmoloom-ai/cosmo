@@ -142,12 +142,49 @@ pub fn list(root: &Path) -> Vec<WorktreeInfo> {
     if let Some(v) = cache.lock().ok().and_then(|c| c.get(root).filter(|(s, at, _)| *s == stamp && at.elapsed() < KEEP).map(|(_, _, v)| v.clone())) {
         return v;
     }
-    let v = list_fresh(root);
+    let v = take_prefetched(root, stamp, KEEP).unwrap_or_else(|| list_fresh(root));
     // Read again after git ran: what it wrote (a pruned entry) is in the stamp.
     if let (Some(stamp), Ok(mut c)) = (list_stamp(root), cache.lock()) {
         c.insert(root.to_path_buf(), (stamp, Instant::now(), v.clone()));
     }
     v
+}
+
+/// Listings started ahead ([`prefetch`]): the repository's stamp when it
+/// started, and the thread running `git`.
+type Prefetched = HashMap<PathBuf, (Instant, std::thread::JoinHandle<(Option<u64>, Vec<WorktreeInfo>)>)>;
+
+fn prefetched() -> &'static Mutex<Prefetched> {
+    static P: std::sync::OnceLock<Mutex<Prefetched>> = std::sync::OnceLock::new();
+    P.get_or_init(Default::default)
+}
+
+/// Start [`list`]ing `root`'s worktrees on a thread of its own: the next
+/// [`list`] (a workspace opening reads it while the window is about to show
+/// for the first time) waits for that `git` instead of starting its own,
+/// when the repository has not changed since.
+pub fn prefetch(root: &Path) {
+    // Not a repository's top folder: [`list`] remembers nothing there.
+    if !root.join(".git").is_dir() {
+        return;
+    }
+    let Ok(mut p) = prefetched().lock() else { return };
+    if p.contains_key(root) {
+        return;
+    }
+    let dir = root.to_path_buf();
+    let spawned = std::thread::Builder::new().name("worktree-list".into()).spawn(move || (list_stamp(&dir), list_fresh(&dir)));
+    if let Ok(handle) = spawned {
+        p.insert(root.to_path_buf(), (Instant::now(), handle));
+    }
+}
+
+/// The listing [`prefetch`] started for `root`, if the repository still
+/// has the same `stamp` and it started less than `keep` ago.
+fn take_prefetched(root: &Path, stamp: u64, keep: Duration) -> Option<Vec<WorktreeInfo>> {
+    let (at, handle) = prefetched().lock().ok()?.remove(root)?;
+    let (then, v) = handle.join().ok()?;
+    (then == Some(stamp) && at.elapsed() < keep).then_some(v)
 }
 
 /// [`list`] from `git` itself, never remembered. Blocking.
@@ -540,6 +577,28 @@ mod tests {
         git_ok(&root, &["worktree", "unlock", &wt.display().to_string()]);
         std::fs::remove_dir_all(&wt).unwrap();
         assert!(list(&root)[1].prunable, "its folder is gone");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A listing started ahead is what the next `list` answers, unless the
+    /// repository changed meanwhile; then git is asked again.
+    #[test]
+    fn a_prefetched_list_is_used_only_while_the_repository_is_unchanged() {
+        let root = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-prefetch"));
+        std::fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "-q", "-b", "main"]);
+        git_ok(&root, &["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "one"]);
+        prefetch(&root);
+        assert!(prefetched().lock().unwrap().contains_key(&root), "started");
+        assert_eq!(list(&root).len(), 1);
+        assert!(!prefetched().lock().unwrap().contains_key(&root), "taken by the list");
+        prefetch(&root);
+        let wt = root.with_extension("wt");
+        git_ok(&root, &["worktree", "add", "-q", "-b", "side", &wt.display().to_string()]);
+        assert_eq!(list(&root).len(), 2, "a worktree added after the prefetch started is listed");
+        prefetch(&root.join("not-a-repo"));
+        assert!(!prefetched().lock().unwrap().contains_key(&root.join("not-a-repo")), "only a repository's top folder");
+        let _ = std::fs::remove_dir_all(&wt);
         let _ = std::fs::remove_dir_all(&root);
     }
 

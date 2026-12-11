@@ -120,10 +120,16 @@ fn main() {
     gpui_kit::application().with_assets(assets::AppAssets).run(|cx| {
         cosmo_core::perf::mark_ui_thread();
         cosmo_core::perf::phase("app run");
+        // The UI scripts' kept folder is checked meanwhile, off this thread.
+        if !jsui::bundle::Source::from_env().is_dev() {
+            jsui::bundle::keep();
+        }
         gpui_kit::init(cx);
         fonts::register(cx);
         cosmo_core::config::secrets::warm();
         let config = cosmo_core::config::AppConfig::load();
+        let initial = std::env::args().nth(1).map(std::path::PathBuf::from).filter(|p| p.is_dir());
+        app::prefetch_start(&config, initial.clone());
         // Agents and terminals keep running in the background core when
         // the window closes (Settings › General).
         cosmo_core::term::set_background(config.keep_running_in_background, std::env::current_exe().ok());
@@ -154,7 +160,6 @@ fn main() {
                 theme::set_blur(true);
                 window.set_background_appearance(theme::window_background(true));
             }
-            let initial = std::env::args().nth(1).map(std::path::PathBuf::from).filter(|p| p.is_dir());
             let view = cx.new(|cx| app::CosmoApp::new(config, initial, window, cx));
             cosmo_core::perf::phase("app view built");
             window.on_next_frame(|_, _| cosmo_core::perf::phase("first frame"));

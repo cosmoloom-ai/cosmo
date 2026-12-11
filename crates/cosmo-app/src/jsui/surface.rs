@@ -46,6 +46,7 @@ impl JsUi {
         gpui_shell::export_module(bridge::host_module()).map_err(|e| anyhow::anyhow!("{}", e.message()))?;
         let components = gpui_shell::components::components().map_err(|e| anyhow::anyhow!("{e:?}"))?;
         let runtime = ShellRuntime::new_with_components(cx, components)?;
+        cosmo_core::perf::phase("ui: runtime made");
         // Declarations for editors, only into a source folder.
         runtime.set_editor_files(source.is_dev());
         if let Source::Dev(dir) = &source
@@ -85,6 +86,7 @@ fn mount(name: &'static str, sid: u64, window: &mut Window, cx: &mut App) -> any
     let view = super::prof::time("load.mount", || runtime.mount_application(&loaded, window, cx));
     inner.mounting.set(None);
     let view = view?;
+    cosmo_core::perf::phase(&format!("ui: {name} loaded"));
     cx.global_mut::<JsUi>().loads.push(started.elapsed());
     Ok(view)
 }
