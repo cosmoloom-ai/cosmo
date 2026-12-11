@@ -81,6 +81,9 @@ fn agent_signs_in_from_settings_without_a_terminal() {
 
     ui.keys("ctrl-,");
     ui.click("settings.agents");
+    // Read it now: a test before this one may have left an answer for
+    // another script in the process-wide cache.
+    ui.click("auth-check-claude_code");
     ui.wait("Claude's status, read without a session", 30, |ui| {
         ui.frame();
         claude_status() == Some(AuthState::SignedOut)
