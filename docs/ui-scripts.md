@@ -352,14 +352,19 @@ surface was last given (`e2e_tests/chat_keys.rs` reads the session's find bar th
 
 ## Scripts ship inside the binary
 
-`build.rs` embeds every `ui/**/*.js`. The runtime loads applications from a folder, so a load
-writes the embedded scripts its entry needs (the surface's script and everything it imports,
-directly or not: `bundle::needed`) into a new folder with an unguessable name under the user's own
-Cosmo folder (owner-only on Unix, every file created new), loads them and removes the folder. What
-runs is always what was built in; scripts never use dynamic `import()`. Every load is a new module
-generation that the script engine keeps until the app quits, which is why surfaces are pooled
-rather than loaded again (see [A surface](#a-surface)). Users change colours only
-(theme and overrides), never layouts or scripts.
+`build.rs` embeds every `ui/**/*.js`. The runtime loads applications from a folder, so the app
+keeps this build's scripts in `ui-staging/build-<hash>` under the user's own Cosmo folder
+(`bundle::keep`): when the app starts, a thread of its own checks that every file there holds
+exactly the embedded text, replaces any that does not (edited, damaged, missing) and, on Windows,
+keeps the files open so that no other program can write, replace or remove them while the app runs;
+elsewhere each load checks its own files first. Loads read from there. Without that folder (the
+tests, or when it cannot be made) a load writes the scripts its entry needs (the surface's script
+and everything it imports, directly or not: `bundle::needed`) into a new folder with an
+unguessable name (owner-only on Unix, every file created new), loads them and removes the folder.
+Either way what runs is always what was built in; scripts never use dynamic `import()`. Every
+load is a new module generation that the script engine keeps until the app quits, which is why
+surfaces are pooled rather than loaded again (see [A surface](#a-surface)). Users change colours
+only (theme and overrides), never layouts or scripts.
 
 ## Working on scripts
 
@@ -375,7 +380,7 @@ surface; nothing takes the app down. In dev mode the runtime writes `ui/gpui-kit
 cosmo-desktop -- --ignored perf_ --nocapture --test-threads 1`): app start, the Inbox drawer, the
 window's surfaces and loads (`perf_root`), a sidebar with 50 sessions, a chat of 2 000 items,
 Settings, a file tree of 10 000 files, a theme fade and `COSMO_PERF_CYCLES` (1 000) open/close
-cycles of 13 overlays. Each phase reports the draw alone and the whole cycle (the app's own work
+cycles of 13 overlays (private memory, and the process heap in use every 100 cycles). Each phase reports the draw alone and the whole cycle (the app's own work
 included) as average/p95, the script renders and what they were for, named spans (`jsui::prof`)
 and blocking work on the drawing thread (`cosmo_core::perf`, every file read included). Release
 builds record no selectors, so there the tests check the app's state instead. The test platform
@@ -444,9 +449,60 @@ build on an idle machine were not measured): a release build of the app and the 
 dependency built 7 min 18 s (12 jobs); a release rebuild after a change in `cosmo-app` 2 min 7 s;
 a debug test build after a change in `cosmo-app` 32–42 s.
 
-Open: cold start is 122 ms over the pre-script UI (three script loads, 80 ms, and the first
-script renders); after 1 000 cycles of every overlay private memory still grows by ~1.4 KB per
-opening (+18 MB over 12 870 openings).
+Wave 11a (Windows, release build, the JIT on): the two targets wave 9 left open. "Before" is
+`c8ef32e`, the pre-script UI `ebf5ffe`; every binary measured the same way, interleaved, on the
+same day (wave 9's `coldstart.ps1`: `COSMO_PERF_TRACE` phases, a workspace with saved sessions in
+worktrees, a session and its Changes panel on screen).
+
+| Measure | Before | After |
+| --- | --- | --- |
+| Cold start, process start → first frame (median of 8; pre-script UI the same day: 338.8 ms) | 460.9 ms | 345.9 ms |
+| … app view built → first frame (pre-script UI: 17.4 ms) | 133.1 ms | 58.6 ms |
+| … runtime made → the window's four script loads done (app, sidebar, session, changes; before: the same build with the phases added) | 112–142 ms | 34.5 ms |
+| … `git worktree list` waited for while the workspace opens | 39–50 ms | 1.2 ms |
+| Overlay cycles (1 000 × 13), private memory after 10 cycles → end, three runs | +3.3 / +7.6 / +7.7 MB | +1.0 / −1.7 / +8.1 MB |
+| … heap in use, cycle 110 → end, three runs | +3.6 / +3.6 / +3.6 MB | −0.8 / −0.7 / −0.8 MB |
+
+(Wave 9's cycle numbers predate the next-frame fix to the test below: with the old test the
+same build grew by +6.1 and +9.2 MB of private memory, the heap by ~0.5 KB per opening.)
+
+What changed and why:
+
+- **The scripts are kept on disk, checked and locked** (`bundle::keep`, see
+  [Scripts ship inside the binary](#scripts-ship-inside-the-binary)). A load wrote its scripts
+  into a new folder, and the system scanned each new file when the engine first opened it: about
+  20 ms of every load on the drawing thread (reading the staged files once, before the engine,
+  took 10–13 ms; the evaluation after it 6–8 ms). Checking the kept folder takes ~8 ms on a thread
+  of its own, done long before the window's first load.
+- **The worktree list is asked for ahead** (`worktrees::prefetch`). Opening a workspace checks
+  its saved sessions' folders against its worktrees, which waited for `git worktree list` on the
+  drawing thread (as the pre-script UI did); the workspaces to open start it when the process
+  starts, and the list waits for that `git` instead of starting its own. This is not script
+  work: it pays for what the script layer still costs at start.
+- **The window's script forgets finished one-shot animations** (`slotKey` in
+  `ui/surfaces/app.js`). The window's surface lives as long as the window; every dialog opened
+  added two keys (`overlay-in-<kind>-<n>`, `scrim-in-…`) to its `entered` set for good, and every
+  page switch and sidebar slide one. Each slot now keeps only its current key: the counter in a
+  key only moves on, so a replaced key never comes back.
+- **The cycles test delivers the next frame** as the platform does. The test platform has no frame
+  loop: every `request_animation_frame` (a running transition asks for one per frame) stayed in
+  the window's next-frame list, 2–4 small boxes per opening that only the test kept.
+
+Measured and left as it is:
+
+- What a load still costs at start: the runtime (6–8 ms) and, per surface, the engine's own work
+  (resolving, reading and compiling the modules, 5–8 ms; best of eight in a loop: app 4.3, sidebar
+  4.0, session 5.0, changes 5.8, confirm 2.4 ms). About half of it is per module file, not per
+  byte: stripping comments and indentation (a quarter of the bytes) changed nothing measurable.
+  The engine takes modules from files only (no bytecode, no shared modules between loads), so
+  sharing the library between the four loads or loading compiled bytecode needs the runtime's
+  support.
+- Private memory moves by ±4 MB between samples (the script engine's collections, its compiled
+  code): the cycles' private numbers above are noisy; the heap in use is flat after warm-up.
+
+Open: the script layer itself still costs ~41 ms at start over the pre-script UI (the runtime,
+6–8 ms, and the four loads with the first script renders, 34.5 ms); the worktree list moved off
+the drawing thread covers most of it, so the first frame comes ~7 ms after the pre-script UI's.
 
 ## Rules
 
