@@ -266,6 +266,40 @@ fn config(script: &Path, worktrees: &Path) -> AppConfig {
     c
 }
 
+/// The tests spell the app's shortcuts as on Linux and Windows (`ctrl-k`).
+/// On macOS those are bound to Cmd (`Mod` in the keymap), so a Ctrl chord
+/// that nothing binds becomes the Cmd chord that something does; a Ctrl
+/// chord macOS binds itself (a session's Ctrl+1, a terminal's Ctrl+C)
+/// stays as written.
+fn platform_keys(keys: &str, cx: &gpui_kit::App) -> String {
+    if !cfg!(target_os = "macos") {
+        return keys.to_string();
+    }
+    let keymap = cx.key_bindings();
+    let keymap = keymap.borrow();
+    let bound = |mods: &Modifiers, key: &str| keymap.bindings().any(|b| b.keystrokes().len() == 1 && b.keystrokes()[0].modifiers() == mods && b.keystrokes()[0].key() == key);
+    // The app's own `Mod` shortcuts, as Linux spells them: on macOS a text
+    // field also binds some of these Ctrl chords (Ctrl+K cuts to the end of
+    // the line), and the test means the app's shortcut.
+    let app_mod: Vec<String> = crate::keymap::entries()
+        .iter()
+        .flat_map(crate::keymap::defaults)
+        .filter(|c| c.primary)
+        .map(|c| c.to_gpui(false))
+        .collect();
+    keys.split(' ')
+        .map(|k| {
+            let Ok(stroke) = gpui_kit::Keystroke::parse(Box::leak(k.to_string().into_boxed_str())) else { return k.to_string() };
+            if !stroke.modifiers.control || stroke.modifiers.platform {
+                return k.to_string();
+            }
+            let cmd = Modifiers { control: false, platform: true, ..stroke.modifiers };
+            if app_mod.iter().any(|m| m == k) || (!bound(&stroke.modifiers, &stroke.key) && bound(&cmd, &stroke.key)) { k.replacen("ctrl-", "cmd-", 1) } else { k.to_string() }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 struct Ui {
     cx: VisualTestContext,
     app: Entity<CosmoApp>,
@@ -403,7 +437,8 @@ impl Ui {
     }
 
     fn keys(&mut self, keys: &str) {
-        self.cx.simulate_keystrokes(keys);
+        let keys = self.cx.update(|_, cx| platform_keys(keys, cx));
+        self.cx.simulate_keystrokes(&keys);
         self.cx.run_until_parked();
     }
 

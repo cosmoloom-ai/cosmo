@@ -153,7 +153,8 @@ fn typed_text_reaches_the_dialogs() {
     ui.click("hub-t-crews");
     ui.click("hub-new-crew");
     ui.wait("the crew editor", 15, |ui| ui.bounds("crew-save").is_some());
-    ui.keys("ctrl-a");
+    // Select all is Cmd+A on macOS (Ctrl+A goes to the start of the line).
+    ui.keys(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
     ui.type_text("Night shift");
     ui.click("crew-save");
     let store = cosmo_core::store::Store::new(&root);
