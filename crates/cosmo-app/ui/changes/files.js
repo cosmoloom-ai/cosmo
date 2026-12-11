@@ -120,7 +120,7 @@ export function diffColumn(view, cx, m, th) {
   const refs = [menuRow("dv-cmp-default", null, t("diff.compare_default"), th.colors, { selected: d.compare_default }).on_click(() => view.op("compare", { r: null })), ...d.refs.map((r, i) => menuRow(`dv-cmp-${i}`, null, r.name, th.colors, { selected: r.on }).on_click(() => view.op("compare", { r: r.name })))];
   const compare = col()
     .min_w_0()
-    .child(withTip(chip("dv-compare", "", "git-compare", false, th.colors).child(div().min_w_0().max_w(160).truncate().child(d.compare)).child(ico("chevron-down", 12, p.fg4)), d.compare).on_click(() => guarded(view, "dv-cmp", () => view.op("compare_menu"))))
+    .child(withTip(chip("dv-compare", "", "git-compare", false, th.colors).min_w_0().flex_shrink(1).child(div().min_w_0().max_w(160).truncate().child(d.compare)).child(ico("chevron-down", 12, p.fg4)), d.compare).on_click(() => guarded(view, "dv-cmp", () => view.op("compare_menu"))))
     .when(d.compare_menu, (x) => x.child(rustMenu(view, cx, "dv-cmp", true, refs, 240, th, "compare_menu_close")));
   const toolbar = row()
     .h(34)
@@ -129,7 +129,8 @@ export function diffColumn(view, cx, m, th) {
     .gap(4)
     .border_b_1()
     .border_color(p.sheet_line)
-    .child(withTip(div().flex_1().min_w_0().truncate().text_size(12).font_weight(MEDIUM).text_color(p.fg2).child(d.name), d.name))
+    // The file's name keeps some room; the comparison's label gives way.
+    .child(withTip(div().flex_1().min_w(64).truncate().text_size(12).font_weight(MEDIUM).text_color(p.fg2).child(d.name), d.name))
     .child(compare)
     .child(iconButton("dv-prev", "chevron-up", `${t("diff.prev_change")} · Shift+F7`, 24, 13, p).on_click(() => view.op("prev")))
     .child(iconButton("dv-next", "chevron-down", `${t("diff.next_change")} · F7`, 24, 13, p).on_click(() => view.op("next")))

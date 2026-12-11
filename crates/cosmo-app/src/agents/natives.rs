@@ -218,8 +218,29 @@ pub(super) fn register(cx: &mut App) {
         let me = view.downgrade();
         let (m1, m2, m3, m4, m5, m6, m7) = (me.clone(), me.clone(), me.clone(), me.clone(), me.clone(), me.clone(), me.clone());
         let access = run.map(|r| (r.id.clone(), r.permission, r.agent));
+        // Its width (the placeholder's room): a change picks the
+        // placeholder again.
+        let width = view.read(cx).composer_width.clone();
+        let m8 = me.clone();
         hit("composer")
             .min_h(px(fs + 27.))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let w = f32::from(bounds.size.width);
+                        if (width.get() - w).abs() > 0.5 {
+                            width.set(w);
+                            let _ = m8.update(cx, |this, cx| {
+                                this.retarget(window, cx);
+                                cx.notify();
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
             .child(Textarea::new(&composer).appearance(false).text_size(px(fs)).line_height(px(fs + 7.)).on_paste(move |item, window, cx| m1.update(cx, |this, cx| this.paste_into_composer(item, window, cx)).unwrap_or(false)))
             .on_action(move |_: &ComposerUp, window, cx| {
                 if !m2.update(cx, |this, cx| this.composer_arrow(true, window, cx)).unwrap_or(false) {

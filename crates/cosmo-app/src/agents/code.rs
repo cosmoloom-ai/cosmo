@@ -243,6 +243,9 @@ pub struct CodeViewer {
     /// The picked cell (record, column) and the one being edited.
     csv_sel: Option<(usize, usize)>,
     csv_edit: Option<CsvEdit>,
+    /// The table's rows and columns scroll with scrollbars (kept across draws).
+    csv_rows_scroll: UniformListScrollHandle,
+    csv_cols_scroll: ScrollHandle,
     /// The table toolbar's open menu (rows, columns, sort).
     csv_menu: Option<CsvMenu>,
     /// A notebook: its editor (made at the next frame, it needs the window)
@@ -355,6 +358,8 @@ impl CodeViewer {
             csv_doc: None,
             csv_sel: None,
             csv_edit: None,
+            csv_rows_scroll: UniformListScrollHandle::new(),
+            csv_cols_scroll: ScrollHandle::new(),
             csv_menu: None,
             nb: None,
             nb_text: None,
@@ -1964,6 +1969,7 @@ impl CodeViewer {
         let editable = v.csv_doc.is_some();
         let sel = v.csv_sel;
         let edit = v.csv_edit.as_ref().map(|e| (e.row, e.col, e.input.clone()));
+        let (rows_scroll, cols_scroll) = (v.csv_rows_scroll.clone(), v.csv_cols_scroll.clone());
         let weak = this.downgrade();
         // One cell: picked with a click, edited with a double click.
         let cell = move |r: usize, c: usize, value: String, head: bool, cx: &App| -> AnyElement {
@@ -2026,9 +2032,28 @@ impl CodeViewer {
                 })
                 .collect()
         })
+        .track_scroll(&rows_scroll)
         .flex_1()
         .min_w(px(48. + cols as f32 * w));
-        div().id("csv-scroll").size_full().min_h_0().overflow_x_scroll().child(col().h_full().min_w(px(48. + cols as f32 * w)).child(head).child(list)).into_any_element()
+        // Wide tables scroll sideways (Shift+wheel, the scrollbar), long ones
+        // down (the wheel); both show a scrollbar, the rows' at the right
+        // edge of the view (outside what scrolls sideways).
+        div()
+            .size_full()
+            .min_h_0()
+            .relative()
+            .child(
+                div()
+                    .id("csv-scroll")
+                    .size_full()
+                    .overflow_x_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(&cols_scroll)
+                    .child(col().h_full().min_w(px(48. + cols as f32 * w)).child(head).child(list))
+                    .horizontal_scrollbar(&cols_scroll),
+            )
+            .vertical_scrollbar(&rows_scroll)
+            .into_any_element()
     }
 }
 

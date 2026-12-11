@@ -185,6 +185,7 @@ export default class FileSearch extends Surface {
           .child(div().flex_none().rounded(2).bg(withAlpha(p.st_wait, 0.35)).font_weight(SEMIBOLD).text_color(p.fg).child(r.hit))
           .child(div().flex_1().min_w_0().truncate().child(r.post)),
       )
+      .tooltip(`${r.pre}${r.hit}${r.post}`.trim())
       .on_click(() => this.do("open", { path: r.path, line: r.line, col: r.col }));
   }
 }

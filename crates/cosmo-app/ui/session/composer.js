@@ -129,7 +129,7 @@ function strip(view, cx, c, th) {
     .when(s.jump, (d) => d.cursor_pointer())
     .child(ico(s.icon, 12, p.fg3))
     .child(div().flex_none().font_weight(MEDIUM).child(s.label))
-    .child(div().flex_1().min_w_0().truncate().text_color(p.fg3).child(s.body))
+    .child(withTip(div().flex_1().min_w_0().truncate().text_color(p.fg3).child(s.body), s.body))
     .child(
       iconButton("strip-x", "x", t("common.cancel"), 20, 12, p).on_click((_e, cx) => {
         cx.stop_propagation();
@@ -164,7 +164,7 @@ function images(view, c, th) {
     .children(
       c.images.map((im, i) =>
         row().id(`image-chip-${i}`).gap(4).p(3).rounded(8).bg(p.bubble)
-          .child(Native.new(`thumb-${i}`, { kind: "ses_img", path: im.path, size: thumb, radius: 5 }))
+          .child(Native.new(`thumb-${i}`, { kind: "ses_img", path: im.file ?? im.path, size: thumb, radius: 5 }))
           .child(btnIcon(`annotate-${i}`, "pencil", t("chat.annotate"), "ghost", true, th).on_click(() => view.op("annotate", { path: im.path })))
           .when(im.removable, (d) => d.child(iconButton(`unattach-${i}`, "x", t("chat.remove_image"), 22, 12, p).on_click(() => view.op("unattach", { path: im.path })))),
       ),
@@ -202,12 +202,12 @@ function picker(view, cx, c, th) {
         return rowEl(r)
           .child(ico(r.dir ? "folder" : "file", fs + 1, p.fg3))
           .child(div().flex_none().text_color(p.fg).child(r.name))
-          .child(div().flex_1().min_w_0().truncate().text_color(p.fg3).child(r.folder));
+          .child(withTip(div().flex_1().min_w_0().truncate().text_color(p.fg3).child(r.folder), r.folder));
       default:
         return rowEl(r)
           .child(div().flex_none().font_family(th.fonts.mono).text_color(p.fg).child(r.insert))
           .when(!!r.hint, (d) => d.child(div().flex_none().font_family(th.fonts.mono).text_color(p.fg4).child(r.hint)))
-          .child(div().flex_1().min_w_0().truncate().text_color(p.fg3).child(r.desc));
+          .child(withTip(div().flex_1().min_w_0().truncate().text_color(p.fg3).child(r.desc), r.desc));
     }
   });
   // Scrolls (wheel or ↑/↓), with a scrollbar, past what 320 px shows.
@@ -239,7 +239,7 @@ function queue(view, c, th) {
     .text_size(fs - 1)
     .text_color(q.paused ? p.st_wait_text : p.fg3)
     .child(ico(q.paused ? "pause" : "list-ordered", 12, p.fg3))
-    .child(div().flex_1().min_w_0().truncate().child(q.head))
+    .child(withTip(div().flex_1().min_w_0().truncate().child(q.head), q.head))
     .when(q.paused, (d) => d.child(btn("q-resume", t("chat.resume_queue"), "secondary", true, th).on_click(() => view.op("queue", { action: "resume", i: 0 }))))
     .when(q.send_all, (d) => d.child(btn("q-send-all", t("chat.send_all"), "secondary", true, th).on_click(() => view.op("queue", { action: "send_all", i: 0 }))));
   return col()
@@ -290,7 +290,7 @@ function plan(view, cx, c, th) {
     .hover((s) => s.bg(p.hover))
     .child(ico("list-todo", 13, p.fg3))
     .child(div().flex_none().font_weight(MEDIUM).child(pl.label))
-    .child(div().flex_1().min_w_0().truncate().text_color(p.fg3).child(pl.current))
+    .child(withTip(div().flex_1().min_w_0().truncate().text_color(p.fg3).child(pl.current), pl.current))
     .child(ico(pl.folded ? "chevron-up" : "chevron-down", 12, p.fg4))
     .on_click(() => view.op("plan_fold"));
   return card(th)

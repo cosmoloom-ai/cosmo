@@ -281,8 +281,9 @@ over the element carrying the app's tooltip. The element keeps its own `on_hover
 clicks (the two hover listeners are on two elements: GPUI takes one per element, and the
 runtime's tooltip on an element with `on_hover` stopped the app). Kit `iconButton(id, icon, tip,
 …)` shows its `tip`. Containers only: not on an `svg` or a text. While a menu or picker is open
-(the `float` native), the hover labels of what lies outside it wait until it closes: a tab's
-label never covers the tab's own context menu.
+(the `float` native), the hover labels of what lies outside it wait until it closes, judged by
+where the element is and where the pointer is: a tab's label never covers the tab's own context
+menu, also when the label was already waiting as a right-click opened the menu at the pointer.
 
 **Text fields.** Scripts cannot focus a text input of their own, so a field is a Rust input the
 script places with the kit (one line or several):

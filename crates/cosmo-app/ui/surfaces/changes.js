@@ -15,7 +15,7 @@ import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { SEMIBOLD, chip, col, empty, ico, iconButton, row, seg, segmented, statusDot, toneColor, withTip } from "../lib/kit.js";
-import { nums } from "../lib/session.js";
+import { nums, scrollBox } from "../lib/session.js";
 import { conflictsView, membersBar, membersOverview, recipesView } from "../changes/dialogs.js";
 import { ctxMenu, diffColumn, fileList } from "../changes/files.js";
 import { prPage } from "../changes/pr.js";
@@ -49,7 +49,9 @@ export default class Changes extends Surface {
         list = col()
           .flex_1()
           .min_h_0()
-          .child(div().id("ch-files").max_h(260).flex_none().overflow_y_scrollbar().border_b_1().border_color(p.sheet_line).child(fileList(this, m, th)))
+          // As tall as its files, at most 260 px (then it scrolls): the
+          // diff under it gets the rest.
+          .child(div().flex_none().border_b_1().border_color(p.sheet_line).child(scrollBox(`ch-files-${m.p}`, { max_h: 260 }).child(fileList(this, m, th))))
           .child(diffColumn(this, cx, m, th));
       body = col()
         .flex_1()

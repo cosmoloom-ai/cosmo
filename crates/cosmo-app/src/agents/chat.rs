@@ -199,6 +199,12 @@ impl AgentsView {
                     cx.stop_propagation();
                 }
             }
+            "escape" if self.extras.annotate.is_some() => {
+                // Esc closes the image annotation over the chat first.
+                self.extras.annotate = None;
+                cx.notify();
+                cx.stop_propagation();
+            }
             "escape" => {
                 // Esc interrupts the agent, as in its terminal.
                 self.state.update(cx, |s, _| {
@@ -452,6 +458,7 @@ pub fn diff_list(id: impl Into<ElementId>, lines: &[DiffLine]) -> AnyElement {
 fn diff_row(i: usize, l: &DiffLine, partner: Option<&str>, uniform: bool, p: &crate::theme::Pal, cx: &App) -> AnyElement {
     if l.kind == LineKind::Hunk {
         return div()
+            .w_full()
             .px(px(16.))
             .when(!uniform, |d| d.my(px(4.)))
             .bg(p.bg_sunk)
@@ -478,7 +485,10 @@ fn diff_row(i: usize, l: &DiffLine, partner: Option<&str>, uniform: bool, p: &cr
         _ => vec![],
     };
     let text = selectable(("dl", i), l.text.clone(), cx).highlights(hl);
+    // Full width: an added or removed line is tinted to the edge, not just
+    // under its text (a uniform list sizes its rows to their content).
     row()
+        .w_full()
         .font_family(crate::fonts::MONO)
         .font_features(FontFeatures::disable_ligatures())
         .text_size(px(12.))

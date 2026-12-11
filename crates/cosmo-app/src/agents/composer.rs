@@ -242,9 +242,13 @@ impl AgentsView {
         true
     }
 
-    /// Escape in the composer: close the picker, then the reply or edit
-    /// strip. False: nothing to close.
+    /// Escape in the composer: close the image annotation, the picker,
+    /// then the reply or edit strip. False: nothing to close.
     pub(super) fn composer_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.extras.annotate.take().is_some() {
+            cx.notify();
+            return true;
+        }
         if self.picker.take().is_some() {
             cx.notify();
             return true;

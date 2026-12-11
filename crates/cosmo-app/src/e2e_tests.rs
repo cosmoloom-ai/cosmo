@@ -1267,6 +1267,7 @@ mod review;
 mod sign_in;
 mod source_control;
 mod tabs;
+mod work;
 mod shell;
 
 /// Is process `pid` still running (zombies count as gone)?

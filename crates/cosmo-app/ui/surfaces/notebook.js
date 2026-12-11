@@ -18,7 +18,6 @@ import { Scrollbar } from "gpui-base";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { btn, btnIcon, col, dot, empty, floatMenu, ico, iconButton, menuRow, probe, row, withAlpha } from "../lib/kit.js";
-import { vsep } from "../lib/work.js";
 
 export default class Notebook extends Surface {
   do(op, args) {
@@ -63,18 +62,28 @@ export default class Notebook extends Surface {
     // The actions wrap onto a second line in a narrow pane (a 1000 px
     // window with the sidebar open) instead of being squeezed or cut; the
     // kernel's status and the Python picker keep their place on the right.
-    const actions = row()
-      .flex_1()
+    // They wrap as two groups (run, add); the separator belongs to the
+    // second group and sits in the gap before it, so when that group starts
+    // the second line the separator falls outside the clipped row instead
+    // of leading the line.
+    // A group wider than the line wraps inside itself too.
+    const run = row()
       .min_w_0()
       .flex_wrap()
       .gap(4)
       .child(btnIcon("nb-run-all", "play", t("nb.run_all"), "ghost", true, th).on_click(() => this.do("run_all")))
       .child(iconButton("nb-interrupt", "square", t("nb.interrupt"), 28, 13, p, () => this.do("interrupt")))
       .child(iconButton("nb-restart", "refresh-cw", t("nb.restart"), 28, 14, p, () => this.do("restart")))
-      .child(btn("nb-clear", t("nb.clear_outputs"), "ghost", true, th).on_click(() => this.do("clear")))
-      .child(vsep(p))
+      .child(btn("nb-clear", t("nb.clear_outputs"), "ghost", true, th).on_click(() => this.do("clear")));
+    const add = row()
+      .min_w_0()
+      .flex_wrap()
+      .relative()
+      .gap(4)
+      .child(div().absolute().left(-9).top(6).h(16).w(1).bg(p.sheet_line))
       .child(btnIcon("nb-add-code", "plus", t("nb.code"), "ghost", true, th).on_click(() => this.do("add", { code: true })))
       .child(btnIcon("nb-add-md", "plus", t("nb.markdown"), "ghost", true, th).on_click(() => this.do("add", { code: false })));
+    const actions = row().flex_1().min_w_0().flex_wrap().gap_x(18).gap_y(4).overflow_hidden().child(run).child(add);
     const status = row().gap(6).min_w_0().max_w(200).text_size(12).text_color(p.fg3).whitespace_nowrap().child(dot(p[s.tone] ?? p.fg4, 7)).child(div().min_w_0().truncate().child(s.status)).tooltip(s.status);
     const python = col()
       .flex_none()
