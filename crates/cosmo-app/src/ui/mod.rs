@@ -534,11 +534,6 @@ pub fn menu_w(items: Vec<AnyElement>, width: f32, on_close: impl Fn(&MouseDownEv
     menu_box(items, width, false, on_close, cx)
 }
 
-/// The same menu opening upwards, for a trigger at the window's bottom
-/// (the composer's chips): put it before the trigger in a column.
-pub fn menu_up(items: Vec<AnyElement>, width: f32, on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static, cx: &App) -> impl IntoElement {
-    menu_box(items, width, true, on_close, cx)
-}
 
 fn menu_box(items: Vec<AnyElement>, width: f32, up: bool, on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static, cx: &App) -> Div {
     webview::note_cover();

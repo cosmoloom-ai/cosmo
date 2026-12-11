@@ -8,13 +8,9 @@
 //! session's files and puts it and the numbered notes into the draft in
 //! place of the original ([`cosmo_core::session::annotate`]).
 
-use gpui_kit::component::scroll::ScrollableElement as _;
 use super::AgentsView;
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::session::annotate::{self as an, Mark, Shape};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::*;
 use std::cell::Cell;
 use std::path::{Path, PathBuf};
@@ -41,7 +37,7 @@ pub(crate) fn with_attachments(text: &str, attachments: &[Attachment]) -> String
 }
 
 /// The image area of the annotation view (fit inside it).
-const AREA: (f32, f32) = (760., 460.);
+pub(super) const AREA: (f32, f32) = (760., 460.);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Tool {
@@ -53,14 +49,17 @@ pub(crate) struct Annotation {
     /// The path as the draft names it.
     source: String,
     image: Arc<Image>,
-    size: (u32, u32),
-    marks: Vec<(Shape, Entity<InputState>)>,
-    tool: Tool,
+    pub(super) size: (u32, u32),
+    /// Each mark: its shape, its note, and the number its note field is
+    /// known by in the script.
+    pub(super) marks: Vec<(Shape, String, u64)>,
+    next_mark: u64,
+    pub(super) tool: Tool,
     /// A box being drawn: from, to (image pixels).
     drag: Option<((f32, f32), (f32, f32))>,
     /// Where the image is drawn (window pixels).
     bounds: Rc<Cell<Bounds<Pixels>>>,
-    saving: bool,
+    pub(super) saving: bool,
 }
 
 /// The marked image rasterized to PNG (the original is read from its folder).
@@ -158,53 +157,16 @@ impl AgentsView {
         cx.notify();
     }
 
-    /// The images for the next message above the box: the pasted ones
-    /// (Annotate, Remove) and those the draft names (Annotate), each as a
-    /// small picture of itself.
-    pub(super) fn image_strip(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// The images for the next message: the pasted ones (they can be
+    /// removed) and those the draft names, each once.
+    pub(super) fn waiting_images(&self, run: &str, cx: &App) -> Vec<(PathBuf, bool)> {
         let draft = self.composer.read(cx).value().to_string();
-        let run = self.run(cx).map(|r| r.id);
-        let pasted: Vec<PathBuf> = run.as_ref().and_then(|r| self.extras.attachments.get(r)).map(|a| a.iter().map(|a| a.path.clone()).collect()).unwrap_or_default();
+        let pasted: Vec<PathBuf> = self.extras.attachments.get(run).map(|a| a.iter().map(|a| a.path.clone()).collect()).unwrap_or_default();
         let named: Vec<PathBuf> = an::draft_images(&draft).into_iter().map(PathBuf::from).filter(|p| !pasted.contains(p)).collect();
-        if pasted.is_empty() && named.is_empty() {
-            return None;
-        }
-        let p = pal(cx);
-        // Pictures grow with the chat's text size (40 px at the default 13).
-        let thumb = (40. * self.chat_text(cx) / 13.).round();
-        let chip = |i: usize, path: PathBuf, removable: bool, cx: &mut Context<Self>| {
-            let open = path.to_string_lossy().to_string();
-            let gone = path.clone();
-            row()
-                .id(("image-chip", i))
-                .gap(px(4.))
-                .p(px(3.))
-                .rounded(px(8.))
-                .bg(p.bubble)
-                .child(img(path).size(px(thumb)).rounded(px(5.)).object_fit(ObjectFit::Cover).flex_none())
-                .child(btn_icon(("annotate", i), IconName::Pencil, t("chat.annotate"), Btn::Ghost, true, cx).on_click(cx.listener(move |this, _, window, cx| this.open_annotation(open.clone(), window, cx))))
-                .when(removable, |d| {
-                    d.child(icon_button_sized(("unattach", i), IconName::X, t("chat.remove_image"), 22., 12., cx).on_click(cx.listener(move |this, _, _, cx| {
-                        if let Some(r) = this.run(cx).map(|r| r.id)
-                            && let Some(list) = this.extras.attachments.get_mut(&r)
-                        {
-                            list.retain(|a| a.path != gone);
-                        }
-                        cx.notify();
-                    })))
-                })
-        };
-        let mut chips: Vec<AnyElement> = Vec::new();
-        for path in pasted {
-            chips.push(chip(chips.len(), path, true, cx).into_any_element());
-        }
-        for path in named {
-            chips.push(chip(chips.len(), path, false, cx).into_any_element());
-        }
-        Some(row().flex_wrap().gap(px(6.)).mb(px(6.)).children(chips).into_any_element())
+        pasted.into_iter().map(|p| (p, true)).chain(named.into_iter().map(|p| (p, false))).collect()
     }
 
-    fn open_annotation(&mut self, path: String, _window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_annotation(&mut self, path: String, cx: &mut Context<Self>) {
         let read = std::fs::read(&path);
         let loaded = read.ok().and_then(|bytes| {
             let size = crate::editor::viewers::image_size(&bytes)?;
@@ -213,7 +175,7 @@ impl AgentsView {
         });
         match loaded {
             Some((image, size)) => {
-                self.extras.annotate = Some(Annotation { source: path, image, size, marks: vec![], tool: Tool::Pin, drag: None, bounds: Rc::new(Cell::new(Bounds::default())), saving: false });
+                self.extras.annotate = Some(Annotation { source: path, image, size, marks: vec![], next_mark: 0, tool: Tool::Pin, drag: None, bounds: Rc::new(Cell::new(Bounds::default())), saving: false });
             }
             None => self.state.update(cx, |s, _| s.toast(t("chat.annotate_unreadable"), true)),
         }
@@ -229,18 +191,36 @@ impl AgentsView {
         (x, y)
     }
 
-    fn add_mark(&mut self, shape: Shape, window: &mut Window, cx: &mut Context<Self>) {
-        let n = self.extras.annotate.as_ref().map(|a| a.marks.len() + 1).unwrap_or(1);
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(tf("chat.annotate_note", &[("n", &n.to_string())])));
-        let focus = input.read(cx).focus_handle(cx);
+    fn add_mark(&mut self, shape: Shape, cx: &mut Context<Self>) {
         if let Some(a) = self.extras.annotate.as_mut() {
-            a.marks.push((shape, input));
+            a.next_mark += 1;
+            a.marks.push((shape, String::new(), a.next_mark));
         }
-        window.focus(&focus, cx);
         cx.notify();
     }
 
-    fn finish_annotation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn annotation_tool(&mut self, boxed: bool, cx: &mut Context<Self>) {
+        if let Some(a) = self.extras.annotate.as_mut() {
+            a.tool = if boxed { Tool::Box } else { Tool::Pin };
+        }
+        cx.notify();
+    }
+
+    /// A mark's note, as typed.
+    pub(super) fn annotation_note(&mut self, id: u64, text: String) {
+        if let Some(m) = self.extras.annotate.as_mut().and_then(|a| a.marks.iter_mut().find(|m| m.2 == id)) {
+            m.1 = text;
+        }
+    }
+
+    pub(super) fn annotation_remove(&mut self, id: u64, cx: &mut Context<Self>) {
+        if let Some(a) = self.extras.annotate.as_mut() {
+            a.marks.retain(|m| m.2 != id);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn finish_annotation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(a) = self.extras.annotate.as_mut().filter(|a| !a.saving) else { return };
         if a.marks.is_empty() {
             self.extras.annotate = None;
@@ -248,7 +228,7 @@ impl AgentsView {
             return;
         }
         a.saving = true;
-        let marks: Vec<Mark> = a.marks.iter().map(|(shape, input)| Mark { shape: *shape, note: input.read(cx).value().to_string() }).collect();
+        let marks: Vec<Mark> = a.marks.iter().map(|(shape, note, _)| Mark { shape: *shape, note: note.clone() }).collect();
         let (source, size) = (PathBuf::from(&a.source), a.size);
         let original = a.source.clone();
         let dir = self.state.read(cx).ws.as_ref().map(|w| w.store.runs_dir()).unwrap_or_else(std::env::temp_dir);
@@ -289,10 +269,11 @@ impl AgentsView {
         cx.notify();
     }
 
-    /// The annotation view over the chat.
-    pub(super) fn annotation_view(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let a = self.extras.annotate.as_ref()?;
-        let p = pal(cx);
+    /// The picture being annotated (the `annotate_canvas` native): fit into
+    /// the view's area, its pins and boxes, a box being drawn; a click
+    /// places a pin, a drag draws a box (with the tool chosen).
+    pub(super) fn annotate_canvas(&self, cx: &mut Context<Self>) -> AnyElement {
+        let Some(a) = self.extras.annotate.as_ref() else { return div().into_any_element() };
         let (w, h) = (a.size.0.max(1) as f32, a.size.1.max(1) as f32);
         let s = (AREA.0 / w).min(AREA.1 / h).min(1.);
         let (dw, dh) = (w * s, h * s);
@@ -317,7 +298,7 @@ impl AgentsView {
                 .child(n.to_string())
         };
         let mut marks: Vec<AnyElement> = Vec::new();
-        for (i, (shape, _)) in a.marks.iter().enumerate() {
+        for (i, (shape, _, _)) in a.marks.iter().enumerate() {
             match *shape {
                 Shape::Pin { x, y } => marks.push(badge(i + 1, x * s, y * s).into_any_element()),
                 Shape::Box { x, y, w: bw, h: bh } => {
@@ -341,7 +322,7 @@ impl AgentsView {
         )
         .absolute()
         .inset_0();
-        let picture = div()
+        div()
             .id("annotate-image")
             .relative()
             .flex_none()
@@ -353,11 +334,11 @@ impl AgentsView {
             .children(marks)
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                cx.listener(|this, ev: &MouseDownEvent, _, cx| {
                     let Some(a) = this.extras.annotate.as_mut() else { return };
                     let at = Self::image_point(a, ev.position);
                     match a.tool {
-                        Tool::Pin => this.add_mark(Shape::Pin { x: at.0, y: at.1 }, window, cx),
+                        Tool::Pin => this.add_mark(Shape::Pin { x: at.0, y: at.1 }, cx),
                         Tool::Box => {
                             a.drag = Some((at, at));
                             cx.notify();
@@ -376,69 +357,12 @@ impl AgentsView {
                     cx.notify();
                 }
             }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, window, cx| this.end_box(window, cx)))
-            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, window, cx| this.end_box(window, cx)));
-        let tool = |id: &'static str, which: Tool, icon: IconName, label: String, cx: &mut Context<Self>| {
-            let on = a.tool == which;
-            chip(id, label, Some(icon), if on { ChipKind::Outline } else { ChipKind::Ghost }, cx).when(on, |d| d.bg(pal(cx).active)).on_click(cx.listener(move |this, _, _, cx| {
-                if let Some(a) = this.extras.annotate.as_mut() {
-                    a.tool = which;
-                }
-                cx.notify();
-            }))
-        };
-        let inputs: Vec<Entity<InputState>> = a.marks.iter().map(|(_, input)| input.clone()).collect();
-        let notes: Vec<AnyElement> = inputs.iter().enumerate().map(|(i, input)| {
-            row()
-                .gap(px(8.))
-                .child(div().size(px(20.)).flex_none().rounded_full().bg(red).flex().items_center().justify_center().text_size(px(11.)).font_weight(FontWeight::BOLD).text_color(white).child((i + 1).to_string()))
-                .child(div().flex_1().min_w_0().child(Input::new(input)))
-                .child(icon_button_sized(("mark-remove", i), IconName::X, t("common.delete"), 24., 12., cx).on_click(cx.listener(move |this, _, _, cx| {
-                    if let Some(a) = this.extras.annotate.as_mut()
-                        && i < a.marks.len()
-                    {
-                        a.marks.remove(i);
-                    }
-                    cx.notify();
-                })))
-                .into_any_element()
-        }).collect();
-        let close = icon_button_sized("annotate-close", IconName::X, t("common.close"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-            this.extras.annotate = None;
-            cx.notify();
-        }));
-        let saving = a.saving;
-        let body = modal(cx)
-            .w(px(AREA.0 + 48.))
-            .max_h(px(760.))
-            .child(modal_header(t("chat.annotate_title"), Some(ico(IconName::Pencil, 16., p.fg3).into_any_element()), None, close, cx))
-            .child(
-                col()
-                    .id("annotate-body")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scrollbar()
-                    .p(px(20.))
-                    .gap(px(12.))
-                    .child(row().gap(px(6.)).child(tool("tool-pin", Tool::Pin, IconName::MapPin, t("chat.annotate_pin"), cx)).child(tool("tool-box", Tool::Box, IconName::SquareDashed, t("chat.annotate_box"), cx)).child(div().text_size(px(12.)).text_color(p.fg3).child(t("chat.annotate_hint"))))
-                    .child(div().flex().justify_center().bg(p.bg_sunk).rounded(px(8.)).p(px(8.)).child(picture))
-                    .children(notes),
-            )
-            .child(modal_footer(
-                div(),
-                row()
-                    .gap(px(8.))
-                    .child(btn("annotate-cancel", t("common.cancel"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.extras.annotate = None;
-                        cx.notify();
-                    })))
-                    .child(btn("annotate-done", t(if saving { "chat.annotate_saving" } else { "chat.annotate_done" }), Btn::Primary, true, cx).on_click(cx.listener(|this, _, window, cx| this.finish_annotation(window, cx)))),
-                cx,
-            ));
-        Some(overlay(cx).justify_center().child(body).into_any_element())
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_box(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _, _, cx| this.end_box(cx)))
+            .into_any_element()
     }
 
-    fn end_box(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn end_box(&mut self, cx: &mut Context<Self>) {
         let Some(a) = self.extras.annotate.as_mut() else { return };
         let Some((from, to)) = a.drag.take() else { return };
         let shape = an::box_between(from, to);
@@ -447,7 +371,7 @@ impl AgentsView {
             && w > 4.
             && h > 4.
         {
-            self.add_mark(shape, window, cx);
+            self.add_mark(shape, cx);
         }
         cx.notify();
     }
