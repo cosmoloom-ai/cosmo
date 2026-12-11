@@ -65,6 +65,17 @@ The migrated surfaces so far are `toasts`, `confirm`, `inbox`, `sidebar` and the
 `ports`, `bell_panel`, `tip`, `pet`, `crash` and `keymap`. Pieces the chrome surfaces share (the
 Cosmo mark, keyboard hints, count badges, modal headers) are in `ui/lib/shell.js`.
 
+Settings (`settings`) is one surface whose sections are pane modules in `ui/settings/` (General,
+Agents with Accounts, Skills and Plugins, MCP servers, Integrations, Machines, Repositories,
+Project, Notifications, Appearance, Terminal, Shortcuts); Workspace cleanup is a Rust view the
+pane places. `overlays/settings.rs` is the controller: the section, the search, each pane's Rust
+state and work; every pane is a topic (`set.<pane>`) and one action (`set.<pane>` with an `op`).
+Text the user types comes to Rust in those actions; Rust sets fields again with a value and a
+counter (`rev`). The form controls the panes share (settings row, switch, segmented choice,
+select and its menu, stepper, colour swatch, cut text with its hover label) are in
+`ui/lib/forms.js`. The agent sign-in panel (`login`) is a surface around a Rust terminal (the
+`login_terminal` native).
+
 A surface that takes the keyboard when it opens (`keymap`, `ports`, `bell_panel`, `crash`)
 makes its focus handle in `setup` and focuses it there; its Rust call site gives the app its focus
 back when it closes.
@@ -101,7 +112,10 @@ A native may wrap script children. The sidebar's (`shell/sidebar/natives.rs`) sh
 gpui-shell has no script API for: `side_frame` (a box whose width follows a drag of its edge
 without re-rendering the script), `side_drag` (drag source and drop target around a row),
 `side_float` (a menu in a layer over the window, at a point or under its trigger) and `side_layer`
-(a full-window dialog layer).
+(a full-window dialog layer). Settings' (`overlays/settings/natives.rs`): `set_frame` (the dialog's box: its size,
+the resize edges and corner, Escape, and the keyboard when the field that had it goes away),
+`set_view` (a Rust view inside a pane), `set_float` (a select's menu over the window) and
+`set_busy` (working dots).
 
 ## Tooltips and text fields
 

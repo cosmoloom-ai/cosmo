@@ -5,19 +5,31 @@
 //! trusted, see `repo_trust`), Appearance and Shortcuts; plus the
 //! Notifications and Project (secrets & environment) panes and Settings
 //! search (`settings_extra`).
+//!
+//! Drawn by the UI script `ui/surfaces/settings.js` (one pane module per
+//! section in `ui/settings/`). This entity is the controller: it keeps the
+//! section, the search, the panes' Rust state and the text fields, publishes
+//! each pane as a topic (`set.<pane>`, built only while the pane is read)
+//! and runs the panes' actions (`set.<pane>` with an `op`). The dialog's
+//! box, its text fields and embedded views are natives (`settings/natives.rs`).
 
-use gpui_kit::component::scroll::ScrollableElement as _;
+mod natives;
+
+pub(crate) use natives::register_common as register_natives;
+
+use crate::jsui::{self, bridge};
 use crate::prefs::SessionView;
 use crate::state::AppState;
-use crate::theme::{self, pal};
+use crate::theme;
 use crate::ui::agent_picker::{AgentPicker, install_tip};
 use crate::ui::*;
 use cosmo_core::config::{ThemePref, secrets};
 use cosmo_core::i18n::LOCALES;
 use cosmo_core::providers::{AgentKind, AuthMode, Level, detect, models};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::InputState;
 use gpui_kit::*;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use std::collections::HashMap;
 
 pub enum SettingsEvent {
@@ -113,40 +125,55 @@ impl Section {
             Section::Shortcuts => "settings.shortcuts",
         }
     }
-    fn icon(self) -> IconName {
+    /// The Lucide icon the nav shows.
+    fn icon(self) -> &'static str {
         match self {
-            Section::General => IconName::Settings,
-            Section::Agents => IconName::Users,
-            Section::Skills => IconName::Sparkles,
-            Section::Plugins => IconName::Puzzle,
-            Section::Mcp => IconName::Server,
-            Section::Integrations => IconName::Plug,
-            Section::Repositories => IconName::ShieldCheck,
-            Section::Project => IconName::KeyRound,
-            Section::Notifications => IconName::Bell,
-            Section::Appearance => IconName::Sun,
-            Section::Terminal => IconName::SquareTerminal,
-            Section::Machines => IconName::Server,
-            Section::Cleanup => IconName::Trash,
-            Section::Shortcuts => IconName::Keyboard,
+            Section::General => "settings",
+            Section::Agents => "users",
+            Section::Skills => "sparkles",
+            Section::Plugins => "puzzle",
+            Section::Mcp => "server",
+            Section::Integrations => "plug",
+            Section::Repositories => "shield-check",
+            Section::Project => "key-round",
+            Section::Notifications => "bell",
+            Section::Appearance => "sun",
+            Section::Terminal => "square-terminal",
+            Section::Machines => "server",
+            Section::Cleanup => "trash",
+            Section::Shortcuts => "keyboard",
         }
+    }
+    fn from_key(key: &str) -> Option<Section> {
+        Section::ALL.into_iter().find(|s| s.key() == key)
     }
 }
 
+/// A tone as the script's `tag` names it.
+pub(crate) fn tone(t: Tone) -> &'static str {
+    match t {
+        Tone::Neutral => "neutral",
+        Tone::Accent => "accent",
+        Tone::Ok => "ok",
+        Tone::Err => "err",
+        Tone::Info => "info",
+    }
+}
+
+/// An agent's fields: whether a key is stored, and a counter that sets the
+/// fields again (the key field clears after a save).
+#[derive(Default)]
 struct ProviderFields {
-    key: Entity<InputState>,
-    command: Entity<InputState>,
-    models: Entity<InputState>,
-    /// Per-agent environment (`KEY=VALUE; KEY2=VALUE`).
-    env: Entity<InputState>,
     has_key: bool,
+    rev: u64,
 }
 
 pub struct SettingsModal {
     state: Entity<AppState>,
     section: Section,
     providers: HashMap<AgentKind, ProviderFields>,
-    default_agent: Entity<AgentPicker>,
+    /// The default agent's picker (a Rust view the Agents pane places).
+    _default_agent: Entity<AgentPicker>,
     show_all: bool,
     /// Settings → Repositories, made when first shown.
     repo_trust: Option<Entity<super::repo_trust::RepoTrust>>,
@@ -155,14 +182,14 @@ pub struct SettingsModal {
     plugins: Option<Entity<super::extensions::PluginsSettings>>,
     /// Settings → MCP servers (`mcp`), made when first shown.
     mcp: Option<Entity<super::mcp::McpSettings>>,
+    /// The dialog's keyboard (when no field has it: Escape, shortcuts).
+    focus: FocusHandle,
     /// Settings search, and the panes of `settings_extra`.
-    search: Entity<InputState>,
     query: String,
     notifications: Option<Entity<super::settings_extra::NotificationsSettings>>,
     shortcuts: Option<Entity<super::settings_extra::ShortcutsSettings>>,
     project: Option<Entity<super::settings_extra::ProjectSettings>>,
     general_extra: Option<Entity<super::settings_extra::GeneralExtras>>,
-    appearance_extra: Option<Entity<super::settings_extra::AppearanceExtras>>,
     /// Settings → Terminal (`terminal_settings`), made when first shown.
     terminal: Option<Entity<super::terminal_settings::TerminalSettingsPane>>,
     /// Settings → Machines (`machines`), made when first shown.
@@ -185,36 +212,35 @@ pub struct SettingsModal {
 impl SettingsModal {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let default_agent = cx.new(|cx| AgentPicker::defaults(state.clone(), "default-agent", window, cx));
-        let sub = cx.observe(&state, |_, _, cx| cx.notify());
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("settings.search")));
-        let typed = cx.subscribe(&search, |this: &mut Self, input, _: &gpui_kit::component::input::InputEvent, cx| {
-            this.query = input.read(cx).value().to_string();
-            // The pane on screen has nothing for the words: show one that does.
-            if !this.query.trim().is_empty()
-                && !this.section_matches(this.section)
-                && let Some(s) = Section::ALL.iter().copied().find(|s| this.section_matches(*s))
-            {
-                this.section = s;
+        natives::view(cx, "default_agent", default_agent.clone().into());
+        let me = cx.weak_entity();
+        register(&me, &state, cx);
+        natives::register(&me, cx);
+        // The topics follow this dialog too (it exists once `new` returned):
+        // its own choices (a section's local state, the agents shown).
+        cx.defer(move |cx| {
+            if let Some(this) = me.upgrade() {
+                for topic in TOPICS {
+                    bridge::watch(cx, topic, &this);
+                }
             }
-            cx.notify();
         });
-        Self {
+        let mut this = Self {
             state,
-            section: if super::integrations::take_open_next() { Section::Integrations } else { Section::General },
+            section: Section::General,
             providers: HashMap::new(),
-            default_agent,
+            _default_agent: default_agent,
             show_all: false,
             repo_trust: None,
             skills: None,
             plugins: None,
             mcp: None,
-            search,
+            focus: cx.focus_handle(),
             query: String::new(),
             notifications: None,
             shortcuts: None,
             project: None,
             general_extra: None,
-            appearance_extra: None,
             terminal: None,
             machines: None,
             cleanup: None,
@@ -223,8 +249,11 @@ impl SettingsModal {
             accounts: None,
             size_dirty: false,
             resize_from: None,
-            _subs: vec![sub, typed],
-        }
+            _subs: vec![],
+        };
+        let first = if super::integrations::take_open_next() { Section::Integrations } else { Section::General };
+        this.show(first, cx);
+        this
     }
 
     /// Does a section have something for the search words (its name or
@@ -232,6 +261,88 @@ impl SettingsModal {
     fn section_matches(&self, s: Section) -> bool {
         let q = self.query.trim();
         q.is_empty() || super::settings_extra::matches(&t(s.key()), q) || super::settings_extra::section_words(s.key()).iter().any(|w| super::settings_extra::matches(w, q))
+    }
+
+    /// Settings search typed: rows without the words go; the pane on
+    /// screen has nothing for them: show one that does.
+    fn search(&mut self, text: String, cx: &mut Context<Self>) {
+        self.query = text;
+        if !self.query.trim().is_empty()
+            && !self.section_matches(self.section)
+            && let Some(s) = Section::ALL.iter().copied().find(|s| self.section_matches(*s))
+        {
+            self.show(s, cx);
+        }
+        let q = self.query.clone();
+        if let Some(c) = &self.cleanup {
+            c.update(cx, |c, cx| {
+                c.query = q;
+                cx.notify();
+            });
+        }
+        cx.notify();
+    }
+
+    /// Show `s`, making its pane the first time.
+    fn show(&mut self, s: Section, cx: &mut Context<Self>) {
+        self.section = s;
+        self.ensure(s, cx);
+        if s == Section::Agents {
+            self.state.update(cx, |st, cx| st.refresh_models(None, false, cx));
+            self.prepare_agents(cx);
+        }
+        cx.notify();
+    }
+
+    /// The pane of `s` exists (and its topic follows it).
+    fn ensure(&mut self, s: Section, cx: &mut Context<Self>) {
+        let state = self.state.clone();
+        match s {
+            Section::General => {
+                if self.general_extra.is_none() {
+                    let e = cx.new(|cx| super::settings_extra::GeneralExtras::new(state.clone(), cx));
+                    bridge::watch(cx, "set.general", &e);
+                    self.general_extra = Some(e);
+                }
+                if self.updates.is_none() {
+                    let u = cx.new(|cx| crate::updater::UpdatesSettings::new(state, cx));
+                    bridge::watch(cx, "set.general", &u);
+                    self.updates = Some(u);
+                }
+                changed(cx, "set.general");
+            }
+            Section::Agents => {
+                if self.accounts.is_none() {
+                    let a = cx.new(|_| super::accounts::AccountsSettings::new(state));
+                    bridge::watch(cx, "set.agents", &a);
+                    self.accounts = Some(a);
+                }
+                changed(cx, "set.agents");
+            }
+            Section::Skills => made(&mut self.skills, "set.skills", cx, |cx| super::extensions::SkillsSettings::new(state, cx)),
+            Section::Plugins => made(&mut self.plugins, "set.plugins", cx, |cx| super::extensions::PluginsSettings::new(state, cx)),
+            Section::Mcp => made(&mut self.mcp, "set.mcp", cx, |cx| super::mcp::McpSettings::new(state, cx)),
+            Section::Integrations => made(&mut self.integrations, "set.integrations", cx, |_| super::integrations::IntegrationsSettings::new(state)),
+            Section::Machines => made(&mut self.machines, "set.machines", cx, |cx| super::machines::MachinesSettings::new(state, cx)),
+            Section::Repositories => made(&mut self.repo_trust, "set.repos", cx, |cx| super::repo_trust::RepoTrust::new(state, cx)),
+            Section::Project => made(&mut self.project, "set.project", cx, |cx| super::settings_extra::ProjectSettings::new(state, cx)),
+            Section::Notifications => made(&mut self.notifications, "set.notifications", cx, |cx| super::settings_extra::NotificationsSettings::new(state, cx)),
+            Section::Shortcuts => made(&mut self.shortcuts, "set.shortcuts", cx, super::settings_extra::ShortcutsSettings::new),
+            Section::Terminal => made(&mut self.terminal, "set.terminal", cx, |cx| super::terminal_settings::TerminalSettingsPane::new(state, cx)),
+            Section::Appearance => changed(cx, "set.appearance"),
+            Section::Cleanup => {
+                if self.cleanup.is_none() {
+                    let q = self.query.clone();
+                    let c = cx.new(|cx| {
+                        let mut c = super::cleanup::CleanupSettings::new(state, cx);
+                        c.query = q;
+                        c
+                    });
+                    natives::view(cx, "cleanup", c.clone().into());
+                    self.cleanup = Some(c);
+                }
+            }
+        }
     }
 
     fn prefs(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut crate::prefs::UiPrefs)) {
@@ -242,69 +353,37 @@ impl SettingsModal {
         });
     }
 
-    fn row_(&self, label: String, control: impl IntoElement, cx: &App) -> Div {
-        let p = pal(cx);
-        // Settings search: rows without the words are left out.
-        if !self.query.trim().is_empty() && !super::settings_extra::matches(&label, &self.query) && !super::settings_extra::matches(&t(self.section.key()), &self.query) {
-            return div();
-        }
-        row().h(px(56.)).flex_none().px(px(24.)).gap(px(16.)).border_b_1().border_color(p.line).child(div().flex_1().text_size(px(13.)).text_color(p.fg).child(label)).child(control)
+    // ---- General ---------------------------------------------------------
+
+    fn general_snapshot(&self, cx: &App) -> Value {
+        let s = self.state.read(cx);
+        let prefs = &s.prefs;
+        json!({
+            "chat": prefs.session_view == SessionView::Chat,
+            "remember": prefs.remember_view,
+            "new_worktree": prefs.new_worktree,
+            "folder": home_short(&s.config.worktree_base()),
+            "open_last": prefs.open_last,
+            "updates": self.updates.as_ref().map(|u| u.read(cx).snapshot(cx)),
+            "extras": self.general_extra.as_ref().map(|e| e.read(cx).snapshot(cx)),
+        })
     }
 
-    fn general(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let state = self.state.clone();
-        let q = self.query.clone();
-        let upd_state = self.state.clone();
-        let updates = self.updates.get_or_insert_with(|| cx.new(|cx| crate::updater::UpdatesSettings::new(upd_state, cx))).clone();
-        updates.update(cx, |u, _| u.query = self.query.clone());
-        let extra = self.general_extra.get_or_insert_with(|| cx.new(|cx| super::settings_extra::GeneralExtras::new(state, window, cx))).clone();
-        extra.update(cx, |e, _| e.query = q);
-        let p = pal(cx);
-        let s = self.state.read(cx);
-        let prefs = s.prefs.clone();
-        let wt_dir = s.config.worktree_base();
-        let view = segmented(cx)
-            .child(seg_icon("sv-chat", Some(IconName::MessageSquare), t("session.chat"), prefs.session_view == SessionView::Chat, cx).on_click(cx.listener(|this, _, _, cx| this.prefs(cx, |p| p.session_view = SessionView::Chat))))
-            .child(seg_icon("sv-term", Some(IconName::SquareTerminal), t("session.terminal"), prefs.session_view == SessionView::Terminal, cx).on_click(cx.listener(|this, _, _, cx| this.prefs(cx, |p| p.session_view = SessionView::Terminal))));
-        let remember = switch("sw-remember", prefs.remember_view, cx).on_click(cx.listener(move |this, _, _, cx| this.prefs(cx, |p| p.remember_view = !p.remember_view)));
-        let place = segmented(cx)
-            .child(seg_icon("nt-wt", Some(IconName::GitBranch), t("task.new_worktree"), prefs.new_worktree, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.prefs(cx, |p| p.new_worktree = true);
-                this.state.update(cx, |s, _| {
-                    s.config.worktree_by_default = true;
+    fn general_act(&mut self, op: GeneralOp, window: &mut Window, cx: &mut Context<Self>) {
+        match op {
+            GeneralOp::View { chat } => self.prefs(cx, |p| p.session_view = if chat { SessionView::Chat } else { SessionView::Terminal }),
+            GeneralOp::Remember => self.prefs(cx, |p| p.remember_view = !p.remember_view),
+            GeneralOp::NewWorktree { on } => {
+                self.prefs(cx, |p| p.new_worktree = on);
+                self.state.update(cx, |s, _| {
+                    s.config.worktree_by_default = on;
                     s.save_config();
                 });
-            })))
-            .child(seg("nt-main", t("task.current_branch"), !prefs.new_worktree, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.prefs(cx, |p| p.new_worktree = false);
-                this.state.update(cx, |s, _| {
-                    s.config.worktree_by_default = false;
-                    s.save_config();
-                });
-            })));
-        let folder = home_short(&wt_dir);
-        let folder_field = row()
-            .w(px(260.))
-            .h(px(32.))
-            .pl(px(10.))
-            .pr(px(4.))
-            .gap(px(8.))
-            .rounded(px(6.))
-            .bg(if p.dark { p.bg_sunk } else { p.sheet })
-            .border_1().border_color(p.line_strong)
-            .child(div().flex_1().min_w_0().truncate().font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg2).child(folder))
-            .child(icon_button_sized("wt-folder", IconName::Folder, t("settings.choose_folder"), 24., 14., cx).on_click(cx.listener(|this, _, window, cx| this.choose_worktree_dir(window, cx))));
-        let open_last = switch("sw-open-last", prefs.open_last, cx).on_click(cx.listener(|this, _, _, cx| this.prefs(cx, |p| p.open_last = !p.open_last)));
-        col()
-            .child(self.row_(t("settings.session_opens_in"), view, cx))
-            .child(self.row_(t("settings.remember_view"), remember, cx))
-            .child(self.row_(t("settings.new_tasks_run_in"), place, cx))
-            .child(self.row_(t("settings.worktree_folder"), folder_field, cx))
-            .child(self.row_(t("settings.open_last"), open_last, cx))
-            .child(self.row_(t("onboarding.reopen"), btn("ob-reopen", t("onboarding.reopen_button"), Btn::Secondary, true, cx).on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowOnboarding), cx)), cx))
-            .children(self.updates.clone())
-            .children(self.general_extra.clone())
-            .into_any_element()
+            }
+            GeneralOp::ChooseFolder => self.choose_worktree_dir(window, cx),
+            GeneralOp::OpenLast => self.prefs(cx, |p| p.open_last = !p.open_last),
+            GeneralOp::Onboarding => window.dispatch_action(Box::new(crate::ShowOnboarding), cx),
+        }
     }
 
     fn choose_worktree_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -324,87 +403,123 @@ impl SettingsModal {
         .detach();
     }
 
-    fn appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let state = self.state.clone();
-        let q = self.query.clone();
-        let extra = self.appearance_extra.get_or_insert_with(|| cx.new(|cx| super::settings_extra::AppearanceExtras::new(state, cx))).clone();
-        extra.update(cx, |e, _| e.query = q);
-        let cfg = self.state.read(cx).config.clone();
-        let _ = window;
-        let theme_row = segmented(cx).children([(ThemePref::Light, "settings.light", IconName::Sun), (ThemePref::Dark, "settings.dark", IconName::Moon), (ThemePref::System, "settings.system", IconName::Monitor)].into_iter().map(|(pref, key, ic)| {
-            seg_icon(SharedString::from(key), Some(ic), t(key), cfg.theme == pref, cx).on_click(cx.listener(move |this, _, w, cx| {
-                this.state.update(cx, |s, _| {
+    // ---- Appearance ------------------------------------------------------
+
+    fn appearance_snapshot(&self, cx: &App) -> Value {
+        let s = self.state.read(cx);
+        let cfg = &s.config;
+        let prefs = &s.prefs;
+        let theme = match cfg.theme {
+            ThemePref::Light => "light",
+            ThemePref::Dark => "dark",
+            ThemePref::System => "system",
+        };
+        // Language: System, then each language in its own name.
+        let mut langs = vec![json!({ "code": cosmo_core::i18n::SYSTEM, "name": t("settings.language_system") })];
+        langs.extend(LOCALES.iter().map(|(code, name, _)| json!({ "code": code, "name": name })));
+        // The accent swatches: the default (none chosen), then the others.
+        let current = prefs.look.accent.as_deref().and_then(theme::parse_color);
+        let accents: Vec<Value> = std::iter::once(None)
+            .chain(theme::ACCENTS.iter().skip(1).map(|c| Some(*c)))
+            .map(|c| json!({ "id": c.unwrap_or(0), "color": format!("#{:06x}ff", c.unwrap_or(theme::ACCENTS[0])), "value": c.map(|v| format!("#{v:06x}")), "on": current == c }))
+            .collect();
+        let named = |dark: bool| -> Vec<Value> {
+            let current = if dark { prefs.look.dark_theme.clone() } else { prefs.look.light_theme.clone() };
+            std::iter::once(None)
+                .chain(theme::named_for(dark).into_iter().map(Some))
+                .map(|n| json!({ "id": n.unwrap_or("cosmo"), "name": n, "label": n.map(str::to_string).unwrap_or_else(|| t("settings.theme_cosmo")), "on": current.as_deref() == n }))
+                .collect()
+        };
+        json!({
+            "theme": theme,
+            "locale": cfg.locale,
+            "langs": langs,
+            "reduce_motion": prefs.reduce_motion,
+            "pet": prefs.pet,
+            "blur": prefs.window_blur,
+            "status_bar": prefs.status_bar,
+            "accents": accents,
+            "dark_themes": named(true),
+            "light_themes": named(false),
+        })
+    }
+
+    fn appearance_act(&mut self, op: AppearanceOp, window: &mut Window, cx: &mut Context<Self>) {
+        match op {
+            AppearanceOp::Theme { pref } => {
+                let pref = match pref.as_str() {
+                    "light" => ThemePref::Light,
+                    "dark" => ThemePref::Dark,
+                    _ => ThemePref::System,
+                };
+                self.state.update(cx, |s, _| {
                     s.config.theme = pref;
                     s.save_config();
                 });
-                theme::apply(pref, Some(w), cx);
-                cx.notify();
-            }))
-        }));
-        // Language: System, then each language in its own name.
-        let system = (cosmo_core::i18n::SYSTEM.to_string(), t("settings.language_system"));
-        let lang_row = segmented(cx).children(std::iter::once(system).chain(LOCALES.iter().map(|(code, name, _)| (code.to_string(), name.to_string()))).map(|(code, name)| {
-            seg(SharedString::from(format!("lang-{code}")), name, cfg.locale == code, cx).on_click(cx.listener(move |this, _, window, cx| {
+                theme::apply(pref, Some(window), cx);
+            }
+            AppearanceOp::Locale { code } => {
                 crate::i18n::apply(&code);
-                let code = code.clone();
-                this.state.update(cx, |s, cx| {
+                self.state.update(cx, |s, cx| {
                     s.config.locale = code;
                     s.save_config();
                     cx.notify();
                 });
                 window.refresh();
                 cx.refresh_windows();
-            }))
-        }));
-        let reduce = self.state.read(cx).prefs.reduce_motion;
-        let motion = switch("sw-reduce-motion", reduce, cx).on_click(cx.listener(|this, _, _, cx| {
-            this.prefs(cx, |p| p.reduce_motion = !p.reduce_motion);
-            let on = this.state.read(cx).prefs.reduce_motion;
-            crate::ui::motion::apply_reduce_motion(on, cx);
-        }));
-        col()
-            .child(self.row_(t("settings.theme"), theme_row, cx))
-            .child(self.row_(t("settings.language"), lang_row, cx))
-            .child(self.row_(t("settings.reduce_motion"), motion, cx))
-            // Pet (off by default) and the window blur.
-            .child(self.row_(t("settings.pet"), switch("sw-pet", self.state.read(cx).prefs.pet, cx).on_click(cx.listener(|this, _, _, cx| this.prefs(cx, |p| p.pet = !p.pet))), cx))
-            .child(self.row_(
-                t("settings.window_blur"),
-                switch("sw-window-blur", self.state.read(cx).prefs.window_blur, cx).on_click(cx.listener(|this, _, window, cx| {
-                    this.prefs(cx, |p| p.window_blur = !p.window_blur);
-                    let on = this.state.read(cx).prefs.window_blur;
-                    crate::theme::set_blur(on);
-                    window.set_background_appearance(crate::theme::window_background(on));
-                    cx.refresh_windows();
-                })),
-                cx,
-            ))
-            .children(self.appearance_extra.clone())
-            .into_any_element()
-    }
-
-    /// Shortcuts pane: every action, its keys editable
-    /// (`settings_extra::ShortcutsSettings`).
-    fn shortcuts(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let q = self.query.clone();
-        let v = self.shortcuts.get_or_insert_with(|| cx.new(super::settings_extra::ShortcutsSettings::new)).clone();
-        v.update(cx, |e, _| e.query = q);
-        v.into_any_element()
-    }
-
-    fn ensure_fields(&mut self, kind: AgentKind, window: &mut Window, cx: &mut Context<Self>) {
-        if self.providers.contains_key(&kind) {
-            return;
+            }
+            AppearanceOp::ReduceMotion => {
+                self.prefs(cx, |p| p.reduce_motion = !p.reduce_motion);
+                let on = self.state.read(cx).prefs.reduce_motion;
+                crate::ui::motion::apply_reduce_motion(on, cx);
+            }
+            AppearanceOp::Pet => self.prefs(cx, |p| p.pet = !p.pet),
+            AppearanceOp::Blur => {
+                self.prefs(cx, |p| p.window_blur = !p.window_blur);
+                let on = self.state.read(cx).prefs.window_blur;
+                crate::theme::set_blur(on);
+                window.set_background_appearance(crate::theme::window_background(on));
+                cx.refresh_windows();
+            }
+            AppearanceOp::StatusBar => self.prefs(cx, |p| p.status_bar = !p.status_bar),
+            AppearanceOp::Accent { value } => self.set_look(window, cx, |l| l.accent = value),
+            AppearanceOp::Named { dark, name } => self.set_look(window, cx, |l| {
+                if dark {
+                    l.dark_theme = name;
+                } else {
+                    l.light_theme = name;
+                }
+            }),
         }
-        let s = self.state.read(cx).config.provider(kind);
-        let fields = ProviderFields {
-            key: cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t("settings.key_placeholder"))),
-            command: cx.new(|cx| InputState::new(window, cx).default_value(s.command.clone())),
-            models: cx.new(|cx| InputState::new(window, cx).default_value(s.extra_models.join(", "))),
-            env: cx.new(|cx| InputState::new(window, cx).default_value(env_text(&s.env)).placeholder("KEY=VALUE; OTHER=VALUE")),
-            has_key: kind.key_name().is_some() && secrets::get(kind).is_some(),
-        };
-        self.providers.insert(kind, fields);
+        cx.notify();
+    }
+
+    /// A colour choice: saved, then the palette made again (it fades).
+    fn set_look(&mut self, window: &mut Window, cx: &mut Context<Self>, f: impl FnOnce(&mut theme::Look)) {
+        self.prefs(cx, |p| f(&mut p.look));
+        let s = self.state.read(cx);
+        theme::set_look(&s.prefs.look);
+        let pref = s.config.theme;
+        theme::apply(pref, Some(window), cx);
+        cx.refresh_windows();
+    }
+
+    // ---- Agents ----------------------------------------------------------
+
+    /// Fields for every agent shown, and each installed one's sign-in, read
+    /// once when first shown.
+    fn prepare_agents(&mut self, cx: &mut Context<Self>) {
+        for k in self.shown(cx) {
+            self.ensure_fields(k);
+            if detect::installed(k) == Some(true) {
+                self.check_sign_in(k, false, cx);
+            }
+        }
+        changed(cx, "set.agents");
+    }
+
+    fn ensure_fields(&mut self, kind: AgentKind) {
+        self.providers.entry(kind).or_insert_with(|| ProviderFields { has_key: kind.key_name().is_some() && secrets::get(kind).is_some(), rev: 0 });
     }
 
     fn shown(&self, cx: &App) -> Vec<AgentKind> {
@@ -416,12 +531,10 @@ impl SettingsModal {
             .collect()
     }
 
-    fn save_provider(&mut self, kind: AgentKind, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(f) = self.providers.get(&kind) else { return };
-        let key = f.key.read(cx).value().to_string();
-        let command = f.command.read(cx).value().trim().to_string();
-        let models: Vec<String> = f.models.read(cx).value().split(',').map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
-        let env = parse_env_text(&f.env.read(cx).value());
+    fn save_provider(&mut self, kind: AgentKind, f: SaveArgs, cx: &mut Context<Self>) {
+        let command = f.command.trim().to_string();
+        let models: Vec<String> = f.models.split(',').map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
+        let env = parse_env_text(&f.env);
         self.state.update(cx, |s, _| {
             let p = s.config.provider_mut(kind);
             if !command.is_empty() {
@@ -432,13 +545,14 @@ impl SettingsModal {
             s.save_config();
             detect::refresh(&s.config);
         });
-        let f = self.providers.get_mut(&kind).expect("checked above");
-        let res = if key.trim().is_empty() {
+        let fields = self.providers.entry(kind).or_default();
+        let res = if f.key.trim().is_empty() {
             Ok(t("settings.saved"))
         } else {
-            f.key.update(cx, |s, cx| s.set_value("", window, cx));
-            f.has_key = true;
-            secrets::set(kind, &key).map(|_| t("settings.key_saved"))
+            // The key goes to the keychain; its field clears.
+            fields.rev += 1;
+            fields.has_key = true;
+            secrets::set(kind, &f.key).map(|_| t("settings.key_saved"))
         };
         self.state.update(cx, |s, cx| {
             match res {
@@ -450,103 +564,6 @@ impl SettingsModal {
         self.check_sign_in(kind, true, cx);
     }
 
-    /// Agent integrations (`cosmo_core::agent_integrations`): a
-    /// hook or plugin in the agent's own configuration that reports its
-    /// state to the terminal it runs in. Written only when the user clicks
-    /// Install; Uninstall removes exactly those files.
-    fn integration_row(&self, kind: AgentKind, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use cosmo_core::agent_integrations::{self as ai, Home, Status, Target};
-        let target = Target::for_agent(kind.id())?;
-        let p = pal(cx);
-        let home = Home::current();
-        let status = ai::status(target, &home);
-        let ix = kind.id();
-        let (label, tone) = match &status {
-            Status::NoAgent => (t("integ.no_agent"), Tone::Neutral),
-            Status::Missing => (t("integ.missing"), Tone::Neutral),
-            Status::Installed => (t("integ.installed"), Tone::Ok),
-            Status::Outdated { .. } => (t("integ.outdated"), Tone::Info),
-        };
-        let act = move |install: bool| {
-            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                let home = Home::current();
-                let res = if install { ai::install(target, &home) } else { ai::uninstall(target, &home) };
-                this.state.update(cx, |s, cx| {
-                    match res {
-                        Ok(_) => s.toast(tf(if install { "integ.done_install" } else { "integ.done_uninstall" }, &[("agent", kind.label())]), false),
-                        Err(e) => s.toast(format!("{e:#}"), true),
-                    }
-                    cx.notify();
-                });
-            }
-        };
-        let what = if target.reports_state() { t("integ.what_state") } else { t("integ.what_session") };
-        Some(
-            row()
-                .gap(px(8.))
-                .text_size(px(12.))
-                .child(ico(IconName::Plug, 12., p.fg3))
-                .child(div().flex_none().text_color(p.fg2).child(t("integ.title")))
-                .child(tag(label, tone, cx))
-                .child(div().flex_1().min_w_0().truncate().text_color(p.fg3).child(what))
-                .when(matches!(status, Status::Missing | Status::Outdated { .. }), |d| {
-                    let key = if matches!(status, Status::Outdated { .. }) { "integ.update" } else { "integ.install" };
-                    d.child(btn(SharedString::from(format!("integ-install-{ix}")), t(key), Btn::Secondary, true, cx).on_click(cx.listener(act(true))))
-                })
-                .when(matches!(status, Status::Installed | Status::Outdated { .. }), |d| d.child(btn(SharedString::from(format!("integ-remove-{ix}")), t("integ.uninstall"), Btn::Ghost, true, cx).on_click(cx.listener(act(false)))))
-                .into_any_element(),
-        )
-    }
-
-    /// Sign-in (`agent_login`): the agent's sign-in status, read without
-    /// starting a session, and Sign in / Sign out in Cosmo's own terminal.
-    fn sign_in_row(&self, kind: AgentKind, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use cosmo_core::agent_auth::{self as auth, Action, AuthState};
-        if detect::installed(kind) != Some(true) {
-            return None;
-        }
-        let p = pal(cx);
-        let ix = kind.id();
-        let status = auth::cached(kind, None);
-        let checking = auth::checking(kind, None);
-        let (text, tone) = match &status {
-            _ if checking && status.is_none() => (t("login.checking"), Tone::Neutral),
-            Some(s) => super::agent_login::status_text(s),
-            None => (t("login.unknown"), Tone::Neutral),
-        };
-        let state = status.as_ref().map(|s| s.state).unwrap_or_default();
-        let api_key = status.as_ref().is_some_and(|s| s.api_key);
-        let open = move |action: Action| {
-            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                let config = this.state.read(cx).config.clone();
-                super::agent_login::open(super::agent_login::LoginRequest { kind, account: None, account_label: None, action, settings: config.provider(kind) }, cx);
-            }
-        };
-        let signed_out = state != AuthState::SignedIn;
-        Some(
-            row()
-                .gap(px(8.))
-                .text_size(px(12.))
-                .child(ico(IconName::LogIn, 12., p.fg3))
-                .child(div().flex_none().text_color(p.fg2).child(t("login.row")))
-                .child(hit(SharedString::from(format!("auth-status-{ix}"))).child(tag(text, tone, cx)))
-                .child(div().flex_1())
-                .child(icon_button_sized(SharedString::from(format!("auth-check-{ix}")), IconName::RefreshCw, t("login.check_again"), 24., 13., cx).when(checking, |d| d.opacity(0.5)).on_click(cx.listener(move |this, _, _, cx| {
-                    this.check_sign_in(kind, true, cx);
-                })))
-                .when(!api_key && auth::supports(kind, Action::Login), |d| {
-                    d.child(btn_icon(SharedString::from(format!("auth-login-{ix}")), IconName::LogIn, t("login.sign_in"), if signed_out { Btn::Primary } else { Btn::Secondary }, true, cx).on_click(cx.listener(open(Action::Login))))
-                })
-                .when(!api_key && signed_out && auth::supports(kind, Action::DeviceLogin), |d| {
-                    d.child(btn(SharedString::from(format!("auth-device-{ix}")), t("login.device"), Btn::Ghost, true, cx).on_click(cx.listener(open(Action::DeviceLogin))))
-                })
-                .when(!api_key && state == AuthState::SignedIn && status.as_ref().is_some_and(|s| s.via_env.is_none()) && auth::supports(kind, Action::Logout), |d| {
-                    d.child(btn_icon(SharedString::from(format!("auth-logout-{ix}")), IconName::LogOut, t("login.sign_out"), Btn::Ghost, true, cx).on_click(cx.listener(open(Action::Logout))))
-                })
-                .into_any_element(),
-        )
-    }
-
     /// Read `kind`'s sign-in status again (`force`), or the first time.
     fn check_sign_in(&mut self, kind: AgentKind, force: bool, cx: &mut Context<Self>) {
         use cosmo_core::agent_auth as auth;
@@ -556,321 +573,383 @@ impl SettingsModal {
         let settings = self.state.read(cx).config.provider(kind);
         let key = secrets::cached(kind).flatten().is_some() || self.providers.get(&kind).is_some_and(|f| f.has_key);
         auth::refresh(auth::Probe::new(kind, &settings, None, key));
+        // The status arrives later: read it again while it is being checked.
+        let me = cx.weak_entity();
+        cx.spawn(async move |_, cx| {
+            for _ in 0..240 {
+                cx.background_executor().timer(std::time::Duration::from_millis(250)).await;
+                let done = cx.update(|cx| {
+                    changed(cx, "set.agents");
+                    !auth::checking(kind, None)
+                });
+                if done || me.upgrade().is_none() {
+                    break;
+                }
+            }
+        })
+        .detach();
         cx.notify();
     }
 
-    fn provider_row(&self, kind: AgentKind, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let Some(f) = self.providers.get(&kind) else { return div().into_any_element() };
-        let ix = kind.id();
-        let auth = self.state.read(cx).config.provider(kind).auth;
+    /// Agent integrations (`cosmo_core::agent_integrations`): a hook or
+    /// plugin in the agent's own configuration that reports its state to the
+    /// terminal it runs in. Written only when the user clicks Install;
+    /// Uninstall removes exactly those files.
+    fn integration_snapshot(kind: AgentKind) -> Option<Value> {
+        use cosmo_core::agent_integrations::{self as ai, Home, Status, Target};
+        let target = Target::for_agent(kind.id())?;
+        let status = ai::status(target, &Home::current());
+        let (label, tn) = match &status {
+            Status::NoAgent => (t("integ.no_agent"), Tone::Neutral),
+            Status::Missing => (t("integ.missing"), Tone::Neutral),
+            Status::Installed => (t("integ.installed"), Tone::Ok),
+            Status::Outdated { .. } => (t("integ.outdated"), Tone::Info),
+        };
+        let install = match status {
+            Status::Missing => Some(t("integ.install")),
+            Status::Outdated { .. } => Some(t("integ.update")),
+            _ => None,
+        };
+        Some(json!({
+            "label": label,
+            "tone": tone(tn),
+            "what": if target.reports_state() { t("integ.what_state") } else { t("integ.what_session") },
+            "install": install,
+            "uninstall": matches!(status, Status::Installed | Status::Outdated { .. }),
+        }))
+    }
+
+    fn integration_act(&mut self, kind: AgentKind, install: bool, cx: &mut Context<Self>) {
+        use cosmo_core::agent_integrations::{self as ai, Home, Target};
+        let Some(target) = Target::for_agent(kind.id()) else { return };
+        let home = Home::current();
+        let res = if install { ai::install(target, &home) } else { ai::uninstall(target, &home) };
+        self.state.update(cx, |s, cx| {
+            match res {
+                Ok(_) => s.toast(tf(if install { "integ.done_install" } else { "integ.done_uninstall" }, &[("agent", kind.label())]), false),
+                Err(e) => s.toast(format!("{e:#}"), true),
+            }
+            cx.notify();
+        });
+    }
+
+    /// Sign-in (`agent_login`): the agent's sign-in status, read without
+    /// starting a session, and Sign in / Sign out in Cosmo's own terminal.
+    fn sign_in_snapshot(kind: AgentKind) -> Option<Value> {
+        use cosmo_core::agent_auth::{self as auth, Action, AuthState};
+        if detect::installed(kind) != Some(true) {
+            return None;
+        }
+        let status = auth::cached(kind, None);
+        let checking = auth::checking(kind, None);
+        let (text, tn) = match &status {
+            _ if checking && status.is_none() => (t("login.checking"), Tone::Neutral),
+            Some(s) => super::agent_login::status_text(s),
+            None => (t("login.unknown"), Tone::Neutral),
+        };
+        let state = status.as_ref().map(|s| s.state).unwrap_or_default();
+        let api_key = status.as_ref().is_some_and(|s| s.api_key);
+        let signed_out = state != AuthState::SignedIn;
+        Some(json!({
+            "text": text,
+            "tone": tone(tn),
+            "checking": checking,
+            "login": !api_key && auth::supports(kind, Action::Login),
+            "login_primary": signed_out,
+            "device": !api_key && signed_out && auth::supports(kind, Action::DeviceLogin),
+            "logout": !api_key && state == AuthState::SignedIn && status.as_ref().is_some_and(|s| s.via_env.is_none()) && auth::supports(kind, Action::Logout),
+        }))
+    }
+
+    fn provider_snapshot(&self, kind: AgentKind, cx: &App) -> Value {
+        let prov = self.state.read(cx).config.provider(kind);
         let installed = detect::installed(kind);
         let key_env = kind.key_env();
-        let status = match installed {
-            Some(true) => tag(t("settings.cli_found"), Tone::Ok, cx),
-            Some(false) => tag(t("settings.cli_missing"), Tone::Neutral, cx),
-            None => tag(t("settings.cli_checking"), Tone::Neutral, cx),
-        };
-        let set_auth = move |mode: AuthMode| {
-            move |this: &mut Self, _: &ClickEvent, _: &mut Window, cx: &mut Context<Self>| {
-                this.state.update(cx, |s, cx| {
-                    s.config.provider_mut(kind).auth = mode;
-                    s.save_config();
-                    cx.notify();
-                });
-                this.check_sign_in(kind, true, cx);
-            }
-        };
-        let key_focus = is_focused(&f.key, window, cx);
-        let cmd_focus = is_focused(&f.command, window, cx);
-        let models_focus = is_focused(&f.models, window, cx);
-        let env_focus = is_focused(&f.env, window, cx);
         // Where the pickers' models come from, and a way to ask the CLI again.
-        let prov = self.state.read(cx).config.provider(kind);
         let listing = models::can_list(kind).then(|| {
             let choices = prov.model_choices();
             let from_cli = prov.listed.as_ref().is_some_and(|l| !l.models.is_empty());
-            let source = if from_cli { tf("models.listed", &[("count", &choices.len().to_string())]) } else { t("models.catalogue") };
-            let names = choices.iter().map(|m| m.label.as_str()).collect::<Vec<_>>().join(", ");
             let busy = models::running(kind);
-            row()
-                .gap(px(8.))
-                .text_size(px(12.))
-                .text_color(p.fg3)
-                .child(div().flex_none().child(if busy { t("models.refreshing") } else { source }))
-                .child(div().flex_1().min_w_0().truncate().text_color(p.fg4).child(names))
-                .when(installed == Some(true), |d| {
-                    d.child(icon_button_sized(SharedString::from(format!("models-{ix}")), IconName::RefreshCw, t("models.refresh"), 24., 13., cx).when(busy, |d| d.opacity(0.5)).on_click(cx.listener(move |this, _, _, cx| {
-                        this.state.update(cx, |s, cx| s.refresh_models(Some(kind), true, cx));
-                    })))
-                })
-        });
-        col()
-            .px(px(24.))
-            .py(px(16.))
-            .gap(px(12.))
-            .border_b_1()
-            .border_color(p.line)
-            .child(
-                row()
-                    .gap(px(10.))
-                    .child(agent_glyph(kind, 18., cx))
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(kind.label()))
-                    .child(status)
-                    .child(div().flex_1())
-                    .when(key_env.is_some(), |d| {
-                        d.child(
-                            segmented(cx)
-                                .child(seg(SharedString::from(format!("auth-sub-{ix}")), t("settings.subscription"), auth == AuthMode::Subscription, cx).on_click(cx.listener(set_auth(AuthMode::Subscription))))
-                                .child(seg(SharedString::from(format!("auth-key-{ix}")), t("settings.api_key"), auth == AuthMode::ApiKey, cx).on_click(cx.listener(set_auth(AuthMode::ApiKey)))),
-                        )
-                    }),
-            )
-            .when(installed == Some(false), |d| d.child(row().gap(px(8.)).child(ico(IconName::Download, 12., p.fg3)).child(div().flex_1().min_w_0().text_size(px(12.)).text_color(p.fg3).child(install_tip(kind)))))
-            .children(self.sign_in_row(kind, cx))
-            .children(self.integration_row(kind, cx))
-            .when(auth == AuthMode::ApiKey && key_env.is_some(), |d| {
-                d.child(
-                    row()
-                        .gap(px(8.))
-                        .child(div().flex_1().child(text_field(&f.key, key_focus, cx)))
-                        .when(f.has_key, |d| {
-                            d.child(tag(t("settings.key_stored"), Tone::Ok, cx)).child(icon_button(SharedString::from(format!("forget-{ix}")), IconName::Trash, t("settings.forget_key"), cx).on_click(cx.listener(move |this, _, _, cx| {
-                                let res = secrets::set(kind, "");
-                                if let Some(f) = this.providers.get_mut(&kind) {
-                                    f.has_key = false;
-                                }
-                                this.state.update(cx, |s, cx| {
-                                    match res {
-                                        Ok(()) => s.toast(t("settings.key_removed"), false),
-                                        Err(e) => s.toast(format!("{e}"), true),
-                                    }
-                                    cx.notify();
-                                });
-                                this.check_sign_in(kind, true, cx);
-                            })))
-                        }),
-                )
-                .children(key_env.map(|var| div().text_size(px(11.)).text_color(p.fg3).child(tf("login.key_env", &[("agent", kind.label()), ("var", var)]))))
+            json!({
+                "text": if busy { t("models.refreshing") } else if from_cli { tf("models.listed", &[("count", &choices.len().to_string())]) } else { t("models.catalogue") },
+                "names": choices.iter().map(|m| m.label.as_str()).collect::<Vec<_>>().join(", "),
+                "busy": busy,
+                "refresh": installed == Some(true),
             })
-            .child(
-                row()
-                    .gap(px(12.))
-                    .items_end()
-                    .child(div().w(px(160.)).child(field(t("settings.command"), text_field(&f.command, cmd_focus, cx), cx)))
-                    .child(div().flex_1().child(field(t("settings.extra_models"), text_field(&f.models, models_focus, cx), cx)))
-                    .child(btn(SharedString::from(format!("save-prov-{ix}")), t("common.save"), Btn::Secondary, false, cx).on_click(cx.listener(move |this, _, w, cx| this.save_provider(kind, w, cx)))),
-            )
-            .child(field(t("settings.agent_env"), text_field(&f.env, env_focus, cx), cx))
-            .children(listing)
-            .into_any_element()
+        });
+        json!({
+            "id": kind.id(),
+            "label": kind.label(),
+            "command": prov.command,
+            "models": prov.extra_models.join(", "),
+            "env": env_text(&prov.env),
+            "rev": self.providers.get(&kind).map(|f| f.rev).unwrap_or(0),
+            "installed": match installed { Some(true) => "yes", Some(false) => "no", None => "checking" },
+            "install_tip": (installed == Some(false)).then(|| install_tip(kind)),
+            "key_env": key_env.is_some(),
+            "api_key": prov.auth == AuthMode::ApiKey,
+            "has_key": self.providers.get(&kind).is_some_and(|f| f.has_key),
+            "key_hint": key_env.map(|var| tf("login.key_env", &[("agent", kind.label()), ("var", var)])),
+            "fields": self.providers.contains_key(&kind),
+            "sign_in": Self::sign_in_snapshot(kind),
+            "integration": Self::integration_snapshot(kind),
+            "listing": listing,
+        })
     }
 
-    fn agents(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let shown = self.shown(cx);
-        for &k in &shown {
-            self.ensure_fields(k, window, cx);
-            // Each installed agent's sign-in, read once when first shown.
-            if detect::installed(k) == Some(true) {
-                self.check_sign_in(k, false, cx);
+    fn agents_snapshot(&self, cx: &App) -> Value {
+        json!({
+            "show_all": self.show_all,
+            "total": AgentKind::all().count(),
+            "providers": self.shown(cx).into_iter().map(|k| self.provider_snapshot(k, cx)).collect::<Vec<_>>(),
+            "accounts": self.accounts.as_ref().map(|a| a.read(cx).snapshot(cx)),
+        })
+    }
+
+    fn agents_act(&mut self, op: AgentsOp, cx: &mut Context<Self>) {
+        use cosmo_core::agent_auth::Action;
+        let kind = |id: &str| AgentKind::from_id(id);
+        match op {
+            AgentsOp::ShowAll => {
+                self.show_all = !self.show_all;
+                self.prepare_agents(cx);
+            }
+            AgentsOp::Auth { agent, key } => {
+                let Some(k) = kind(&agent) else { return };
+                self.state.update(cx, |s, cx| {
+                    s.config.provider_mut(k).auth = if key { AuthMode::ApiKey } else { AuthMode::Subscription };
+                    s.save_config();
+                    cx.notify();
+                });
+                self.check_sign_in(k, true, cx);
+            }
+            AgentsOp::Save { agent, fields } => {
+                if let Some(k) = kind(&agent) {
+                    self.save_provider(k, fields, cx);
+                }
+            }
+            AgentsOp::Forget { agent } => {
+                let Some(k) = kind(&agent) else { return };
+                let res = secrets::set(k, "");
+                if let Some(f) = self.providers.get_mut(&k) {
+                    f.has_key = false;
+                }
+                self.state.update(cx, |s, cx| {
+                    match res {
+                        Ok(()) => s.toast(t("settings.key_removed"), false),
+                        Err(e) => s.toast(format!("{e}"), true),
+                    }
+                    cx.notify();
+                });
+                self.check_sign_in(k, true, cx);
+            }
+            AgentsOp::Check { agent } => {
+                if let Some(k) = kind(&agent) {
+                    self.check_sign_in(k, true, cx);
+                }
+            }
+            AgentsOp::Login { agent, action } => {
+                let Some(k) = kind(&agent) else { return };
+                let action = match action.as_str() {
+                    "device" => Action::DeviceLogin,
+                    "logout" => Action::Logout,
+                    _ => Action::Login,
+                };
+                let config = self.state.read(cx).config.clone();
+                super::agent_login::open(super::agent_login::LoginRequest { kind: k, account: None, account_label: None, action, settings: config.provider(k) }, cx);
+            }
+            AgentsOp::Integration { agent, install } => {
+                if let Some(k) = kind(&agent) {
+                    self.integration_act(k, install, cx);
+                }
+            }
+            AgentsOp::Models { agent } => {
+                if let Some(k) = kind(&agent) {
+                    self.state.update(cx, |s, cx| s.refresh_models(Some(k), true, cx));
+                }
             }
         }
-        let total = AgentKind::all().count();
-        let rows: Vec<AnyElement> = shown.iter().map(|&k| self.provider_row(k, window, cx)).collect();
-        let all = switch("sw-all-agents", self.show_all, cx).on_click(cx.listener(|this, _, _, cx| {
-            this.show_all = !this.show_all;
-            cx.notify();
-        }));
-        let acct_state = self.state.clone();
-        let accounts = self.accounts.get_or_insert_with(|| cx.new(|_| super::accounts::AccountsSettings::new(acct_state))).clone();
-        let q = self.query.clone();
-        accounts.update(cx, |a, _| a.query = q);
-        col()
-            .child(self.row_(t("settings.default_agent"), self.default_agent.clone(), cx))
-            .child(self.row_(tf("settings.show_all_agents", &[("n", &total.to_string())]), all, cx))
-            .children(rows)
-            .child(accounts)
-            .into_any_element()
+        cx.notify();
+    }
+
+    // ---- The dialog ------------------------------------------------------
+
+    fn props(&self) -> Value {
+        json!({
+            "section": self.section.key(),
+            "query": self.query,
+            "sections": Section::ALL.iter().map(|s| json!({ "key": s.key(), "label": t(s.key()), "icon": s.icon(), "shown": self.section_matches(*s) })).collect::<Vec<_>>(),
+        })
     }
 }
 
-impl Render for SettingsModal {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let current = self.section;
-        let nav = col()
-            .w(px(188.))
-            .h_full()
-            .flex_none()
-            .bg(p.bg_side)
-            .border_r_1()
-            .border_color(p.line)
-            .p(px(8.))
-            .gap(px(2.))
-            .child(div().px(px(8.)).pt(px(8.)).pb(px(8.)).text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t("nav.settings")))
-            .child(div().pb(px(8.)).child(text_field(&self.search, is_focused(&self.search, window, cx), cx)))
-            .children(Section::ALL.iter().filter(|s| self.section_matches(**s)).map(|&s| {
-                let on = s == current;
-                div()
-                    .id(SharedString::from(s.key()))
-                    .debug_selector(move || s.key().to_string())
-                    .h(px(32.))
-                    .px(px(8.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.))
-                    .rounded(px(7.))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .when(on, |d| d.bg(p.lift).shadow(p.lift_shadow()).text_color(p.fg).font_weight(FontWeight::MEDIUM))
-                    .when(!on, |d| d.text_color(p.fg2).hover(|s| s.bg(p.hover)))
-                    .child(ico(s.icon(), 14., if on { p.accent_text } else { p.fg3 }))
-                    .child(t(s.key()))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.section = s;
-                        if s == Section::Agents {
-                            this.state.update(cx, |st, cx| st.refresh_models(None, false, cx));
-                        }
-                        cx.notify();
-                    }))
-            }));
-        let body = match current {
-            Section::General => self.general(window, cx),
-            Section::Agents => self.agents(window, cx),
-            Section::Skills => {
-                let state = self.state.clone();
-                self.skills.get_or_insert_with(|| cx.new(|cx| super::extensions::SkillsSettings::new(state, cx))).clone().into_any_element()
+/// A topic may have changed. Said after the current update: its snapshot
+/// reads this dialog, which may be the entity being updated now.
+fn changed(cx: &mut App, topic: &'static str) {
+    cx.defer(move |cx| bridge::changed(cx, topic));
+}
+
+/// A pane's entity, made once; its topic follows it from then on.
+fn made<T: 'static>(slot: &mut Option<Entity<T>>, topic: &'static str, cx: &mut Context<SettingsModal>, f: impl FnOnce(&mut Context<T>) -> T) {
+    if slot.is_none() {
+        let e = cx.new(f);
+        bridge::watch(cx, topic, &e);
+        *slot = Some(e);
+    }
+    changed(cx, topic);
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum GeneralOp {
+    View { chat: bool },
+    Remember,
+    NewWorktree { on: bool },
+    ChooseFolder,
+    OpenLast,
+    Onboarding,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum AppearanceOp {
+    Theme { pref: String },
+    Locale { code: String },
+    ReduceMotion,
+    Pet,
+    Blur,
+    StatusBar,
+    Accent { value: Option<String> },
+    Named { dark: bool, name: Option<String> },
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum AgentsOp {
+    ShowAll,
+    Auth { agent: String, key: bool },
+    Save {
+        agent: String,
+        #[serde(flatten)]
+        fields: SaveArgs,
+    },
+    Forget { agent: String },
+    Check { agent: String },
+    Login { agent: String, action: String },
+    Integration { agent: String, install: bool },
+    Models { agent: String },
+}
+
+/// What an agent's fields hold when Save is clicked.
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct SaveArgs {
+    key: String,
+    command: String,
+    models: String,
+    env: String,
+}
+
+#[derive(Deserialize)]
+struct SectionArg {
+    key: String,
+}
+
+#[derive(Deserialize)]
+struct TextArg {
+    text: String,
+}
+
+/// An action on the dialog itself.
+fn on<P: DeserializeOwned + 'static>(cx: &mut App, me: &WeakEntity<SettingsModal>, name: &'static str, f: impl Fn(&mut SettingsModal, P, &mut Window, &mut Context<SettingsModal>) + 'static) {
+    let me = me.clone();
+    bridge::action(cx, name, move |p: P, window, cx| {
+        let _ = me.update(cx, |this, cx| f(this, p, window, cx));
+    });
+}
+
+/// An action on one pane's entity (made first if it is not yet).
+fn on_pane<P: DeserializeOwned + 'static, T: 'static>(
+    cx: &mut App,
+    me: &WeakEntity<SettingsModal>,
+    name: &'static str,
+    section: Section,
+    get: fn(&SettingsModal) -> Option<Entity<T>>,
+    f: impl Fn(&mut T, P, &mut Window, &mut Context<T>) + 'static,
+) {
+    let me = me.clone();
+    let f = std::rc::Rc::new(f);
+    bridge::action(cx, name, move |p: P, window, cx| {
+        let f = f.clone();
+        let _ = me.update(cx, |this, cx| {
+            this.ensure(section, cx);
+            if let Some(pane) = get(this) {
+                pane.update(cx, |pane, cx| f(pane, p, window, cx));
             }
-            Section::Plugins => {
-                let state = self.state.clone();
-                self.plugins.get_or_insert_with(|| cx.new(|cx| super::extensions::PluginsSettings::new(state, window, cx))).clone().into_any_element()
-            }
-            Section::Mcp => {
-                let state = self.state.clone();
-                self.mcp.get_or_insert_with(|| cx.new(|cx| super::mcp::McpSettings::new(state, window, cx))).clone().into_any_element()
-            }
-            Section::Repositories => {
-                let state = self.state.clone();
-                self.repo_trust.get_or_insert_with(|| cx.new(|cx| super::repo_trust::RepoTrust::new(state, cx))).clone().into_any_element()
-            }
-            Section::Project => {
-                let state = self.state.clone();
-                let q = self.query.clone();
-                let v = self.project.get_or_insert_with(|| cx.new(|cx| super::settings_extra::ProjectSettings::new(state, window, cx))).clone();
-                v.update(cx, |e, _| e.query = q);
-                v.into_any_element()
-            }
-            Section::Notifications => {
-                let state = self.state.clone();
-                let q = self.query.clone();
-                let v = self.notifications.get_or_insert_with(|| cx.new(|cx| super::settings_extra::NotificationsSettings::new(state, cx))).clone();
-                v.update(cx, |e, _| e.query = q);
-                v.into_any_element()
-            }
-            Section::Appearance => self.appearance(window, cx),
-            Section::Terminal => {
-                let state = self.state.clone();
-                let q = self.query.clone();
-                let v = self.terminal.get_or_insert_with(|| cx.new(|cx| super::terminal_settings::TerminalSettingsPane::new(state, window, cx))).clone();
-                v.update(cx, |e, _| e.query = q);
-                v.into_any_element()
-            }
-            Section::Integrations => {
-                let state = self.state.clone();
-                let q = self.query.clone();
-                let v = self.integrations.get_or_insert_with(|| cx.new(|cx| super::integrations::IntegrationsSettings::new(state, window, cx))).clone();
-                v.update(cx, |e, _| e.query = q);
-                v.into_any_element()
-            }
-            Section::Shortcuts => self.shortcuts(cx),
-            Section::Cleanup => {
-                let state = self.state.clone();
-                let q = self.query.clone();
-                let v = self.cleanup.get_or_insert_with(|| cx.new(|cx| super::cleanup::CleanupSettings::new(state, cx))).clone();
-                v.update(cx, |e, _| e.query = q);
-                v.into_any_element()
-            }
-            Section::Machines => {
-                let state = self.state.clone();
-                let q = self.query.clone();
-                let v = self.machines.get_or_insert_with(|| cx.new(|cx| super::machines::MachinesSettings::new(state, window, cx))).clone();
-                v.update(cx, |e, _| e.query = q);
-                v.into_any_element()
-            }
-        };
-        // Dialogs keep their size; this one can be dragged larger or
-        // smaller by its right and bottom edges or the corner (remembered;
-        // double-click the corner for the default size).
-        if self.size_dirty && !cx.has_active_drag() {
-            self.size_dirty = false;
-            self.state.read(cx).save_prefs();
+        });
+    });
+}
+
+/// A pane's topic: its snapshot, built from the dialog (null while closed).
+fn pane_topic(cx: &mut App, me: &WeakEntity<SettingsModal>, state: &Entity<AppState>, name: &'static str, f: fn(&SettingsModal, &App) -> Value) {
+    let me = me.clone();
+    bridge::topic(cx, name, move |cx| me.upgrade().map(|m| f(m.read(cx), cx)).unwrap_or(Value::Null));
+    bridge::watch(cx, name, state);
+}
+
+fn snap<T: 'static>(slot: &Option<Entity<T>>, cx: &App, f: fn(&T, &App) -> Value) -> Value {
+    slot.as_ref().map(|e| f(e.read(cx), cx)).unwrap_or(Value::Null)
+}
+
+/// Every pane's topic.
+const TOPICS: [&str; 13] = ["set.general", "set.agents", "set.appearance", "set.skills", "set.plugins", "set.mcp", "set.integrations", "set.machines", "set.repos", "set.project", "set.notifications", "set.shortcuts", "set.terminal"];
+
+/// Topics and actions of every pane.
+fn register(me: &WeakEntity<SettingsModal>, state: &Entity<AppState>, cx: &mut App) {
+    pane_topic(cx, me, state, "set.general", |m, cx| m.general_snapshot(cx));
+    pane_topic(cx, me, state, "set.agents", |m, cx| m.agents_snapshot(cx));
+    pane_topic(cx, me, state, "set.appearance", |m, cx| m.appearance_snapshot(cx));
+    pane_topic(cx, me, state, "set.skills", |m, cx| snap(&m.skills, cx, |p, cx| p.snapshot(cx)));
+    pane_topic(cx, me, state, "set.plugins", |m, cx| snap(&m.plugins, cx, |p, cx| p.snapshot(cx)));
+    pane_topic(cx, me, state, "set.mcp", |m, cx| snap(&m.mcp, cx, |p, cx| p.snapshot(cx)));
+    pane_topic(cx, me, state, "set.integrations", |m, cx| snap(&m.integrations, cx, |p, cx| p.snapshot(cx)));
+    pane_topic(cx, me, state, "set.machines", |m, cx| snap(&m.machines, cx, |p, cx| p.snapshot(cx)));
+    pane_topic(cx, me, state, "set.repos", |m, cx| snap(&m.repo_trust, cx, |p, cx| p.snapshot(cx)));
+    pane_topic(cx, me, state, "set.project", |m, cx| snap(&m.project, cx, |p, cx| p.snapshot(cx)));
+    pane_topic(cx, me, state, "set.notifications", |m, cx| snap(&m.notifications, cx, |p, cx| p.snapshot(cx)));
+    pane_topic(cx, me, state, "set.shortcuts", |m, cx| snap(&m.shortcuts, cx, |p, cx| p.snapshot(cx)));
+    pane_topic(cx, me, state, "set.terminal", |m, cx| snap(&m.terminal, cx, |p, cx| p.snapshot(cx)));
+
+    on(cx, me, "set.section", |this, a: SectionArg, _, cx| {
+        if let Some(s) = Section::from_key(&a.key) {
+            this.show(s, cx);
         }
-        let viewport = window.viewport_size();
-        let viewport = (f32::from(viewport.width), f32::from(viewport.height));
-        let (w, h) = fit_size(self.state.read(cx).prefs.settings_size.unwrap_or(DEFAULT_SIZE), viewport);
-        let handle = |id: &'static str, edge: Edge| {
-            hit(id)
-                .absolute()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |this, ev: &MouseDownEvent, _, _| this.resize_from = Some(((f32::from(ev.position.x), f32::from(ev.position.y)), (w, h)))),
-                )
-                .on_drag(SettingsResize(edge), |_, _, _, cx| cx.new(|_| NoGhost))
-        };
-        let handles = [
-            handle("settings-resize-right", Edge::Right).top_0().bottom(px(14.)).right_0().w(px(5.)).cursor(CursorStyle::ResizeColumn),
-            handle("settings-resize-bottom", Edge::Bottom).left_0().right(px(14.)).bottom_0().h(px(5.)).cursor(CursorStyle::ResizeRow),
-            handle("settings-resize-corner", Edge::Corner).right_0().bottom_0().size(px(14.)).cursor(CursorStyle::ResizeUpLeftDownRight).on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
-                if ev.click_count() > 1 {
-                    this.state.update(cx, |s, _| {
-                        s.prefs.settings_size = None;
-                        s.save_prefs();
-                    });
-                    cx.notify();
-                }
-            })),
-        ];
-        modal(cx)
-            .id("settings")
-            .relative()
-            .w(px(w))
-            .h(px(h))
-            .flex_row()
-            .on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<SettingsResize>, _, cx| {
-                let edge = ev.drag(cx).0;
-                let Some((from, start)) = this.resize_from else { return };
-                let pointer = (f32::from(ev.event.position.x), f32::from(ev.event.position.y));
-                let size = fit_size(dragged_size(edge, start, from, pointer), viewport);
-                this.state.update(cx, |s, _| s.prefs.settings_size = Some(size));
-                this.size_dirty = true;
-                cx.notify();
-            }))
-            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    cx.emit(SettingsEvent::Close);
-                }
-            }))
-            .child(nav)
-            .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .child(
-                        row()
-                            .h(px(56.))
-                            .flex_none()
-                            .pl(px(24.))
-                            .pr(px(12.))
-                            .border_b_1()
-                            .border_color(p.line)
-                            .child(div().flex_1().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t(current.key())))
-                            .child(icon_button_sized("set-close", IconName::X, t("common.close"), 28., 14., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(SettingsEvent::Close)))),
-                    )
-                    .child(div().id("settings-body").flex_1().min_h_0().overflow_y_scrollbar().child(body)),
-            )
-            .children(handles)
+    });
+    on(cx, me, "set.search", |this, a: TextArg, _, cx| this.search(a.text, cx));
+    on(cx, me, "set.general", |this, op: GeneralOp, window, cx| this.general_act(op, window, cx));
+    on(cx, me, "set.appearance", |this, op: AppearanceOp, window, cx| this.appearance_act(op, window, cx));
+    on(cx, me, "set.agents", |this, op: AgentsOp, _, cx| this.agents_act(op, cx));
+    on_pane(cx, me, "set.extras", Section::General, |m| m.general_extra.clone(), |p, op, window, cx| p.act(op, window, cx));
+    on_pane(cx, me, "set.updates", Section::General, |m| m.updates.clone(), |p, op, window, cx| p.act(op, window, cx));
+    on_pane(cx, me, "set.accounts", Section::Agents, |m| m.accounts.clone(), |p, op, _, cx| p.act(op, cx));
+    on_pane(cx, me, "set.skills", Section::Skills, |m| m.skills.clone(), |p, op, _, cx| p.act(op, cx));
+    on_pane(cx, me, "set.plugins", Section::Plugins, |m| m.plugins.clone(), |p, op, _, cx| p.act(op, cx));
+    on_pane(cx, me, "set.mcp", Section::Mcp, |m| m.mcp.clone(), |p, op, _, cx| p.act(op, cx));
+    on_pane(cx, me, "set.integrations", Section::Integrations, |m| m.integrations.clone(), |p, op, _, cx| p.act(op, cx));
+    on_pane(cx, me, "set.machines", Section::Machines, |m| m.machines.clone(), |p, op, _, cx| p.act(op, cx));
+    on_pane(cx, me, "set.repos", Section::Repositories, |m| m.repo_trust.clone(), |p, op, _, cx| p.act(op, cx));
+    on_pane(cx, me, "set.project", Section::Project, |m| m.project.clone(), |p, op, window, cx| p.act(op, window, cx));
+    on_pane(cx, me, "set.notifications", Section::Notifications, |m| m.notifications.clone(), |p, op, window, cx| p.act(op, window, cx));
+    on_pane(cx, me, "set.shortcuts", Section::Shortcuts, |m| m.shortcuts.clone(), |p, op, _, cx| p.act(op, cx));
+    on_pane(cx, me, "set.terminal", Section::Terminal, |m| m.terminal.clone(), |p, op, _, cx| p.act(op, cx));
+}
+
+impl Render for SettingsModal {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let me = cx.entity().downgrade();
+        jsui::surface("settings", "settings-surface").props(self.props()).on("close", move |_, _, cx| {
+            let _ = me.update(cx, |_, cx| cx.emit(SettingsEvent::Close));
+        })
     }
 }
 

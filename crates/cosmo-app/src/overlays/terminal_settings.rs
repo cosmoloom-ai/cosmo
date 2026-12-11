@@ -7,33 +7,27 @@
 //! login-shell mode and the new-terminal folder; the floating terminal's
 //! folder and the running-terminal limit; Windows' administrator mode; and
 //! Quick Commands (global, or the workspace's own).
+//!
+//! The Rust half of `ui/settings/terminal.js`: the work, a `snapshot` and
+//! an `act`.
 
 use crate::state::AppState;
 use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::term_settings::{self, CursorStyle, NewCwd, QuickCommand, ShellChoice, ShellMode, TerminalSettings};
 use cosmo_core::term_themes::{self, NamedTheme};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 pub struct TerminalSettingsPane {
     state: Entity<AppState>,
-    /// Settings search: rows without the words are left out.
-    pub query: String,
-    font: Entity<InputState>,
-    custom_shell: Entity<InputState>,
-    shell_args: Entity<InputState>,
-    cwd_path: Entity<InputState>,
-    floating_cwd: Entity<InputState>,
-    scrollback: Entity<InputState>,
-    qc_label: Entity<InputState>,
-    qc_command: Entity<InputState>,
+    /// Bumped when the text settings' fields show the settings again (an
+    /// import changed the font) and when the Quick Command fields clear.
+    rev: u64,
+    qc_rev: u64,
     /// Quick Commands: the workspace's own list instead of the global one.
     project_scope: bool,
-    theme_menu: bool,
-    /// The font field shows the settings' value again (after an import).
-    refresh_font: bool,
     elevated: Option<bool>,
     _subs: Vec<Subscription>,
 }
@@ -49,50 +43,40 @@ enum Field {
     Scrollback,
 }
 
-impl TerminalSettingsPane {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let s = term_settings::get();
-        let input = |value: String, placeholder: String, window: &mut Window, cx: &mut Context<Self>| cx.new(|cx| InputState::new(window, cx).default_value(value).placeholder(placeholder));
-        let font = input(s.font_family.clone(), t("tset.font_bundled"), window, cx);
-        let custom_shell = input(s.custom_shell.clone(), t("tset.custom_shell_placeholder"), window, cx);
-        let shell_args = input(s.shell_args.join(" "), t("tset.shell_args_placeholder"), window, cx);
-        let cwd_path = input(s.cwd_path.clone(), t("tset.folder_placeholder"), window, cx);
-        let floating_cwd = input(s.floating_cwd.clone(), "~".into(), window, cx);
-        let scrollback = input(s.scrollback_lines.to_string(), "10000".into(), window, cx);
-        let qc_label = input(String::new(), t("tset.qc_label"), window, cx);
-        let qc_command = input(String::new(), t("tset.qc_command"), window, cx);
-        let mut subs = Vec::new();
-        for (field, entity) in [
-            (Field::Font, &font),
-            (Field::CustomShell, &custom_shell),
-            (Field::ShellArgs, &shell_args),
-            (Field::CwdPath, &cwd_path),
-            (Field::FloatingCwd, &floating_cwd),
-            (Field::Scrollback, &scrollback),
-        ] {
-            subs.push(cx.subscribe(entity, move |_, input, ev: &InputEvent, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) {
-                    let v = input.read(cx).value().to_string();
-                    save_field(field, &v);
-                    cx.notify();
-                }
-            }));
-        }
-        subs.push(cx.subscribe_in(&qc_command, window, |this, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
-                this.add_quick_command(window, cx);
-            }
-        }));
-        subs.push(cx.observe(&state, |_, _, cx| cx.notify()));
-        Self { state, query: String::new(), font, custom_shell, shell_args, cwd_path, floating_cwd, scrollback, qc_label, qc_command, project_scope: false, theme_menu: false, refresh_font: false, elevated: cosmo_core::shells::is_elevated(), _subs: subs }
-    }
+const CURSORS: [(CursorStyle, &str); 4] = [(CursorStyle::Default, "tset.cursor_default"), (CursorStyle::Block, "tset.cursor_block"), (CursorStyle::Bar, "tset.cursor_bar"), (CursorStyle::Underline, "tset.cursor_underline")];
+const MODES: [(ShellMode, &str); 3] = [(ShellMode::Auto, "tset.mode_auto"), (ShellMode::Login, "tset.mode_login"), (ShellMode::NonLogin, "tset.mode_non_login")];
+const CWDS: [(NewCwd, &str); 4] = [(NewCwd::Follow, "tset.cwd_follow"), (NewCwd::Workspace, "tset.cwd_workspace"), (NewCwd::Home, "tset.cwd_home"), (NewCwd::Path, "tset.cwd_path")];
 
-    fn row(&self, label: String, control: impl IntoElement, cx: &App) -> Div {
-        let p = pal(cx);
-        if !self.query.trim().is_empty() && !super::settings_extra::matches(&label, &self.query) && !super::settings_extra::matches(&t("settings.terminal"), &self.query) {
-            return div();
-        }
-        row().min_h(px(56.)).py(px(8.)).flex_none().px(px(24.)).gap(px(16.)).border_b_1().border_color(p.line).child(div().flex_1().text_size(px(13.)).text_color(p.fg).child(label)).child(control)
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum TermOp {
+    /// A stepper: `what` = size | line | zoom | speed | limit.
+    Step { what: String, up: bool },
+    Cursor { v: String },
+    Theme { name: String },
+    Ghostty,
+    Warp,
+    Yaml,
+    /// A switch, by its setting.
+    Toggle { what: String },
+    Shell { v: String },
+    Mode { v: String },
+    Cwd { v: String },
+    Admin,
+    Scope { project: bool },
+    QcEnter { i: usize },
+    QcCopy { i: usize },
+    QcDel { i: usize },
+    QcAdd { label: String, command: String },
+    /// A text setting, saved on Enter and when its field is left:
+    /// font | custom_shell | shell_args | cwd_path | floating_cwd | scrollback.
+    Text { what: String, text: String },
+}
+
+impl TerminalSettingsPane {
+    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        let subs = vec![cx.observe(&state, |_, _, cx| cx.notify())];
+        Self { state, rev: 0, qc_rev: 0, project_scope: false, elevated: cosmo_core::shells::is_elevated(), _subs: subs }
     }
 
     fn set(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut TerminalSettings)) {
@@ -134,7 +118,8 @@ impl TerminalSettingsPane {
                                 _ => s.cursor_style,
                             };
                         });
-                        this.refresh_font = true;
+                        // The font field shows the imported font.
+                        this.rev += 1;
                         this.apply_theme(cx);
                         (tf("tset.ghostty_done", &[("theme", &name.unwrap_or_else(|| t("tset.theme_cosmo")))]), false)
                     }
@@ -218,17 +203,16 @@ impl TerminalSettingsPane {
         cx.notify();
     }
 
-    fn add_quick_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let label = self.qc_label.read(cx).value().trim().to_string();
-        let command = self.qc_command.read(cx).value().trim().to_string();
+    fn add_quick_command(&mut self, label: String, command: String, cx: &mut Context<Self>) {
+        let label = label.trim().to_string();
+        let command = command.trim().to_string();
         if command.is_empty() {
             return;
         }
         let mut list = self.quick_list(cx);
         list.push(QuickCommand { label, command, enter: true });
         self.save_quick(list, cx);
-        self.qc_label.update(cx, |i, cx| i.set_value("", window, cx));
-        self.qc_command.update(cx, |i, cx| i.set_value("", window, cx));
+        self.qc_rev += 1;
     }
 
     fn restart_elevated(&mut self, cx: &mut Context<Self>) {
@@ -251,58 +235,162 @@ impl TerminalSettingsPane {
         .detach();
     }
 
-    fn stepper(&self, id: &'static str, value: String, minus: impl Fn(&mut TerminalSettings) + 'static, plus: impl Fn(&mut TerminalSettings) + 'static, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        row()
-            .gap(px(4.))
-            .child(icon_button_sized(SharedString::from(format!("{id}-minus")), IconName::Minus, t("tset.less"), 26., 13., cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, &minus))))
-            .child(div().min_w(px(56.)).text_center().text_size(px(13.)).text_color(p.fg).child(value))
-            .child(icon_button_sized(SharedString::from(format!("{id}-plus")), IconName::Plus, t("tset.more"), 26., 13., cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, &plus))))
-            .into_any_element()
+    fn step(&mut self, what: &str, up: bool, cx: &mut Context<Self>) {
+        self.set(cx, |s| match (what, up) {
+            ("size", false) => s.font_size = (s.font_size - 1.).max(term_settings::MIN_FONT),
+            ("size", true) => s.font_size = (s.font_size + 1.).min(term_settings::MAX_FONT),
+            ("line", false) => s.line_height = round1(s.line_height - 0.1),
+            ("line", true) => s.line_height = round1(s.line_height + 0.1),
+            ("zoom", false) => s.zoom = round1(s.zoom - 0.1),
+            ("zoom", true) => s.zoom = round1(s.zoom + 0.1),
+            ("speed", false) => s.scroll_speed = (round1(s.scroll_speed - 0.25)).max(0.1),
+            ("speed", true) => s.scroll_speed = (s.scroll_speed + 0.25).min(5.),
+            ("limit", false) => s.max_terminals = if s.max_terminals <= 1 { 0 } else { s.max_terminals.saturating_sub(8).max(1) },
+            ("limit", true) => s.max_terminals = if s.max_terminals == 0 { 8 } else { (s.max_terminals + 8).min(4096) },
+            _ => {}
+        });
     }
 
-    fn field(&self, input: &Entity<InputState>, width: f32, window: &Window, cx: &App) -> AnyElement {
-        div().w(px(width)).child(text_field(input, is_focused(input, window, cx), cx)).into_any_element()
+    fn toggle(&mut self, what: &str, cx: &mut Context<Self>) {
+        self.set(cx, |s| match what {
+            "copy_on_select" => s.copy_on_select = !s.copy_on_select,
+            "copied_toast" => s.copied_toast = !s.copied_toast,
+            "clipboard_write" => s.clipboard_write = !s.clipboard_write,
+            "inline_images" => s.inline_images = !s.inline_images,
+            "link_actions" => s.link_actions = !s.link_actions,
+            "right_clicks" => s.right_click_to_programs = !s.right_click_to_programs,
+            "pane_veil" => s.pane_veil = !s.pane_veil,
+            "option_as_alt" => s.option_as_alt = !s.option_as_alt,
+            _ => {}
+        });
     }
 
-    fn switch_row(&self, id: &'static str, label: &str, on: bool, f: fn(&mut TerminalSettings), cx: &mut Context<Self>) -> Div {
-        self.row(t(label), switch(id, on, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, f))), cx)
-    }
-
-    fn theme_picker(&self, s: &TerminalSettings, cx: &mut Context<Self>) -> AnyElement {
-        let current = if s.theme.is_empty() { t("tset.theme_cosmo") } else { s.theme.clone() };
+    pub fn snapshot(&self, cx: &App) -> Value {
+        let s = term_settings::get();
         let mut names: Vec<String> = vec![String::new()];
         names.extend(term_themes::builtin().into_iter().map(|t| t.name));
         names.extend(s.imported_themes.iter().map(|t| t.name.clone()).filter(|n| !term_themes::builtin().iter().any(|b| &b.name == n)));
-        let picked = s.theme.clone();
-        let items: Vec<AnyElement> = names
+        let themes: Vec<Value> = names.into_iter().map(|n| json!({ "label": if n.is_empty() { t("tset.theme_cosmo") } else { n.clone() }, "on": n == s.theme, "name": n })).collect();
+        let shells: Vec<Value> = cosmo_core::shells::shell_choices()
             .into_iter()
-            .enumerate()
-            .map(|(i, name)| {
-                let label = if name.is_empty() { t("tset.theme_cosmo") } else { name.clone() };
-                let on = name == picked;
-                menu_item(("tset-theme", i), label, on, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let name = name.clone();
-                        this.theme_menu = false;
-                        this.set(cx, |s| s.theme = name);
-                        this.apply_theme(cx);
-                    }))
-                    .into_any_element()
-            })
+            .map(|(c, ok)| json!({ "id": format!("{c:?}"), "label": crate::places::terminal::shell_choice_label(c), "on": s.shell == c, "ok": ok == Some(true) }))
             .collect();
-        col()
-            .child(dropdown("tset-theme", current, Some(IconName::Palette), cx).on_click(cx.listener(|this, _, _, cx| {
-                this.theme_menu = !this.theme_menu;
-                cx.notify();
-            })))
-            .when(self.theme_menu, |d| {
-                d.child(menu_w(items, 220., cx.listener(|this, _, _, cx| {
-                    this.theme_menu = false;
-                    cx.notify();
-                }), cx))
-            })
-            .into_any_element()
+        let pick = |list: &[(&str, bool)]| list.iter().map(|(k, on)| json!({ "id": k, "label": t(k), "on": on })).collect::<Vec<_>>();
+        let has_ws = self.state.read(cx).ws.is_some();
+        let quick: Vec<Value> = self.quick_list(cx).into_iter().map(|q| json!({ "label": if q.label.is_empty() { q.command.clone() } else { q.label.clone() }, "command": q.command, "enter": q.enter })).collect();
+        json!({
+            "rev": self.rev,
+            "qc_rev": self.qc_rev,
+            "text": {
+                "font": s.font_family,
+                "custom_shell": s.custom_shell,
+                "shell_args": s.shell_args.join(" "),
+                "cwd_path": s.cwd_path,
+                "floating_cwd": s.floating_cwd,
+                "scrollback": s.scrollback_lines.to_string(),
+            },
+            "size": format!("{:.0} px", s.font_size),
+            "line": format!("{:.0}%", s.line_height * 100.),
+            "zoom": format!("{:.0}%", s.zoom * 100.),
+            "speed": format!("{:.0}%", s.scroll_speed * 100.),
+            "limit": if s.max_terminals == 0 { tf("tset.limit_auto", &[("n", &s.terminal_limit().to_string())]) } else { s.max_terminals.to_string() },
+            "cursors": pick(&CURSORS.map(|(c, k)| (k, s.cursor_style == c))),
+            "modes": pick(&MODES.map(|(m, k)| (k, s.shell_mode == m))),
+            "cwds": pick(&CWDS.map(|(c, k)| (k, s.new_cwd == c))),
+            "theme": if s.theme.is_empty() { t("tset.theme_cosmo") } else { s.theme.clone() },
+            "themes": themes,
+            "switches": {
+                "copy_on_select": s.copy_on_select,
+                "copied_toast": s.copied_toast,
+                "clipboard_write": s.clipboard_write,
+                "inline_images": s.inline_images,
+                "link_actions": s.link_actions,
+                "right_clicks": s.right_click_to_programs,
+                "pane_veil": s.pane_veil,
+                "option_as_alt": s.option_as_alt,
+            },
+            "mac": cfg!(target_os = "macos"),
+            "windows": cfg!(windows),
+            "shells": shells,
+            "custom_shell": s.shell == ShellChoice::Custom,
+            "cwd_path": s.new_cwd == NewCwd::Path,
+            "admin": match self.elevated { Some(true) => "yes", Some(false) => "no", None => "unknown" },
+            "has_ws": has_ws,
+            "project_scope": self.project_scope,
+            "quick": quick,
+        })
+    }
+
+    pub fn act(&mut self, op: TermOp, cx: &mut Context<Self>) {
+        match op {
+            TermOp::Step { what, up } => self.step(&what, up, cx),
+            TermOp::Cursor { v } => {
+                if let Some((c, _)) = CURSORS.iter().find(|(_, k)| *k == v) {
+                    let c = *c;
+                    self.set(cx, |s| s.cursor_style = c);
+                }
+            }
+            TermOp::Theme { name } => {
+                self.set(cx, |s| s.theme = name);
+                self.apply_theme(cx);
+            }
+            TermOp::Ghostty => self.import_ghostty(cx),
+            TermOp::Warp => self.import_warp(cx),
+            TermOp::Yaml => self.import_yaml(cx),
+            TermOp::Toggle { what } => self.toggle(&what, cx),
+            TermOp::Shell { v } => {
+                if let Some((c, _)) = cosmo_core::shells::shell_choices().into_iter().find(|(c, ok)| format!("{c:?}") == v && *ok == Some(true)) {
+                    self.set(cx, |s| s.shell = c);
+                }
+            }
+            TermOp::Mode { v } => {
+                if let Some((m, _)) = MODES.iter().find(|(_, k)| *k == v) {
+                    let m = *m;
+                    self.set(cx, |s| s.shell_mode = m);
+                }
+            }
+            TermOp::Cwd { v } => {
+                if let Some((c, _)) = CWDS.iter().find(|(_, k)| *k == v) {
+                    let c = *c;
+                    self.set(cx, |s| s.new_cwd = c);
+                }
+            }
+            TermOp::Admin => self.restart_elevated(cx),
+            TermOp::Scope { project } => self.project_scope = project && self.state.read(cx).ws.is_some(),
+            TermOp::QcEnter { i } => {
+                let mut list = self.quick_list(cx);
+                if let Some(q) = list.get_mut(i) {
+                    q.enter = !q.enter;
+                }
+                self.save_quick(list, cx);
+            }
+            TermOp::QcCopy { i } => {
+                if let Some(q) = self.quick_list(cx).get(i) {
+                    cx.write_to_clipboard(ClipboardItem::new_string(q.command.clone()));
+                }
+            }
+            TermOp::QcDel { i } => {
+                let mut list = self.quick_list(cx);
+                if i < list.len() {
+                    list.remove(i);
+                }
+                self.save_quick(list, cx);
+            }
+            TermOp::QcAdd { label, command } => self.add_quick_command(label, command, cx),
+            TermOp::Text { what, text } => {
+                let field = match what.as_str() {
+                    "font" => Field::Font,
+                    "custom_shell" => Field::CustomShell,
+                    "shell_args" => Field::ShellArgs,
+                    "cwd_path" => Field::CwdPath,
+                    "floating_cwd" => Field::FloatingCwd,
+                    "scrollback" => Field::Scrollback,
+                    _ => return,
+                };
+                save_field(field, &text);
+            }
+        }
+        cx.notify();
     }
 }
 
@@ -337,149 +425,4 @@ fn save_field(field: Field, v: &str) {
 
 fn round1(v: f32) -> f32 {
     (v * 10.).round() / 10.
-}
-
-impl Render for TerminalSettingsPane {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let s = term_settings::get();
-        if std::mem::take(&mut self.refresh_font) {
-            let font = s.font_family.clone();
-            self.font.update(cx, |i, cx| i.set_value(font, window, cx));
-        }
-        let mac = cfg!(target_os = "macos");
-        let windows = cfg!(windows);
-
-        let cursor = segmented(cx).children([(CursorStyle::Default, "tset.cursor_default"), (CursorStyle::Block, "tset.cursor_block"), (CursorStyle::Bar, "tset.cursor_bar"), (CursorStyle::Underline, "tset.cursor_underline")].into_iter().map(|(c, key)| {
-            seg(SharedString::from(key), t(key), s.cursor_style == c, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, |s| s.cursor_style = c)))
-        }));
-        let shells = segmented(cx).children(cosmo_core::shells::shell_choices().into_iter().map(|(c, ok)| {
-            let label = crate::places::terminal::shell_choice_label(c);
-            let id = SharedString::from(format!("tset-shell-{c:?}"));
-            seg(id, label, s.shell == c, cx).when(ok != Some(true), |d| d.opacity(0.45)).when(ok == Some(true), |d| d.on_click(cx.listener(move |this, _, _, cx| this.set(cx, |s| s.shell = c))))
-        }));
-        let mode = segmented(cx).children([(ShellMode::Auto, "tset.mode_auto"), (ShellMode::Login, "tset.mode_login"), (ShellMode::NonLogin, "tset.mode_non_login")].into_iter().map(|(m, key)| {
-            seg(SharedString::from(key), t(key), s.shell_mode == m, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, |s| s.shell_mode = m)))
-        }));
-        let cwd = segmented(cx).children([(NewCwd::Follow, "tset.cwd_follow"), (NewCwd::Workspace, "tset.cwd_workspace"), (NewCwd::Home, "tset.cwd_home"), (NewCwd::Path, "tset.cwd_path")].into_iter().map(|(c, key)| {
-            seg(SharedString::from(key), t(key), s.new_cwd == c, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, |s| s.new_cwd = c)))
-        }));
-        let theme = self.theme_picker(&s, cx);
-        let imports = row()
-            .gap(px(6.))
-            .child(btn("tset-ghostty", t("tset.import_ghostty"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| this.import_ghostty(cx))))
-            .child(btn("tset-warp", t("tset.import_warp"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| this.import_warp(cx))))
-            .child(btn("tset-yaml", t("tset.import_yaml"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| this.import_yaml(cx))));
-        let limit = s.terminal_limit();
-        let limit_text = if s.max_terminals == 0 { tf("tset.limit_auto", &[("n", &limit.to_string())]) } else { s.max_terminals.to_string() };
-
-        let mut body = col()
-            .child(self.row(t("tset.font"), self.field(&self.font, 220., window, cx), cx))
-            .child(self.row(t("tset.font_size"), self.stepper("tset-size", format!("{:.0} px", s.font_size), |s| s.font_size = (s.font_size - 1.).max(term_settings::MIN_FONT), |s| s.font_size = (s.font_size + 1.).min(term_settings::MAX_FONT), cx), cx))
-            .child(self.row(t("tset.line_height"), self.stepper("tset-line", format!("{:.0}%", s.line_height * 100.), |s| s.line_height = round1(s.line_height - 0.1), |s| s.line_height = round1(s.line_height + 0.1), cx), cx))
-            .child(self.row(t("tset.zoom"), self.stepper("tset-zoom", format!("{:.0}%", s.zoom * 100.), |s| s.zoom = round1(s.zoom - 0.1), |s| s.zoom = round1(s.zoom + 0.1), cx), cx))
-            .child(self.row(t("tset.cursor"), cursor, cx))
-            .child(self.row(t("tset.theme"), theme, cx))
-            .child(self.row(t("tset.import"), imports, cx))
-            .child(self.switch_row("tset-copy-select", "tset.copy_on_select", s.copy_on_select, |s| s.copy_on_select = !s.copy_on_select, cx))
-            .child(self.switch_row("tset-copied", "tset.copied_toast", s.copied_toast, |s| s.copied_toast = !s.copied_toast, cx))
-            .child(self.switch_row("tset-osc52", "tset.clipboard_write", s.clipboard_write, |s| s.clipboard_write = !s.clipboard_write, cx))
-            .child(self.switch_row("tset-images", "tset.inline_images", s.inline_images, |s| s.inline_images = !s.inline_images, cx))
-            .child(self.switch_row("tset-links", "tset.link_actions", s.link_actions, |s| s.link_actions = !s.link_actions, cx))
-            .child(self.switch_row("tset-right", "tset.right_clicks", s.right_click_to_programs, |s| s.right_click_to_programs = !s.right_click_to_programs, cx))
-            .child(self.switch_row("tset-veil", "tset.pane_veil", s.pane_veil, |s| s.pane_veil = !s.pane_veil, cx))
-            .child(self.row(t("tset.scroll_speed"), self.stepper("tset-speed", format!("{:.0}%", s.scroll_speed * 100.), |s| s.scroll_speed = (round1(s.scroll_speed - 0.25)).max(0.1), |s| s.scroll_speed = (s.scroll_speed + 0.25).min(5.), cx), cx))
-            .child(self.row(t("tset.scrollback"), self.field(&self.scrollback, 120., window, cx), cx));
-        if mac {
-            body = body.child(self.switch_row("tset-option-alt", "tset.option_as_alt", s.option_as_alt, |s| s.option_as_alt = !s.option_as_alt, cx));
-        }
-        body = body.child(self.row(t("tset.shell"), shells, cx));
-        if s.shell == ShellChoice::Custom {
-            body = body.child(self.row(t("tset.custom_shell"), self.field(&self.custom_shell, 260., window, cx), cx)).child(self.row(t("tset.shell_args"), self.field(&self.shell_args, 260., window, cx), cx));
-        }
-        if !windows {
-            body = body.child(self.row(t("tset.shell_mode"), mode, cx));
-        }
-        body = body.child(self.row(t("tset.new_cwd"), cwd, cx));
-        if s.new_cwd == NewCwd::Path {
-            body = body.child(self.row(t("tset.cwd_folder"), self.field(&self.cwd_path, 260., window, cx), cx));
-        }
-        body = body
-            .child(self.row(t("tset.floating_cwd"), self.field(&self.floating_cwd, 200., window, cx), cx))
-            .child(self.row(
-                t("tset.max_terminals"),
-                self.stepper("tset-limit", limit_text, |s| s.max_terminals = if s.max_terminals <= 1 { 0 } else { s.max_terminals.saturating_sub(8).max(1) }, |s| s.max_terminals = if s.max_terminals == 0 { 8 } else { (s.max_terminals + 8).min(4096) }, cx),
-                cx,
-            ));
-        if windows {
-            let status = match self.elevated {
-                Some(true) => tag(t("tset.admin_yes"), Tone::Ok, cx),
-                Some(false) => tag(t("tset.admin_no"), Tone::Neutral, cx),
-                None => tag(t("tset.admin_unknown"), Tone::Neutral, cx),
-            };
-            let control = row().gap(px(8.)).child(status).when(self.elevated != Some(true), |d| d.child(btn("tset-admin", t("tset.admin_restart"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| this.restart_elevated(cx)))));
-            body = body.child(self.row(t("tset.admin"), control, cx));
-        }
-
-        // Quick Commands: label, command, Enter after it; global or
-        // this workspace's.
-        let has_ws = self.state.read(cx).ws.is_some();
-        let scope = segmented(cx)
-            .child(seg("tset-qc-global", t("tset.qc_global"), !self.project_scope, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.project_scope = false;
-                cx.notify();
-            })))
-            .when(has_ws, |d| {
-                d.child(seg("tset-qc-project", t("tset.qc_project"), self.project_scope, cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.project_scope = true;
-                    cx.notify();
-                })))
-            });
-        let list = self.quick_list(cx);
-        let rows: Vec<AnyElement> = list
-            .iter()
-            .enumerate()
-            .map(|(i, q)| {
-                let enter = q.enter;
-                row()
-                    .px(px(24.))
-                    .py(px(6.))
-                    .gap(px(12.))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(ico(IconName::Zap, 13., p.fg3))
-                    .child(div().w(px(140.)).truncate().text_size(px(13.)).text_color(p.fg).child(if q.label.is_empty() { q.command.clone() } else { q.label.clone() }))
-                    .child(div().flex_1().min_w_0().truncate().font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg2).child(q.command.clone()))
-                    .child(div().text_size(px(12.)).text_color(p.fg3).child(t("tset.qc_enter")))
-                    .child(switch(("tset-qc-enter", i), enter, cx).on_click(cx.listener(move |this, _, _, cx| {
-                        let mut list = this.quick_list(cx);
-                        if let Some(q) = list.get_mut(i) {
-                            q.enter = !q.enter;
-                        }
-                        this.save_quick(list, cx);
-                    })))
-                    .child(icon_button_sized(("tset-qc-copy", i), IconName::Copy, t("term.copy"), 24., 13., cx).on_click({
-                        let cmd = q.command.clone();
-                        move |_, _, cx| cx.write_to_clipboard(ClipboardItem::new_string(cmd.clone()))
-                    }))
-                    .child(icon_button_sized(("tset-qc-del", i), IconName::Trash, t("common.remove"), 24., 13., cx).on_click(cx.listener(move |this, _, _, cx| {
-                        let mut list = this.quick_list(cx);
-                        if i < list.len() {
-                            list.remove(i);
-                        }
-                        this.save_quick(list, cx);
-                    })))
-                    .into_any_element()
-            })
-            .collect();
-        let add = row()
-            .px(px(24.))
-            .py(px(10.))
-            .gap(px(8.))
-            .child(self.field(&self.qc_label, 140., window, cx))
-            .child(div().flex_1().child(text_field(&self.qc_command, is_focused(&self.qc_command, window, cx), cx)))
-            .child(btn("tset-qc-add", t("tset.qc_add"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, window, cx| this.add_quick_command(window, cx))));
-        let show_quick = self.query.trim().is_empty() || super::settings_extra::matches(&t("term.quick_commands"), &self.query);
-        body.when(show_quick, |d| d.child(self.row(t("term.quick_commands"), scope, cx)).children(rows).child(add)).child(div().h(px(24.)))
-    }
 }

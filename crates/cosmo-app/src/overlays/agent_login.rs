@@ -12,11 +12,11 @@
 use crate::theme::pal;
 use crate::ui::terminal::TerminalView;
 use crate::ui::*;
+use serde::Serialize;
 use cosmo_core::agent_auth::{self as auth, Action, AuthLaunch, AuthState, Prompted};
 use cosmo_core::config::ProviderSettings;
 use cosmo_core::providers::AgentKind;
 use cosmo_core::term::{self, TermSession};
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
 use std::sync::Arc;
 use std::time::Duration;
@@ -65,6 +65,7 @@ pub fn render(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
         if let Some(old) = cx.global_mut::<Panels>().panel.take() {
             old.update(cx, |p, _| p.stop());
         }
+        register_natives(cx);
         let panel = cx.new(|cx| AgentLogin::new(req, window, cx));
         cx.global_mut::<Panels>().panel = Some(panel);
     }
@@ -89,6 +90,8 @@ pub struct AgentLogin {
     seen: u64,
     /// "Copied" feedback for the link or the code.
     copied: Option<&'static str>,
+    /// The status was being read at the last poll (its end redraws).
+    was_checking: bool,
     focus_pending: bool,
     closed: bool,
     _poll: Task<()>,
@@ -106,6 +109,7 @@ impl AgentLogin {
             exit: None,
             seen: 0,
             copied: None,
+            was_checking: false,
             focus_pending: true,
             closed: false,
             _poll: Task::ready(()),
@@ -158,6 +162,11 @@ impl AgentLogin {
 
     /// New output: look for the link and the code; the end: read the status again.
     fn poll(&mut self, cx: &mut Context<Self>) {
+        let checking = auth::checking(self.req.kind, self.req.account.as_deref());
+        if std::mem::replace(&mut self.was_checking, checking) != checking {
+            settings_changed(cx);
+            cx.notify();
+        }
         let Some(session) = self.session.clone() else { return };
         let generation = session.generation();
         if generation != self.seen {
@@ -203,6 +212,7 @@ impl AgentLogin {
     fn close(&mut self, cx: &mut Context<Self>) {
         self.stop();
         self.check_again();
+        settings_changed(cx);
         self.closed = true;
         cx.refresh_windows();
         cx.notify();
@@ -238,22 +248,13 @@ impl AgentLogin {
             (Action::Login, None) => t("login.hint"),
         }
     }
+}
 
-    /// The status line under the terminal.
-    fn outcome(&self, cx: &App) -> AnyElement {
-        let kind = self.req.kind;
-        let account = self.req.account.as_deref();
-        let running = self.exit.is_none() && self.session.is_some();
-        if running {
-            return busy(t("login.running"), cx).into_any_element();
-        }
-        if auth::checking(kind, account) {
-            return busy(t("login.checking"), cx).into_any_element();
-        }
-        let status = auth::cached(kind, account).unwrap_or_default();
-        let (text, tone) = status_text(&status);
-        row().gap(px(8.)).child(tag(text, tone, cx)).when(self.exit == Some(false), |d| d.child(muted(t("login.ended_error"), cx))).into_any_element()
-    }
+/// Settings › Agents and its Accounts show the status read here.
+fn settings_changed(cx: &mut App) {
+    cx.defer(|cx| {
+        crate::jsui::bridge::changed(cx, "set.agents");
+    });
 }
 
 /// A status as a tag: its words and tone.
@@ -276,9 +277,74 @@ fn dirs_home() -> Option<std::path::PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from)
 }
 
+/// What the panel's script shows (`ui/surfaces/login.js`).
+#[derive(Serialize)]
+struct Props {
+    title: String,
+    agent: &'static str,
+    hint: String,
+    /// The slash command an agent signs in with inside its own UI.
+    slash: Option<String>,
+    url: Option<String>,
+    code: Option<String>,
+    copied: Option<&'static str>,
+    error: Option<String>,
+    terminal: bool,
+    running: bool,
+    /// The line under the terminal: working, or the status read.
+    busy: Option<String>,
+    status: Option<(String, &'static str)>,
+    ended_error: bool,
+}
+
+impl AgentLogin {
+    fn props(&self) -> Props {
+        let kind = self.req.kind;
+        let account = self.req.account.as_deref();
+        let running = self.exit.is_none() && self.session.is_some();
+        let checking = auth::checking(kind, account);
+        let busy = if running {
+            Some(t("login.running"))
+        } else if checking {
+            Some(t("login.checking"))
+        } else {
+            None
+        };
+        let status = busy.is_none().then(|| {
+            let (text, tone) = status_text(&auth::cached(kind, account).unwrap_or_default());
+            (text, super::settings::tone(tone))
+        });
+        Props {
+            title: self.title(),
+            agent: kind.id(),
+            hint: self.hint(),
+            slash: self.launch.as_ref().and_then(|l| l.in_agent.clone()).filter(|s| !s.is_empty() && self.exit.is_none()),
+            url: self.found.url.clone(),
+            code: self.found.code.clone(),
+            copied: self.copied,
+            error: self.error.clone(),
+            terminal: self.view.is_some(),
+            running,
+            busy,
+            status,
+            ended_error: self.exit == Some(false),
+        }
+    }
+}
+
+/// The panel's terminal (Rust: it paints itself and owns its keys).
+fn register_natives(cx: &mut App) {
+    super::settings::register_natives(cx);
+    crate::jsui::bridge::native(cx, "login_terminal", |_, _, _, cx| {
+        let view = cx.try_global::<Panels>().and_then(|p| p.panel.clone()).and_then(|p| p.read(cx).view.clone());
+        let Some(v) = view else { return Empty.into_any_element() };
+        let p = pal(cx);
+        hit("login-terminal").size_full().rounded(px(8.)).bg(p.term_bg).border_1().border_color(p.card_line).overflow_hidden().flex().child(div().flex_1().min_h_0().flex().child(v)).into_any_element()
+    });
+}
+
 impl Render for AgentLogin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
         if self.focus_pending
             && let Some(v) = &self.view
         {
@@ -286,69 +352,40 @@ impl Render for AgentLogin {
             let h = v.read(cx).focus_handle(cx);
             window.focus(&h, cx);
         }
-        let close = icon_button("login-close", IconName::X, t("common.close"), cx).on_click(cx.listener(|this, _, _, cx| this.close(cx)));
-        let slash = self.launch.as_ref().and_then(|l| l.in_agent.clone()).filter(|s| !s.is_empty() && self.exit.is_none());
-        let hint = row()
-            .px(px(20.))
-            .py(px(10.))
-            .gap(px(10.))
-            .child(ico(IconName::Info, 14., p.fg3))
-            .child(div().flex_1().min_w_0().whitespace_normal().text_size(px(12.)).text_color(p.fg2).child(self.hint()))
-            .when_some(slash, |d, slash| {
-                let session = self.session.clone();
-                d.child(btn_icon("login-type", IconName::Keyboard, tf("login.type", &[("command", &slash)]), Btn::Secondary, true, cx).on_click(move |_, _, _| {
-                    if let Some(s) = &session {
-                        s.send_message(&slash);
-                    }
-                }))
-            });
-        // The link to open and the code to enter.
-        let link = self.found.url.clone().map(|url| {
-            let (open, copy) = (url.clone(), url.clone());
-            row()
-                .gap(px(8.))
-                .child(ico(IconName::Link, 13., p.fg3))
-                .child(div().flex_1().min_w_0().truncate().font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg2).child(url))
-                .child(btn_icon("login-open-url", IconName::ExternalLink, t("login.open_browser"), Btn::Primary, true, cx).on_click(move |_, _, cx| cx.open_url(&open)))
-                .child(icon_button_sized("login-copy-url", if self.copied == Some("url") { IconName::Check } else { IconName::Copy }, t("login.copy_link"), 24., 13., cx).on_click(cx.listener(move |this, _, _, cx| this.copy("url", copy.clone(), cx))))
-        });
-        let code = self.found.code.clone().map(|code| {
-            let copy = code.clone();
-            row()
-                .gap(px(8.))
-                .child(ico(IconName::KeyRound, 13., p.fg3))
-                .child(div().text_size(px(12.)).text_color(p.fg3).child(t("login.code")))
-                .child(hit("login-code").font_family(crate::fonts::MONO).text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(code))
-                .child(div().flex_1())
-                .child(btn_icon("login-copy-code", if self.copied == Some("code") { IconName::Check } else { IconName::Copy }, if self.copied == Some("code") { t("login.copied") } else { t("login.copy_code") }, Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, _, cx| this.copy("code", copy.clone(), cx))))
-        });
-        let found = (link.is_some() || code.is_some()).then(|| col().mx(px(20.)).mb(px(10.)).p(px(10.)).gap(px(8.)).rounded(px(8.)).bg(p.bg_sunk).children(link).children(code));
-        let body: AnyElement = match (&self.error, &self.view) {
-            (Some(e), _) => div().px(px(20.)).py(px(16.)).text_size(px(13.)).text_color(p.st_err).whitespace_normal().child(e.clone()).into_any_element(),
-            (None, Some(v)) => hit("login-terminal").mx(px(20.)).flex_1().min_h(px(240.)).rounded(px(8.)).bg(p.term_bg).border_1().border_color(p.card_line).overflow_hidden().flex().child(div().flex_1().min_h_0().flex().child(v.clone())).into_any_element(),
-            (None, None) => div().into_any_element(),
+        let me = cx.entity().downgrade();
+        let on = |f: fn(&mut AgentLogin, &mut Context<AgentLogin>)| {
+            let me = me.clone();
+            move |_: serde_json::Value, _: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, f);
+            }
         };
-        let running = self.exit.is_none() && self.session.is_some();
-        let footer = modal_footer(
-            self.outcome(cx),
-            row()
-                .gap(px(8.))
-                .when(!running, |d| d.child(btn_icon("login-recheck", IconName::RefreshCw, t("login.check_again"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.check_again();
-                    cx.notify();
-                }))))
-                .child(btn("login-done", if running { t("common.cancel") } else { t("login.done") }, if running { Btn::Secondary } else { Btn::Primary }, false, cx).on_click(cx.listener(|this, _, _, cx| this.close(cx)))),
-            cx,
-        );
-        modal(cx)
-            .id("login-panel")
-            .debug_selector(|| "login-panel".into())
-            .w(px(760.))
-            .h(px(560.))
-            .child(modal_header(self.title(), Some(agent_glyph(self.req.kind, 18., cx)), None, close, cx))
-            .child(hint)
-            .children(found)
-            .child(col().flex_1().min_h_0().pb(px(12.)).child(body))
-            .child(footer)
+        crate::jsui::surface("login", "login")
+            .props(self.props())
+            .on("close", on(|this, cx| this.close(cx)))
+            .on("type", on(|this, _| {
+                let slash = this.launch.as_ref().and_then(|l| l.in_agent.clone());
+                if let (Some(s), Some(slash)) = (&this.session, slash) {
+                    s.send_message(&slash);
+                }
+            }))
+            .on("open_url", on(|this, cx| {
+                if let Some(url) = &this.found.url {
+                    cx.open_url(url);
+                }
+            }))
+            .on("copy_url", on(|this, cx| {
+                if let Some(url) = this.found.url.clone() {
+                    this.copy("url", url, cx);
+                }
+            }))
+            .on("copy_code", on(|this, cx| {
+                if let Some(code) = this.found.code.clone() {
+                    this.copy("code", code, cx);
+                }
+            }))
+            .on("recheck", on(|this, cx| {
+                this.check_again();
+                cx.notify();
+            }))
     }
 }

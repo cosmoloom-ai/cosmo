@@ -6,14 +6,18 @@
 //! trusted its `.cosmo/worktree.json` scripts and plugin hooks do not run
 //! and agents' own folder-trust prompts are not pre-answered
 //! (`cosmo_core::config::workspace_trust`).
+//!
+//! The Rust half of `ui/settings/repos.js`: the list (read off the UI
+//! thread), a `snapshot` and an `act`.
 
 use crate::state::AppState;
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::config::workspace_trust;
 use cosmo_core::git::same_path;
 use cosmo_core::workspace::RepoCode;
 use gpui_kit::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 #[derive(Clone)]
@@ -30,6 +34,14 @@ pub struct RepoTrust {
     state: Entity<AppState>,
     rows: Vec<Row>,
     loading: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ReposOp {
+    Pretrust,
+    Trust { root: String },
+    Revoke { root: String },
 }
 
 impl RepoTrust {
@@ -68,9 +80,11 @@ impl RepoTrust {
             });
         })
         .detach();
+        cx.notify();
     }
 
-    fn set(&mut self, row: Row, trust: bool, cx: &mut Context<Self>) {
+    fn set(&mut self, root: &str, trust: bool, cx: &mut Context<Self>) {
+        let Some(row) = self.rows.iter().find(|r| r.root.display().to_string() == root).cloned() else { return };
         let res = workspace_trust::set_trusted(&row.root, trust);
         self.state.update(cx, |s, cx| {
             match res {
@@ -88,69 +102,35 @@ impl RepoTrust {
         self.load(cx);
     }
 
-    fn row(&self, i: usize, r: &Row, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
+    pub fn snapshot(&self, cx: &App) -> Value {
         let short = |c: &str| {
             let c = c.trim();
             if c.chars().count() > 160 { format!("{}…", c.chars().take(160).collect::<String>()) } else { c.to_string() }
         };
-        let mut lines: Vec<String> = vec![];
-        lines.extend(r.code.setup.iter().map(|c| tf("trust.setup", &[("cmd", &short(c))])));
-        lines.extend(r.code.archive.iter().map(|c| tf("trust.archive", &[("cmd", &short(c))])));
-        lines.extend(r.code.hooks.iter().map(|(id, ev, c)| tf("trust.hook", &[("plugin", id), ("event", ev), ("cmd", &short(c))])));
-        let status = if r.trusted { tag(t("rt.trusted"), Tone::Ok, cx) } else { tag(t("rt.not_trusted"), Tone::Neutral, cx) };
-        let item = r.clone();
-        let action = if r.trusted {
-            btn(("rt-revoke", i), t("rt.revoke"), Btn::Ghost, true, cx).on_click(cx.listener(move |this, _, _, cx| this.set(item.clone(), false, cx)))
-        } else {
-            btn(("rt-trust", i), t("rt.trust"), Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, _, cx| this.set(item.clone(), true, cx)))
-        };
-        col()
-            .px(px(24.))
-            .py(px(12.))
-            .gap(px(6.))
-            .border_b_1()
-            .border_color(p.line)
-            .child(
-                row()
-                    .gap(px(10.))
-                    .child(col().flex_1().min_w_0().gap(px(2.)).child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).truncate().child(r.name.clone())).child(div().text_size(px(11.)).font_family(crate::fonts::MONO).text_color(p.fg3).truncate().child(r.root.display().to_string())))
-                    .when(!r.open, |d| d.child(tag(t("rt.not_open"), Tone::Neutral, cx)))
-                    .child(status)
-                    .child(action),
-            )
-            .when(r.open && lines.is_empty(), |d| d.child(muted(t("rt.no_code"), cx)))
-            .children(lines.into_iter().map(|l| div().text_size(px(12.)).line_height(px(17.)).text_color(p.fg2).whitespace_normal().child(l)))
-            .into_any_element()
+        let rows: Vec<Value> = self
+            .rows
+            .iter()
+            .map(|r| {
+                let mut lines: Vec<String> = vec![];
+                lines.extend(r.code.setup.iter().map(|c| tf("trust.setup", &[("cmd", &short(c))])));
+                lines.extend(r.code.archive.iter().map(|c| tf("trust.archive", &[("cmd", &short(c))])));
+                lines.extend(r.code.hooks.iter().map(|(id, ev, c)| tf("trust.hook", &[("plugin", id), ("event", ev), ("cmd", &short(c))])));
+                json!({ "name": r.name, "root": r.root.display().to_string(), "open": r.open, "trusted": r.trusted, "no_code": r.open && lines.is_empty(), "lines": lines })
+            })
+            .collect();
+        json!({ "pretrust": self.state.read(cx).config.trust_workspaces, "loading": self.loading, "rows": rows })
     }
-}
 
-impl Render for RepoTrust {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let pretrust = self.state.read(cx).config.trust_workspaces;
-        let switch_el = switch("rt-agents", pretrust, cx).on_click(cx.listener(|this, _, _, cx| {
-            this.state.update(cx, |s, cx| {
+    pub fn act(&mut self, op: ReposOp, cx: &mut Context<Self>) {
+        match op {
+            ReposOp::Pretrust => self.state.update(cx, |s, cx| {
                 s.config.trust_workspaces = !s.config.trust_workspaces;
                 s.save_config();
                 cx.notify();
-            });
-            cx.notify();
-        }));
-        let rows: Vec<AnyElement> = self.rows.clone().iter().enumerate().map(|(i, r)| self.row(i, r, cx)).collect();
-        col()
-            .child(div().px(px(24.)).py(px(14.)).border_b_1().border_color(p.line).text_size(px(12.)).line_height(px(18.)).text_color(p.fg2).whitespace_normal().child(t("rt.intro")))
-            .child(
-                row()
-                    .px(px(24.))
-                    .py(px(12.))
-                    .gap(px(16.))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(col().flex_1().gap(px(2.)).child(div().text_size(px(13.)).text_color(p.fg).child(t("rt.agents_pretrust"))).child(div().text_size(px(12.)).text_color(p.fg3).whitespace_normal().child(t("rt.agents_pretrust_hint"))))
-                    .child(switch_el),
-            )
-            .when(rows.is_empty() && !self.loading, |d| d.child(div().p(px(24.)).child(muted(t("rt.none"), cx))))
-            .children(rows)
+            }),
+            ReposOp::Trust { root } => self.set(&root, true, cx),
+            ReposOp::Revoke { root } => self.set(&root, false, cx),
+        }
+        cx.notify();
     }
 }

@@ -8,26 +8,42 @@
 //! account's folder; **Sign in** does that again later. **Switch accounts automatically** moves a session
 //! that hits a usage limit to the next eligible account (off by default;
 //! turning it on asks first).
+//!
+//! The Rust half of the Accounts block in `ui/settings/agents.js`.
 
+use super::settings::tone;
 use crate::state::AppState;
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::accounts::{self, Account, Provider};
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 pub struct AccountsSettings {
     state: Entity<AppState>,
-    pub query: String,
     /// "Switch accounts automatically" waits for the user's yes.
     confirm_auto: bool,
     /// An account waiting for Remove to be confirmed.
     removing: Option<String>,
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum AccountsOp {
+    Add { provider: String },
+    Use { provider: String, id: Option<String> },
+    SignIn { id: String },
+    SignOut { id: String },
+    AskRemove { id: String },
+    Remove { id: String },
+    Auto,
+    AutoYes,
+    AutoCancel,
+}
+
 impl AccountsSettings {
     pub fn new(state: Entity<AppState>) -> Self {
-        Self { state, query: String::new(), confirm_auto: false, removing: None }
+        Self { state, confirm_auto: false, removing: None }
     }
 
     fn update(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut accounts::Accounts)) {
@@ -74,59 +90,22 @@ impl AccountsSettings {
         }
     }
 
-    fn provider_block(&self, provider: Provider, all: &accounts::Accounts, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
+    fn provider_snapshot(&self, provider: Provider, all: &accounts::Accounts) -> Value {
         let now = cosmo_core::model::now();
         let active = all.active(provider).map(|a| a.id.clone());
-        let key = provider.key();
-        let lane = |id: Option<&str>, label: String, detail: Option<(String, Tone)>, account: Option<Account>, cx: &mut Context<Self>| {
-            let on = active.as_deref() == id;
-            let ix = id.unwrap_or("system").to_string();
+        let lane = |id: Option<&str>, label: String| {
             let cooling = all.cooldowns.get(&accounts::lane_key(provider, id)).copied().filter(|u| *u > now);
-            let target = id.map(str::to_string);
-            let mut r = row()
-                .h(px(40.))
-                .px(px(12.))
-                .gap(px(10.))
-                .rounded(px(8.))
-                .when(on, |d| d.bg(p.active))
-                .child(ico(if id.is_some() { IconName::UserRound } else { IconName::CircleUser }, 14., p.fg3))
-                .child(div().flex_none().max_w(px(300.)).truncate().text_size(px(13.)).text_color(p.fg).child(label))
-                // The System default shows its folder; a saved account its sign-in.
-                .map(|d| match (id, detail) {
-                    (None, Some((folder, _))) => d.child(div().flex_1().min_w_0().truncate().font_family(crate::fonts::MONO).text_size(px(11.)).text_color(p.fg3).child(folder)),
-                    (_, Some((text, tone))) => d.child(div().flex_1()).child(tag(text, tone, cx)),
-                    (_, None) => d.child(div().flex_1()),
-                })
-                .children(cooling.map(|u| tag(tf("accounts.on_limit", &[("time", &cosmo_core::session::limits::clock(u))]), Tone::Err, cx)));
-            if on {
-                r = r.child(tag(t("accounts.active"), Tone::Accent, cx));
-            } else {
-                r = r.child(btn(SharedString::from(format!("acct-use-{key}-{ix}")), t("accounts.use"), Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    let target = target.clone();
-                    this.update(cx, |a| a.set_active(provider, target.as_deref()));
-                })));
-            }
-            if let Some(acc) = account {
-                let (acc2, id2) = (acc.clone(), acc.id.clone());
-                r = r.child(icon_button_sized(SharedString::from(format!("acct-login-{ix}")), IconName::LogIn, t("accounts.sign_in"), 26., 13., cx).on_click(cx.listener(move |this, _, _, cx| this.sign_in(&acc2, cosmo_core::agent_auth::Action::Login, cx))));
-                if accounts::signed_in(&acc, &accounts::home(&acc)) {
-                    let acc4 = acc.clone();
-                    r = r.child(icon_button_sized(SharedString::from(format!("acct-logout-{ix}")), IconName::LogOut, t("login.sign_out"), 26., 13., cx).on_click(cx.listener(move |this, _, _, cx| this.sign_in(&acc4, cosmo_core::agent_auth::Action::Logout, cx))));
-                }
-                if self.removing.as_deref() == Some(acc.id.as_str()) {
-                    r = r.child(btn(SharedString::from(format!("acct-rm-yes-{ix}")), t("accounts.remove_confirm"), Btn::Danger, true, cx).on_click(cx.listener(move |this, _, _, cx| this.remove(&id2, cx))));
-                } else {
-                    let id3 = acc.id.clone();
-                    r = r.child(icon_button_sized(SharedString::from(format!("acct-rm-{ix}")), IconName::Trash, t("accounts.remove"), 26., 13., cx).on_click(cx.listener(move |this, _, _, cx| {
-                        this.removing = Some(id3.clone());
-                        cx.notify();
-                    })));
-                }
-            }
-            r.into_any_element()
+            json!({
+                "ix": id.unwrap_or("system"),
+                "id": id,
+                "label": label,
+                "active": active.as_deref() == id,
+                "cooling": cooling.map(|u| tf("accounts.on_limit", &[("time", &cosmo_core::session::limits::clock(u))])),
+            })
         };
-        let mut rows = vec![lane(None, t("accounts.system_default"), Some((home_short(&provider.system_home()), Tone::Neutral)), None, cx)];
+        let mut lanes = vec![lane(None, t("accounts.system_default"))];
+        // The System default shows its folder.
+        lanes[0]["folder"] = json!(home_short(&provider.system_home()));
         for a in all.of(provider) {
             let home = accounts::home(a);
             let signed = accounts::signed_in(a, &home);
@@ -135,25 +114,73 @@ impl AccountsSettings {
                 Some(e) if e != a.label => format!("{} · {e}", a.label),
                 _ => a.label.clone(),
             };
-            let detail = if signed { (t("accounts.signed_in"), Tone::Ok) } else { (t("accounts.not_signed_in"), Tone::Neutral) };
-            rows.push(lane(Some(&a.id), label, Some(detail), Some(a.clone()), cx));
+            let mut l = lane(Some(&a.id), label);
+            l["account"] = json!(true);
+            l["signed_in"] = json!(signed);
+            l["status"] = json!(if signed { t("accounts.signed_in") } else { t("accounts.not_signed_in") });
+            l["status_tone"] = json!(tone(if signed { Tone::Ok } else { Tone::Neutral }));
+            l["removing"] = json!(self.removing.as_deref() == Some(a.id.as_str()));
+            lanes.push(l);
         }
-        col()
-            .px(px(24.))
-            .py(px(14.))
-            .gap(px(6.))
-            .border_b_1()
-            .border_color(p.line)
-            .child(
-                row()
-                    .gap(px(10.))
-                    .pb(px(4.))
-                    .child(agent_glyph(provider.agent(), 18., cx))
-                    .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tf("accounts.title", &[("agent", provider.agent().label())])))
-                    .child(btn_icon(SharedString::from(format!("acct-add-{key}")), IconName::Plus, t("accounts.add"), Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, _, cx| this.add(provider, cx)))),
-            )
-            .children(rows)
-            .into_any_element()
+        json!({
+            "key": provider.key(),
+            "agent": provider.agent().id(),
+            "title": tf("accounts.title", &[("agent", provider.agent().label())]),
+            "lanes": lanes,
+        })
+    }
+
+    pub fn snapshot(&self, _cx: &App) -> Value {
+        let all = accounts::get();
+        json!({
+            "auto": all.auto_switch,
+            "confirm_auto": self.confirm_auto,
+            "providers": Provider::ALL.map(|p| self.provider_snapshot(p, &all)),
+        })
+    }
+
+    pub fn act(&mut self, op: AccountsOp, cx: &mut Context<Self>) {
+        use cosmo_core::agent_auth::Action;
+        let provider = |key: &str| Provider::ALL.into_iter().find(|p| p.key() == key);
+        let account = |id: &str| accounts::get().get(id).cloned();
+        match op {
+            AccountsOp::Add { provider: p } => {
+                if let Some(p) = provider(&p) {
+                    self.add(p, cx);
+                }
+            }
+            AccountsOp::Use { provider: p, id } => {
+                if let Some(p) = provider(&p) {
+                    self.update(cx, |a| a.set_active(p, id.as_deref()));
+                }
+            }
+            AccountsOp::SignIn { id } => {
+                if let Some(a) = account(&id) {
+                    self.sign_in(&a, Action::Login, cx);
+                }
+            }
+            AccountsOp::SignOut { id } => {
+                if let Some(a) = account(&id) {
+                    self.sign_in(&a, Action::Logout, cx);
+                }
+            }
+            AccountsOp::AskRemove { id } => self.removing = Some(id),
+            AccountsOp::Remove { id } => self.remove(&id, cx),
+            AccountsOp::Auto => {
+                if accounts::get().auto_switch {
+                    self.update(cx, |a| a.auto_switch = false);
+                } else {
+                    // Ask before switching accounts automatically.
+                    self.confirm_auto = true;
+                }
+            }
+            AccountsOp::AutoYes => {
+                self.confirm_auto = false;
+                self.update(cx, |a| a.auto_switch = true);
+            }
+            AccountsOp::AutoCancel => self.confirm_auto = false,
+        }
+        cx.notify();
     }
 }
 
@@ -167,68 +194,4 @@ fn home_short(path: &std::path::Path) -> String {
 
 fn dirs_home() -> Option<std::path::PathBuf> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).map(std::path::PathBuf::from)
-}
-
-impl Render for AccountsSettings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let q = self.query.trim().to_lowercase();
-        if !q.is_empty() && ![t("accounts.section"), t("accounts.auto_switch"), "claude".into(), "codex".into(), "account".into()].iter().any(|w| w.to_lowercase().contains(&q)) {
-            return div().into_any_element();
-        }
-        let all = accounts::get();
-        let auto = all.auto_switch;
-        let confirm = self.confirm_auto;
-        let switch_row = row()
-            .min_h(px(56.))
-            .px(px(24.))
-            .gap(px(16.))
-            .border_b_1()
-            .border_color(p.line)
-            .child(
-                col()
-                    .flex_1()
-                    .min_w_0()
-                    .py(px(8.))
-                    .gap(px(2.))
-                    .child(div().text_size(px(13.)).text_color(p.fg).child(t("accounts.auto_switch")))
-                    .child(div().text_size(px(12.)).text_color(p.fg3).whitespace_normal().child(t("accounts.auto_switch_detail"))),
-            )
-            .when(confirm, |d| {
-                d.child(btn("acct-auto-cancel", t("common.cancel"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm_auto = false;
-                    cx.notify();
-                })))
-                .child(btn("acct-auto-yes", t("accounts.turn_on"), Btn::Primary, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.confirm_auto = false;
-                    this.update(cx, |a| a.auto_switch = true);
-                })))
-            })
-            .when(!confirm, |d| {
-                d.child(switch("sw-acct-auto", auto, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    if auto {
-                        this.update(cx, |a| a.auto_switch = false);
-                    } else {
-                        // Ask before switching accounts automatically.
-                        this.confirm_auto = true;
-                        cx.notify();
-                    }
-                })))
-            });
-        col()
-            .child(
-                col()
-                    .px(px(24.))
-                    .pt(px(18.))
-                    .pb(px(10.))
-                    .gap(px(4.))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t("accounts.section")))
-                    .child(div().text_size(px(12.)).text_color(p.fg3).whitespace_normal().child(t("accounts.section_detail"))),
-            )
-            .children(Provider::ALL.map(|pr| self.provider_block(pr, &all, cx)))
-            .child(switch_row)
-            .into_any_element()
-    }
 }

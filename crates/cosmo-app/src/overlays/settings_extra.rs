@@ -8,21 +8,24 @@
 //! - Project (Project Settings › Secrets & environment, and the
 //!   Conductor setup card);
 //! - General extras (keep computer awake, the CLI on PATH, the
-//!   environment doctor, the window title template);
-//! - Appearance extras (status bar, accent colour, named themes).
+//!   environment doctor, the window title template).
+//!
+//! Each pane is the Rust half of a pane script (`ui/settings/*.js`): its
+//! state and its work, a `snapshot` for the script and an `act` for what
+//! the script asks.
 
+use super::settings::tone;
 use crate::i18n::{t, tf};
 use crate::prefs::{AgentSound, NoticePrefs, ToastPosition};
 use crate::state::AppState;
-use crate::theme::{self, pal};
-use crate::ui::*;
+use crate::ui::Tone;
 use cosmo_core::awake::KeepAwake;
 use cosmo_core::keybindings::{self, Chord, Severity};
 use cosmo_core::project_env::{self, ProjectEnv, Secret, Source};
 use cosmo_core::providers::{AgentKind, detect};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::InputState;
 use gpui_kit::*;
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::path::PathBuf;
 
 /// Does a label match the search (every word, case-insensitive)?
@@ -54,6 +57,7 @@ pub fn section_words(section: &str) -> Vec<String> {
             "update.channel",
             "update.delay",
             "onboarding.reopen",
+            "guide.title",
         ],
         "settings.notifications" => &[
             "settings.notify",
@@ -68,38 +72,44 @@ pub fn section_words(section: &str) -> Vec<String> {
             "notify.sound_request",
             "notify.agent_sounds",
         ],
-        "settings.appearance" => &["settings.theme", "settings.language", "settings.reduce_motion", "settings.status_bar", "settings.accent", "settings.dark_theme", "settings.light_theme"],
+        "settings.appearance" => &["settings.theme", "settings.language", "settings.reduce_motion", "settings.pet", "settings.window_blur", "settings.status_bar", "settings.accent", "settings.dark_theme", "settings.light_theme"],
         "settings.project" => &["project_env.vars", "project_env.secrets", "project_env.import", "conductor.title"],
-        "settings.agents" => &["settings.default_agent", "settings.api_key", "settings.command", "settings.extra_models", "login.row", "login.sign_in", "login.sign_out"],
+        "settings.agents" => &["settings.default_agent", "settings.api_key", "settings.command", "settings.extra_models", "login.row", "login.sign_in", "login.sign_out", "accounts.section", "accounts.auto_switch"],
         "settings.mcp" => &["mcp.add_server", "mcp.in_agents", "mcp.custom", "mcp.catalog"],
         "settings.machines" => &["machines.add_title", "machines.from_config", "machines.wsl", "machines.ports", "machines.forward", "machines.open_folder"],
+        "settings.terminal" => &[
+            "tset.font",
+            "tset.font_size",
+            "tset.line_height",
+            "tset.zoom",
+            "tset.cursor",
+            "tset.theme",
+            "tset.import",
+            "tset.copy_on_select",
+            "tset.scroll_speed",
+            "tset.scrollback",
+            "tset.shell",
+            "tset.new_cwd",
+            "tset.floating_cwd",
+            "tset.max_terminals",
+            "term.quick_commands",
+        ],
+        "settings.integrations" => &["int.intro"],
+        "settings.repositories" => &["rt.agents_pretrust", "rt.trusted"],
         _ => &[],
     };
     let mut words: Vec<String> = keys.iter().map(|k| t(k)).collect();
     if section == "settings.shortcuts" {
         words.extend(crate::keymap::groups().into_iter().flat_map(|(_, rows)| rows.into_iter().map(|(l, k)| format!("{l} {k}"))));
     }
+    if section == "settings.integrations" {
+        words.push("Linear Jira GitLab Bitbucket Azure DevOps Gitea token".into());
+    }
     // "language" is also found by the word in other languages.
     if section == "settings.appearance" {
         words.push("language langue idioma sprache dil".into());
     }
     words
-}
-
-/// A settings row (the same look as `SettingsModal::row_`), or nothing
-/// when the search leaves it out.
-pub fn srow(label: String, control: impl IntoElement, query: &str, cx: &App) -> Option<Div> {
-    if !query.trim().is_empty() && !matches(&label, query) {
-        return None;
-    }
-    let p = pal(cx);
-    Some(row().min_h(px(56.)).flex_none().px(px(24.)).py(px(10.)).gap(px(16.)).border_b_1().border_color(p.line).child(div().flex_1().text_size(px(13.)).text_color(p.fg).child(label)).child(control))
-}
-
-/// A short explanation under a pane's title.
-fn intro(text: String, cx: &App) -> Div {
-    let p = pal(cx);
-    div().px(px(24.)).pt(px(14.)).pb(px(6.)).text_size(px(12.)).line_height(px(18.)).text_color(p.fg3).child(text)
 }
 
 fn save_prefs(state: &Entity<AppState>, cx: &mut App, f: impl FnOnce(&mut crate::prefs::UiPrefs)) {
@@ -110,18 +120,43 @@ fn save_prefs(state: &Entity<AppState>, cx: &mut App, f: impl FnOnce(&mut crate:
     });
 }
 
+fn toast(state: &Entity<AppState>, text: String, error: bool, cx: &mut App) {
+    state.update(cx, |s, cx| {
+        s.toast(text, error);
+        cx.notify();
+    });
+}
+
 // ---- Notifications ----------------------------------------------------------
 
 pub struct NotificationsSettings {
     state: Entity<AppState>,
-    pub query: String,
     _sub: Subscription,
+}
+
+const POSITIONS: [(ToastPosition, &str); 4] = [(ToastPosition::TopLeft, "top_left"), (ToastPosition::TopRight, "top_right"), (ToastPosition::BottomLeft, "bottom_left"), (ToastPosition::BottomRight, "bottom_right")];
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum NoticeOp {
+    Notify,
+    Sound,
+    Needs,
+    Finished,
+    Errors,
+    Delay { ms: u64 },
+    Position { pos: String },
+    Volume { v: u8 },
+    Test { request: bool },
+    Pick { request: bool },
+    Clear { request: bool },
+    Agent { id: String },
 }
 
 impl NotificationsSettings {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&state, |_, _, cx| cx.notify());
-        Self { state, query: String::new(), _sub: sub }
+        Self { state, _sub: sub }
     }
 
     fn set(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut NoticePrefs)) {
@@ -154,92 +189,125 @@ impl NotificationsSettings {
         .detach();
     }
 
-    fn sound_row(&self, request: bool, n: &NoticePrefs, cx: &mut Context<Self>) -> Option<Div> {
-        let p = pal(cx);
-        let file = if request { n.sound_request.clone() } else { n.sound_done.clone() };
-        let name = file.as_ref().and_then(|f| f.file_name()).map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| t("notify.built_in"));
-        let id = if request { "req" } else { "done" };
-        let volume = n.volume;
-        let play_file = n.sound_file(request);
-        let control = row()
-            .gap(px(6.))
-            .child(div().max_w(px(200.)).truncate().text_size(px(12.)).text_color(p.fg2).child(name))
-            .child(icon_button_sized(SharedString::from(format!("snd-test-{id}")), IconName::Play, t("notify.test"), 26., 13., cx).on_click(move |_, _, _| {
-                crate::sound::play(if request { crate::sound::Sound::Request } else { crate::sound::Sound::Done }, play_file.clone(), volume)
-            }))
-            .child(icon_button_sized(SharedString::from(format!("snd-pick-{id}")), IconName::FolderOpen, t("notify.choose_sound"), 26., 13., cx).on_click(cx.listener(move |this, _, w, cx| this.choose_sound(request, w, cx))))
-            .when(file.is_some(), |d| {
-                d.child(icon_button_sized(SharedString::from(format!("snd-clear-{id}")), IconName::RotateCcw, t("notify.use_built_in"), 26., 13., cx).on_click(cx.listener(move |this, _, _, cx| {
-                    this.set(cx, |n| if request { n.sound_request = None } else { n.sound_done = None })
-                })))
-            });
-        srow(t(if request { "notify.sound_request" } else { "notify.sound_done" }), control, &self.query, cx)
-    }
-}
-
-impl Render for NotificationsSettings {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let prefs = self.state.read(cx).prefs.clone();
-        let n = prefs.notices.clone();
-        let q = self.query.clone();
-        let sw = |id: &'static str, on: bool, f: fn(&mut NoticePrefs), cx: &mut Context<Self>| switch(id, on, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, f)));
-        let notify = switch("sw-notify", prefs.notify, cx).on_click(cx.listener(|this, _, _, cx| save_prefs(&this.state, cx, |p| p.notify = !p.notify)));
-        let sound = switch("sw-sound", prefs.sound, cx).on_click(cx.listener(|this, _, _, cx| save_prefs(&this.state, cx, |p| p.sound = !p.sound)));
-        let needs = sw("sw-n-needs", n.needs_you, |n| n.needs_you = !n.needs_you, cx);
-        let finished = sw("sw-n-finished", n.finished, |n| n.finished = !n.finished, cx);
-        let errors = sw("sw-n-errors", n.errors, |n| n.errors = !n.errors, cx);
-        let delay = segmented(cx).children([0u64, 1000, 2000, 5000].into_iter().map(|ms| {
-            let label = if ms == 0 { t("notify.at_once") } else { tf("notify.seconds", &[("n", &(ms / 1000).to_string())]) };
-            seg(SharedString::from(format!("delay-{ms}")), label, n.delay_ms == ms, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, |n| n.delay_ms = ms)))
-        }));
-        let position = segmented(cx).children(
-            [(ToastPosition::TopLeft, "notify.top_left"), (ToastPosition::TopRight, "notify.top_right"), (ToastPosition::BottomLeft, "notify.bottom_left"), (ToastPosition::BottomRight, "notify.bottom_right")]
-                .into_iter()
-                .map(|(pos, key)| seg(SharedString::from(key), t(key), n.position == pos, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, |n| n.position = pos)))),
-        );
-        let volume = segmented(cx).children([25u8, 50, 75, 100].into_iter().map(|v| seg(SharedString::from(format!("vol-{v}")), format!("{v}%"), n.volume == v, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, |n| n.volume = v)))));
-        let agents: Vec<AgentKind> = detect::listed().filter(|k| detect::installed(*k) == Some(true)).collect();
-        let agent_rows: Vec<Div> = agents
-            .iter()
-            .filter_map(|&k| {
-                let on = n.agent_plays(k);
-                let ctl = switch(SharedString::from(format!("sw-asnd-{}", k.id())), on, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    this.set(cx, |n| {
-                        n.agent_sounds.insert(k.id().to_string(), if on { AgentSound::Off } else { AgentSound::On });
-                    })
-                }));
-                srow(tf("notify.agent_sound", &[("agent", k.label())]), ctl, &q, cx)
+    pub fn snapshot(&self, cx: &App) -> Value {
+        let prefs = &self.state.read(cx).prefs;
+        let n = &prefs.notices;
+        let sound = |request: bool| {
+            let file = if request { n.sound_request.as_ref() } else { n.sound_done.as_ref() };
+            json!({
+                "id": if request { "req" } else { "done" },
+                "request": request,
+                "label": t(if request { "notify.sound_request" } else { "notify.sound_done" }),
+                "name": file.and_then(|f| f.file_name()).map(|f| f.to_string_lossy().to_string()).unwrap_or_else(|| t("notify.built_in")),
+                "custom": file.is_some(),
             })
+        };
+        let agents: Vec<Value> = detect::listed()
+            .filter(|k| detect::installed(*k) == Some(true))
+            .map(|k| json!({ "id": k.id(), "label": tf("notify.agent_sound", &[("agent", k.label())]), "on": n.agent_plays(k) }))
             .collect();
-        col()
-            .child(intro(t("notify.intro"), cx))
-            .children(srow(t("settings.notify"), notify, &q, cx))
-            .children(srow(t("notify.needs_you"), needs, &q, cx))
-            .children(srow(t("notify.finished"), finished, &q, cx))
-            .children(srow(t("notify.errors"), errors, &q, cx))
-            .children(srow(t("notify.delay"), delay, &q, cx))
-            .children(srow(t("notify.position"), position, &q, cx))
-            .children(srow(t("settings.sound"), sound, &q, cx))
-            .children(srow(t("notify.volume"), volume, &q, cx))
-            .children(self.sound_row(false, &n, cx))
-            .children(self.sound_row(true, &n, cx))
-            .children(agent_rows)
+        json!({
+            "notify": prefs.notify,
+            "sound": prefs.sound,
+            "needs": n.needs_you,
+            "finished": n.finished,
+            "errors": n.errors,
+            "delay": n.delay_ms,
+            "position": POSITIONS.iter().find(|(p, _)| *p == n.position).map(|(_, k)| *k).unwrap_or("bottom_right"),
+            "volume": n.volume,
+            "sounds": [sound(false), sound(true)],
+            "agents": agents,
+        })
+    }
+
+    pub fn act(&mut self, op: NoticeOp, window: &mut Window, cx: &mut Context<Self>) {
+        match op {
+            NoticeOp::Notify => save_prefs(&self.state, cx, |p| p.notify = !p.notify),
+            NoticeOp::Sound => save_prefs(&self.state, cx, |p| p.sound = !p.sound),
+            NoticeOp::Needs => self.set(cx, |n| n.needs_you = !n.needs_you),
+            NoticeOp::Finished => self.set(cx, |n| n.finished = !n.finished),
+            NoticeOp::Errors => self.set(cx, |n| n.errors = !n.errors),
+            NoticeOp::Delay { ms } => self.set(cx, |n| n.delay_ms = ms),
+            NoticeOp::Position { pos } => {
+                if let Some((p, _)) = POSITIONS.iter().find(|(_, k)| *k == pos) {
+                    let p = *p;
+                    self.set(cx, |n| n.position = p);
+                }
+            }
+            NoticeOp::Volume { v } => self.set(cx, |n| n.volume = v),
+            NoticeOp::Test { request } => {
+                let n = &self.state.read(cx).prefs.notices;
+                crate::sound::play(if request { crate::sound::Sound::Request } else { crate::sound::Sound::Done }, n.sound_file(request), n.volume);
+            }
+            NoticeOp::Pick { request } => self.choose_sound(request, window, cx),
+            NoticeOp::Clear { request } => self.set(cx, |n| if request { n.sound_request = None } else { n.sound_done = None }),
+            NoticeOp::Agent { id } => {
+                let Some(k) = AgentKind::from_id(&id) else { return };
+                let on = self.state.read(cx).prefs.notices.agent_plays(k);
+                self.set(cx, |n| {
+                    n.agent_sounds.insert(k.id().to_string(), if on { AgentSound::Off } else { AgentSound::On });
+                });
+            }
+        }
+        cx.notify();
     }
 }
 
 // ---- Shortcuts ---------------------------------------------------------------
 
 pub struct ShortcutsSettings {
-    focus: FocusHandle,
     /// The action whose new keys are being pressed.
     recording: Option<&'static str>,
-    pub query: String,
     note: Option<(String, bool)>,
+    /// While recording, the next chord comes here before any key binding
+    /// (a chord that is already bound must not run its action).
+    _capture: Subscription,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum KeysOp {
+    Record { id: String },
+    Reset { id: String },
+    Unbind { id: String },
+    ResetAll,
+    Reveal,
 }
 
 impl ShortcutsSettings {
     pub fn new(cx: &mut Context<Self>) -> Self {
-        Self { focus: cx.focus_handle(), recording: None, query: String::new(), note: None }
+        let me = cx.weak_entity();
+        let capture = cx.intercept_keystrokes(move |ev, _, cx| {
+            let Some(this) = me.upgrade() else { return };
+            if this.read(cx).recording.is_none() {
+                return;
+            }
+            let k = ev.keystroke.clone();
+            if ["shift", "control", "alt", "platform", "function", "cmd", "ctrl", "win", "super"].contains(&k.key.as_str()) {
+                return;
+            }
+            cx.stop_propagation();
+            this.update(cx, |this, cx| this.press(&k, cx));
+        });
+        Self { recording: None, note: None, _capture: capture }
+    }
+
+    /// A chord pressed while recording (Escape alone cancels).
+    fn press(&mut self, k: &Keystroke, cx: &mut Context<Self>) {
+        let Some(id) = self.recording else { return };
+        if k.key == "escape" && !k.modifiers.modified() {
+            self.recording = None;
+            cx.notify();
+            return;
+        }
+        match Chord::from_press(k.modifiers.control, k.modifiers.alt, k.modifiers.shift, k.modifiers.platform, &k.key, crate::keymap::mac()) {
+            Some(chord) => {
+                self.recording = None;
+                self.apply(id, Some(vec![chord]), cx);
+            }
+            None => self.note = Some((t("keys.need_modifier"), true)),
+        }
+        cx.notify();
     }
 
     /// Write a change, bind again, say what happened.
@@ -263,137 +331,78 @@ impl ShortcutsSettings {
         cx.notify();
     }
 
-    fn key_down(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
-        let Some(id) = self.recording else { return };
-        let k = &ev.keystroke;
-        if k.key == "escape" && !k.modifiers.modified() {
-            self.recording = None;
-            cx.stop_propagation();
-            cx.notify();
-            return;
-        }
-        if ["shift", "control", "alt", "platform", "function", "cmd", "ctrl", "win", "super"].contains(&k.key.as_str()) {
-            return;
-        }
-        cx.stop_propagation();
-        match Chord::from_press(k.modifiers.control, k.modifiers.alt, k.modifiers.shift, k.modifiers.platform, &k.key, crate::keymap::mac()) {
-            Some(chord) => {
-                self.recording = None;
-                self.apply(id, Some(vec![chord]), cx);
-            }
-            None => {
-                self.note = Some((t("keys.need_modifier"), true));
-                cx.notify();
-            }
-        }
+    fn entry_id(id: &str) -> Option<&'static str> {
+        crate::keymap::entries().into_iter().find(|e| e.id == id).map(|e| e.id)
     }
-}
 
-impl Render for ShortcutsSettings {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let q = self.query.clone();
+    pub fn snapshot(&self, _cx: &App) -> Value {
         let o = crate::keymap::overrides();
-        let problems: Vec<AnyElement> = o
-            .diagnostics
-            .iter()
-            .map(|d| {
-                row()
-                    .px(px(24.))
-                    .py(px(4.))
-                    .gap(px(8.))
-                    .child(tag(t(if d.severity == Severity::Error { "keys.error" } else { "keys.warning" }), if d.severity == Severity::Error { Tone::Err } else { Tone::Info }, cx))
-                    .child(div().flex_1().min_w_0().whitespace_normal().text_size(px(12.)).text_color(p.fg2).child(d.message.clone()))
-                    .into_any_element()
-            })
-            .collect();
-        let file = keybindings::path();
-        let file2 = file.clone();
-        let head = row()
-            .px(px(24.))
-            .py(px(10.))
-            .gap(px(8.))
-            .border_b_1()
-            .border_color(p.line)
-            .child(div().flex_1().text_size(px(12.)).text_color(p.fg3).child(t("keys.intro")))
-            .child(btn("keys-reveal", t("keys.show_file"), Btn::Ghost, true, cx).on_click(move |_, _, cx| {
+        let problems: Vec<Value> = o.diagnostics.iter().map(|d| json!({ "error": d.severity == Severity::Error, "message": d.message })).collect();
+        let entries = crate::keymap::entries();
+        let mut groups: Vec<Value> = vec![];
+        let mut last = "";
+        let mut rows: Vec<Value> = vec![];
+        for e in &entries {
+            if e.group != last && !rows.is_empty() {
+                groups.push(json!({ "title": t(last), "rows": std::mem::take(&mut rows) }));
+            }
+            last = e.group;
+            rows.push(json!({ "id": e.id, "label": t(e.label), "keys": crate::keymap::shown(&crate::keymap::effective(e)), "custom": crate::keymap::is_custom(e) }));
+        }
+        if !rows.is_empty() {
+            groups.push(json!({ "title": t(last), "rows": rows }));
+        }
+        // Fixed keys and custom commands: shown, changed in the file only.
+        let mut fixed: Vec<Value> = vec![];
+        for (title, list) in crate::keymap::groups() {
+            for (label, keys) in list {
+                if entries.iter().all(|e| t(e.label) != label) {
+                    fixed.push(json!({ "label": format!("{label} \u{b7} {}", t(title)), "keys": keys }));
+                }
+            }
+        }
+        json!({
+            "problems": problems,
+            "note": self.note.as_ref().map(|(text, bad)| json!({ "text": text, "bad": bad })),
+            "recording": self.recording,
+            "groups": groups,
+            "fixed": fixed,
+        })
+    }
+
+    pub fn act(&mut self, op: KeysOp, cx: &mut Context<Self>) {
+        match op {
+            KeysOp::Record { id } => {
+                self.recording = Self::entry_id(&id);
+                self.note = None;
+            }
+            KeysOp::Reset { id } => {
+                if let Some(id) = Self::entry_id(&id) {
+                    self.apply(id, None, cx);
+                }
+            }
+            KeysOp::Unbind { id } => {
+                if let Some(id) = Self::entry_id(&id) {
+                    self.apply(id, Some(vec![]), cx);
+                }
+            }
+            KeysOp::ResetAll => match keybindings::reset_all() {
+                Ok(backup) => {
+                    crate::bind_keys(cx);
+                    self.note = Some((backup.map(|b| tf("keys.reset_done", &[("file", &b.display().to_string())])).unwrap_or_else(|| t("keys.nothing_to_reset")), false));
+                }
+                Err(e) => self.note = Some((format!("{e:#}"), true)),
+            },
+            KeysOp::Reveal => {
+                let file = keybindings::path();
                 if file.exists() {
                     crate::ui::system::reveal(&file, cx);
                 } else if let Some(dir) = file.parent() {
                     crate::ui::system::reveal(dir, cx);
                 }
-            }))
-            .child(btn("keys-reset-all", t("keys.reset_all"), Btn::Secondary, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                let _ = &file2;
-                match keybindings::reset_all() {
-                    Ok(backup) => {
-                        crate::bind_keys(cx);
-                        this.note = Some((backup.map(|b| tf("keys.reset_done", &[("file", &b.display().to_string())])).unwrap_or_else(|| t("keys.nothing_to_reset")), false));
-                    }
-                    Err(e) => this.note = Some((format!("{e:#}"), true)),
-                }
-                cx.notify();
-            })));
-        let note = self.note.clone().map(|(text, bad)| div().px(px(24.)).py(px(6.)).text_size(px(12.)).text_color(if bad { p.st_err } else { p.st_done }).child(text));
-        let mut rows: Vec<AnyElement> = vec![];
-        let mut last_group = "";
-        for e in crate::keymap::entries() {
-            let label = t(e.label);
-            let keys = crate::keymap::shown(&crate::keymap::effective(&e));
-            if !q.trim().is_empty() && !matches(&format!("{label} {keys}"), &q) {
-                continue;
-            }
-            if e.group != last_group {
-                last_group = e.group;
-                rows.push(div().px(px(24.)).pt(px(14.)).pb(px(4.)).child(section_label(t(e.group), cx)).into_any_element());
-            }
-            let id = e.id;
-            let recording = self.recording == Some(id);
-            let custom = crate::keymap::is_custom(&e);
-            let keys_el = div()
-                .id(SharedString::from(format!("rec-{id}")))
-                .cursor_pointer()
-                .rounded(px(6.))
-                .px(px(4.))
-                .when(recording, |d| d.bg(p.accent_soft))
-                .hover(|s| s.bg(p.hover))
-                .child(if recording { kbd(t("keys.press"), cx) } else { kbd(keys, cx) })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.recording = Some(id);
-                    this.note = None;
-                    window.focus(&this.focus, cx);
-                    cx.notify();
-                }));
-            let control = row()
-                .gap(px(4.))
-                .child(keys_el)
-                .when(custom, |d| {
-                    d.child(icon_button_sized(SharedString::from(format!("reset-{id}")), IconName::RotateCcw, t("keys.reset"), 24., 12., cx).on_click(cx.listener(move |this, _, _, cx| this.apply(id, None, cx))))
-                })
-                .child(icon_button_sized(SharedString::from(format!("unbind-{id}")), IconName::X, t("keys.remove"), 24., 12., cx).on_click(cx.listener(move |this, _, _, cx| this.apply(id, Some(vec![]), cx))));
-            rows.push(row().h(px(44.)).flex_none().px(px(24.)).gap(px(16.)).border_b_1().border_color(p.line).child(div().flex_1().text_size(px(13.)).text_color(p.fg).child(label)).child(control).into_any_element());
-        }
-        // Fixed keys and custom commands: shown, changed in the file only.
-        for (title, list) in crate::keymap::groups() {
-            for (label, keys) in list {
-                let fixed = crate::keymap::entries().iter().all(|e| t(e.label) != label);
-                if fixed && (q.trim().is_empty() || matches(&format!("{label} {keys}"), &q)) {
-                    rows.push(
-                        row()
-                            .h(px(40.))
-                            .flex_none()
-                            .px(px(24.))
-                            .gap(px(16.))
-                            .border_b_1()
-                            .border_color(p.line)
-                            .child(div().flex_1().text_size(px(13.)).text_color(p.fg2).child(format!("{label} \u{b7} {}", t(title))))
-                            .child(kbd(keys, cx))
-                            .into_any_element(),
-                    );
-                }
             }
         }
-        col().id("shortcuts").track_focus(&self.focus).on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| this.key_down(ev, cx))).child(head).children(problems).children(note).children(rows)
+        cx.notify();
     }
 }
 
@@ -403,65 +412,70 @@ pub struct ProjectSettings {
     state: Entity<AppState>,
     root: Option<PathBuf>,
     env: ProjectEnv,
-    key: Entity<InputState>,
-    value: Entity<InputState>,
-    secret_name: Entity<InputState>,
-    secret_value: Entity<InputState>,
+    /// Bumped when the variable's / the secret's fields clear (added).
+    var_rev: u64,
+    secret_rev: u64,
     source: Source,
     checks: Vec<(String, Result<(), String>)>,
     checking: bool,
-    pub query: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ProjectOp {
+    Import,
+    AddVar { key: String, value: String },
+    DelVar { key: String },
+    AddSecret { name: String, value: String },
+    DelSecret { name: String },
+    Source { v: String },
+    Check,
+    Conductor,
+}
+
+fn source_key(s: &Source) -> &'static str {
+    match s {
+        Source::Value => "value",
+        Source::OnePassword => "op",
+        Source::Aws => "aws",
+    }
+}
+
+fn source_label(s: &Source) -> String {
+    match s {
+        Source::Value => t("project_env.this_device"),
+        Source::OnePassword => "1Password".to_string(),
+        Source::Aws => "AWS Secrets Manager".to_string(),
+    }
 }
 
 impl ProjectSettings {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let root = state.read(cx).ws.as_ref().map(|w| w.root.clone());
         let env = root.as_deref().map(project_env::get).unwrap_or_default();
-        Self {
-            state,
-            root,
-            env,
-            key: cx.new(|cx| InputState::new(window, cx).placeholder(t("project_env.key_placeholder"))),
-            value: cx.new(|cx| InputState::new(window, cx).placeholder(t("project_env.value_placeholder"))),
-            secret_name: cx.new(|cx| InputState::new(window, cx).placeholder(t("project_env.secret_name"))),
-            secret_value: cx.new(|cx| InputState::new(window, cx).masked(true).placeholder(t("project_env.secret_value"))),
-            source: Source::Value,
-            checks: vec![],
-            checking: false,
-            query: String::new(),
-        }
-    }
-
-    fn toast(&self, text: String, error: bool, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            s.toast(text, error);
-            cx.notify();
-        });
+        Self { state, root, env, var_rev: 0, secret_rev: 0, source: Source::Value, checks: vec![], checking: false }
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone() else { return };
         if let Err(e) = project_env::set(&root, &self.env) {
-            self.toast(format!("{e:#}"), true, cx);
+            toast(&self.state, format!("{e:#}"), true, cx);
         }
         cx.notify();
     }
 
-    fn add_var(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let key = self.key.read(cx).value().to_string();
-        let value = self.value.read(cx).value().to_string();
+    fn add_var(&mut self, key: String, value: String, cx: &mut Context<Self>) {
         // A pasted `.env` block in the key field adds every pair.
         let pairs = if key.contains('=') { project_env::parse_dotenv(&key) } else { vec![(key.trim().to_string(), value)] };
         if let Some((bad, _)) = pairs.iter().find(|(k, _)| project_env::check_name(k).is_err()) {
-            self.toast(tf("project_env.bad_name", &[("name", bad)]), true, cx);
+            toast(&self.state, tf("project_env.bad_name", &[("name", bad)]), true, cx);
             return;
         }
         let n = project_env::merge_vars(&mut self.env, pairs);
-        self.key.update(cx, |s, cx| s.set_value("", window, cx));
-        self.value.update(cx, |s, cx| s.set_value("", window, cx));
+        self.var_rev += 1;
         self.save(cx);
         if n > 1 {
-            self.toast(tf("project_env.imported", &[("n", &n.to_string())]), false, cx);
+            toast(&self.state, tf("project_env.imported", &[("n", &n.to_string())]), false, cx);
         }
     }
 
@@ -475,19 +489,18 @@ impl ProjectSettings {
                 let _ = this.update(cx, |this, cx| {
                     let n = project_env::merge_vars(&mut this.env, project_env::parse_dotenv(&text));
                     this.save(cx);
-                    this.toast(tf("project_env.imported", &[("n", &n.to_string())]), false, cx);
+                    toast(&this.state, tf("project_env.imported", &[("n", &n.to_string())]), false, cx);
                 });
             }
         })
         .detach();
     }
 
-    fn add_secret(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn add_secret(&mut self, name: String, value: String, cx: &mut Context<Self>) {
         let Some(root) = self.root.clone() else { return };
-        let name = self.secret_name.read(cx).value().trim().to_string();
-        let value = self.secret_value.read(cx).value().to_string();
+        let name = name.trim().to_string();
         if project_env::check_name(&name).is_err() {
-            self.toast(tf("project_env.bad_name", &[("name", &name)]), true, cx);
+            toast(&self.state, tf("project_env.bad_name", &[("name", &name)]), true, cx);
             return;
         }
         let mut secret = Secret { name: name.clone(), source: self.source.clone(), ..Secret::default() };
@@ -511,8 +524,7 @@ impl ProjectSettings {
             })
             .detach();
         }
-        self.secret_name.update(cx, |s, cx| s.set_value("", window, cx));
-        self.secret_value.update(cx, |s, cx| s.set_value("", window, cx));
+        self.secret_rev += 1;
     }
 
     fn check(&mut self, cx: &mut Context<Self>) {
@@ -531,8 +543,9 @@ impl ProjectSettings {
         cx.notify();
     }
 
-    /// "Found a setup command in conductor.json" card.
-    fn conductor(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// "Found a setup command in conductor.json": the command, when the
+    /// project has none of its own.
+    fn conductor(&self) -> Option<(project_env::ConductorScripts, cosmo_core::store::Store)> {
         let root = self.root.clone()?;
         let scripts = project_env::conductor_scripts(&root)?;
         let store = cosmo_core::store::Store::new(&root);
@@ -540,161 +553,92 @@ impl ProjectSettings {
         if !current.setup.is_empty() || scripts.setup.is_none() {
             return None;
         }
-        let p = pal(cx);
-        let setup = scripts.setup.clone().unwrap_or_default();
-        Some(
-            col()
-                .mx(px(24.))
-                .my(px(12.))
-                .p(px(14.))
-                .gap(px(8.))
-                .rounded(px(10.))
-                .bg(p.accent_soft)
-                .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t("conductor.title")))
-                .child(div().text_size(px(12.)).text_color(p.fg2).child(t("conductor.body")))
-                .child(code(setup, cx))
-                .child(row().child(btn("conductor-save", t("conductor.save"), Btn::Primary, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    let res = store.update_json("worktree.json", |v: &mut serde_json::Value| {
-                        if !v.is_object() {
-                            *v = serde_json::json!({});
-                        }
-                        v["setup"] = serde_json::json!([scripts.setup.clone().unwrap_or_default()]);
-                        if let Some(a) = &scripts.archive {
-                            v["archive"] = serde_json::json!([a]);
-                        }
-                    });
-                    match res {
-                        Ok(()) => this.toast(t("conductor.saved"), false, cx),
-                        Err(e) => this.toast(format!("{e:#}"), true, cx),
-                    }
-                    cx.notify();
-                }))))
-                .into_any_element(),
-        )
+        Some((scripts, store))
     }
-}
 
-impl Render for ProjectSettings {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let Some(root) = self.root.clone() else { return col().child(intro(t("project_env.no_workspace"), cx)) };
+    fn save_conductor(&mut self, cx: &mut Context<Self>) {
+        let Some((scripts, store)) = self.conductor() else { return };
+        let res = store.update_json("worktree.json", |v: &mut serde_json::Value| {
+            if !v.is_object() {
+                *v = serde_json::json!({});
+            }
+            v["setup"] = serde_json::json!([scripts.setup.clone().unwrap_or_default()]);
+            if let Some(a) = &scripts.archive {
+                v["archive"] = serde_json::json!([a]);
+            }
+        });
+        match res {
+            Ok(()) => toast(&self.state, t("conductor.saved"), false, cx),
+            Err(e) => toast(&self.state, format!("{e:#}"), true, cx),
+        }
+        cx.notify();
+    }
+
+    pub fn snapshot(&self, _cx: &App) -> Value {
+        let Some(root) = &self.root else { return json!({ "workspace": null }) };
         let name = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let vars: Vec<AnyElement> = self
-            .env
-            .vars
-            .iter()
-            .enumerate()
-            .map(|(i, (k, v))| {
-                let k2 = k.clone();
-                row()
-                    .h(px(36.))
-                    .px(px(24.))
-                    .gap(px(10.))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(div().w(px(200.)).truncate().font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg).child(k.clone()))
-                    .child(div().flex_1().truncate().font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg2).child(v.clone()))
-                    .child(icon_button_sized(("var-del", i), IconName::Trash, t("common.remove"), 24., 12., cx).on_click(cx.listener(move |this, _, _, cx| {
-                        this.env.vars.retain(|(k, _)| *k != k2);
-                        this.save(cx);
-                    })))
-                    .into_any_element()
-            })
-            .collect();
-        let secrets: Vec<AnyElement> = self
+        let secrets: Vec<Value> = self
             .env
             .secrets
             .iter()
-            .enumerate()
-            .map(|(i, s)| {
-                let n2 = s.name.clone();
-                let root2 = root.clone();
-                let source = match s.source {
-                    Source::Value => t("project_env.this_device"),
-                    Source::OnePassword => "1Password".to_string(),
-                    Source::Aws => "AWS Secrets Manager".to_string(),
-                };
+            .map(|s| {
+                let source = source_label(&s.source);
                 let status = self.checks.iter().find(|(n, _)| *n == s.name).map(|(_, r)| match r {
-                    Ok(()) => tag(t("project_env.ready"), Tone::Ok, cx).into_any_element(),
-                    Err(e) => row().gap(px(6.)).child(tag(t("project_env.failed"), Tone::Err, cx)).child(div().max_w(px(180.)).truncate().text_size(px(11.)).text_color(p.fg3).child(e.clone())).into_any_element(),
+                    Ok(()) => json!({ "ok": true }),
+                    Err(e) => json!({ "ok": false, "error": e }),
                 });
-                row()
-                    .h(px(36.))
-                    .px(px(24.))
-                    .gap(px(10.))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(div().w(px(200.)).truncate().font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg).child(s.name.clone()))
-                    .child(div().flex_1().truncate().text_size(px(12.)).text_color(p.fg3).child(if s.reference.is_empty() { source } else { format!("{source} \u{b7} {}", s.reference) }))
-                    .children(status)
-                    .child(icon_button_sized(("secret-del", i), IconName::Trash, t("common.remove"), 24., 12., cx).on_click(cx.listener(move |this, _, _, cx| {
-                        this.env.secrets.retain(|s| s.name != n2);
-                        let (r, n) = (root2.clone(), n2.clone());
-                        std::thread::spawn(move || {
-                            let _ = project_env::set_value(&r, &n, "");
-                        });
-                        this.save(cx);
-                    })))
-                    .into_any_element()
+                json!({ "name": s.name, "where": if s.reference.is_empty() { source } else { format!("{source} \u{b7} {}", s.reference) }, "status": status })
             })
             .collect();
-        let (kf, vf, sf, svf) = (is_focused(&self.key, window, cx), is_focused(&self.value, window, cx), is_focused(&self.secret_name, window, cx), is_focused(&self.secret_value, window, cx));
-        let sources = segmented(cx).children([(Source::Value, t("project_env.this_device")), (Source::OnePassword, "1Password".to_string()), (Source::Aws, "AWS".to_string())].into_iter().map(|(src, label)| {
-            let on = self.source == src;
-            seg(SharedString::from(format!("src-{label}")), label, on, cx).on_click(cx.listener(move |this, _, _, cx| {
-                this.source = src.clone();
-                cx.notify();
-            }))
-        }));
-        let value_hint = match self.source {
+        let sources: Vec<Value> = [Source::Value, Source::OnePassword, Source::Aws].iter().map(|s| json!({ "id": source_key(s), "label": if *s == Source::Aws { "AWS".to_string() } else { source_label(s) } })).collect();
+        let hint = match self.source {
             Source::Value => t("project_env.secret_value"),
             Source::OnePassword => "op://vault/item/field".to_string(),
             Source::Aws => t("project_env.aws_id"),
         };
-        let conductor = self.conductor(cx);
-        col()
-            .child(intro(tf("project_env.intro", &[("name", &name)]), cx))
-            .children(conductor)
-            .child(
-                row()
-                    .px(px(24.))
-                    .pt(px(14.))
-                    .pb(px(6.))
-                    .gap(px(8.))
-                    .child(div().flex_1().child(section_label(t("project_env.vars"), cx)))
-                    .child(btn("env-import", t("project_env.import"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, w, cx| this.import(w, cx)))),
-            )
-            .children(vars)
-            .child(
-                row()
-                    .px(px(24.))
-                    .py(px(8.))
-                    .gap(px(8.))
-                    .child(div().w(px(200.)).child(text_field(&self.key, kf, cx)))
-                    .child(div().flex_1().child(text_field(&self.value, vf, cx)))
-                    .child(btn("env-add", t("project_env.add_var"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, w, cx| this.add_var(w, cx)))),
-            )
-            .child(
-                row()
-                    .px(px(24.))
-                    .pt(px(18.))
-                    .pb(px(6.))
-                    .gap(px(8.))
-                    .child(div().flex_1().child(section_label(t("project_env.secrets"), cx)))
-                    .child(btn("env-check", if self.checking { t("project_env.checking") } else { t("project_env.check") }, Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.check(cx)))),
-            )
-            .children(secrets)
-            .child(row().px(px(24.)).pt(px(8.)).child(sources))
-            .child(
-                row()
-                    .px(px(24.))
-                    .py(px(8.))
-                    .gap(px(8.))
-                    .child(div().w(px(200.)).child(text_field(&self.secret_name, sf, cx)))
-                    .child(div().flex_1().child(text_field(&self.secret_value, svf, cx)))
-                    .child(btn("secret-add", t("project_env.add_secret"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, w, cx| this.add_secret(w, cx)))),
-            )
-            .child(div().px(px(24.)).pb(px(16.)).text_size(px(11.)).text_color(p.fg4).child(value_hint))
+        json!({
+            "workspace": name,
+            "vars": self.env.vars.iter().map(|(k, v)| json!({ "key": k, "value": v })).collect::<Vec<_>>(),
+            "secrets": secrets,
+            "source": source_key(&self.source),
+            "sources": sources,
+            "hint": hint,
+            "checking": self.checking,
+            "var_rev": self.var_rev,
+            "secret_rev": self.secret_rev,
+            "conductor": self.conductor().map(|(s, _)| s.setup.unwrap_or_default()),
+        })
+    }
+
+    pub fn act(&mut self, op: ProjectOp, window: &mut Window, cx: &mut Context<Self>) {
+        match op {
+            ProjectOp::Import => self.import(window, cx),
+            ProjectOp::AddVar { key, value } => self.add_var(key, value, cx),
+            ProjectOp::DelVar { key } => {
+                self.env.vars.retain(|(k, _)| *k != key);
+                self.save(cx);
+            }
+            ProjectOp::AddSecret { name, value } => self.add_secret(name, value, cx),
+            ProjectOp::DelSecret { name } => {
+                self.env.secrets.retain(|s| s.name != name);
+                if let Some(root) = self.root.clone() {
+                    std::thread::spawn(move || {
+                        let _ = project_env::set_value(&root, &name, "");
+                    });
+                }
+                self.save(cx);
+            }
+            ProjectOp::Source { v } => {
+                self.source = match v.as_str() {
+                    "op" => Source::OnePassword,
+                    "aws" => Source::Aws,
+                    _ => Source::Value,
+                }
+            }
+            ProjectOp::Check => self.check(cx),
+            ProjectOp::Conductor => self.save_conductor(cx),
+        }
+        cx.notify();
     }
 }
 
@@ -702,21 +646,32 @@ impl Render for ProjectSettings {
 
 pub struct GeneralExtras {
     state: Entity<AppState>,
-    title: Entity<InputState>,
     cli: Option<cosmo_core::cli_path::State>,
     doctor: Option<Vec<cosmo_core::doctor::Check>>,
     doctor_running: bool,
     /// Linked worktrees of the workspace on screen (the setup guide).
     worktrees: Option<usize>,
-    pub query: String,
     _sub: Subscription,
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum ExtrasOp {
+    Awake { v: String },
+    KeepRunning,
+    Resume,
+    History,
+    Coordinators,
+    RegisterCli,
+    SaveTitle { text: String },
+    Doctor,
+    QuitCompletely,
+}
+
 impl GeneralExtras {
-    pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let tpl = state.read(cx).prefs.window_title.clone();
+    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&state, |_, _, cx| cx.notify());
-        let mut this = Self { state, title: cx.new(|cx| InputState::new(window, cx).default_value(tpl).placeholder("{workspace} \u{b7} {branch}")), cli: None, doctor: None, doctor_running: false, worktrees: None, query: String::new(), _sub: sub };
+        let mut this = Self { state, cli: None, doctor: None, doctor_running: false, worktrees: None, _sub: sub };
         this.refresh_cli(cx);
         this
     }
@@ -737,39 +692,6 @@ impl GeneralExtras {
         .detach();
     }
 
-    /// Setup guide: the first steps, done or not, with progress.
-    fn guide(&self, cx: &mut Context<Self>) -> Div {
-        let p = pal(cx);
-        let s = self.state.read(cx);
-        let steps = [
-            ("guide.agent", AgentKind::all().any(|k| detect::installed(k) == Some(true))),
-            ("guide.workspace", s.ws.is_some()),
-            ("guide.worktree", self.worktrees.unwrap_or(0) > 0),
-            ("guide.session", s.open_list().iter().any(|w| !w.runs.is_empty())),
-            ("guide.cli", matches!(self.cli, Some(cosmo_core::cli_path::State::Registered(_)))),
-        ];
-        let done = steps.iter().filter(|(_, d)| *d).count();
-        col()
-            .mx(px(24.))
-            .my(px(12.))
-            .p(px(14.))
-            .gap(px(6.))
-            .rounded(px(10.))
-            .bg(p.bg_sunk)
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(div().flex_1().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t("guide.title")))
-                    .child(tag(tf("guide.progress", &[("done", &done.to_string()), ("total", &steps.len().to_string())]), if done == steps.len() { Tone::Ok } else { Tone::Neutral }, cx)),
-            )
-            .children(steps.iter().map(|(key, ok)| {
-                row()
-                    .gap(px(8.))
-                    .child(ico(if *ok { IconName::CircleCheck } else { IconName::Circle }, 13., if *ok { p.st_done } else { p.fg4 }))
-                    .child(div().text_size(px(12.)).text_color(if *ok { p.fg3 } else { p.fg }).child(t(key)))
-            }))
-    }
-
     fn run_doctor(&mut self, cx: &mut Context<Self>) {
         let s = self.state.read(cx);
         let root = s.ws.as_ref().map(|w| w.root.clone());
@@ -787,205 +709,105 @@ impl GeneralExtras {
         .detach();
         cx.notify();
     }
-}
 
-impl Render for GeneralExtras {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let q = self.query.clone();
-        let pref = self.state.read(cx).prefs.keep_awake;
-        let awake = segmented(cx).children([(KeepAwake::On, "awake.on"), (KeepAwake::Agent, "awake.agent"), (KeepAwake::Off, "awake.off")].into_iter().map(|(v, key)| {
-            seg(SharedString::from(key), t(key), pref == v, cx).on_click(cx.listener(move |this, _, _, cx| save_prefs(&this.state, cx, |p| p.keep_awake = v)))
-        }));
-        use cosmo_core::cli_path::State as Cli;
-        let cli = match &self.cli {
-            None => div().text_size(px(12.)).text_color(p.fg3).child(t("cli.checking")).into_any_element(),
-            Some(Cli::NoCli) => div().text_size(px(12.)).text_color(p.fg3).child(t("cli.none")).into_any_element(),
-            Some(Cli::Registered(at)) => row().gap(px(8.)).child(tag(t("cli.registered"), Tone::Ok, cx)).child(div().max_w(px(220.)).truncate().text_size(px(11.)).text_color(p.fg3).child(at.display().to_string())).into_any_element(),
-            Some(Cli::Blocked(at)) => div().max_w(px(300.)).text_size(px(12.)).text_color(p.st_err).child(tf("cli.blocked", &[("path", &at.display().to_string())])).into_any_element(),
-            Some(Cli::NotRegistered(_)) => btn("cli-register", t("cli.register"), Btn::Secondary, true, cx)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let job = crate::ui::blocking(cx, cosmo_core::cli_path::register);
-                    let state = this.state.clone();
-                    cx.spawn(async move |this, cx| {
-                        let res = job.await;
-                        state.update(cx, |s, cx| {
-                            match res {
-                                Some(Ok(at)) => s.toast(tf("cli.done", &[("path", &at.display().to_string())]), false),
-                                Some(Err(e)) => s.toast(format!("{e:#}"), true),
-                                None => {}
-                            }
-                            cx.notify();
-                        });
-                        let _ = this.update(cx, |this, cx| this.refresh_cli(cx));
-                    })
-                    .detach();
-                }))
-                .into_any_element(),
-        };
-        // Background core, resuming agents on restore, saved terminal
-        // screens; Quit Completely.
-        let config_switch = |id: &'static str, on: bool, flip: fn(&mut cosmo_core::config::AppConfig), cx: &mut Context<Self>| {
-            switch(id, on, cx).on_click(cx.listener(move |this, _, _, cx| {
-                this.state.update(cx, |s, cx| {
-                    flip(&mut s.config);
-                    s.save_config();
-                    cx.notify();
-                })
-            }))
-        };
-        let cfg = self.state.read(cx).config.clone();
-        let keep = config_switch("sw-keep-running", cfg.keep_running_in_background, |c| c.keep_running_in_background = !c.keep_running_in_background, cx);
-        let resume = config_switch("sw-resume-agents", cfg.resume_agents_on_restore, |c| c.resume_agents_on_restore = !c.resume_agents_on_restore, cx);
-        let history = col()
-            .items_end()
-            .gap(px(4.))
-            .child(config_switch("sw-terminal-history", cfg.terminal_history, |c| c.terminal_history = !c.terminal_history, cx))
-            .child(div().max_w(px(300.)).text_size(px(11.)).text_color(p.fg3).child(t("settings.terminal_history_hint")));
-        let kept_n = cosmo_core::term::kept_live_count();
-        let background = row()
-            .gap(px(8.))
-            .child(div().text_size(px(12.)).text_color(p.fg3).child(if cosmo_core::term::background_attached() {
-                tf("settings.background_count", &[("n", &kept_n.to_string())])
-            } else {
-                t("settings.background_off")
-            }))
-            .child(btn("quit-completely", t("settings.quit_completely"), Btn::Danger, true, cx).on_click(|_, window, cx| window.dispatch_action(Box::new(crate::QuitCompletely), cx)));
-        let coord_on = self.state.read(cx).config.coordinators_approve;
-        let coord = switch("sw-coord", coord_on, cx).on_click(cx.listener(|this, _, _, cx| {
-            this.state.update(cx, |s, cx| {
-                s.config.coordinators_approve = !s.config.coordinators_approve;
-                s.save_config();
+    fn register_cli(&mut self, cx: &mut Context<Self>) {
+        let job = crate::ui::blocking(cx, cosmo_core::cli_path::register);
+        let state = self.state.clone();
+        cx.spawn(async move |this, cx| {
+            let res = job.await;
+            state.update(cx, |s, cx| {
+                match res {
+                    Some(Ok(at)) => s.toast(tf("cli.done", &[("path", &at.display().to_string())]), false),
+                    Some(Err(e)) => s.toast(format!("{e:#}"), true),
+                    None => {}
+                }
                 cx.notify();
-            })
-        }));
-        let focused = is_focused(&self.title, window, cx);
-        let title = row()
-            .gap(px(6.))
-            .child(div().w(px(220.)).child(text_field(&self.title, focused, cx)))
-            .child(btn("title-save", t("common.save"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                let v = this.title.read(cx).value().to_string();
-                save_prefs(&this.state, cx, |p| p.window_title = v);
-            })));
-        let doctor_btn = btn("doctor-run", if self.doctor_running { t("doctor_ui.running") } else { t("doctor_ui.run") }, Btn::Secondary, true, cx).on_click(cx.listener(|this, _, _, cx| this.run_doctor(cx)));
-        let checks: Vec<AnyElement> = self
+            });
+            let _ = this.update(cx, |this, cx| this.refresh_cli(cx));
+        })
+        .detach();
+    }
+
+    pub fn snapshot(&self, cx: &App) -> Value {
+        use cosmo_core::cli_path::State as Cli;
+        let s = self.state.read(cx);
+        // Setup guide: the first steps, done or not, with progress.
+        let steps = [
+            ("guide.agent", AgentKind::all().any(|k| detect::installed(k) == Some(true))),
+            ("guide.workspace", s.ws.is_some()),
+            ("guide.worktree", self.worktrees.unwrap_or(0) > 0),
+            ("guide.session", s.open_list().iter().any(|w| !w.runs.is_empty())),
+            ("guide.cli", matches!(self.cli, Some(Cli::Registered(_)))),
+        ];
+        let done = steps.iter().filter(|(_, d)| *d).count();
+        let cli = match &self.cli {
+            None => json!({ "state": "checking" }),
+            Some(Cli::NoCli) => json!({ "state": "none" }),
+            Some(Cli::Registered(at)) => json!({ "state": "registered", "path": at.display().to_string() }),
+            Some(Cli::Blocked(at)) => json!({ "state": "blocked", "text": tf("cli.blocked", &[("path", &at.display().to_string())]) }),
+            Some(Cli::NotRegistered(_)) => json!({ "state": "not_registered" }),
+        };
+        let cfg = &s.config;
+        let doctor: Vec<Value> = self
             .doctor
             .iter()
             .flatten()
             .map(|c| {
                 use cosmo_core::doctor::Level;
-                let tone = match c.level {
-                    Level::Pass => Tone::Ok,
-                    Level::Warn => Tone::Info,
-                    Level::Fail => Tone::Err,
+                let (label, tn) = match c.level {
+                    Level::Pass => (t("doctor_ui.pass"), Tone::Ok),
+                    Level::Warn => (t("doctor_ui.warn"), Tone::Info),
+                    Level::Fail => (t("doctor_ui.fail"), Tone::Err),
                 };
-                let label = match c.level {
-                    Level::Pass => t("doctor_ui.pass"),
-                    Level::Warn => t("doctor_ui.warn"),
-                    Level::Fail => t("doctor_ui.fail"),
-                };
-                row()
-                    .px(px(24.))
-                    .py(px(6.))
-                    .items_start()
-                    .gap(px(10.))
-                    .child(div().w(px(56.)).child(tag(label, tone, cx)))
-                    .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_size(px(12.)).text_color(p.fg).child(c.message.clone()))
-                            .when_some(c.fix.clone(), |d, f| d.child(div().text_size(px(11.)).text_color(p.fg3).child(f))),
-                    )
-                    .into_any_element()
+                json!({ "label": label, "tone": tone(tn), "message": c.message, "fix": c.fix })
             })
             .collect();
-        let guide = (q.trim().is_empty() || matches(&t("guide.title"), &q)).then(|| self.guide(cx));
-        col()
-            .children(guide)
-            .children(srow(t("settings.keep_running"), keep, &q, cx))
-            .children(srow(t("settings.background_sessions"), background, &q, cx))
-            .children(srow(t("settings.resume_agents"), resume, &q, cx))
-            .children(srow(t("settings.terminal_history"), history, &q, cx))
-            .children(srow(t("settings.keep_awake"), awake, &q, cx))
-            .children(srow(t("settings.coordinators_approve"), coord, &q, cx))
-            .children(srow(t("settings.cli_path"), cli, &q, cx))
-            .children(srow(t("settings.window_title"), title, &q, cx))
-            .children(srow(t("settings.doctor"), doctor_btn, &q, cx))
-            .children(checks)
-    }
-}
-
-// ---- Appearance extras -----------------------------------------------------------
-
-pub struct AppearanceExtras {
-    state: Entity<AppState>,
-    pub query: String,
-    _sub: Subscription,
-}
-
-impl AppearanceExtras {
-    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        let sub = cx.observe(&state, |_, _, cx| cx.notify());
-        Self { state, query: String::new(), _sub: sub }
+        json!({
+            "guide": {
+                "steps": steps.iter().map(|(k, ok)| json!({ "label": t(k), "ok": ok })).collect::<Vec<_>>(),
+                "progress": tf("guide.progress", &[("done", &done.to_string()), ("total", &steps.len().to_string())]),
+                "complete": done == steps.len(),
+            },
+            "keep_running": cfg.keep_running_in_background,
+            "background": if cosmo_core::term::background_attached() { tf("settings.background_count", &[("n", &cosmo_core::term::kept_live_count().to_string())]) } else { t("settings.background_off") },
+            "resume": cfg.resume_agents_on_restore,
+            "history": cfg.terminal_history,
+            "awake": match s.prefs.keep_awake { KeepAwake::On => "on", KeepAwake::Agent => "agent", KeepAwake::Off => "off" },
+            "coordinators": cfg.coordinators_approve,
+            "title": s.prefs.window_title,
+            "cli": cli,
+            "doctor_running": self.doctor_running,
+            "doctor": doctor,
+        })
     }
 
-    fn set_look(&mut self, window: &mut Window, cx: &mut Context<Self>, f: impl FnOnce(&mut theme::Look)) {
-        save_prefs(&self.state, cx, |p| f(&mut p.look));
-        let s = self.state.read(cx);
-        theme::set_look(&s.prefs.look);
-        let pref = s.config.theme;
-        theme::apply(pref, Some(window), cx);
-        cx.refresh_windows();
-    }
-
-    fn theme_chips(&self, dark: bool, cx: &mut Context<Self>) -> Div {
-        let look = self.state.read(cx).prefs.look.clone();
-        let current = if dark { look.dark_theme.clone() } else { look.light_theme.clone() };
-        let names: Vec<Option<&'static str>> = std::iter::once(None).chain(theme::named_for(dark).into_iter().map(Some)).collect();
-        row().flex_wrap().max_w(px(380.)).gap(px(4.)).children(names.into_iter().map(|n| {
-            let on = current.as_deref() == n;
-            let label = n.map(str::to_string).unwrap_or_else(|| t("settings.theme_cosmo"));
-            let p = pal(cx);
-            chip(SharedString::from(format!("th-{dark}-{}", n.unwrap_or("cosmo"))), label, None, ChipKind::Outline, cx).when(on, |d| d.bg(p.accent_soft).text_color(p.accent_text)).on_click(cx.listener(move |this, _, w, cx| {
-                this.set_look(w, cx, |l| {
-                    let v = n.map(str::to_string);
-                    if dark {
-                        l.dark_theme = v;
-                    } else {
-                        l.light_theme = v;
-                    }
-                })
-            }))
-        }))
-    }
-}
-
-impl Render for AppearanceExtras {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let q = self.query.clone();
-        let prefs = self.state.read(cx).prefs.clone();
-        let bar = switch("sw-status-bar", prefs.status_bar, cx).on_click(cx.listener(|this, _, _, cx| save_prefs(&this.state, cx, |p| p.status_bar = !p.status_bar)));
-        let current = prefs.look.accent.as_deref().and_then(theme::parse_color);
-        let swatches = row().gap(px(6.)).children(std::iter::once(None).chain(theme::ACCENTS.iter().skip(1).map(|c| Some(*c))).map(|c| {
-            let on = current == c;
-            let color = theme::hex(c.unwrap_or(theme::ACCENTS[0]));
-            let p = pal(cx);
-            div()
-                .id(SharedString::from(format!("accent-{}", c.unwrap_or(0))))
-                .size(px(22.))
-                .rounded_full()
-                .bg(color)
-                .cursor_pointer()
-                .when(on, |d| d.border_2().border_color(p.fg))
-                .on_click(cx.listener(move |this, _, w, cx| this.set_look(w, cx, |l| l.accent = c.map(|v| format!("#{v:06x}")))))
-        }));
-        col()
-            .children(srow(t("settings.status_bar"), bar, &q, cx))
-            .children(srow(t("settings.accent"), swatches, &q, cx))
-            .children(srow(t("settings.dark_theme"), self.theme_chips(true, cx), &q, cx))
-            .children(srow(t("settings.light_theme"), self.theme_chips(false, cx), &q, cx))
-            .child(intro(t("settings.custom_colors_hint"), cx))
+    pub fn act(&mut self, op: ExtrasOp, window: &mut Window, cx: &mut Context<Self>) {
+        let flip = |this: &mut Self, cx: &mut Context<Self>, f: fn(&mut cosmo_core::config::AppConfig)| {
+            this.state.update(cx, |s, cx| {
+                f(&mut s.config);
+                s.save_config();
+                cx.notify();
+            })
+        };
+        match op {
+            ExtrasOp::Awake { v } => {
+                let v = match v.as_str() {
+                    "on" => KeepAwake::On,
+                    "agent" => KeepAwake::Agent,
+                    _ => KeepAwake::Off,
+                };
+                save_prefs(&self.state, cx, |p| p.keep_awake = v);
+            }
+            ExtrasOp::KeepRunning => flip(self, cx, |c| c.keep_running_in_background = !c.keep_running_in_background),
+            ExtrasOp::Resume => flip(self, cx, |c| c.resume_agents_on_restore = !c.resume_agents_on_restore),
+            ExtrasOp::History => flip(self, cx, |c| c.terminal_history = !c.terminal_history),
+            ExtrasOp::Coordinators => flip(self, cx, |c| c.coordinators_approve = !c.coordinators_approve),
+            ExtrasOp::RegisterCli => self.register_cli(cx),
+            ExtrasOp::SaveTitle { text } => save_prefs(&self.state, cx, |p| p.window_title = text),
+            ExtrasOp::Doctor => self.run_doctor(cx),
+            ExtrasOp::QuitCompletely => window.dispatch_action(Box::new(crate::QuitCompletely), cx),
+        }
+        cx.notify();
     }
 }
 
