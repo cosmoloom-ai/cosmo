@@ -193,3 +193,58 @@ fn sidebar_fields_take_the_keyboard_and_tooltips_show() {
     assert!(ui.bounds("jsui-error").is_none());
     assert!(ui.close());
 }
+
+/// The window's script (`ui/surfaces/app.js`): the sidebar slides away and
+/// back, an overlay's scrim closes it, What's new closes with its button
+/// and with Escape wherever the focus is, and the app's keys keep working.
+#[test]
+fn the_window_script_lays_out_its_layers() {
+    let Some(_g) = setup() else { return };
+    let mut ui = open_app();
+    assert!(ui.bounds("jsui-error").is_none(), "every script loaded");
+    assert!(ui.bounds("sheet").is_some() && ui.bounds("status-bar").is_some());
+
+    // The sidebar hides (the strip leads with "Show sidebar") and comes back.
+    ui.click("side-collapse");
+    ui.pump(400);
+    assert!(ui.bounds("side-collapse").is_none(), "the sidebar is gone once it slid away");
+    ui.click("show-side");
+    assert!(ui.bounds("side-collapse").is_some(), "the sidebar is back");
+    ui.pump(400);
+    assert!(ui.bounds("show-side").is_none());
+
+    // A click on the scrim closes the palette; the keys still work after it.
+    ui.keys("ctrl-k");
+    assert!(ui.bounds("palette").is_some());
+    let scrim = ui.bounds("scrim").expect("the overlay's scrim");
+    ui.cx.simulate_click(gpui_kit::point(scrim.origin.x + gpui_kit::px(8.), scrim.origin.y + gpui_kit::px(8.)), Modifiers::none());
+    ui.frame();
+    assert!(ui.bounds("palette").is_none(), "the scrim closes it");
+    ui.keys("ctrl-k");
+    assert!(ui.bounds("palette").is_some(), "the keys work after it");
+    ui.keys("escape");
+    assert!(ui.bounds("palette").is_none());
+
+    // What's new: its notes in the window's layer; "Got it" closes, so does
+    // Escape with the focus on the app.
+    let dir = cosmo_core::config::AppConfig::dir();
+    cosmo_core::update::save_notes(&dir, cosmo_core::update::CURRENT, "## Notes\n\n- One\n- Two");
+    ui.cx.dispatch_action(crate::ShowWhatsNew);
+    ui.frame();
+    assert!(ui.bounds("whats-new").is_some() && ui.bounds("whats-new-notes").is_some(), "What's new shows");
+    ui.click("whats-new-ok");
+    assert!(ui.bounds("whats-new").is_none(), "Got it closes it");
+    ui.cx.dispatch_action(crate::ShowWhatsNew);
+    ui.frame();
+    let app = ui.app.clone();
+    ui.cx.update(|window, cx| {
+        let f = app.read(cx).focus_handle.clone();
+        window.focus(&f, cx);
+    });
+    ui.keys("escape");
+    assert!(ui.bounds("whats-new").is_none(), "Escape closes it");
+    let _ = std::fs::remove_file(dir.join("release-notes.json"));
+    ui.keys("ctrl-/");
+    assert!(ui.bounds("keymap-close").is_some(), "the keys work after it");
+    assert!(ui.close());
+}

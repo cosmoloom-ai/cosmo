@@ -7,7 +7,7 @@
 use crate::i18n::{t, tf};
 use crate::state::AppState;
 use gpui_kit::*;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 pub struct Tip {
     pub id: &'static str,
@@ -38,49 +38,44 @@ pub fn keys_of(id: &str) -> Option<String> {
     (!chords.is_empty()).then(|| crate::keymap::shown(&chords))
 }
 
+/// What the card shows (`ui/surfaces/tip.js`, drawn by the window's
+/// script as part of it).
 #[derive(Serialize)]
-struct Props {
+pub struct Props {
     id: &'static str,
     title: String,
     body: String,
     keys: Option<String>,
 }
 
-#[derive(Deserialize)]
-struct Dismiss {
-    id: String,
-}
-
-/// The card (`ui/surfaces/tip.js`), bottom centre over the page. Placed
-/// while a tip is left and drawn while `show` (nothing else is in the
-/// way), so a dialog coming and going does not load it again.
-pub fn card(state: &Entity<AppState>, show: bool, cx: &App) -> Option<AnyElement> {
+/// The card, bottom centre over the page, while a tip is left; empty (id
+/// "") while something is over the page (`show` false).
+pub fn props(state: &Entity<AppState>, show: bool, cx: &App) -> Option<Props> {
     if cfg!(test) {
         return None;
     }
     let tip = next(&state.read(cx).prefs.tips_seen)?;
+    if !show {
+        return Some(Props { id: "", title: String::new(), body: String::new(), keys: None });
+    }
     let keys = tip.keys.and_then(keys_of);
     let body = match &keys {
         Some(k) => tf(tip.body, &[("keys", k)]),
         None => t(tip.body),
     };
-    let props = if show { Props { id: tip.id, title: t(tip.title), body, keys } } else { Props { id: "", title: String::new(), body: String::new(), keys: None } };
-    let st = state.clone();
-    Some(
-        crate::jsui::surface("tip", "feature-tip")
-            .props(props)
-            .on("ok", move |p, _, cx| {
-                let Some(id) = serde_json::from_value::<Dismiss>(p).ok().and_then(|o| TIPS.iter().find(|t| t.id == o.id)).map(|t| t.id) else { return };
-                st.update(cx, |s, cx| {
-                    if !s.prefs.tips_seen.iter().any(|x| x == id) {
-                        s.prefs.tips_seen.push(id.to_string());
-                    }
-                    s.save_prefs();
-                    cx.notify();
-                });
-            })
-            .into_any_element(),
-    )
+    Some(Props { id: tip.id, title: t(tip.title), body, keys })
+}
+
+/// "Got it": the tip `id` is not offered again.
+pub fn dismiss(state: &Entity<AppState>, id: &str, cx: &mut App) {
+    let Some(id) = TIPS.iter().find(|t| t.id == id).map(|t| t.id) else { return };
+    state.update(cx, |s, cx| {
+        if !s.prefs.tips_seen.iter().any(|x| x == id) {
+            s.prefs.tips_seen.push(id.to_string());
+        }
+        s.save_prefs();
+        cx.notify();
+    });
 }
 
 #[cfg(test)]

@@ -12,11 +12,8 @@
 
 use crate::i18n::{t, tf};
 use crate::state::AppState;
-use crate::theme::pal;
-use crate::ui::*;
 use cosmo_core::config::AppConfig;
 use cosmo_core::update::{self as up, Channel, Install, Outcome, UpdateMode};
-use gpui_kit::assets::IconName;
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::*;
 use std::time::Duration;
@@ -544,31 +541,33 @@ pub fn current_notes() -> Option<up::ReleaseNotes> {
     up::load_notes(&AppConfig::dir()).filter(|n| up::compare(&n.version, up::CURRENT) == std::cmp::Ordering::Equal && !n.notes.trim().is_empty())
 }
 
-impl Render for WhatsNew {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let page = format!("{}/tag/v{}", up::releases_url(), self.version.trim_start_matches('v'));
-        modal(cx)
-            .id("whats-new")
-            .w(px(600.))
+impl WhatsNew {
+    /// The release page of this version.
+    pub fn page(&self) -> String {
+        format!("{}/tag/v{}", up::releases_url(), self.version.trim_start_matches('v'))
+    }
+
+    /// The notes (Markdown, selectable, scrolling) for the dialog the
+    /// window's script draws around them (`ui/surfaces/app.js`). It holds
+    /// the dialog's keyboard: Escape closes (the window's frame closes it
+    /// on Escape too, wherever the focus is).
+    pub fn body(&self, cx: &mut Context<Self>) -> AnyElement {
+        div()
+            .id("whats-new-notes")
+            .debug_selector(|| "whats-new-notes".into())
+            .size_full()
             .track_focus(&self.focus)
             .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
                 if ev.keystroke.key == "escape" {
+                    cx.stop_propagation();
                     cx.emit(WhatsNewEvent::Close);
                 }
             }))
-            .child(modal_header(
-                tf("whats_new.title", &[("version", &self.version)]),
-                Some(ico(IconName::Sparkles, 16., p.accent_text).into_any_element()),
-                None,
-                icon_button_sized("whats-new-close", IconName::X, t("common.close"), 28., 14., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(WhatsNewEvent::Close))),
-                cx,
-            ))
-            .child(div().id("whats-new-body").h(px(380.)).child(TextView::new(&self.notes).scrollable(true).selectable(true).size_full().px(px(20.)).py(px(14.))))
-            .child(modal_footer(
-                btn("whats-new-page", t("whats_new.release_page"), Btn::Ghost, false, cx).on_click(move |_, _, cx| cx.open_url(&page)),
-                btn("whats-new-ok", t("whats_new.got_it"), Btn::Primary, false, cx).on_click(cx.listener(|_, _, _, cx| cx.emit(WhatsNewEvent::Close))),
-                cx,
-            ))
+            .child(TextView::new(&self.notes).scrollable(true).selectable(true).size_full().px(px(20.)).py(px(14.)))
+            .into_any_element()
+    }
+
+    pub fn close(&mut self, cx: &mut Context<Self>) {
+        cx.emit(WhatsNewEvent::Close);
     }
 }

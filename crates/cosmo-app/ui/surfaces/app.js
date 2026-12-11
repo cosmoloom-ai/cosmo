@@ -1,0 +1,260 @@
+// The window: the one surface `CosmoApp` (app.rs) places. Rust keeps the
+// state, actions, timers and the needs and notices logic; this lays the
+// window out:
+//
+//   sidebar column (slides when hidden or shown) | strip
+//                                                | sheet: the page, toasts
+//                                                | status bar
+//   the Inbox drawer and the bell panel over the right side,
+//   the floating terminal, the overlay layer (scrim + dialog, both
+//   animated in), confirm dialogs, an agent's sign-in, What's new,
+//   onboarding and the pet, in that order; a feature tip over the page.
+//
+// With no workspace open: the welcome screen (Open folder, recent folders).
+//
+// The strip, the toasts, the status bar and the tip are parts (ui/lib/app.js):
+// their surfaces' own code, drawn here. Rust views are the `app_view`
+// native. Props (app/root.rs `RootProps`): has_ws, vh, welcome, wstrip,
+// strip, side { hidden, anim }, place_motion, toasts, status, inbox_open,
+// bell_open, whats_new, tip. Topic `app.overlay`: { kind, top, closable, n }.
+// Callback: do({ op, index?, id? }).
+
+import { div } from "gpui-kit";
+import { Native, t } from "cosmo";
+import { Surface } from "../lib/surface.js";
+import { BASE, QUICK, SLOW, btn, col, enter, fade, hit, ico, modal, modalFooter, probe, row, sectionLabel, shield } from "../lib/kit.js";
+import { closeButton, logo, modalHeader } from "../lib/shell.js";
+import { part, view } from "../lib/app.js";
+import Strip from "./strip.js";
+import StatusBar from "./status_bar.js";
+import Tip from "./tip.js";
+import Toasts from "./toasts.js";
+
+export default class App extends Surface {
+  setup(_cx) {
+    this.strip = part(Strip, this, "strip");
+    this.wstrip = part(Strip, this, "wstrip");
+    this.toasts = part(Toasts, this, "toasts");
+    this.statusBar = part(StatusBar, this, "status");
+    this.tip = part(Tip, this, "tip");
+    /** The page's enter animation: the kind of place last drawn, and how many switches. */
+    this.place = null;
+    this.placeSwitches = 0;
+  }
+
+  op(op, extra) {
+    this.emit("do", { ...(extra ?? {}), op });
+  }
+
+  render(cx) {
+    const th = this.theme();
+    const p = th.colors;
+    const s = this.props();
+    const ov = this.state("app.overlay");
+    return div()
+      .id("app")
+      .relative()
+      .size_full()
+      .bg(p.backdrop)
+      .text_color(p.fg)
+      .font_family(th.fonts.ui)
+      .text_size(13)
+      .line_height("20px")
+      .child(s.has_ws ? this.shell(cx, th, s) : this.welcome(cx, th, s))
+      // Floating terminal (Ctrl+Alt+A), under the dialogs.
+      .child(view("floating"))
+      .when(!!ov, (d) => d.child(this.overlay(cx, th, ov, s.vh ?? 720)))
+      .child(view("dialogs"))
+      // An agent's sign-in, above every dialog (Settings opens it).
+      .child(view("login"))
+      .when(!!s.whats_new, (d) => d.child(this.whatsNew(th, s.whats_new)))
+      .child(view("onboarding"))
+      .child(view("pet"));
+  }
+
+  /** Sidebar, strip, sheet and status bar; the drawer and the bell panel over them. */
+  shell(cx, th, s) {
+    const p = th.colors;
+    const side = this.sideColumn(cx, s.side);
+    const sheet = probe(div().id("sheet"), "sheet")
+      .flex_1()
+      .min_h_0()
+      .relative()
+      .bg(p.sheet)
+      .rounded(12)
+      .shadow(th.shadows.sheet)
+      .overflow_hidden()
+      .child(this.page(cx, s.place_motion))
+      // Feature tips, one at a time, centred over the page when nothing
+      // else is in the way.
+      .when(!!s.tip, (d) => d.child(this.tip.render(cx)))
+      .child(this.toasts.render(cx));
+    const page = col()
+      .flex_1()
+      .min_w_0()
+      .h_full()
+      .pr(8)
+      .pb(8)
+      // With the sidebar gone the page keeps a gap at its left.
+      .when(!side, (d) => d.pl(8))
+      .child(this.strip.render(cx))
+      .child(sheet)
+      .when(!!s.status, (d) => d.child(this.statusBar.render(cx)));
+    return row()
+      .size_full()
+      .when(!!side, (d) => d.child(side))
+      .child(page)
+      // The Inbox slides in from the right edge (the drawer animates itself).
+      .when(!!s.inbox_open, (d) => d.child(div().absolute().top(40).right(8).bottom(8).child(view("inbox"))))
+      .when(!!s.bell_open, (d) => d.child(div().absolute().top(44).right(56).child(view("bell"))));
+  }
+
+  /**
+   * The sidebar's column. While it slides its width runs between the 8 px
+   * gap the page keeps and the sidebar's width (the sidebar is clipped at
+   * its own width, so its rows do not reflow); otherwise the sidebar sizes
+   * it (and its edge drag resizes it without this script).
+   */
+  sideColumn(cx, side) {
+    if (side.hidden && !side.anim) return null;
+    const column = div().h_full().flex_none().overflow_hidden().child(view("sidebar"));
+    const a = side.anim;
+    if (!a) return column;
+    const key = `side-slide-${a.toggle}`;
+    const started = this.entered.has(key);
+    if (!started) {
+      this.pendingEnter = this.pendingEnter ?? [];
+      this.pendingEnter.push(key);
+      this.queueEnter(cx);
+    }
+    // Opening: from nothing to shown; closing: the other way.
+    const shown = started === a.opening ? 1 : 0;
+    return column
+      .id(key)
+      .w(8 + Math.max(0, a.width - 8) * shown)
+      .opacity(shown)
+      .transition("width", { duration: SLOW })
+      .transition("opacity", { duration: SLOW });
+  }
+
+  /**
+   * The page. Switching to another kind of place fades the new one in,
+   * rising 6 px (not the session page, which animates its chat itself, nor
+   * a terminal).
+   */
+  page(cx, motion) {
+    if (motion !== this.place) {
+      this.place = motion;
+      if (motion) this.placeSwitches += 1;
+    }
+    const page = view("place");
+    if (!motion) return page;
+    return enter(this, cx, div().size_full().child(page), `${motion}-${this.placeSwitches}`, 0, 6, BASE);
+  }
+
+  /**
+   * The open overlay over the window: the scrim fades in, the dialog fades
+   * in settling 8 px down. A click on the scrim closes it (not Settings). A
+   * short window lifts the dialog and caps its height (its own list
+   * scrolls) instead of letting it run off the bottom.
+   */
+  overlay(cx, th, ov, vh) {
+    const top = Math.min(ov.top, Math.max((vh - 560) / 2, 24));
+    const scrim = hit("scrim")
+      .absolute()
+      .inset_0()
+      .when(!!ov.closable, (d) => d.on_click(() => this.op("close_overlay")));
+    const dialog = enter(this, cx, col().pt(top).pb(16).max_h(vh).child(view("overlay")), `overlay-in-${ov.kind}-${ov.n}`, 0, 8, SLOW);
+    return fade(this, cx, this.layer(th, "overlay").child(scrim).child(dialog), `scrim-in-${ov.kind}-${ov.n}`, QUICK);
+  }
+
+  /** A full-window layer on the scrim colour that keeps the mouse from what is under it. */
+  layer(th, id) {
+    return col()
+      .absolute()
+      .inset_0()
+      .bg(th.colors.scrim)
+      .items_center()
+      .child(shield(`${id}-shield`))
+      // Web views (the screens canvas) hide while a modal covers them.
+      .child(Native.new(`${id}-cover`, { kind: "cover" }));
+  }
+
+  /** What's new: a version's release notes (closed with its buttons or Escape). */
+  whatsNew(th, version) {
+    const p = th.colors;
+    const close = () => this.op("whats_new.close");
+    const dialog = probe(modal(th).id("whats-new"), "whats-new")
+      .w(600)
+      .child(
+        modalHeader(
+          t("whats_new.title", { version }),
+          ico("sparkles", 16, p.accent_text),
+          [],
+          closeButton("whats-new-close", t("common.close"), p).on_click(close),
+          p,
+        ),
+      )
+      .child(div().id("whats-new-body").h(380).child(view("whats_new")))
+      .child(
+        modalFooter(
+          btn("whats-new-page", t("whats_new.release_page"), "ghost", false, th).on_click(() => this.op("whats_new.page")),
+          btn("whats-new-ok", t("whats_new.got_it"), "primary", false, th).on_click(close),
+          p,
+        ),
+      );
+    return this.layer(th, "whats-new").child(div().pt(110).child(dialog));
+  }
+
+  /** No workspace open: the strip's drag area and window controls, the mark, Open folder and the recent folders. */
+  welcome(cx, th, s) {
+    const p = th.colors;
+    const w = s.welcome ?? { recent: [], keys: null };
+    const open = btn("open-folder", t("welcome.open"), "primary", false, th)
+      .when(!!w.keys, (d) => d.child(div().text_size(11).opacity(0.75).child(w.keys)))
+      .on_click(() => this.op("open_folder"));
+    const recent = (w.recent ?? []).map((r, i) =>
+      hit(`recent-${i}`)
+        .h(36)
+        .flex_none()
+        .px(10)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(10)
+        .rounded(6)
+        .cursor_pointer()
+        .hover((d) => d.bg(p.hover))
+        // A long path is cut: the whole of it on hover.
+        .when(r.path.length > 48, (d) => d.tooltip(r.path))
+        .on_click(() => this.op("open_recent", { index: i }))
+        .child(ico("folder", 14, p.fg3))
+        .child(div().flex_none().max_w(200).truncate().text_size(13).text_color(p.fg).child(r.name))
+        .child(div().flex_1().min_w_0().truncate().text_size(12).text_color(p.fg3).child(r.path)),
+    );
+    return col()
+      .size_full()
+      .bg(p.backdrop)
+      .child(this.wstrip.render(cx))
+      .child(
+        col()
+          .flex_1()
+          .min_h_0()
+          .items_center()
+          .justify_center()
+          .gap(24)
+          .pb(40)
+          .child(logo(48, p))
+          .child(open)
+          .when(recent.length > 0, (d) =>
+            d.child(
+              col()
+                .w(440)
+                .min_h_0()
+                .child(div().flex_none().px(10).pb(4).child(sectionLabel(t("welcome.recent"), p)))
+                .child(col().id("recent-list").gap(1).min_h_0().overflow_y_scrollbar().children(recent)),
+            ),
+          ),
+      );
+  }
+}

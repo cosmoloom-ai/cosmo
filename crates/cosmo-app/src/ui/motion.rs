@@ -39,11 +39,6 @@ pub fn enter<E: Styled + IntoElement + 'static>(el: E, id: impl Into<ElementId>,
     })
 }
 
-/// Fade in only (no offset), once per `id`.
-pub fn fade_in<E: Styled + IntoElement + 'static>(el: E, id: impl Into<ElementId>, ms: u64) -> AnimationElement<E> {
-    el.with_animation(id, animation(ms), |el, v| el.opacity(v.clamp(0.0, 1.0)))
-}
-
 /// Turn animations off when the user asked for less motion, here or in the system.
 pub fn apply_reduce_motion(pref: bool, cx: &mut App) {
     cx.set_reduce_motion(pref || system_reduces_motion());

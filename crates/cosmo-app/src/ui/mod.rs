@@ -133,16 +133,6 @@ pub fn hit(id: impl Into<ElementId>) -> Stateful<Div> {
     div().debug_selector(move || name).id(id)
 }
 
-/// A plain clickable row with hover; `selected` uses the soft teal tint.
-pub fn clickable(id: impl Into<ElementId>, selected: bool, cx: &App) -> Stateful<Div> {
-    let p = pal(cx);
-    hit(id)
-        .cursor_pointer()
-        .rounded(px(6.))
-        .when(selected, |d| d.bg(p.sel))
-        .when(!selected, |d| d.hover(|s| s.bg(p.hover)))
-}
-
 pub fn icon_button_sized(id: impl Into<ElementId>, name: IconName, tip: impl Into<SharedString>, size: f32, icon_size: f32, cx: &App) -> Stateful<Div> {
     let p = pal(cx);
     let tip: SharedString = tip.into();
@@ -158,37 +148,6 @@ pub fn icon_button_sized(id: impl Into<ElementId>, name: IconName, tip: impl Int
         .hover(|s| s.bg(p.hover).text_color(p.fg))
         .when(!tip.is_empty(), |d| d.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
         .child(icon(name).size(px(icon_size)))
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub enum Btn {
-    Primary,
-    Ghost,
-}
-
-/// Button, 28 px (or 24 px with `small`): primary teal or
-/// ghost text only. One primary per group.
-pub fn btn(id: impl Into<ElementId>, label: impl Into<SharedString>, kind: Btn, small: bool, cx: &App) -> Stateful<Div> {
-    let p = pal(cx);
-    let label: SharedString = label.into();
-    hit(id)
-        .h(px(if small { 24. } else { 28. }))
-        .px(px(if small { 8. } else { 12. }))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(if small { 6. } else { 8. }))
-        .rounded(px(6.))
-        .text_size(px(if small { 12. } else { 13. }))
-        .font_weight(if kind == Btn::Primary { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-        .whitespace_nowrap()
-        .cursor_pointer()
-        .flex_none()
-        .map(|d| match kind {
-            Btn::Primary => d.bg(p.accent).text_color(p.accent_fg).hover(|s| s.bg(p.accent_hover)),
-            Btn::Ghost => d.text_color(p.fg2).hover(|s| s.bg(p.hover).text_color(p.fg)),
-        })
-        .when(!label.is_empty(), |d| d.child(label))
 }
 
 /// A text field drawn as the design's input: 32 px, inset border,
@@ -631,30 +590,6 @@ pub fn modal(cx: &App) -> Div {
     // Occludes: a click inside must not also reach the scrim behind it
     // (which closes the overlay) or the page under the scrim.
     col().bg(p.raised).rounded(px(12.)).shadow(p.modal_shadow()).overflow_hidden().occlude()
-}
-
-/// Modal header: 52 px, title + optional extra + close.
-pub fn modal_header(title: impl Into<SharedString>, lead: Option<AnyElement>, extra: Option<AnyElement>, close: Stateful<Div>, cx: &App) -> Div {
-    let p = pal(cx);
-    row()
-        .h(px(52.))
-        .flex_none()
-        .pl(px(20.))
-        .pr(px(12.))
-        .gap(px(12.))
-        .border_b_1()
-        .border_color(p.line)
-        .children(lead)
-        .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title.into()))
-        .child(div().flex_1())
-        .children(extra)
-        .child(close)
-}
-
-/// Modal footer: hairline, right-aligned actions.
-pub fn modal_footer(left: impl IntoElement, right: impl IntoElement, cx: &App) -> Div {
-    let p = pal(cx);
-    row().flex_none().gap(px(8.)).px(px(16.)).py(px(12.)).border_t_1().border_color(p.line).child(left).child(div().flex_1()).child(row().gap(px(8.)).child(right))
 }
 
 /// "file:path/to/x.rs" → ("path/to/", "x.rs").
