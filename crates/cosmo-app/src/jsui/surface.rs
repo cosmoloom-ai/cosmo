@@ -73,9 +73,10 @@ fn mount(name: &'static str, sid: u64, window: &mut Window, cx: &mut App) -> any
         (ui.runtime.clone(), ui.source.clone())
     };
     let loaded = {
-        let staged = super::prof::time("load.stage", || bundle::stage(&source))?;
+        let entry = format!("surfaces/{name}.js");
+        let staged = super::prof::time("load.stage", || bundle::stage(&source, &entry))?;
         let _s = super::prof::span("load.eval");
-        runtime.load_application(&staged.dir, &format!("surfaces/{name}.js"))?
+        runtime.load_application(&staged.dir, &entry)?
     };
     let inner = bridge::inner(cx);
     inner.mounting.set(Some(sid));
