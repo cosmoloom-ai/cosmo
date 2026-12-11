@@ -6,6 +6,7 @@ describes the architecture; `crates/cosmo-app/src/jsui/` is the code.
 
 - [What runs where](#what-runs-where)
 - [A surface](#a-surface)
+- [The window](#the-window)
 - [The bridge](#the-bridge)
 - [Natives](#natives)
 - [Tooltips and text fields](#tooltips-and-text-fields)
@@ -60,10 +61,11 @@ export default class Confirm extends Surface {
 }
 ```
 
-The migrated surfaces so far are `toasts`, `confirm`, `inbox`, `sidebar`, `session`, `changes` and the shell chrome: `strip`
-(breadcrumb, bell, Inbox button, window controls; also the welcome screen's strip), `status_bar`,
-`ports`, `bell_panel`, `tip`, `pet`, `crash` and `keymap`. Pieces the chrome surfaces share (the
-Cosmo mark, keyboard hints, count badges, modal headers) are in `ui/lib/shell.js`.
+Every view is a script: the window itself is `app` (next section), the rest `toasts`, `confirm`,
+`inbox`, `sidebar`, `session`, `changes` and the shell chrome: `strip` (breadcrumb, bell, Inbox
+button, window controls; also the welcome screen's strip), `status_bar`, `ports`, `bell_panel`,
+`tip`, `pet`, `crash` and `keymap`. Pieces the chrome surfaces share (the Cosmo mark, keyboard
+hints, count badges, modal headers) are in `ui/lib/shell.js`.
 
 Settings (`settings`) is one surface whose sections are pane modules in `ui/settings/` (General,
 Agents with Accounts, Skills and Plugins, MCP servers, Integrations, Machines, Repositories,
@@ -123,6 +125,44 @@ composer in `ui/session/composer.js`, the panel's parts in `ui/changes/*`.
 A surface that takes the keyboard when it opens (`keymap`, `ports`, `bell_panel`, `crash`)
 makes its focus handle in `setup` and focuses it there; its Rust call site gives the app its focus
 back when it closes.
+
+## The window
+
+The whole window is one surface, `ui/surfaces/app.js`. `CosmoApp` (`app.rs`) is its controller:
+the state, the actions and key bindings, the timers, the needs and notices logic stay Rust, and
+its `render` is the window's frame (focus, the `Cosmo` key context, every app action, Escape for
+Settings and What's new, the web views' end-of-frame marker) around the surface with this frame's
+props and one `do` callback (`app/root.rs`). The script lays the window out: the sidebar's column
+(it slides when the sidebar hides or shows: its width runs between the page's 8 px gap and the
+sidebar's width, then the sidebar sizes it again so its edge drag works without the script), the
+strip, the sheet with the page (a new kind of place fades in, rising 6 px), the toasts, the status
+bar, the Inbox drawer and the bell panel; over them the floating terminal, the overlay layer,
+the confirm dialogs, an agent's sign-in, What's new, onboarding, a feature tip and the pet. With
+no workspace open it draws the welcome screen (Open folder with its shortcut, recent folders).
+
+- **The open overlay is a topic**, `app.overlay` (`{ kind, top, closable, n }`, watched on
+  `CosmoApp`). The script draws its layer: the scrim fades in, the dialog fades in settling 8 px
+  down (once per opening, `n`), a click on the scrim closes it (not Settings), a short window
+  lifts the dialog and caps its height. The overlay's controller (palette, New task, Settings, …)
+  is the Rust view in the layer; closing gives the app its focus back as before.
+- **Parts.** The strip, the toasts, the status bar and the feature tip keep their files in
+  `ui/surfaces/` but are drawn inside the window's script (`part(Class, host, key)` in
+  `ui/lib/app.js`): each reads its props under its key of the window's props and its callbacks
+  arrive as `do({ op: "<key>.<event>" })`. A part costs no script load and no view of its own.
+- **Rust views in the window** are the `app_view` native (`view(part)` in `ui/lib/app.js`):
+  `sidebar`, `place` (the page's controller), `overlay`, `bell`, `inbox`, `floating`,
+  `dialogs` (the app's confirmations), `login`, `whats_new` (the notes; the dialog around them
+  is the script's), `onboarding`, `pet`.
+- **Nesting.** Script views drawn inside one another share gpui-shell's depth budget (65
+  levels: each view counts its whole description's height plus one). The window's description
+  stays shallow (9 levels); a surface placed inside it starts below that. `perf_root` prints
+  every surface's height.
+
+Script loads (debug build, `perf_root`): 5 at start before the window was a script (sidebar,
+strip, toasts, status bar, page; a feature tip made 6), 3 now (window, sidebar, page). A page
+of another kind, an overlay or the Inbox drawer still loads its own script when it opens: a
+surface's script view lives while it is drawn (`jsui::surface`), so a place switched away from
+loads again when it comes back.
 
 ## The bridge
 
