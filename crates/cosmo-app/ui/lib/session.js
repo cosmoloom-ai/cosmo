@@ -42,13 +42,25 @@ export function scrollBox(key, opts = {}) {
   return Native.new(`scroll-${key}`, { kind: "ses_scroll", key, to: opts.to ?? null, max_h: opts.max_h ?? null, fill: !!opts.fill, pad: opts.pad ?? null, gap: opts.gap ?? null });
 }
 
-/** "dir/" in fg-3 and the file name in fg, cut at the end (`ui::path_label`). */
+/**
+ * "dir/" in fg-3 and the file name in fg (`ui::path_label`). Too long,
+ * the folders give way first (cut with an ellipsis), then the name; the
+ * whole path is in the tooltip.
+ */
 export function pathLabel(path, p) {
   const s = String(path ?? "");
   const at = Math.max(s.lastIndexOf("/"), s.lastIndexOf("\\"));
   const dir = at >= 0 ? s.slice(0, at + 1) : "";
   const name = at >= 0 ? s.slice(at + 1) : s;
-  return withTip(row().min_w_0().overflow_hidden().whitespace_nowrap().child(div().flex_none().text_color(p.fg3).child(dir)).child(div().min_w_0().truncate().text_color(p.fg).child(name)), s);
+  return withTip(
+    row()
+      .min_w_0()
+      .overflow_hidden()
+      .whitespace_nowrap()
+      .when(dir !== "", (d) => d.child(div().flex_shrink(1000).min_w_0().truncate().text_color(p.fg3).child(dir)))
+      .child(div().flex_shrink(1).min_w_0().truncate().text_color(p.fg).child(name)),
+    s,
+  );
 }
 
 /** A status mark of a check / tool: done, failed, running, skipped. */
