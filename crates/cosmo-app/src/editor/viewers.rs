@@ -4,11 +4,10 @@
 //! zoom), CSV/TSV as a table (delimiter Auto/Comma/Semicolon/Tab, sort by
 //! a column without rewriting the file, large files as a paged preview).
 
-use gpui_kit::component::scroll::ScrollableElement as _;
 use crate::theme::pal;
 use crate::ui::*;
 use gpui_kit::assets::IconName;
-use gpui_kit::component::text::{FrontmatterPlugin, MarkdownExtensions, TextView, TextViewState};
+use gpui_kit::component::text::{FrontmatterPlugin, MarkdownExtensions};
 use gpui_kit::*;
 use std::ops::Range;
 use std::sync::Arc;
@@ -103,43 +102,6 @@ pub fn extensions() -> MarkdownExtensions {
         });
     }
     ext
-}
-
-/// The rendered Markdown: the document and, beside it, its headings.
-pub fn markdown_view(state: &Entity<TextViewState>, toc: &[Heading], on_heading: impl Fn(usize, &mut Window, &mut App) + 'static, cx: &App) -> AnyElement {
-    let p = pal(cx);
-    let doc = div().flex_1().min_w_0().h_full().child(TextView::new(state).markdown_extensions(extensions()).scrollable(true).selectable(true).size_full().px(px(32.)).py(px(20.)));
-    if toc.len() < 2 {
-        return doc.into_any_element();
-    }
-    let on_heading = std::rc::Rc::new(on_heading);
-    let min = toc.iter().map(|h| h.level).min().unwrap_or(1);
-    let mut list = col().p(px(8.)).gap(px(1.)).child(div().px(px(8.)).pb(px(6.)).child(section_label(t("md.contents"), cx)));
-    for (i, h) in toc.iter().enumerate() {
-        let f = on_heading.clone();
-        list = list.child(
-            div()
-                .id(("toc", i))
-                .h(px(24.))
-                .pl(px(8. + (h.level - min) as f32 * 12.))
-                .pr(px(8.))
-                .flex()
-                .items_center()
-                .rounded(px(4.))
-                .cursor_pointer()
-                .text_size(px(12.))
-                .text_color(p.fg2)
-                .whitespace_nowrap()
-                .hover(|s| s.bg(p.hover).text_color(p.fg))
-                .child(div().truncate().child(h.text.clone()))
-                .on_click(move |_, w, cx| f(i, w, cx)),
-        );
-    }
-    row()
-        .size_full()
-        .child(doc)
-        .child(div().id("md-toc").w(px(220.)).h_full().flex_none().border_l_1().border_color(p.sheet_line).overflow_y_scrollbar().child(list))
-        .into_any_element()
 }
 
 // ---- images ------------------------------------------------------------------------
