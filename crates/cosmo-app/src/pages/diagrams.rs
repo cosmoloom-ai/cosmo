@@ -114,6 +114,10 @@ pub fn icons_dir() -> PathBuf {
     AppConfig::dir().join("cloud-icons")
 }
 
+/// A generated diagram (not saved yet) and the platform notice, if it
+/// strayed from the Manifest's platform.
+pub(crate) type Generated = anyhow::Result<(Diagram, Option<String>)>;
+
 pub struct DiagramsPage {
     state: Entity<AppState>,
     pub(crate) list: Vec<(String, Diagram)>,
@@ -595,7 +599,7 @@ impl DiagramsPage {
     /// One-shot generation of one diagram with the default agent, off the
     /// UI thread (the diagram is returned, not saved), kept on the
     /// Manifest's platform; the notice says where it strayed.
-    pub(crate) fn generate_one(&self, kind: Kind, cx: &mut Context<Self>) -> Option<Task<Option<anyhow::Result<(Diagram, Option<String>)>>>> {
+    pub(crate) fn generate_one(&self, kind: Kind, cx: &mut Context<Self>) -> Option<Task<Option<Generated>>> {
         let w = ws(&self.state, cx)?;
         let (subject, _) = self.subject_name(kind, cx);
         let title = if subject.trim().is_empty() { t(&kind.key()) } else { subject.clone() };
