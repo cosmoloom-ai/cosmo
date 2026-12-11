@@ -1317,7 +1317,7 @@
   "side.filter_hide": "Hide",
   "side.filter_menu": "Filters",
   "side.filter_placeholder": "Filter worktrees and agents",
-  "side.hidden_n": "{n} hidden worktree(s)",
+  "side.hidden_n": "{n} hidden worktrees",
   "side.hide": "Hide",
   "side.hide_cli": "Created by the CLI",
   "side.hide_default_branch": "Default branch",
@@ -2069,5 +2069,7 @@
   "shortcut.copy_relative_path": "Copy relative path",
   "shortcut.markdown_preview": "Markdown preview / source",
   "status.port_one": "1 port",
-  "settings.no_match": "No setting matches."
+  "settings.no_match": "No setting matches.",
+  "inbox.answered_in_terminal": "Answered in the terminal",
+  "side.hidden_one": "1 hidden worktree"
 }

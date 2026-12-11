@@ -786,7 +786,7 @@
   "palette.agents": "Ajanlar",
   "palette.close_ws": "Çalışma alanını kapat",
   "palette.dark_theme": "Koyu tema",
-  "palette.goto": "Git",
+  "palette.goto": "Şuraya git",
   "palette.light_theme": "Açık tema",
   "palette.no_results": "Sonuç yok",
   "palette.open": "Aç",
@@ -1372,7 +1372,7 @@
   "side.pr_approved": "onaylandı",
   "side.pr_changes": "değişiklik istendi",
   "side.pr_review_required": "inceleme gerekli",
-  "wt.background_hint": "Arka planda oluşturuldu",
+  "wt.background_hint": "Arka planda oluşturulur",
   "wt.base_ref": "taban",
   "wt.created_named": "{name} worktree'si oluşturuldu",
   "wt.from_pr": "#{n} pull request'inden",
@@ -2069,5 +2069,7 @@
   "shortcut.copy_relative_path": "Göreli yolu kopyala",
   "shortcut.markdown_preview": "Markdown önizleme / kaynak",
   "status.port_one": "1 port",
-  "settings.no_match": "Eşleşen ayar yok."
+  "settings.no_match": "Eşleşen ayar yok.",
+  "inbox.answered_in_terminal": "Terminalde yanıtlandı",
+  "side.hidden_one": "1 gizli worktree"
 }
