@@ -7,7 +7,7 @@
 
 import { div } from "gpui-kit";
 import { Native } from "cosmo";
-import { MEDIUM, SEMIBOLD, col, floatMenu, probe, row, selectBox } from "./kit.js";
+import { MEDIUM, SEMIBOLD, col, floatMenu, probe, row, selectBox, shutByPress } from "./kit.js";
 
 /** A Rust view registered under `key` (`natives::put_view`), filling its box. */
 export function view(key) {
@@ -114,7 +114,7 @@ export function toggleMenu(view, key, cx, at) {
 }
 
 export function closeMenu(view, cx) {
-  view.menuClosed = { key: view.menu, at: Date.now() };
+  if (shutByPress()) view.menuClosed = { key: view.menu, at: Date.now() };
   view.menu = null;
   cx.notify();
 }

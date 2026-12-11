@@ -14,7 +14,7 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, QUICK, SEMIBOLD, col, empty, fade, hit, ico, iconButton, row, textField, withTip } from "../lib/kit.js";
+import { MEDIUM, QUICK, SEMIBOLD, col, empty, fade, hit, ico, iconButton, row, shutByPress, textField, withTip } from "../lib/kit.js";
 import { shown } from "../lib/forms.js";
 import * as general from "../settings/general.js";
 import * as agents from "../settings/agents.js";
@@ -74,7 +74,7 @@ export default class Settings extends Surface {
   }
 
   closeMenu(cx) {
-    this.closed = { key: this.menu, at: Date.now() };
+    if (shutByPress()) this.closed = { key: this.menu, at: Date.now() };
     this.menu = null;
     cx.notify();
   }

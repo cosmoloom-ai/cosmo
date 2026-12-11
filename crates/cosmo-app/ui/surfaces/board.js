@@ -11,7 +11,7 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, col, dot, empty, field, hit, ico, iconButton, menuLabel, menuRow, Menus, menuSep, modal, popMenu, probe, row, statusDot, withAlpha, withTip } from "../lib/kit.js";
+import { MEDIUM, SEMIBOLD, col, dot, empty, field, hit, ico, iconButton, menuLabel, menuRow, Menus, menuSep, modal, popMenu, probe, row, shutByPress, statusDot, withAlpha, withTip } from "../lib/kit.js";
 import { focusPoint } from "../lib/tasks.js";
 
 export default class Board extends Surface {
@@ -210,8 +210,10 @@ export default class Board extends Surface {
     items.push(menuRow("bs-add", null, t("board.add_status"), p, { lead: ico("plus", 14, p.fg3) }).on_click(() => this.do("add")));
     items.push(menuRow("bs-reset", null, t("board.reset_statuses"), p, { lead: ico("rotate-ccw", 14, p.fg3) }).on_click(() => this.do("reset")));
     return popMenu(this, cx, `board-settings-${this.menus.seq}`, items, 320, th, () => {
-      this.menus.closed = "settings";
-      this.menus.closedAt = Date.now();
+      if (shutByPress()) {
+        this.menus.closed = "settings";
+        this.menus.closedAt = Date.now();
+      }
       this.do("settings_close");
     }, { maxW: 360, maxH: Math.max(200, (s.vh || 680) - 260) });
   }

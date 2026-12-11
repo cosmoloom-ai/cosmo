@@ -8,11 +8,13 @@ import { QUICK, SEMIBOLD, col, enter, hit, ico, probe, shield } from "./base.js"
 /**
  * A menu box (`ui::menu_w`): raised, rounded, at least `width` wide; its
  * rows scroll past `opts.maxH` (520) px; `opts.maxW` caps its width.
- * `onClose(cx)` runs on a press outside it.
+ * `onClose(cx)` runs on a press outside it, and on Escape when
+ * `opts.view` (the surface drawing it) is given (`escapes`).
  */
 export function menu(items, width, th, onClose, opts = {}) {
   const p = th.colors;
   return probe(col().id("menu"), "menu")
+    .when(!!opts.view, (d) => d.child(escapes(opts.view, onClose)))
     .min_w(width)
     .when(!!opts.maxW, (d) => d.max_w(opts.maxW))
     .max_h(opts.maxH ?? 520)
@@ -24,6 +26,41 @@ export function menu(items, width, th, onClose, opts = {}) {
     .on_mouse_down_out((_e, cx) => onClose(cx))
     .child(shield("menu-shield"))
     .child(div().min_h_0().flex().flex_col().overflow_y_scrollbar().children(items));
+}
+
+/** True while Escape (not a press) shuts a menu. */
+let escaping = false;
+
+/**
+ * Escape closes the open menu wherever the keyboard is (a page's menu
+ * while the focus stays at the app root, a select in a dialog before the
+ * dialog): the `menu_esc` native notes the menu while it is drawn, and
+ * Escape posts `{ kind: "menu_escape", n }` to the topmost one's surface,
+ * which runs that menu's `onClose(cx)` (`Surface.listen`). The menus a
+ * surface drew in its last `render` are `view.escMenus`.
+ */
+export function escapes(view, onClose) {
+  if (view.sid === undefined) return div();
+  if (!view.escMenus) view.escMenus = [];
+  const shut = (cx) => {
+    escaping = true;
+    try {
+      onClose(cx);
+    } finally {
+      escaping = false;
+    }
+  };
+  const n = view.escMenus.push(shut) - 1;
+  return Native.new(`menu-esc-${n}`, { kind: "menu_esc", sid: view.sid, n });
+}
+
+/**
+ * Whether the menu being shut now was shut by a press outside it. Only
+ * then does the click that follows on its trigger not open it again (the
+ * press was on the trigger); after Escape the next click opens it.
+ */
+export function shutByPress() {
+  return !escaping;
 }
 
 /**
@@ -97,7 +134,7 @@ export function layer(key, child, opts = {}) {
  * a new key (a counter in it) plays it again.
  */
 export function popMenu(view, cx, key, items, width, th, onClose, opts = {}) {
-  const box = menu(items, width, th, onClose, opts);
+  const box = menu(items, width, th, onClose, { ...opts, view });
   if (opts.at) return enter(view, cx, box, `${key}-in`, 0, 0, QUICK);
   const dy = opts.up ? 4 : -4;
   return div()
@@ -164,8 +201,10 @@ export class Menus {
   /** Shut by a press outside it. */
   dismiss(cx) {
     if (this.open === null) return;
-    this.closed = this.open;
-    this.closedAt = Date.now();
+    if (shutByPress()) {
+      this.closed = this.open;
+      this.closedAt = Date.now();
+    }
     this.open = null;
     cx.notify();
   }

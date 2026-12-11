@@ -18,7 +18,7 @@
 import { div, svg } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, MEDIUM, QUICK, SEMIBOLD, SLOW, agentGlyph, btn, clamp, col, crewGlyph, dialog, dot, fade, field, floatMenu, hit, ico, iconButton, kbd, menuLabel, menuRow, menuSep, mono, row, sectionLabel, subRow, withAlpha, withTip } from "../lib/kit.js";
+import { BASE, MEDIUM, QUICK, SEMIBOLD, SLOW, agentGlyph, btn, clamp, col, crewGlyph, dialog, dot, fade, field, floatMenu, hit, ico, iconButton, kbd, menuLabel, menuRow, menuSep, mono, row, sectionLabel, shutByPress, subRow, withAlpha, withTip } from "../lib/kit.js";
 import { linkChip, pill, statusMark } from "../lib/sidebar.js";
 
 /** One row of the tree, and the 1 px between rows. */
@@ -105,7 +105,7 @@ export default class Sidebar extends Surface {
   }
 
   closeMenu(cx) {
-    this.closed = { key: this.menuKey(this.menu), at: Date.now() };
+    if (shutByPress()) this.closed = { key: this.menuKey(this.menu), at: Date.now() };
     this.menu = null;
     cx.notify();
   }

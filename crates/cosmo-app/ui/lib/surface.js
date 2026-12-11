@@ -81,11 +81,17 @@ export class Surface extends View {
         // Taken again: nothing until the fresh instance exists.
         if (cosmo.renewing(this.sid)) return div();
         const c = this[CURRENT];
-        return c === this ? render.call(this, cx) : c.render(cx);
+        if (c !== this) return c.render(cx);
+        this.escMenus = [];
+        return render.call(this, cx);
       };
       this.listen(cx);
     } else {
-      this.render = (cx) => render.call(this, cx);
+      this.render = (cx) => {
+        // The menus this render draws (kit `escapes`).
+        this.escMenus = [];
+        return render.call(this, cx);
+      };
     }
     this.setup?.(cx);
   }
@@ -180,6 +186,9 @@ export class Surface extends View {
             for (const h of at.watchers.get(ev) ?? []) h(cx);
           } else if (ev.kind === "field") {
             at.fieldEvent(ev, cx);
+          } else if (ev.kind === "menu_escape") {
+            // Escape on an open menu (kit `escapes`): as a press outside.
+            at.escMenus?.[ev.n]?.(cx);
           } else if (ev.kind === "renew") {
             this.renew(cx);
           } else if (ev.kind === "park") {

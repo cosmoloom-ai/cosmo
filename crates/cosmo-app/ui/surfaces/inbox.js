@@ -173,6 +173,8 @@ export default class Inbox extends Surface {
                   this.more = false;
                   cx.notify();
                 },
+                // Escape shuts this menu before the drawer.
+                { view: this },
               ),
             ),
         ),

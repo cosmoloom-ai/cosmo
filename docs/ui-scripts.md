@@ -270,12 +270,23 @@ durations, the type and spacing scales, `row`/`col`, the selectors `probe`/`hit`
 fields), `kit/controls.js` (buttons, icon buttons, segments and segmented choices, switches, check
 boxes, select triggers, chips, tags, keyboard hints), `kit/menus.js` (the menu box, menu rows,
 labels and separators, `float`, `layer`, `popMenu`, `floatMenu` and the `Menus` bookkeeping: a
-press outside shuts a menu, and the click on its own trigger that follows does not open it again)
+press outside shuts a menu, and the click on its own trigger that follows does not open it again;
+Escape shuts the topmost open menu wherever the keyboard is, see below)
 and `kit/blocks.js` (text styles, cards, empty states, modal headers and footers, `overWindow` and
 `dialog` over the window, status dots, avatars, agent and crew logos, working dots and the busy
 marker). A piece only one area draws stays in that area's file (`lib/forms.js`, `lib/tasks.js`,
 `lib/places.js`, `lib/session.js`, `lib/sidebar.js`, `lib/work.js`, `lib/shell.js`); a piece a
 second area needs moves into the kit.
+
+**Escape on menus.** A page's menus open while the keyboard stays at the app root, so no key
+handler of the menu's own would hear Escape. Every menu drawn with `popMenu` / `floatMenu` (or
+`menu` with `opts.view`) carries the `menu_esc` native (kit `escapes`): while the menu is drawn
+it is noted with its surface and its index in that surface's last render (`view.escMenus`). One
+keystroke interceptor (`jsui/natives.rs`) sees Escape before the focused element does: when a menu
+is open in that window it posts `menu_escape` to the topmost one's surface, which runs the menu's
+`onClose` as a press outside would, and Escape goes no further (a select's menu in Settings closes
+before Settings). With no menu open Escape goes on as before (dialogs, the composer, terminals).
+Shut by Escape, the next click on the trigger opens the menu again (`shutByPress`).
 
 One scale for every surface (`TEXT`, `LINE`, `SPACE` in `kit/base.js`): text is 10, 11, 12, 13, 14,
 15, 16 or 20 px; wrapping text is 16 px apart at 11 px, 18 px at 12, 20 px at 13 (22 px for
