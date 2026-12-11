@@ -60,6 +60,9 @@ pub struct AgentsView {
     shown_run: Option<String>,
     /// The composer's current placeholder (set only when it changes).
     placeholder: String,
+    /// The composer's width when last drawn: a narrow one gets the short
+    /// placeholder (without the agent's name), not one cut at its edge.
+    pub(super) composer_width: std::rc::Rc<std::cell::Cell<f32>>,
     /// Developer aid for screenshots: `COSMO_START_VIEW=chat|terminal`
     /// and `COSMO_START_CODE=<path>[:<from>-<to>]` (opens the code viewer).
     dev_view: Option<SessionView>,
@@ -280,6 +283,7 @@ impl AgentsView {
             open_tools: HashSet::new(),
             shown_run: None,
             placeholder: String::new(),
+            composer_width: Default::default(),
             chat_seen: (String::new(), 0),
             bottom_n: 0,
             chat_known: HashMap::new(),
@@ -336,7 +340,7 @@ impl AgentsView {
     }
 
     /// Point the side panels at the shown run when it changes.
-    fn retarget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn retarget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let run = self.run(cx);
         let id = run.as_ref().map(|r| r.id.clone());
         let runs: Vec<String> = self.state.read(cx).runs.iter().map(|r| r.id.clone()).collect();
@@ -358,8 +362,12 @@ impl AgentsView {
         let base = self.state.read(cx).base.clone();
         self.changes.update(cx, |c, cx| c.show(run.as_ref().map(|r| (r.id.clone(), r.cwd.clone())), ws_root, base, cx));
         if let Some(r) = &run {
-            // A finished session resumes when it gets a message.
-            let text = tf("chat.reply_to", &[("agent", short_agent(r))]);
+            // A finished session resumes when it gets a message. A narrow
+            // composer says it without the agent's name (the header has it).
+            let full = tf("chat.reply_to", &[("agent", short_agent(r))]);
+            let fs = self.state.read(cx).prefs.chat.text_size;
+            let room = self.composer_width.get();
+            let text = if room > 0. && full.chars().count() as f32 * fs * 0.55 > room - 12. { t("chat.reply") } else { full };
             if self.placeholder != text {
                 self.placeholder = text.clone();
                 self.composer.update(cx, |s, cx| s.set_placeholder(text, window, cx));
