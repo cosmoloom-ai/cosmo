@@ -1446,6 +1446,8 @@
   "update.failed": "The update failed",
   "update.check_failed": "Update check failed: {error}",
   "update.download_failed": "Update download failed: {error}",
+  "update.apply_failed": "Cosmo {version} was not installed: {error}. Cosmo {current} is still in use.",
+  "update.apply_failed_unknown": "its files could not be replaced",
   "update.nothing_ready": "No update is ready yet",
   "update.pill_restart": "Restart to update",
   "update.pill_available": "Update to {version}",

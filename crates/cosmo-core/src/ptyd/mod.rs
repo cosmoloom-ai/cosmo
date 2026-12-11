@@ -4,7 +4,10 @@
 //!
 //! - It is the app's own program started as `cosmo-desktop --pty-daemon`,
 //!   on demand, one per user (per config folder): a lock file in
-//!   `<config dir>/ptyd/` keeps a second one from starting.
+//!   `<config dir>/ptyd/` keeps a second one from starting. On Windows it
+//!   runs from a copy in `<config dir>/ptyd/bin`, so an update can replace
+//!   the installed program while the core keeps running; the updated app
+//!   attaches to it when it speaks the same [`PROTOCOL`].
 //! - The app attaches over a local socket ([`ipc`]: a Unix socket, a named
 //!   pipe on Windows) after proving it may (a token in `ptyd.json`, a file
 //!   only the user can read). Frames carry JSON requests and replies, and

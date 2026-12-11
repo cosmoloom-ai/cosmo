@@ -1446,6 +1446,8 @@
   "update.failed": "Güncelleme başarısız oldu",
   "update.check_failed": "Güncelleme denetimi başarısız: {error}",
   "update.download_failed": "Güncelleme indirilemedi: {error}",
+  "update.apply_failed": "Cosmo {version} kurulamadı: {error}. Cosmo {current} kullanılmaya devam ediyor.",
+  "update.apply_failed_unknown": "dosyaları değiştirilemedi",
   "update.nothing_ready": "Henüz hazır bir güncelleme yok",
   "update.pill_restart": "Güncellemek için yeniden başlat",
   "update.pill_available": "{version} sürümüne güncelle",

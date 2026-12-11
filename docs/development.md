@@ -152,7 +152,20 @@ or 30 days after the manifest's `published` time, with "Skip delay once"). A dow
 goes in depends on the install: the NSIS setup runs silently (`/S`) after Cosmo exits (Windows);
 the tarball's `Cosmo.app` (macOS) or `cosmo/` folder is unpacked beside the install as `<install>.new`
 and swapped in after exit; the AppImage is replaced; a `.deb` is never touched (Cosmo only says a
-version is out and opens the release page). After an update its notes show once (What's new, also in
+version is out and opens the release page). A small helper does this once the app has exited, then
+opens Cosmo again (`update::spawn_apply`; on Windows a hidden PowerShell working in the temp folder:
+started with `DETACHED_PROCESS` it would exit without running anything). Agents and terminals keep
+running through it: the background core runs from its own copy of the program
+(`<config>/ptyd/bin/cosmo-core-<size>-<mtime>.exe` on Windows, one per build, old copies removed once no
+core runs from them), so it never holds the install, the installer's "close the running app" step
+(it stops programs named `cosmo-desktop.exe`) leaves it alone, and the new version attaches to it
+when the protocol matches. A program still running from the install (an agent's `cosmo` command) is
+renamed aside (`<name>.<n>.replaced`, removed at a later start) so the new file can be written;
+a folder that cannot be renamed whole (a process working in it, an open file) is replaced file by file,
+the app's program last. If the update does not go in, the helper writes why to
+`<config>/updates/apply-error.txt`; the next start sees it still runs the old version (`applying.json`
+names the one it was updating to), logs it, shows a toast and says so in Settings → General →
+Updates, and offers the staged update again. After an update its notes show once (What's new, also in
 the palette and the Help menu). Only builds from `packaging/package` (`COSMO_RELEASE=1`) check;
 `COSMO_NO_UPDATE=1` turns updates off; `COSMO_RELEASES_URL` (and `COSMO_RELEASES_API`) point a build
 at a test server. The repository is the one the release workflow ran in (`GITHUB_REPOSITORY` at build
