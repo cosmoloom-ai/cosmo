@@ -100,39 +100,107 @@ fn is_false(b: &bool) -> bool {
     !*b
 }
 
+// Members and columns come from agents, which write the same thing in
+// several shapes: flags as `true`, `"yes"`, `1` or `null`, a default as
+// `0`, a foreign key as `true` (no target named), `"users.id"` or
+// `{"table": "users", "column": "id"}`, parameters as a list. Every shape
+// reads; one strict field used to fail the whole diagram (an ERD reply
+// with `"fk": false` on every column was refused).
+
+/// A flag in any of the shapes agents write; anything else is `false`.
+fn loose_bool<'de, D: Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Bool(b) => b,
+        Value::Number(n) => n.as_f64().is_some_and(|v| v != 0.),
+        Value::String(s) => matches!(s.trim().to_ascii_lowercase().as_str(), "true" | "yes" | "y" | "1"),
+        _ => false,
+    })
+}
+
+/// Text of a scalar or a list (`null` is none); a list of `{name, type}`
+/// reads as `name: type, …`.
+pub(crate) fn loose_text(v: &Value) -> Option<String> {
+    match v {
+        Value::Null => None,
+        Value::String(s) => Some(s.clone()),
+        Value::Bool(_) | Value::Number(_) => Some(v.to_string()),
+        Value::Array(items) => Some(items.iter().filter_map(|i| match i {
+            Value::Object(m) => {
+                let name = m.get("name").and_then(loose_text).unwrap_or_default();
+                match m.get("type").and_then(loose_text) {
+                    Some(t) if !name.is_empty() => Some(format!("{name}: {t}")),
+                    _ if !name.is_empty() => Some(name),
+                    _ => Some(i.to_string()),
+                }
+            }
+            other => loose_text(other),
+        }).collect::<Vec<_>>().join(", ")),
+        Value::Object(_) => Some(v.to_string()),
+    }
+}
+
+fn loose_opt<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(loose_text(&Value::deserialize(d)?))
+}
+
+fn loose_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(loose_text(&Value::deserialize(d)?).unwrap_or_default())
+}
+
+/// A foreign key: the column it references (`"users.id"`), `Some("")`
+/// for a key whose target is not named (`true`), none for `false` / `null`.
+fn fk_ref<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match Value::deserialize(d)? {
+        Value::Bool(true) => Some(String::new()),
+        Value::Bool(false) | Value::Null => None,
+        Value::String(s) => Some(s.trim().to_string()),
+        Value::Object(m) => {
+            let part = |k: &str| m.get(k).and_then(loose_text).filter(|s| !s.trim().is_empty());
+            match (part("table").or_else(|| part("entity")), part("column").or_else(|| part("field"))) {
+                (Some(t), Some(c)) => Some(format!("{t}.{c}")),
+                (Some(t), None) => Some(t),
+                _ => part("references").or(Some(String::new())),
+            }
+        }
+        other => loose_text(&other),
+    })
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Member {
+    #[serde(deserialize_with = "loose_string")]
     pub name: String,
-    #[serde(rename = "type", skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "type", skip_serializing_if = "Option::is_none", deserialize_with = "loose_opt")]
     pub ty: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "loose_opt")]
     pub params: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "loose_opt")]
     pub returns: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "loose_opt")]
     pub visibility: Option<String>,
-    #[serde(rename = "static", skip_serializing_if = "is_false")]
+    #[serde(rename = "static", skip_serializing_if = "is_false", deserialize_with = "loose_bool")]
     pub is_static: bool,
-    #[serde(rename = "abstract", skip_serializing_if = "is_false")]
+    #[serde(rename = "abstract", skip_serializing_if = "is_false", deserialize_with = "loose_bool")]
     pub is_abstract: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Column {
+    #[serde(deserialize_with = "loose_string")]
     pub name: String,
-    #[serde(rename = "type")]
+    #[serde(rename = "type", deserialize_with = "loose_string")]
     pub ty: String,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false", deserialize_with = "loose_bool")]
     pub pk: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "fk_ref")]
     pub fk: Option<String>,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false", deserialize_with = "loose_bool")]
     pub nullable: bool,
-    #[serde(skip_serializing_if = "is_false")]
+    #[serde(skip_serializing_if = "is_false", deserialize_with = "loose_bool")]
     pub unique: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "loose_opt")]
     pub default: Option<String>,
 }
 
@@ -621,8 +689,10 @@ pub fn columns_to_text(cs: &[Column]) -> String {
             if c.pk {
                 parts.push("PK".into());
             }
-            if let Some(fk) = &c.fk {
-                parts.push(format!("FK={fk}"));
+            match c.fk.as_deref() {
+                Some("") => parts.push("FK".into()),
+                Some(fk) => parts.push(format!("FK={fk}")),
+                None => {}
             }
             if c.nullable {
                 parts.push("NULL".into());
