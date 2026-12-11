@@ -36,14 +36,17 @@ fn base36(mut n: u64) -> String {
     String::from_utf8(out).unwrap_or_default()
 }
 
-/// "just now", "5m", "3h", "2d" — compact relative time for dense lists.
+/// "now", "5m", "3h", "2d" (in the app's language: "5 dk" in Turkish) —
+/// compact relative time for dense lists.
 pub fn ago(ts: i64) -> String {
+    use crate::i18n::{t, tf};
     let d = (now() - ts).max(0);
+    let n = |v: i64| v.to_string();
     match d {
-        0..=44 => "now".into(),
-        45..=3599 => format!("{}m", (d / 60).max(1)),
-        3600..=86_399 => format!("{}h", d / 3600),
-        _ => format!("{}d", d / 86_400),
+        0..=44 => t("ago.now"),
+        45..=3599 => tf("ago.minutes", &[("n", &n((d / 60).max(1)))]),
+        3600..=86_399 => tf("ago.hours", &[("n", &n(d / 3600))]),
+        _ => tf("ago.days", &[("n", &n(d / 86_400))]),
     }
 }
 
