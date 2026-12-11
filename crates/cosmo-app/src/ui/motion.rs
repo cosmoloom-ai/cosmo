@@ -44,16 +44,6 @@ pub fn fade_in<E: Styled + IntoElement + 'static>(el: E, id: impl Into<ElementId
     el.with_animation(id, animation(ms), |el, v| el.opacity(v.clamp(0.0, 1.0)))
 }
 
-/// A selected row's raised background and edge fade in once, when it becomes
-/// selected (wrap only the selected row; its id may be the row's own).
-pub fn select_in<E: Styled + IntoElement + 'static>(el: E, id: impl Into<ElementId>, bg: Hsla, shadow: Vec<BoxShadow>) -> AnimationElement<E> {
-    el.with_animation(id, animation(QUICK), move |el, v| {
-        let v = v.clamp(0.0, 1.0);
-        let shadow = shadow.iter().map(|s| BoxShadow { color: Hsla { a: s.color.a * v, ..s.color }, ..s.clone() }).collect();
-        el.bg(Hsla { a: bg.a * v, ..bg }).shadow(shadow)
-    })
-}
-
 /// Turn animations off when the user asked for less motion, here or in the system.
 pub fn apply_reduce_motion(pref: bool, cx: &mut App) {
     cx.set_reduce_motion(pref || system_reduces_motion());

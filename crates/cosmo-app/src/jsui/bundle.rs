@@ -182,7 +182,8 @@ mod tests {
         for want in ["lib/kit.js", "lib/surface.js"] {
             assert!(names.contains(&want), "{want} in {names:?}");
         }
-        let on_disk = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/surfaces")).map(|rd| rd.count()).unwrap_or(0);
+        // Scripts only: a dev run writes editor declarations (`gpui-kit.d.ts`) beside them.
+        let on_disk = std::fs::read_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/ui/surfaces")).map(|rd| rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".js")).count()).unwrap_or(0);
         assert_eq!(names.iter().filter(|n| n.starts_with("surfaces/")).count(), on_disk, "every surface script is built in");
         assert!(names.iter().all(|n| !n.contains('\\')), "paths use /");
         let base = std::env::temp_dir().join(format!("cosmo-jsui-test-{}", unguessable()));

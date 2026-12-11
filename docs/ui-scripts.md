@@ -59,7 +59,7 @@ export default class Confirm extends Surface {
 }
 ```
 
-The migrated surfaces so far are `toasts`, `confirm`, `inbox` and the shell chrome: `strip`
+The migrated surfaces so far are `toasts`, `confirm`, `inbox`, `sidebar` and the shell chrome: `strip`
 (breadcrumb, bell, Inbox button, window controls; also the welcome screen's strip), `status_bar`,
 `ports`, `bell_panel`, `tip`, `pet`, `crash` and `keymap`. Pieces the chrome surfaces share (the
 Cosmo mark, keyboard hints, count badges, modal headers) are in `ui/lib/shell.js`.
@@ -93,6 +93,13 @@ Built in (`jsui/natives.rs`): `agent_glyph`, `crew_glyph`, `clamp` (text cut aft
 ellipsis), `shield` (swallows the mouse over its parent, Rust's `occlude`), `float_marker` and `cover`
 (web views make room / hide). Heavy views (terminal, code editor, diff, diagram canvas, web view) are
 registered by the code that owns them and placed with `Native.new`.
+
+A native may wrap script children. The sidebar's (`shell/sidebar/natives.rs`) show the patterns
+gpui-shell has no script API for: `side_frame` (a box whose width follows a drag of its edge
+without re-rendering the script), `side_drag` (drag source and drop target around a row),
+`side_float` (a menu in a layer over the window, at a point or under its trigger), `side_layer`
+(a full-window dialog layer) and `side_input` (a Rust text field that takes the keyboard when it
+opens: scripts cannot focus a text field themselves).
 
 ## Theme, text, icons
 
