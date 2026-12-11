@@ -222,7 +222,9 @@ mod external {
         Err(format!("{program}: {status} {}", said.trim()))
     }
 
-    /// Tries `(program, args)` in turn until one plays `file`.
+    /// Tries `(program, args)` in turn until one plays `file`. Only the
+    /// Linux player uses it; macOS plays through `afplay` alone.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn first_that_plays(candidates: &[(&str, Vec<String>)], file: &Path) -> Result<(), String> {
         let mut tried = Vec::new();
         for (program, args) in candidates {

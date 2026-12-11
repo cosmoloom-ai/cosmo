@@ -162,6 +162,10 @@ impl Keyboard {
         let (text_ptr, text_len) = stroke.text.map_or((std::ptr::null(), 0), |t| (t.as_ptr().cast(), t.len()));
         unsafe {
             ghostty_key_encoder_setopt_from_terminal(self.encoder, term);
+            // Whether Option types was decided in `consumed`; an Alt that
+            // typed nothing is a chord, so Ghostty must treat it as Alt.
+            let option_as_alt = if stroke.consumed() & GHOSTTY_MODS_ALT as GhosttyMods != 0 { GHOSTTY_OPTION_AS_ALT_FALSE } else { GHOSTTY_OPTION_AS_ALT_TRUE };
+            ghostty_key_encoder_setopt(self.encoder, GHOSTTY_KEY_ENCODER_OPT_MACOS_OPTION_AS_ALT, (&raw const option_as_alt).cast());
             ghostty_key_event_set_action(ev, GHOSTTY_KEY_ACTION_PRESS);
             ghostty_key_event_set_key(ev, stroke.key);
             ghostty_key_event_set_mods(ev, stroke.mods.bits());

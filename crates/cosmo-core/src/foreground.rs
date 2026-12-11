@@ -796,7 +796,7 @@ mod tests {
     fn ps_lines_parse() {
         let p = os::parse_ps_line("  812   1  812  900 /usr/local/bin/node /opt/claude/cli.js --resume").unwrap();
         assert_eq!((p.pid, p.ppid, p.pgid, p.tpgid, p.name.as_str()), (812, 1, 812, 900, "node"));
-        assert_eq!(p.argv.unwrap().len(), 4);
+        assert_eq!(p.argv.unwrap(), ["/usr/local/bin/node", "/opt/claude/cli.js", "--resume"]);
     }
 
     /// A real process named like an agent, started by a real shell, is
