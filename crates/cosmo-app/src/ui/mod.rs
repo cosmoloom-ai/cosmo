@@ -48,33 +48,6 @@ pub fn scroll(id: impl Into<ElementId>) -> Stateful<Div> {
     hit(id).size_full().overflow_y_scroll()
 }
 
-/// Header of a flat panel or a Project view: 48 px, title + numbers + actions.
-pub fn panel_header(title: impl Into<SharedString>, meta: Option<AnyElement>, actions: impl IntoElement, cx: &App) -> Div {
-    let p = pal(cx);
-    row()
-        .h(px(48.))
-        .flex_none()
-        .pl(px(20.))
-        .pr(px(12.))
-        .gap(px(8.))
-        .border_b_1()
-        .border_color(p.sheet_line)
-        .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(title.into()))
-        .children(meta)
-        .child(div().flex_1())
-        .child(row().gap(px(4.)).child(actions))
-}
-
-/// Frame of a Project view: header above scrollable content. (Older pages
-/// call this `page`.)
-pub fn page(id: &'static str, title: impl Into<SharedString>, actions: impl IntoElement, body: impl IntoElement, cx: &App) -> Div {
-    col()
-        .size_full()
-        .min_h_0()
-        .child(panel_header(title, None, actions, cx))
-        .child(div().id(id).flex_1().min_h_0().child(body))
-}
-
 pub fn card(cx: &App) -> Div {
     let p = pal(cx);
     col().bg(p.card).rounded(px(10.)).shadow(p.card_shadow())
@@ -451,10 +424,6 @@ pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>, name: Op
         })
         .when_some(name, |d, n| d.child(icon(n).size(px(14.)).text_color(if primary { p.accent_fg } else { p.fg2 })))
         .child(label)
-}
-
-pub fn danger_button(id: impl Into<ElementId>, label: impl Into<SharedString>, cx: &App) -> Stateful<Div> {
-    btn(id, label, Btn::Danger, false, cx)
 }
 
 /// Chip, 24 px: outlined or ghost.

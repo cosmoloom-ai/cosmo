@@ -10,6 +10,8 @@
 //!   the diagram batch);
 //! * `place_text` — selectable text (`{ key, text }`): prompts and notes
 //!   the user may copy a part of;
+//! * `place_image` — a picture file (`{ path, w, h }`, covering);
+//! * `place_person` — someone's initials (`{ name, size }`);
 //! * `place_dots` — the busy marker's three dots; `place_spin` — a
 //!   spinner (`{ key, size }`);
 //! * `place_focus` — a zero-size element tracking a controller's focus
@@ -112,6 +114,14 @@ pub fn ensure(cx: &mut App) {
         Some(f) => div().absolute().size_0().track_focus(&f).into_any_element(),
         None => Empty.into_any_element(),
     });
+
+    // A picture file (a screen's preview), covering `{ w, h }`.
+    bridge::native(cx, "place_image", |p, _, _, _| {
+        img(std::path::PathBuf::from(text(p, "path"))).w(px(num(p, "w").unwrap_or(100.))).h(px(num(p, "h").unwrap_or(100.))).object_fit(ObjectFit::Cover).into_any_element()
+    });
+
+    // Someone's initials in a coloured disc (a commit's or a comment's author).
+    bridge::native(cx, "place_person", |p, _, _, cx| crate::ui::person(&text(p, "name"), num(p, "size").unwrap_or(18.), cx).into_any_element());
 
     bridge::native(cx, "place_dots", |_, _, _, cx| crate::ui::working_dots(cx).into_any_element());
 
