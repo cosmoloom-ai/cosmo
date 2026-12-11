@@ -22,7 +22,8 @@ pub struct JsUi {
     pub reload_error: Option<String>,
     /// Load and mount times so far (perf notes).
     pub loads: Vec<Duration>,
-    /// How long making the runtime took.
+    /// How long making the runtime took (perf notes, in the UI tests).
+    #[cfg(test)]
     pub start_time: Duration,
 }
 
@@ -38,6 +39,7 @@ impl JsUi {
 
     /// The runtime on `source`; a dev folder is watched when `watch`.
     pub(crate) fn start(cx: &mut App, source: Source, watch: bool) -> anyhow::Result<()> {
+        #[cfg(test)]
         let started = Instant::now();
         gpui_shell::export_module(bridge::host_module()).map_err(|e| anyhow::anyhow!("{}", e.message()))?;
         let components = gpui_shell::components::components().map_err(|e| anyhow::anyhow!("{e:?}"))?;
@@ -49,7 +51,15 @@ impl JsUi {
         {
             super::reload::start(dir.clone(), cx);
         }
-        cx.set_global(JsUi { runtime, source, generation: 0, reload_error: None, loads: vec![], start_time: started.elapsed() });
+        cx.set_global(JsUi {
+            runtime,
+            source,
+            generation: 0,
+            reload_error: None,
+            loads: vec![],
+            #[cfg(test)]
+            start_time: started.elapsed(),
+        });
         Ok(())
     }
 }

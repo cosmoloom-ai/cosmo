@@ -112,7 +112,7 @@ fn stat(inner: &Inner, f: impl FnOnce(&mut Stats)) {
 }
 
 /// What the bridge did so far (snapshots built, re-renders, actions).
-#[cfg_attr(not(test), allow(dead_code))] // Read by the UI tests and perf notes.
+#[cfg(test)] // Read by the UI tests and perf notes.
 pub fn stats(cx: &App) -> Stats {
     try_inner(cx).map(|i| i.stats.get()).unwrap_or_default()
 }
@@ -185,7 +185,6 @@ pub fn action<P: DeserializeOwned + 'static>(cx: &mut App, name: &'static str, f
 
 /// A named query scripts call with `query(name, payload)`; the answer comes
 /// back at once (no window: read, or change state that needs none).
-#[allow(dead_code)] // For the surfaces later migration waves add.
 pub fn query<P: DeserializeOwned + 'static, R: Serialize + 'static>(cx: &mut App, name: &'static str, f: impl Fn(P, &mut App) -> R + 'static) {
     let inner = inner(cx);
     inner.queries.borrow_mut().insert(

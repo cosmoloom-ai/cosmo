@@ -204,12 +204,6 @@ pub fn text_field(state: &Entity<InputState>, focused: bool, cx: &App) -> Div {
         .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false).small()))
 }
 
-/// Whether an input currently has the keyboard.
-#[allow(dead_code)] // No Rust view uses it now; the Rust kit goes with the last of them.
-pub fn is_focused(state: &Entity<InputState>, window: &Window, cx: &App) -> bool {
-    state.read(cx).focus_handle(cx).is_focused(window)
-}
-
 /// Busy marker: three teal dots + label.
 pub fn busy(label: impl Into<SharedString>, cx: &App) -> Div {
     let p = pal(cx);
@@ -251,103 +245,6 @@ pub fn blocking<T: Send + 'static>(cx: &App, f: impl FnOnce() -> T + Send + 'sta
             }
         }
     })
-}
-
-/// Select trigger: 32 px input look, value + chevron.
-pub fn select(id: impl Into<ElementId>, label: impl Into<SharedString>, lead: Option<AnyElement>, open: bool, cx: &App) -> Stateful<Div> {
-    let p = pal(cx);
-    hit(id)
-        .h(px(32.))
-        .px(px(10.))
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(px(8.))
-        .rounded(px(6.))
-        .bg(if p.dark { p.bg_sunk } else { p.sheet })
-        .shadow(if open { p.focus_ring() } else { p.ring(p.line_strong) })
-        .text_size(px(13.))
-        .text_color(p.fg)
-        .cursor_pointer()
-        .children(lead)
-        .child(div().flex_1().min_w_0().truncate().child(label.into()))
-        .child(ico(IconName::ChevronDown, 12., p.fg4))
-}
-
-/// Older trigger name.
-#[allow(dead_code)] // No Rust view uses it now; the Rust kit goes with the last of them.
-pub fn dropdown(id: impl Into<ElementId>, label: impl Into<SharedString>, lead: Option<IconName>, cx: &App) -> Stateful<Div> {
-    let p = pal(cx);
-    select(id, label, lead.map(|n| ico(n, 14., p.fg3).into_any_element()), false, cx)
-}
-
-/// Floating menu placed under the element that precedes it in a column.
-/// `on_close` fires on a click outside the menu.
-#[allow(dead_code)] // No Rust view uses it now; the Rust kit goes with the last of them.
-pub fn menu(items: Vec<AnyElement>, on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static, cx: &App) -> impl IntoElement {
-    menu_w(items, 200., on_close, cx)
-}
-
-pub fn menu_w(items: Vec<AnyElement>, width: f32, on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static, cx: &App) -> impl IntoElement {
-    menu_box(items, width, false, on_close, cx)
-}
-
-fn menu_box(items: Vec<AnyElement>, width: f32, up: bool, on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static, cx: &App) -> Div {
-    webview::note_cover();
-    let p = pal(cx);
-    let place = anchored().snap_to_window_with_margin(px(8.));
-    let place = if up { place.anchor(Anchor::BottomLeft) } else { place };
-    // The floating layer is placed absolutely: on its own in the column it
-    // would sit at the column's top, over its trigger. A zero-height line
-    // next to the trigger puts it just under it (or just over it).
-    let line = std::rc::Rc::new(std::cell::Cell::new(Bounds::<Pixels>::default()));
-    let seen = line.clone();
-    // A press on the trigger itself is left to the trigger (it toggles the
-    // menu shut); closing here first would have its click open it again.
-    let on_close = move |ev: &MouseDownEvent, window: &mut Window, cx: &mut App| {
-        if !on_trigger(seen.get(), up, ev.position) {
-            on_close(ev, window, cx);
-        }
-    };
-    div().w_full().h_0().child(canvas({
-        let line = line.clone();
-        move |bounds, _, _| line.set(bounds)
-    }, |_, _, _, _| {}).absolute().size_full()).child(deferred(
-        place.child(
-            col()
-                .debug_selector(|| "menu".into())
-                .id("menu")
-                .when(up, |d| d.mb(px(4.)))
-                .when(!up, |d| d.mt(px(4.)))
-                .min_w(px(width))
-                // Long menus (a workspace's, a worktree's) show whole; past
-                // this they scroll, with a scrollbar.
-                .max_h(px(520.))
-                .overflow_hidden()
-                .py(px(4.))
-                .bg(p.raised)
-                .rounded(px(10.))
-                .shadow(p.pop_shadow())
-                // A click on an item must not also reach what lies under the menu.
-                .occlude()
-                .on_mouse_down_out(on_close)
-                .child(menu_items(items))
-                // Drops in from just under its trigger (rises from just over it).
-                .with_animation("menu-in", motion::animation(motion::QUICK), move |d, v| {
-                    let gap = px(4. - 4. * (1. - v));
-                    if up { d.opacity(v).mb(gap) } else { d.opacity(v).mt(gap) }
-                }),
-        ),
-    )
-    .with_priority(2))
-}
-
-/// Is `at` on the trigger of a menu whose placing line is `line`: the
-/// band just over it (just under it for a menu that opens upwards)?
-fn on_trigger(line: Bounds<Pixels>, up: bool, at: Point<Pixels>) -> bool {
-    const BAND: f32 = 32.;
-    let (top, bottom) = if up { (line.top(), line.top() + px(BAND)) } else { (line.top() - px(BAND), line.top()) };
-    line.size.width > px(0.) && at.x >= line.left() && at.x <= line.right() && at.y >= top && at.y <= bottom
 }
 
 /// A menu's rows: they scroll, with a scrollbar, once they are taller than
@@ -686,20 +583,7 @@ pub fn strip_root(text: &str, root: &std::path::Path) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Status, monogram, on_trigger, shown_path, split_path, strip_root};
-    use gpui_kit::{Bounds, point, px, size};
-
-    #[test]
-    fn a_press_on_the_trigger_is_left_to_the_trigger() {
-        // The placing line sits under a trigger at y 100..124, x 10..110.
-        let line = Bounds::new(point(px(10.), px(124.)), size(px(100.), px(0.)));
-        assert!(on_trigger(line, false, point(px(50.), px(110.))));
-        assert!(!on_trigger(line, false, point(px(50.), px(140.))), "the menu's side");
-        assert!(!on_trigger(line, false, point(px(150.), px(110.))), "beside the trigger");
-        // Upwards: the trigger is under the line.
-        assert!(on_trigger(line, true, point(px(50.), px(130.))));
-        assert!(!on_trigger(line, true, point(px(50.), px(110.))));
-    }
+    use super::{Status, monogram, shown_path, split_path, strip_root};
 
     #[test]
     fn session_paths_are_relative() {
