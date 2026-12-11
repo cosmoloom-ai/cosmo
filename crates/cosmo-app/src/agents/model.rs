@@ -112,7 +112,7 @@ impl AgentsView {
             "sleeping": r.hibernated,
             "live": r.state.is_live(),
             "restart": !r.state.is_live() && r.state != RunState::Queued,
-            "computer": cosmo_core::computer::session_allowed(&r.id),
+            "computer": cosmo_core::computer::session_allowed_cached(&r.id),
             "view": if view == SessionView::Chat { "chat" } else { "terminal" },
             "code": self.code.is_some(),
             "changes": { "open": changes_open, "added": added, "removed": removed },

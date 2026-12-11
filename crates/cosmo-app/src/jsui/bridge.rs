@@ -64,6 +64,13 @@ pub(crate) struct SurfaceEntry {
     /// object a native posted (a text field's `change`, `enter`, ...).
     events: UnboundedSender<HostValue>,
     receiver: Arc<futures::lock::Mutex<UnboundedReceiver<HostValue>>>,
+    /// Taken from the pool for a new surface ([`renew`]): the script starts
+    /// afresh and draws nothing until it has.
+    renewing: bool,
+    /// Render when next drawn, whatever the props (a renewed surface).
+    stale: bool,
+    /// Off screen, waiting in the pool ([`park`]).
+    pub parked: bool,
 }
 
 /// Counters for the perf notes (`stats()`).
@@ -88,6 +95,10 @@ pub(crate) struct Inner {
     next_sid: Cell<u64>,
     theme_rev: Cell<u64>,
     stats: Cell<Stats>,
+    /// Why scripts rendered, per cause (`topic:<name>`, `props:<surface>`):
+    /// the perf notes say what a render was for.
+    #[cfg(test)]
+    causes: RefCell<std::collections::BTreeMap<String, u64>>,
 }
 
 struct BridgeGlobal(Rc<Inner>);
@@ -117,11 +128,36 @@ pub fn stats(cx: &App) -> Stats {
     try_inner(cx).map(|i| i.stats.get()).unwrap_or_default()
 }
 
+/// Count a script render asked for by `cause` (tests only).
+#[cfg(test)]
+fn cause(inner: &Inner, cause: impl FnOnce() -> String) {
+    *inner.causes.borrow_mut().entry(cause()).or_default() += 1;
+}
+#[cfg(not(test))]
+#[inline]
+fn cause(_: &Inner, _: impl FnOnce() -> String) {}
+
+/// The script renders asked for so far, by cause (`topic:<name>` per surface
+/// refreshed, `props:<surface>` per changed props), and forget them.
+#[cfg(test)]
+pub fn take_causes(cx: &App) -> String {
+    try_inner(cx).map(|i| std::mem::take(&mut *i.causes.borrow_mut()).into_iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>().join(" ")).unwrap_or_default()
+}
+
+/// Every surface as `name#sid` with its pool state (tests' messages).
+#[cfg(test)]
+pub fn describe(cx: &App) -> String {
+    let Some(i) = try_inner(cx) else { return String::new() };
+    let mut v: Vec<String> = i.surfaces.borrow().iter().map(|(sid, s)| format!("{}#{sid}{}{}{}", s.name, if s.parked { " parked" } else { "" }, if s.renewing { " renewing" } else { "" }, if s.stale { " stale" } else { "" })).collect();
+    v.sort();
+    v.join(", ")
+}
+
 /// The props each surface named `name` was last given (the UI tests read
 /// what a surface was told to draw: a find bar's "1 / 2").
 #[cfg(test)]
 pub fn props_of(cx: &App, name: &str) -> Vec<Value> {
-    try_inner(cx).map(|i| i.surfaces.borrow().values().filter(|s| s.name == name).map(|s| s.props.clone()).collect()).unwrap_or_default()
+    try_inner(cx).map(|i| i.surfaces.borrow().values().filter(|s| s.name == name && !s.parked).map(|s| s.props.clone()).collect()).unwrap_or_default()
 }
 
 // ---------------------------------------------------------------- Rust API
@@ -156,6 +192,7 @@ pub fn changed(cx: &mut App, name: &'static str) {
         return;
     }
     let Some(produce) = inner.topics.borrow().get(name).map(|t| t.produce.clone()) else { return };
+    let _s = super::prof::span(name);
     let fresh = produce(cx);
     {
         let mut topics = inner.topics.borrow_mut();
@@ -172,6 +209,7 @@ pub fn changed(cx: &mut App, name: &'static str) {
     for s in inner.surfaces.borrow().values() {
         if s.deps.contains(name) {
             views.extend(s.view.as_ref().and_then(|v| v.upgrade()));
+            cause(&inner, || format!("topic:{name}>{}", s.name));
         }
         if s.watched.contains(name) {
             let _ = s.events.unbounded_send(HostValue::Str(name.to_string()));
@@ -240,9 +278,38 @@ pub(crate) fn new_surface(cx: &mut App, name: &'static str, window: AnyWindowHan
             watched: HashSet::new(),
             events,
             receiver: Arc::new(futures::lock::Mutex::new(rx)),
+            renewing: false,
+            stale: false,
+            parked: false,
         },
     );
     sid
+}
+
+/// Surface `sid` went off screen and waits in the pool: it reads and hears
+/// nothing until it is taken again, keeps no callbacks, and its script lets
+/// go of what it holds.
+pub(crate) fn park(cx: &mut App, sid: u64) {
+    if let Some(s) = inner(cx).surfaces.borrow_mut().get_mut(&sid) {
+        s.parked = true;
+        s.handlers.clear();
+        s.deps.clear();
+        s.watched.clear();
+        // The script lets go of its timers and retained state (`Surface.park`).
+        let _ = s.events.unbounded_send(HostValue::Object(vec![("kind".into(), HostValue::Str("park".into()))]));
+    }
+}
+
+/// Surface `sid` is taken from the pool for a new surface: its script makes
+/// a fresh instance (`Surface.renew`, from the event sent here) and draws
+/// nothing until then.
+pub(crate) fn renew(cx: &mut App, sid: u64) {
+    if let Some(s) = inner(cx).surfaces.borrow_mut().get_mut(&sid) {
+        s.parked = false;
+        s.renewing = true;
+        s.stale = true;
+        let _ = s.events.unbounded_send(HostValue::Object(vec![("kind".into(), HostValue::Str("renew".into()))]));
+    }
 }
 
 /// Send `event` to surface `sid`'s script (natives use it: a text field
@@ -260,15 +327,20 @@ pub(crate) fn drop_surface(cx: &mut App, sid: u64) {
 }
 
 /// The call site's props and handlers for this frame. Returns whether the
-/// props changed (the surface then re-renders).
+/// script must render: its props changed, or it was renewed.
 pub(crate) fn set_props(inner: &Inner, sid: u64, props: Value, handlers: Vec<(String, Handler)>) -> bool {
     let mut surfaces = inner.surfaces.borrow_mut();
     let Some(s) = surfaces.get_mut(&sid) else { return false };
+    let stale = std::mem::take(&mut s.stale);
+    if stale {
+        cause(inner, || format!("renewed:{}", s.name));
+    }
     s.handlers.clear();
     s.handlers.extend(handlers);
     if s.props == props {
-        return false;
+        return stale;
     }
+    cause(inner, || format!("props:{}", s.name));
     s.props_host = to_host(&props);
     s.props = props;
     true
@@ -353,6 +425,8 @@ export function act(sid: number, name: string, payload?: any): void;
 export function emit(sid: number, event: string, payload?: any): boolean;
 export function query(sid: number, name: string, payload?: any): any;
 export function watch(sid: number, topic: string): void;
+export function renewing(sid: number): boolean;
+export function renewed(sid: number): void;
 export function next_event(sid: number): Promise<string | Record<string, any> | null>;
 export function t(key: string, vars?: Record<string, string | number>): string;
 export function log(sid: number, message: string): void;
@@ -373,6 +447,19 @@ pub(crate) fn host_module() -> HostModule {
             let sid = sid_arg(args)?;
             let name = args.string(1)?.to_string();
             with_app(|cx| read_topic(cx, sid, &name))
+        })
+        .function("renewing", |args| {
+            let sid = sid_arg(args)?;
+            with_app(|cx| Ok(HostValue::Bool(inner(cx).surfaces.borrow().get(&sid).is_some_and(|s| s.renewing))))
+        })
+        .function("renewed", |args| {
+            let sid = sid_arg(args)?;
+            with_app(|cx| {
+                if let Some(s) = inner(cx).surfaces.borrow_mut().get_mut(&sid) {
+                    s.renewing = false;
+                }
+                Ok(HostValue::Null)
+            })
         })
         .function("watch", |args| {
             let sid = sid_arg(args)?;

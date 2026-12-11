@@ -168,6 +168,11 @@ pub struct CosmoApp {
     last_title: String,
     _tick: Task<()>,
     _subs: Vec<Subscription>,
+    /// The open overlay's events (one at a time: each opening replaces it,
+    /// so opening dialogs again and again holds no more).
+    overlay_sub: Option<Subscription>,
+    /// The bell panel's events (as `overlay_sub`).
+    bell_sub: Option<Subscription>,
 }
 
 impl CosmoApp {
@@ -301,6 +306,8 @@ impl CosmoApp {
             last_title: String::new(),
             _tick: tick,
             _subs: subs,
+            overlay_sub: None,
+            bell_sub: None,
         };
         this._subs.push(quit);
         // The window's script: its overlay topic and the views it places;
@@ -1142,7 +1149,7 @@ impl CosmoApp {
             return;
         }
         let l = cx.new(|cx| Launcher::new(self.state.clone(), opts, window, cx));
-        self._subs.push(cx.subscribe_in(&l, window, |this, _, _: &LauncherEvent, window, cx| this.close_overlay(window, cx)));
+        self.overlay_sub = Some(cx.subscribe_in(&l, window, |this, _, _: &LauncherEvent, window, cx| this.close_overlay(window, cx)));
         let h = l.read(cx).focus_target(cx);
         window.focus(&h, cx);
         self.set_overlay(Overlay::Launcher(l), cx);
@@ -1181,7 +1188,7 @@ impl CosmoApp {
             return;
         }
         let v = cx.new(|cx| NewWorktree::new(self.state.clone(), window, cx));
-        self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &WorktreeEvent, window, cx| this.close_overlay(window, cx)));
+        self.overlay_sub = Some(cx.subscribe_in(&v, window, |this, _, _: &WorktreeEvent, window, cx| this.close_overlay(window, cx)));
         let h = v.read(cx).focus_target(cx);
         window.focus(&h, cx);
         self.set_overlay(Overlay::Worktree(v), cx);
@@ -1192,7 +1199,7 @@ impl CosmoApp {
             return;
         }
         let v = cx.new(|cx| CrewEditor::new(self.state.clone(), id, window, cx));
-        self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &CrewEvent, window, cx| this.close_overlay(window, cx)));
+        self.overlay_sub = Some(cx.subscribe_in(&v, window, |this, _, _: &CrewEvent, window, cx| this.close_overlay(window, cx)));
         let h = v.read(cx).focus_target(cx);
         window.focus(&h, cx);
         self.set_overlay(Overlay::Crew(v), cx);
@@ -1204,7 +1211,7 @@ impl CosmoApp {
             return;
         }
         let v = cx.new(|cx| SettingsModal::new(self.state.clone(), window, cx));
-        self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &SettingsEvent, window, cx| this.close_overlay(window, cx)));
+        self.overlay_sub = Some(cx.subscribe_in(&v, window, |this, _, _: &SettingsEvent, window, cx| this.close_overlay(window, cx)));
         self.set_overlay(Overlay::Settings(v), cx);
         window.focus(&self.focus_handle, cx);
     }
@@ -1217,7 +1224,7 @@ impl CosmoApp {
         }
         // The script takes the keyboard when it opens.
         let v = cx.new(KeymapHelp::new);
-        self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &KeymapEvent, window, cx| this.close_overlay(window, cx)));
+        self.overlay_sub = Some(cx.subscribe_in(&v, window, |this, _, _: &KeymapEvent, window, cx| this.close_overlay(window, cx)));
         self.set_overlay(Overlay::Keymap(v), cx);
     }
 
@@ -1316,7 +1323,7 @@ impl CosmoApp {
         }
         let data = self.sidebar.read(cx).jump_data(cx);
         let palette = cx.new(|cx| Palette::jump(self.state.clone(), data, window, cx));
-        self._subs.push(cx.subscribe_in(&palette, window, |this, _, ev: &PaletteEvent, window, cx| {
+        self.overlay_sub = Some(cx.subscribe_in(&palette, window, |this, _, ev: &PaletteEvent, window, cx| {
             this.close_overlay(window, cx);
             if let PaletteEvent::Pick(cmd) = ev {
                 this.run_command(cmd.clone(), window, cx);
@@ -1333,7 +1340,7 @@ impl CosmoApp {
             return;
         }
         let palette = cx.new(|cx| Palette::new(self.state.clone(), window, cx));
-        self._subs.push(cx.subscribe_in(&palette, window, |this, _, ev: &PaletteEvent, window, cx| {
+        self.overlay_sub = Some(cx.subscribe_in(&palette, window, |this, _, ev: &PaletteEvent, window, cx| {
             this.close_overlay(window, cx);
             if let PaletteEvent::Pick(cmd) = ev {
                 this.run_command(cmd.clone(), window, cx);
@@ -1485,7 +1492,7 @@ impl CosmoApp {
             return;
         }
         let v = cx.new(|cx| NoticePanel::new(self.history.clone(), cx));
-        self._subs.push(cx.subscribe_in(&v, window, |this, _, ev: &PanelEvent, window, cx| {
+        self.bell_sub = Some(cx.subscribe_in(&v, window, |this, _, ev: &PanelEvent, window, cx| {
             if let PanelEvent::Jump(root, run) = ev {
                 let (root, run) = (root.clone(), run.clone());
                 if this.state.read(cx).is_open(&root) {
@@ -1568,7 +1575,7 @@ impl CosmoApp {
         }
         let data = self.sidebar.read(cx).jump_data(cx);
         let v = cx.new(|cx| crate::overlays::board::WorkspaceBoard::new(self.state.clone(), data, window, cx));
-        self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &crate::overlays::board::BoardEvent, window, cx| this.close_overlay(window, cx)));
+        self.overlay_sub = Some(cx.subscribe_in(&v, window, |this, _, _: &crate::overlays::board::BoardEvent, window, cx| this.close_overlay(window, cx)));
         let h = v.read(cx).focus_target();
         window.focus(&h, cx);
         self.set_overlay(Overlay::Board(v), cx);
@@ -1581,7 +1588,7 @@ impl CosmoApp {
             return;
         }
         let v = cx.new(|cx| crate::overlays::resources::ResourceManager::new(self.state.clone(), window, cx));
-        self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &crate::overlays::resources::ResourcesEvent, window, cx| this.close_overlay(window, cx)));
+        self.overlay_sub = Some(cx.subscribe_in(&v, window, |this, _, _: &crate::overlays::resources::ResourcesEvent, window, cx| this.close_overlay(window, cx)));
         let h = v.read(cx).focus_target();
         window.focus(&h, cx);
         self.set_overlay(Overlay::Resources(v), cx);
@@ -1594,7 +1601,7 @@ impl CosmoApp {
             return;
         }
         let v = cx.new(|cx| crate::overlays::emulator::EmulatorPane::new(self.state.clone(), cx));
-        self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &crate::overlays::emulator::EmulatorEvent, window, cx| this.close_overlay(window, cx)));
+        self.overlay_sub = Some(cx.subscribe_in(&v, window, |this, _, _: &crate::overlays::emulator::EmulatorEvent, window, cx| this.close_overlay(window, cx)));
         let h = v.read(cx).focus_target();
         window.focus(&h, cx);
         self.set_overlay(Overlay::Emulator(v), cx);
@@ -1611,7 +1618,7 @@ impl CosmoApp {
         }
         // The script takes the keyboard when it opens.
         let v = cx.new(|cx| PortsPanel::new(self.status.clone(), self.state.clone(), cx));
-        self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &PortsEvent, window, cx| this.close_overlay(window, cx)));
+        self.overlay_sub = Some(cx.subscribe_in(&v, window, |this, _, _: &PortsEvent, window, cx| this.close_overlay(window, cx)));
         self.set_overlay(Overlay::Ports(v), cx);
     }
 

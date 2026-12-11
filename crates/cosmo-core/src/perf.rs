@@ -78,11 +78,17 @@ pub fn enabled() -> bool {
 
 thread_local! {
     static FORCED: Cell<bool> = const { Cell::new(false) };
+    static EVERY: Cell<bool> = const { Cell::new(false) };
 }
 
 /// Record on this thread regardless of the environment (tests).
 pub fn force(on: bool) {
     FORCED.with(|f| f.set(on));
+}
+
+/// Record quick file reads too (under 1 ms; tests counting them).
+pub fn every_read(on: bool) {
+    EVERY.with(|f| f.set(on));
 }
 
 fn hits_store() -> &'static Mutex<Vec<Hit>> {
@@ -130,7 +136,7 @@ pub fn note_spawn(program: &str) {
 fn record(what: &'static str, detail: String, took: Duration) {
     // Quick file reads are many and cheap; a stack walk each would slow
     // the app far more than they do.
-    if matches!(what, "json" | "fs") && took < Duration::from_millis(1) {
+    if matches!(what, "json" | "fs") && took < Duration::from_millis(1) && !EVERY.with(Cell::get) {
         return;
     }
     // A file read names its file; walking the stack (symbols resolved)

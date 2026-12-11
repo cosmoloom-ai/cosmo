@@ -806,7 +806,7 @@ impl Focusable for AgentsView {
 
 impl Render for AgentsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let props = self.model(window, cx);
+        let props = jsui::prof::time("session.model", || self.model(window, cx));
         let me = cx.entity().downgrade();
         jsui::surface("session", ("session-surface", self.v as usize)).props(props).on("op", move |p, window, cx| match serde_json::from_value::<Op>(p) {
             Ok(op) => {

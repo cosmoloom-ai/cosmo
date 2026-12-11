@@ -86,6 +86,23 @@ pub fn session_allowed(run_id: &str) -> bool {
     !run_id.is_empty() && crate::store::read_json::<Allowed>(&allowed_file()).sessions.iter().any(|s| s == run_id)
 }
 
+/// [`session_allowed`] for what is drawn every frame (a session's header):
+/// the file is read again only when it changed (its modification time).
+pub fn session_allowed_cached(run_id: &str) -> bool {
+    use std::sync::Mutex;
+    static CACHE: Mutex<Option<(Option<std::time::SystemTime>, Vec<String>)>> = Mutex::new(None);
+    if run_id.is_empty() {
+        return false;
+    }
+    let path = allowed_file();
+    let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+    let Ok(mut cache) = CACHE.lock() else { return session_allowed(run_id) };
+    if cache.as_ref().is_none_or(|(at, _)| *at != modified) {
+        *cache = Some((modified, crate::store::read_json::<Allowed>(&path).sessions));
+    }
+    cache.as_ref().is_some_and(|(_, list)| list.iter().any(|s| s == run_id))
+}
+
 /// Turn Allow computer use on or off for one session.
 pub fn set_session_allowed(run_id: &str, on: bool) -> anyhow::Result<()> {
     crate::store::update_json(&allowed_file(), |a: &mut Allowed| {
@@ -451,9 +468,12 @@ mod tests {
     fn the_session_gate_is_off_until_turned_on() {
         let id = crate::model::new_id("run");
         assert!(!session_allowed(&id) && !session_allowed(""));
+        assert!(!session_allowed_cached(&id));
         set_session_allowed(&id, true).unwrap();
         assert!(session_allowed(&id));
+        assert!(session_allowed_cached(&id), "the cached answer follows the file");
         set_session_allowed(&id, false).unwrap();
         assert!(!session_allowed(&id));
+        assert!(!session_allowed_cached(&id));
     }
 }
