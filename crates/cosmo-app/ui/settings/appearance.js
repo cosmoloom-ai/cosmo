@@ -69,6 +69,7 @@ function chips(list, dark, th, act) {
   const p = th.colors;
   return row()
     .flex_wrap()
+    .justify_end()
     .max_w(380)
     .gap(4)
     .children(
@@ -90,7 +91,8 @@ function chips(list, dark, th, act) {
           .when(n.on, (d) => d.bg(p.accent_soft).text_color(p.accent_text))
           .when(!n.on, (d) => d.text_color(p.fg2).hover((h) => h.bg(p.hover)))
           .on_click(() => act("named", { dark, name: n.name }))
-          .child(n.label),
+          // A scheme's name as a name ("midnight" -> "Midnight").
+          .child(n.name ? n.label.charAt(0).toUpperCase() + n.label.slice(1) : n.label),
       ),
     );
 }
