@@ -144,11 +144,20 @@ pub fn take_causes(cx: &App) -> String {
     try_inner(cx).map(|i| std::mem::take(&mut *i.causes.borrow_mut()).into_iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>().join(" ")).unwrap_or_default()
 }
 
+/// Every surface as `name#sid` with its pool state (tests' messages).
+#[cfg(test)]
+pub fn describe(cx: &App) -> String {
+    let Some(i) = try_inner(cx) else { return String::new() };
+    let mut v: Vec<String> = i.surfaces.borrow().iter().map(|(sid, s)| format!("{}#{sid}{}{}{}", s.name, if s.parked { " parked" } else { "" }, if s.renewing { " renewing" } else { "" }, if s.stale { " stale" } else { "" })).collect();
+    v.sort();
+    v.join(", ")
+}
+
 /// The props each surface named `name` was last given (the UI tests read
 /// what a surface was told to draw: a find bar's "1 / 2").
 #[cfg(test)]
 pub fn props_of(cx: &App, name: &str) -> Vec<Value> {
-    try_inner(cx).map(|i| i.surfaces.borrow().values().filter(|s| s.name == name).map(|s| s.props.clone()).collect()).unwrap_or_default()
+    try_inner(cx).map(|i| i.surfaces.borrow().values().filter(|s| s.name == name && !s.parked).map(|s| s.props.clone()).collect()).unwrap_or_default()
 }
 
 // ---------------------------------------------------------------- Rust API

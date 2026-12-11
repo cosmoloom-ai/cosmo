@@ -465,6 +465,9 @@ fn perf_sidebar_sessions() {
     let start_ms = ms(started.elapsed());
     ui.frame();
     assert_eq!(ui.runs().len(), 50, "the saved sessions came back");
+    // What the app looks up in the background after start (worktrees,
+    // pull requests) lands first: a change it brings is a real one.
+    ui.pump(1500);
     let mem = memory_mb();
     let on_screen = live_surfaces(&mut ui).join(",");
     let idle = phase(&mut ui, 60, |_, _| {});
@@ -552,6 +555,7 @@ fn perf_settings() {
     let open_spans = crate::jsui::prof::take();
     ui.keys("ctrl-,");
     ui.frame();
+    ui.pump(1500);
     assert!(live_surfaces(&mut ui).iter().any(|s| s == "settings"), "Settings is open");
     let still = phase(&mut ui, 60, |_, _| {});
     let notify = phase(&mut ui, 60, |ui, _| poke(ui));
@@ -637,6 +641,7 @@ fn perf_overlay_cycles() {
     let tools = temp("cosmo-ui-tools");
     let mut ui = Ui::open(config(&fake_agent(&tools), &temp("cosmo-ui-wt")), &root);
     ui.frame();
+    let only = std::env::var("COSMO_PERF_ONLY").unwrap_or_default();
     let overlays: Vec<(&str, Toggle)> = vec![
         ("palette", Toggle::Keys("ctrl-k", "escape")),
         ("jump", Toggle::Keys("ctrl-shift-j", "escape")),
@@ -652,6 +657,7 @@ fn perf_overlay_cycles() {
         ("resources", Toggle::Action(|| Box::new(crate::overlays::resources::ShowResources), "escape")),
         ("crew", Toggle::Crew),
     ];
+    let overlays: Vec<(&str, Toggle)> = overlays.into_iter().filter(|(n, _)| only.is_empty() || only.split(',').any(|o| o == *n)).collect();
     let app = ui.app.clone();
     let refocus = |ui: &mut Ui| {
         let app = app.clone();
@@ -685,6 +691,9 @@ fn perf_overlay_cycles() {
             }
             ui.frame();
             opens[i].push(ms(t.elapsed()));
+            // Time passes between a click and the next, as for a user: the
+            // scripts' short timers (enter animations, focus) run out.
+            ui.cx.executor().advance_clock(Duration::from_millis(100));
             if c == 0 {
                 assert!(live_surfaces(&mut ui).len() > base.len(), "{name} opened: {:?}", live_surfaces(&mut ui));
             }
@@ -694,13 +703,18 @@ fn perf_overlay_cycles() {
             };
             ui.keys(close);
             ui.frame();
+            ui.cx.executor().advance_clock(Duration::from_millis(100));
             if live_surfaces(&mut ui) != base {
                 // Escape went to a field that kept it: close as the scrim does.
                 refocus(&mut ui);
                 ui.keys(close);
                 ui.frame();
             }
-            assert_eq!(live_surfaces(&mut ui), base, "{name} closed (cycle {c})");
+            if live_surfaces(&mut ui) != base {
+                let all = ui.cx.update(|_, cx| crate::jsui::bridge::describe(cx));
+                let focused = ui.cx.update(|window, cx| format!("{:?}", window.focused(cx)));
+                panic!("{name} not closed (cycle {c}): {:?}; surfaces: {all}; focus: {focused}", live_surfaces(&mut ui));
+            }
         }
         if c == 10 {
             mem_warm = memory_mb();
