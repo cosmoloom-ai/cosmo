@@ -1114,7 +1114,9 @@ fn diagrams_import_arrange_undo_export() {
         ui.type_text(text);
         ui.pump(300);
         ui.click("do-import");
-        ui.wait("the import", 30, |_| cosmo_core::diagrams::list(&store).len() == n);
+        // The import runs on the shared worker threads: generous while the
+        // whole suite runs at once on a small CI machine.
+        ui.wait("the import", 90, |_| cosmo_core::diagrams::list(&store).len() == n);
     };
     import(
         &mut ui,
@@ -1146,7 +1148,7 @@ fn diagrams_import_arrange_undo_export() {
         let target = out.join(file);
         let t2 = target.clone();
         ui.cx.simulate_new_path_selection(move |_| Some(t2));
-        ui.wait(item, 30, |_| std::fs::read(&target).is_ok_and(|b| String::from_utf8_lossy(&b).contains(check)));
+        ui.wait(item, 90, |_| std::fs::read(&target).is_ok_and(|b| String::from_utf8_lossy(&b).contains(check)));
     }
 
     import(
