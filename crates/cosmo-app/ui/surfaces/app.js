@@ -243,16 +243,21 @@ export default class App extends Surface {
           .items_center()
           .justify_center()
           .gap(24)
+          .pt(16)
           .pb(40)
+          .overflow_hidden()
           .child(logo(48, p))
           .child(open)
+          // A long list scrolls in the room left (a short window).
           .when(recent.length > 0, (d) =>
             d.child(
               col()
                 .w(440)
                 .min_h_0()
+                .flex_shrink(1)
+                .overflow_hidden()
                 .child(div().flex_none().px(10).pb(4).child(sectionLabel(t("welcome.recent"), p)))
-                .child(col().id("recent-list").gap(1).min_h_0().overflow_y_scrollbar().children(recent)),
+                .child(col().id("recent-list").flex_1().gap(1).min_h_0().overflow_y_scrollbar().children(recent)),
             ),
           ),
       );
