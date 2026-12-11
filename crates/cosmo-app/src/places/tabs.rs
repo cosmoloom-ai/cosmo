@@ -28,12 +28,12 @@ use crate::agents::code::{CodeEvent, CodeViewer};
 use crate::state::{AppState, LaunchOpts, Place, UiRequest};
 use crate::theme::pal;
 use crate::ui::terminal::TerminalView;
-use crate::ui::*;
+use crate::ui::{FluentBuilder, blocking, ico, row, t, tf};
 use cosmo_core::panes::{Axis, Node, Pane, Rect};
 use cosmo_core::store::Store;
 use cosmo_core::tabs::{self, Tab, TabKind, TabLayout, Zone};
 use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{InputEvent, InputState};
+use serde::Serialize;
 use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -253,13 +253,18 @@ pub struct TabsPlace {
     hover: Option<(String, Zone)>,
     boxes: Rc<RefCell<HashMap<Vec<usize>, Bounds<Pixels>>>>,
     divider: Option<DividerDrag>,
-    landing: HashMap<String, (Entity<InputState>, usize, Subscription)>,
+    /// Each empty group's landing: its search and the picked row.
+    landing: HashMap<String, (String, usize)>,
+    /// "/" asks a group's landing search for the keys (a counter).
+    landing_focus: HashMap<String, u64>,
     files: Option<Arc<Vec<String>>>,
     files_loading: bool,
     /// Ctrl+Tab: the tabs most recently used first, and the one picked.
     switcher: Option<(Vec<String>, usize)>,
     menu: Option<Menu>,
-    renaming: Option<(String, Entity<InputState>, Subscription)>,
+    /// The tab being renamed, and which rename it is (the field's key).
+    renaming: Option<(String, u64)>,
+    rename_n: u64,
     /// Give the focused group's content the keys at the next frame.
     want_focus: bool,
     /// A new agent session asked for from a group: (group, runs before, since).
@@ -298,11 +303,13 @@ impl TabsPlace {
             boxes: Rc::default(),
             divider: None,
             landing: HashMap::new(),
+            landing_focus: HashMap::new(),
             files: None,
             files_loading: false,
             switcher: None,
             menu: None,
             renaming: None,
+            rename_n: 0,
             want_focus: true,
             waiting_agent: None,
             worktrees: vec![],
@@ -588,23 +595,21 @@ impl TabsPlace {
         self.want_focus = true;
     }
 
-    fn start_rename(&mut self, tab: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_rename(&mut self, tab: String, _window: &mut Window, cx: &mut Context<Self>) {
         self.menu = None;
-        let current = self.layout(cx).tab(&tab).and_then(|t| t.label.clone()).unwrap_or_default();
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(current).placeholder(t("tabs.rename_placeholder")));
-        let id = tab.clone();
-        let sub = cx.subscribe_in(&input, window, move |this, input, ev: &InputEvent, _, cx| {
-            if matches!(ev, InputEvent::PressEnter { .. } | InputEvent::Blur) && this.renaming.as_ref().is_some_and(|(r, _, _)| *r == id) {
-                let name = input.read(cx).value().to_string();
-                this.renaming = None;
-                let id = id.clone();
-                this.edit(cx, |l| l.rename(&id, Some(&name)));
-                this.want_focus = true;
-            }
-        });
-        let h = input.read(cx).focus_handle(cx).clone();
-        window.focus(&h, cx);
-        self.renaming = Some((tab, input, sub));
+        self.rename_n += 1;
+        self.renaming = Some((tab, self.rename_n));
+        cx.notify();
+    }
+
+    /// Keep the tab's name (`None`: cancelled; an empty name goes back to
+    /// the default).
+    fn finish_rename(&mut self, name: Option<String>, cx: &mut Context<Self>) {
+        let Some((id, _)) = self.renaming.take() else { return };
+        if let Some(name) = name {
+            self.edit(cx, |l| l.rename(&id, Some(&name)));
+        }
+        self.want_focus = true;
         cx.notify();
     }
 
@@ -614,9 +619,9 @@ impl TabsPlace {
 
     // ---- what a tab shows -----------------------------------------------------
 
-    fn title(&self, tab: &Tab, cx: &App) -> (SharedString, IconName) {
+    fn title(&self, tab: &Tab, cx: &App) -> (String, IconName) {
         if let Some(l) = &tab.label {
-            return (l.clone().into(), kind_icon(&tab.kind));
+            return (l.clone(), kind_icon(&tab.kind));
         }
         let s = self.state.read(cx);
         let ws = s.open_list().into_iter().find(|w| same(w.root(), &self.root));
@@ -627,7 +632,7 @@ impl TabsPlace {
             TabKind::Diff { path } => tf("tabs.diff_title", &[("name", &file_name(path))]),
             TabKind::Pr { number } => format!("#{number}"),
         };
-        (name.into(), kind_icon(&tab.kind))
+        (name, kind_icon(&tab.kind))
     }
 
     fn terminal_view(&mut self, key: String, session: Arc<cosmo_core::term::TermSession>, cwd: PathBuf, live: bool, window: &mut Window, cx: &mut Context<Self>) -> Entity<TerminalView> {
@@ -644,10 +649,10 @@ impl TabsPlace {
         view
     }
 
-    /// The active tab's content and the handle that takes the keys there.
-    fn content(&mut self, tab: &Tab, window: &mut Window, cx: &mut Context<Self>) -> (AnyElement, Option<FocusHandle>) {
-        let p = pal(cx);
-        let missing = |cx: &mut Context<Self>| (div().size_full().flex().items_center().justify_center().child(empty(IconName::CircleSlash, t("tabs.gone"), String::new(), cx)).into_any_element(), None);
+    /// The active tab's content for the script, and the handle that takes
+    /// the keys there. Views live here; the script places them by key.
+    fn content(&mut self, tab: &Tab, window: &mut Window, cx: &mut Context<Self>) -> (Content, Option<FocusHandle>) {
+        let me = cx.entity_id().as_u64();
         match tab.kind.clone() {
             TabKind::Terminal { shell } => {
                 let found = {
@@ -657,12 +662,13 @@ impl TabsPlace {
                 };
                 match found {
                     Some((Some(session), cwd, _)) => {
-                        let view = self.terminal_view(shell, session, cwd, true, window, cx);
-                        let h = view.read(cx).focus_handle(cx);
-                        (div().size_full().p(px(6.)).bg(p.term_bg).flex().child(view).into_any_element(), Some(h))
+                        let view = self.terminal_view(shell.clone(), session, cwd, true, window, cx);
+                        let key = format!("tabs-{me}-term-{shell}");
+                        crate::ui::terminal::put(key.clone(), &view);
+                        (Content::Terminal { key }, Some(view.read(cx).focus_handle(cx)))
                     }
-                    Some((None, _, err)) => (empty(IconName::SquareTerminal, t("term.failed"), err.unwrap_or_default(), cx).into_any_element(), None),
-                    None => missing(cx),
+                    Some((None, _, err)) => (Content::Failed { error: err.unwrap_or_default() }, None),
+                    None => (Content::Missing, None),
                 }
             }
             TabKind::Agent { run } => {
@@ -678,8 +684,9 @@ impl TabsPlace {
                             v
                         }
                     };
-                    let h = view.read(cx).focus_handle(cx);
-                    return (div().size_full().flex().child(view).into_any_element(), Some(h));
+                    let key = format!("tabs-{me}-agent-{run}");
+                    crate::overlays::task_natives::put_view(key.clone(), view.clone().into());
+                    return (Content::View { key }, Some(view.read(cx).focus_handle(cx)));
                 }
                 // A workspace in the background (a pop-out window): the
                 // agent's own terminal.
@@ -692,10 +699,11 @@ impl TabsPlace {
                 match found {
                     Some(((live, cwd), session)) => {
                         let view = self.terminal_view(format!("run:{run}"), session, cwd, live, window, cx);
-                        let h = view.read(cx).focus_handle(cx);
-                        (div().size_full().p(px(6.)).bg(p.term_bg).flex().child(view).into_any_element(), Some(h))
+                        let key = format!("tabs-{me}-run-{run}");
+                        crate::ui::terminal::put(key.clone(), &view);
+                        (Content::Terminal { key }, Some(view.read(cx).focus_handle(cx)))
                     }
-                    None => missing(cx),
+                    None => (Content::Missing, None),
                 }
             }
             TabKind::File { path } | TabKind::Diff { path } => {
@@ -720,53 +728,15 @@ impl TabsPlace {
                         v
                     }
                 };
-                let h = view.read(cx).focus_handle(cx);
-                (div().size_full().flex().child(view).into_any_element(), Some(h))
+                let key = format!("tabs-{me}-code-{}", tab.id);
+                crate::overlays::task_natives::put_view(key.clone(), view.clone().into());
+                (Content::View { key }, Some(view.read(cx).focus_handle(cx)))
             }
-            TabKind::Pr { number } => {
-                let state = self.state.clone();
-                let body = col()
-                    .size_full()
-                    .items_center()
-                    .justify_center()
-                    .gap(px(12.))
-                    .child(empty(IconName::GitPullRequest, format!("#{number}"), t("tabs.pr_hint"), cx))
-                    .child(btn("tab-pr-open", t("tabs.pr_open"), Btn::Secondary, true, cx).on_click(move |_, _, cx| {
-                        state.update(cx, |s, cx| {
-                            s.place = Place::Git(crate::state::GitView::Pulls);
-                            cx.notify();
-                        })
-                    }));
-                (body.into_any_element(), None)
-            }
+            TabKind::Pr { number } => (Content::Pr { number }, None),
         }
     }
 
     // ---- landing --------------------------------------------------------------
-
-    fn landing_input(&mut self, group: &str, window: &mut Window, cx: &mut Context<Self>) -> (Entity<InputState>, usize) {
-        if let Some((i, sel, _)) = self.landing.get(group) {
-            return (i.clone(), *sel);
-        }
-        let input = cx.new(|cx| InputState::new(window, cx).placeholder(t("tabs.landing_search")));
-        let g = group.to_string();
-        let sub = cx.subscribe_in(&input, window, move |this, _, ev: &InputEvent, _, cx| match ev {
-            InputEvent::Change => {
-                if let Some(l) = this.landing.get_mut(&g) {
-                    l.1 = 0;
-                }
-                this.want_files(cx);
-                cx.notify();
-            }
-            InputEvent::PressEnter { .. } => {
-                let sel = this.landing.get(&g).map(|l| l.1).unwrap_or(0);
-                this.pick(&g, sel, cx);
-            }
-            _ => {}
-        });
-        self.landing.insert(group.to_string(), (input.clone(), 0, sub));
-        (input, 0)
-    }
 
     fn want_files(&mut self, cx: &mut Context<Self>) {
         if self.files.is_some() || self.files_loading {
@@ -826,7 +796,7 @@ impl TabsPlace {
     }
 
     fn pick(&mut self, group: &str, index: usize, cx: &mut Context<Self>) {
-        let query = self.landing.get(group).map(|(i, _, _)| i.read(cx).value().to_string()).unwrap_or_default();
+        let query = self.landing.get(group).map(|(q, _)| q.clone()).unwrap_or_default();
         let Some((pick, ..)) = self.picks(&query, cx).into_iter().nth(index) else { return };
         let g = Some(group.to_string());
         self.landing.remove(group);
@@ -835,51 +805,6 @@ impl TabsPlace {
             Pick::NewAgent => self.new_agent(g, cx),
             Pick::Open(kind) => self.open_kind(kind, g, cx),
         }
-    }
-
-    fn render_landing(&mut self, group: &str, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let (input, sel) = self.landing_input(group, window, cx);
-        let query = input.read(cx).value().to_string();
-        let rows = self.picks(&query, cx);
-        let sel = sel.min(rows.len().saturating_sub(1));
-        let focused = is_focused(&input, window, cx);
-        let g = group.to_string();
-        let n = rows.len();
-        let list = rows.into_iter().enumerate().map(|(i, (_, label, hint, icon))| {
-            let g = g.clone();
-            menu_row(SharedString::from(format!("tab-landing-{i}")), Some(ico(icon, 14., p.fg3).into_any_element()), label, (!hint.is_empty()).then(|| div().max_w(px(260.)).truncate().text_size(px(11.)).text_color(p.fg4).child(hint).into_any_element()), false, cx)
-                .when(i == sel, |d| d.bg(p.hover))
-                .on_click(cx.listener(move |this, _, _, cx| this.pick(&g.clone(), i, cx)))
-                .into_any_element()
-        });
-        let gk = g.clone();
-        col()
-            .size_full()
-            .items_center()
-            .pt(px(48.))
-            .gap(px(10.))
-            .child(div().text_size(px(13.)).text_color(p.fg3).child(t("tabs.landing_title")))
-            .child(
-                div()
-                    .w(px(420.))
-                    .max_w_full()
-                    .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
-                        let by: isize = match ev.keystroke.key.as_str() {
-                            "down" => 1,
-                            "up" => -1,
-                            _ => return,
-                        };
-                        if let Some(l) = this.landing.get_mut(&gk) {
-                            l.1 = (l.1 as isize + by).clamp(0, n.saturating_sub(1) as isize) as usize;
-                        }
-                        cx.stop_propagation();
-                        cx.notify();
-                    }))
-                    .child(text_field(&input, focused, cx)),
-            )
-            .child(col().id(SharedString::from(format!("tab-landing-list-{group}"))).w(px(420.)).max_w_full().max_h(px(360.)).overflow_y_scroll().children(list))
-            .into_any_element()
     }
 
     // ---- divider drags --------------------------------------------------------
@@ -912,399 +837,333 @@ impl TabsPlace {
         self.edit(cx, |l| l.tree = d.tree);
     }
 
-    // ---- rendering ------------------------------------------------------------
+    /// The tree as shown: the layout's, or the one a divider drag made.
+    fn shown_tree(&self, cx: &App) -> Pane {
+        match &self.divider {
+            Some(d) => d.tree.clone(),
+            None => self.layout(cx).tree,
+        }
+    }
 
-    fn render_node(&mut self, pane: &Pane, path: Vec<usize>, layout: &TabLayout, focus: &mut Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    // ---- what the script draws ------------------------------------------------
+
+    fn tree_props(pane: &Pane, path: Vec<usize>) -> Tree {
         match &pane.node {
-            Node::Terminal(gid) => self.render_group(gid, layout, focus, window, cx),
-            Node::Split { axis, children } => {
-                let axis = *axis;
-                let p = pal(cx);
-                let boxes = self.boxes.clone();
-                let key = path.clone();
-                let mut el = div().relative().size_full().min_w_0().min_h_0().flex().when(axis == Axis::Column, |d| d.flex_col()).child(
-                    canvas(
-                        move |b, _, _| {
-                            boxes.borrow_mut().insert(key.clone(), b);
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full(),
-                );
-                for (i, child) in children.iter().enumerate() {
-                    if i > 0 {
-                        let split_path = path.clone();
-                        let dragging = self.divider.as_ref().is_some_and(|d| d.path == path && d.index == i - 1);
-                        let name = format!("tab-divider-{}-{}", path.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("."), i - 1);
-                        let handle = div()
-                            .id(SharedString::from(name.clone()))
-                            .debug_selector(move || name.clone())
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .map(|d| match axis {
-                                Axis::Row => d.w(px(6.)).h_full().cursor_col_resize(),
-                                Axis::Column => d.h(px(6.)).w_full().cursor_row_resize(),
-                            })
-                            .child(div().bg(p.sheet_line).map(|d| match axis {
-                                Axis::Row => d.w(px(1.)).h_full(),
-                                Axis::Column => d.h(px(1.)).w_full(),
-                            }))
-                            .when(dragging, |d| d.child(div().absolute().size_full().bg(p.accent).opacity(0.25)))
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                                    cx.stop_propagation();
-                                    this.start_divider(split_path.clone(), i - 1, axis, ev.position, cx);
-                                }),
-                            );
-                        el = el.child(handle);
-                    }
-                    let mut child_path = path.clone();
-                    child_path.push(i);
-                    let inner = self.render_node(child, child_path, layout, focus, window, cx);
-                    el = el.child(div().flex().flex_basis(px(0.)).flex_grow(child.weight.max(0.01)).min_w_0().min_h_0().child(inner));
-                }
-                el.into_any_element()
-            }
+            Node::Terminal(gid) => Tree::Group { group: gid.clone() },
+            Node::Split { axis, children } => Tree::Split {
+                axis: if *axis == Axis::Row { "row" } else { "column" },
+                children: children
+                    .iter()
+                    .enumerate()
+                    .map(|(i, c)| {
+                        let mut p = path.clone();
+                        p.push(i);
+                        Self::tree_props(c, p)
+                    })
+                    .collect(),
+                path,
+            },
         }
     }
 
-    fn render_tab(&mut self, tab: &Tab, gid: &str, index: usize, active: bool, focused_group: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let (title, icon) = self.title(tab, cx);
-        let id = tab.id.clone();
-        if let Some((rid, input, _)) = &self.renaming
-            && *rid == id
-        {
-            let input = input.clone();
-            let rid = rid.clone();
-            return div()
-                .w(px(180.))
-                .px(px(4.))
-                .on_key_down(cx.listener(move |this, ev: &KeyDownEvent, _, cx| {
-                    if ev.keystroke.key == "escape" && this.renaming.as_ref().is_some_and(|(r, _, _)| *r == rid) {
-                        this.renaming = None;
-                        this.want_focus = true;
-                        cx.stop_propagation();
-                        cx.notify();
-                    }
-                }))
-                .child(text_field(&input, true, cx))
-                .into_any_element();
-        }
-        let drag = DraggedTab { tab: id.clone(), label: title.clone(), icon };
-        let (a, b, c, d, e) = (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
-        let g = gid.to_string();
-        let accent = p.accent;
-        let tip = title.clone();
-        hit(SharedString::from(format!("tab-{id}")))
-            .relative()
-            .h_full()
-            .max_w(px(220.))
-            .flex_none()
-            .pl(px(10.))
-            .pr(px(4.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.))
-            .border_r_1()
-            .border_color(p.sheet_line)
-            .cursor_pointer()
-            .text_size(px(12.))
-            .text_color(if active { p.fg } else { p.fg3 })
-            .when(active, |d| d.bg(p.sheet))
-            .when(!active, |d| d.hover(|s| s.bg(p.hover)))
-            // Active-tab bar marks the focused group.
-            .when(active && focused_group, |d| d.child(div().absolute().top_0().left_0().right_0().h(px(2.)).bg(accent)))
-            .child(ico(icon, 13., if active { p.fg2 } else { p.fg3 }))
-            .child(div().min_w_0().truncate().child(title))
-            .child(
-                icon_button_sized(SharedString::from(format!("tab-close-{id}")), IconName::X, t("tabs.close"), 18., 11., cx).on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.close_tab(&a, cx);
-                })),
-            )
-            .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
-            .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
-                if ev.click_count() >= 2 {
-                    this.start_rename(b.clone(), window, cx);
-                } else {
-                    this.activate(&b, cx);
-                }
-            }))
-            .on_mouse_down(
-                MouseButton::Middle,
-                cx.listener(move |this, _, _, cx| {
-                    this.close_tab(&c, cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Right,
-                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
-                    this.menu = Some(Menu::Tab(d.clone(), ev.position));
-                    cx.notify();
-                }),
-            )
-            .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
-            .drag_over::<DraggedTab>(move |s, _, _, _| s.border_l_2().border_color(accent))
-            .on_drop(cx.listener(move |this, d: &DraggedTab, _, cx| {
-                cx.stop_propagation();
-                if d.tab != e {
-                    this.drop_before(&d.tab, &g, index, cx);
-                }
-            }))
-            .into_any_element()
-    }
-
-    fn render_group(&mut self, gid: &str, layout: &TabLayout, focus: &mut Option<FocusHandle>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let Some(group) = layout.group(gid).cloned() else { return div().into_any_element() };
-        let focused_group = layout.focused == gid;
+    /// Everything the script shows, and the handle that should take the
+    /// keys (the focused group's content).
+    fn props(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Props, Option<FocusHandle>) {
+        let layout = self.layout(cx);
         let several = layout.groups.len() > 1;
-        let tabs: Vec<AnyElement> = group.tabs.iter().enumerate().map(|(i, t)| self.render_tab(t, gid, i, group.active.as_deref() == Some(t.id.as_str()), focused_group, cx)).collect();
-        let (g1, g2, g3, g4, g5) = (gid.to_string(), gid.to_string(), gid.to_string(), gid.to_string(), gid.to_string());
-        let accent = p.accent;
-        let end = group.tabs.len();
-        let new_menu = matches!(&self.menu, Some(Menu::New(m)) if m == gid).then(|| self.new_menu(gid, cx));
-        let strip = row()
-            .id(SharedString::from(format!("tab-strip-{gid}")))
-            .h(px(32.))
-            .flex_none()
-            .border_b_1()
-            .border_color(p.sheet_line)
-            .bg(p.bg_sunk)
-            .children(tabs)
-            .child(
-                col()
-                    .px(px(4.))
-                    .child(icon_button_sized(SharedString::from(format!("tab-new-{gid}")), IconName::Plus, t("tabs.new_tab"), 24., 13., cx).on_click(cx.listener(move |this, _, _, cx| {
-                        this.menu = if matches!(&this.menu, Some(Menu::New(m)) if *m == g1) { None } else { Some(Menu::New(g1.clone())) };
-                        cx.notify();
-                    })))
-                    .children(new_menu),
-            )
-            .child(
-                div()
-                    .id(SharedString::from(format!("tab-strip-end-{gid}")))
-                    .flex_1()
-                    .h_full()
-                    .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(accent.opacity(0.12)))
-                    .on_drop(cx.listener(move |this, d: &DraggedTab, _, cx| {
-                        cx.stop_propagation();
-                        this.drop_before(&d.tab, &g2, end, cx);
-                    })),
-            );
-        let active = group.active.as_ref().and_then(|a| group.tabs.iter().find(|t| &t.id == a)).cloned();
-        let (body, handle) = match &active {
-            Some(tab) => self.content(tab, window, cx),
-            // The landing waits for "/": the group itself has the keys.
-            None => (self.render_landing(gid, window, cx), None),
-        };
-        if focused_group {
-            *focus = handle;
-        }
-        // Drop highlight: the half a new group would take, or all of it.
-        let zone = self.hover.as_ref().filter(|(g, _)| g == gid).map(|(_, z)| *z).filter(|_| cx.has_active_drag());
-        let highlight = zone.map(|z| {
-            let base = div().absolute().bg(accent.opacity(0.14)).border_2().border_color(accent.opacity(0.6)).rounded(px(6.));
-            match z {
-                Zone::Center => base.inset_0(),
-                Zone::Left => base.top_0().bottom_0().left_0().w(relative(0.5)),
-                Zone::Right => base.top_0().bottom_0().right_0().w(relative(0.5)),
-                Zone::Up => base.left_0().right_0().top_0().h(relative(0.5)),
-                Zone::Down => base.left_0().right_0().bottom_0().h(relative(0.5)),
+        let mut focus = None;
+        let mut groups = Vec::new();
+        for gid in layout.group_order() {
+            let Some(group) = layout.group(&gid).cloned() else { continue };
+            let focused = layout.focused == gid;
+            let tabs: Vec<TabProps> = group
+                .tabs
+                .iter()
+                .map(|tab| {
+                    let (title, icon) = self.title(tab, cx);
+                    let renaming = self.renaming.as_ref().filter(|(r, _)| *r == tab.id).map(|(_, n)| *n);
+                    TabProps { id: tab.id.clone(), title, icon: icon_name(icon), active: group.active.as_deref() == Some(tab.id.as_str()), renaming, label: tab.label.clone().unwrap_or_default() }
+                })
+                .collect();
+            let active = group.active.as_ref().and_then(|a| group.tabs.iter().find(|t| &t.id == a)).cloned();
+            let (content, handle) = match &active {
+                Some(tab) => self.content(tab, window, cx),
+                None => {
+                    let (query, sel) = self.landing.get(&gid).cloned().unwrap_or_default();
+                    let rows = self.picks(&query, cx);
+                    let sel = sel.min(rows.len().saturating_sub(1));
+                    let rows = rows.into_iter().map(|(_, label, hint, icon)| PickRow { label, hint, icon: icon_name(icon) }).collect();
+                    // The landing waits for "/": the group itself has the keys.
+                    (Content::Landing { rows, sel, focus: self.landing_focus.get(&gid).copied().unwrap_or(0) }, None)
+                }
+            };
+            if focused {
+                focus = handle;
             }
-        });
-        let body = div()
-            .id(SharedString::from(format!("tab-body-{gid}")))
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .child(body)
-            .on_drag_move(cx.listener(move |this, ev: &DragMoveEvent<DraggedTab>, _, cx| {
-                if !ev.bounds.contains(&ev.event.position) {
-                    return;
-                }
-                let b = ev.bounds;
-                let r = Rect { x: f32::from(b.origin.x), y: f32::from(b.origin.y), w: f32::from(b.size.width), h: f32::from(b.size.height) };
-                let zone = tabs::zone_at(r, f32::from(ev.event.position.x), f32::from(ev.event.position.y));
-                if this.hover.as_ref() != Some(&(g3.clone(), zone)) {
-                    this.hover = Some((g3.clone(), zone));
-                    cx.notify();
-                }
-            }))
-            .on_drop(cx.listener(move |this, d: &DraggedTab, _, cx| {
-                cx.stop_propagation();
-                let zone = this.hover.as_ref().filter(|(g, _)| *g == g4).map(|(_, z)| *z).unwrap_or(Zone::Center);
-                this.drop_tab(&d.tab, &g4, zone, cx);
-            }))
-            .children(highlight);
-        let name = format!("tab-group-{gid}");
-        col()
-            .id(SharedString::from(name.clone()))
-            .debug_selector(move || name.clone())
-            .size_full()
-            .min_w_0()
-            .min_h_0()
-            .rounded(px(8.))
-            .overflow_hidden()
-            .border_1()
-            .border_color(if focused_group && several { p.accent.opacity(0.5) } else { p.card_line })
-            .bg(p.sheet)
-            .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
-                if this.layout(cx).focused != g5 {
-                    let g = g5.clone();
-                    this.edit(cx, |l| l.focus_group(&g));
-                }
-            }))
-            .child(strip)
-            .child(body)
-            .into_any_element()
-    }
-
-    fn new_menu(&mut self, gid: &str, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let close = cx.listener(|this, _, _, cx| {
-            this.menu = None;
-            cx.notify();
-        });
-        let (a, b, c) = (gid.to_string(), gid.to_string(), gid.to_string());
-        let items = vec![
-            menu_row("tm-terminal", Some(ico(IconName::SquareTerminal, 14., p.fg3).into_any_element()), t("tabs.new_terminal"), None, false, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.new_terminal(Some(a.clone()), cx)))
-                .into_any_element(),
-            menu_row("tm-agent", Some(ico(IconName::Bot, 14., p.fg3).into_any_element()), t("tabs.new_agent"), None, false, cx)
-                .on_click(cx.listener(move |this, _, _, cx| this.new_agent(Some(b.clone()), cx)))
-                .into_any_element(),
-            menu_row("tm-file", Some(ico(IconName::Search, 14., p.fg3).into_any_element()), t("tabs.open_file"), None, false, cx)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    // A new empty group's landing searches files ("/").
-                    this.menu = None;
-                    let g = c.clone();
-                    let new = this.edit(cx, |l| l.split(&g, Axis::Row, false));
-                    if new.is_some() {
-                        this.want_focus = true;
-                    }
-                }))
-                .into_any_element(),
-        ];
-        menu_w(items, 220., close, cx).into_any_element()
-    }
-
-    fn tab_menu(&mut self, tab: &str, at: Point<Pixels>, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let close = cx.listener(|this, _, _, cx| {
-            this.menu = None;
-            cx.notify();
-        });
-        let row_for = |key: &'static str, icon: IconName, label: &str, cx: &mut Context<Self>| menu_row(key, Some(ico(icon, 14., p.fg3).into_any_element()), t(label), None, false, cx);
-        let (a, b, c, d, e, f) = (tab.to_string(), tab.to_string(), tab.to_string(), tab.to_string(), tab.to_string(), tab.to_string());
-        let items = vec![
-            row_for("tab-m-rename", IconName::Pencil, "tabs.rename", cx).on_click(cx.listener(move |this, _, window, cx| this.start_rename(a.clone(), window, cx))).into_any_element(),
-            row_for("tab-m-split-right", IconName::SquareSplitHorizontal, "tabs.move_right", cx)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.menu = None;
-                    if let Some(g) = this.layout(cx).group_of(&b).map(str::to_string) {
-                        this.drop_tab(&b, &g, Zone::Right, cx);
-                    }
-                }))
-                .into_any_element(),
-            row_for("tab-m-split-down", IconName::SquareSplitVertical, "tabs.move_down", cx)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.menu = None;
-                    if let Some(g) = this.layout(cx).group_of(&c).map(str::to_string) {
-                        this.drop_tab(&c, &g, Zone::Down, cx);
-                    }
-                }))
-                .into_any_element(),
-            row_for("tab-m-copy-id", IconName::Copy, "tabs.copy_id", cx)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.menu = None;
-                    cx.write_to_clipboard(ClipboardItem::new_string(format!("cosmoTabId: {d}")));
-                    cx.notify();
-                }))
-                .into_any_element(),
-            menu_sep(cx),
-            row_for("tab-m-close-others", IconName::X, "tabs.close_others", cx).on_click(cx.listener(move |this, _, _, cx| this.close_others(&e, cx))).into_any_element(),
-            row_for("tab-m-close", IconName::X, "tabs.close", cx).on_click(cx.listener(move |this, _, _, cx| this.close_tab(&f, cx))).into_any_element(),
-        ];
-        menu_at(at, items, 220., close, cx).into_any_element()
-    }
-
-    fn folder_menu(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let close = cx.listener(|this, _, _, cx| {
-            this.menu = None;
-            cx.notify();
-        });
-        let mut items = vec![menu_label(t("tabs.worktrees"), cx)];
-        let mut all = vec![self.root.clone()];
-        all.extend(self.worktrees.iter().filter(|w| !same(w, &self.root)).cloned());
-        for (i, f) in all.into_iter().enumerate() {
-            let name = if i == 0 { t("tabs.main_checkout") } else { f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
-            let on = same(&f, &self.folder);
-            items.push(
-                menu_row(("tab-folder", i), Some(ico(if i == 0 { IconName::Folder } else { IconName::GitBranch }, 14., p.fg3).into_any_element()), name, None, on, cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.menu = None;
-                        this.switch_folder(f.clone(), cx);
-                    }))
-                    .into_any_element(),
-            );
+            groups.push(GroupProps { id: gid.clone(), focused, ring: focused && several, tabs, content, new_menu: matches!(&self.menu, Some(Menu::New(g)) if *g == gid) });
         }
-        menu_w(items, 260., close, cx).into_any_element()
+        let menu = match &self.menu {
+            Some(Menu::Tab(tab, at)) => Some(MenuProps { kind: "tab", tab: tab.clone(), x: f32::from(at.x), y: f32::from(at.y), folders: vec![] }),
+            Some(Menu::Folder) => {
+                let mut all = vec![self.root.clone()];
+                all.extend(self.worktrees.iter().filter(|w| !same(w, &self.root)).cloned());
+                let folders = all
+                    .iter()
+                    .enumerate()
+                    .map(|(i, f)| FolderRow { name: if i == 0 { t("tabs.main_checkout") } else { f.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() }, main: i == 0, on: same(f, &self.folder) })
+                    .collect();
+                Some(MenuProps { kind: "folder", tab: String::new(), x: 0., y: 0., folders })
+            }
+            Some(Menu::New(g)) if g == "header" => Some(MenuProps { kind: "new", tab: String::new(), x: 0., y: 0., folders: vec![] }),
+            _ => None,
+        };
+        let switcher = self.switcher.clone().map(|(list, at)| Switcher {
+            rows: list.iter().filter_map(|id| layout.tab(id)).map(|tab| {
+                let (title, icon) = self.title(tab, cx);
+                PickRow { label: title, hint: String::new(), icon: icon_name(icon) }
+            }).collect(),
+            at,
+        });
+        let folder = if same(&self.folder, &self.root) { t("tabs.main_checkout") } else { self.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
+        let ws = self.root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let props = Props {
+            closed: false,
+            title: format!("{} \u{b7} {ws}", t("tabs.title")),
+            folder,
+            path: self.folder.display().to_string(),
+            popout: self.popout,
+            tree: Self::tree_props(&self.shown_tree(cx), Vec::new()),
+            groups,
+            menu,
+            switcher,
+        };
+        (props, focus)
     }
 
-    fn switcher_view(&mut self, layout: &TabLayout, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (list, at) = self.switcher.clone()?;
-        let p = pal(cx);
-        let rows: Vec<AnyElement> = list
-            .iter()
-            .enumerate()
-            .filter_map(|(i, id)| {
-                let tab = layout.tab(id)?;
-                let (title, icon) = self.title(tab, cx);
-                let id = id.clone();
-                Some(
-                    menu_row(SharedString::from(format!("tab-recent-{i}")), Some(ico(icon, 14., p.fg3).into_any_element()), title, None, false, cx)
-                        .when(i == at, |d| d.bg(p.sel))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.switcher = None;
-                            this.activate(&id, cx);
-                        }))
-                        .into_any_element(),
-                )
-            })
-            .collect();
-        Some(
-            div()
-                .absolute()
-                .inset_0()
-                .flex()
-                .justify_center()
-                .pt(px(80.))
-                .child(
-                    col()
-                        .id("tab-switcher")
-                        .debug_selector(|| "tab-switcher".into())
-                        .w(px(360.))
-                        .max_h(px(420.))
-                        .py(px(6.))
-                        .bg(p.raised)
-                        .rounded(px(10.))
-                        .shadow(p.pop_shadow())
-                        .occlude()
-                        .child(div().px(px(12.)).pb(px(4.)).text_size(px(11.)).text_color(p.fg3).child(t("tabs.recent")))
-                        .children(rows),
-                )
-                .into_any_element(),
-        )
+    /// What the script asked for (`emit("do", { op, ... })`).
+    fn handle(&mut self, m: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        match m {
+            Msg::Activate { tab } => self.activate(&tab, cx),
+            Msg::Close { tab } => self.close_tab(&tab, cx),
+            Msg::TabMenu { tab, x, y } => self.menu = Some(Menu::Tab(tab, point(px(x), px(y)))),
+            Msg::NewMenu { group } => {
+                self.menu = if matches!(&self.menu, Some(Menu::New(m)) if *m == group) { None } else { Some(Menu::New(group)) };
+            }
+            Msg::FolderMenu => {
+                if matches!(self.menu, Some(Menu::Folder)) {
+                    self.menu = None;
+                } else {
+                    self.worktrees = cosmo_core::worktrees::list(&self.root).into_iter().filter(|w| !w.prunable).map(|w| w.path).collect();
+                    self.menu = Some(Menu::Folder);
+                }
+            }
+            Msg::MenuClose => self.menu = None,
+            Msg::Folder { i } => {
+                self.menu = None;
+                let mut all = vec![self.root.clone()];
+                all.extend(self.worktrees.iter().filter(|w| !same(w, &self.root)).cloned());
+                if let Some(f) = all.get(i).cloned() {
+                    self.switch_folder(f, cx);
+                }
+            }
+            Msg::NewTerminal { group } => {
+                let g = self.menu_group(group, cx);
+                self.new_terminal(g, cx);
+            }
+            Msg::NewAgent { group } => {
+                let g = self.menu_group(group, cx);
+                self.new_agent(g, cx);
+            }
+            Msg::OpenFile { group } => {
+                // A new empty group's landing searches files ("/").
+                self.menu = None;
+                let g = self.menu_group(group, cx).unwrap_or_else(|| self.layout(cx).focused);
+                if self.edit(cx, |l| l.split(&g, Axis::Row, false)).is_some() {
+                    self.want_focus = true;
+                }
+            }
+            Msg::Rename { tab } => self.start_rename(tab, window, cx),
+            Msg::RenameDone { text } => self.finish_rename(Some(text), cx),
+            Msg::RenameCancel => self.finish_rename(None, cx),
+            Msg::MoveRight { tab } => {
+                self.menu = None;
+                if let Some(g) = self.layout(cx).group_of(&tab).map(str::to_string) {
+                    self.drop_tab(&tab, &g, Zone::Right, cx);
+                }
+            }
+            Msg::MoveDown { tab } => {
+                self.menu = None;
+                if let Some(g) = self.layout(cx).group_of(&tab).map(str::to_string) {
+                    self.drop_tab(&tab, &g, Zone::Down, cx);
+                }
+            }
+            Msg::CopyId { tab } => {
+                self.menu = None;
+                cx.write_to_clipboard(ClipboardItem::new_string(format!("cosmoTabId: {tab}")));
+            }
+            Msg::CloseOthers { tab } => {
+                self.menu = None;
+                self.close_others(&tab, cx);
+            }
+            Msg::Split { down } => self.split(if down { Axis::Column } else { Axis::Row }, cx),
+            Msg::PopOut => self.pop_out(cx),
+            Msg::Query { group, text } => {
+                self.landing.insert(group, (text, 0));
+                self.want_files(cx);
+            }
+            Msg::Move { group, by } => {
+                let (query, sel) = self.landing.get(&group).cloned().unwrap_or_default();
+                let n = self.picks(&query, cx).len();
+                let sel = (sel as isize + by).clamp(0, n.saturating_sub(1) as isize) as usize;
+                self.landing.insert(group, (query, sel));
+            }
+            Msg::Pick { group, i } => {
+                let i = i.unwrap_or_else(|| self.landing.get(&group).map(|(_, s)| *s).unwrap_or(0));
+                self.pick(&group, i, cx);
+            }
+            Msg::SwitchTo { i } => {
+                if let Some((list, _)) = self.switcher.take()
+                    && let Some(t) = list.get(i)
+                {
+                    self.activate(&t.clone(), cx);
+                }
+            }
+            Msg::PrOpen => self.state.update(cx, |s, cx| {
+                s.place = Place::Git(crate::state::GitView::Pulls);
+                cx.notify();
+            }),
+            Msg::FocusGroup { group } => {
+                if self.layout(cx).focused != group {
+                    self.edit(cx, |l| l.focus_group(&group));
+                }
+            }
+        }
+        cx.notify();
     }
+
+    /// The group a menu acts on: its own, the header's (the focused one).
+    fn menu_group(&mut self, group: String, cx: &App) -> Option<String> {
+        self.menu = None;
+        if group == "header" { Some(self.layout(cx).focused) } else { Some(group) }
+    }
+}
+
+/// A group tree node for the script.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Tree {
+    Group { group: String },
+    Split { axis: &'static str, path: Vec<usize>, children: Vec<Tree> },
+}
+
+/// What a group shows under its strip.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Content {
+    /// A terminal (the `terminal` native's key).
+    Terminal { key: String },
+    /// A Rust view (a session, a file): `task_view`'s key.
+    View { key: String },
+    Pr { number: u64 },
+    Failed { error: String },
+    Missing,
+    /// An empty group: new terminal / new agent, then the search.
+    Landing { rows: Vec<PickRow>, sel: usize, focus: u64 },
+}
+
+#[derive(Serialize)]
+struct PickRow {
+    label: String,
+    hint: String,
+    icon: &'static str,
+}
+
+#[derive(Serialize)]
+struct TabProps {
+    id: String,
+    title: String,
+    icon: &'static str,
+    active: bool,
+    /// A rename under way (its number: the field's key).
+    renaming: Option<u64>,
+    /// The name the user gave (the rename starts from it).
+    label: String,
+}
+
+#[derive(Serialize)]
+struct GroupProps {
+    id: String,
+    focused: bool,
+    /// The accent ring of the focused group (several groups).
+    ring: bool,
+    tabs: Vec<TabProps>,
+    content: Content,
+    new_menu: bool,
+}
+
+#[derive(Serialize)]
+struct FolderRow {
+    name: String,
+    main: bool,
+    on: bool,
+}
+
+#[derive(Serialize)]
+struct MenuProps {
+    kind: &'static str,
+    tab: String,
+    x: f32,
+    y: f32,
+    folders: Vec<FolderRow>,
+}
+
+#[derive(Serialize)]
+struct Switcher {
+    rows: Vec<PickRow>,
+    at: usize,
+}
+
+#[derive(Serialize)]
+struct Props {
+    closed: bool,
+    title: String,
+    folder: String,
+    path: String,
+    popout: bool,
+    tree: Tree,
+    groups: Vec<GroupProps>,
+    menu: Option<MenuProps>,
+    switcher: Option<Switcher>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    Activate { tab: String },
+    Close { tab: String },
+    TabMenu { tab: String, x: f32, y: f32 },
+    NewMenu { group: String },
+    FolderMenu,
+    MenuClose,
+    Folder { i: usize },
+    NewTerminal { group: String },
+    NewAgent { group: String },
+    OpenFile { group: String },
+    Rename { tab: String },
+    RenameDone { text: String },
+    RenameCancel,
+    MoveRight { tab: String },
+    MoveDown { tab: String },
+    CopyId { tab: String },
+    CloseOthers { tab: String },
+    Split { down: bool },
+    PopOut,
+    Query { group: String, text: String },
+    Move { group: String, by: isize },
+    Pick { group: String, i: Option<usize> },
+    SwitchTo { i: usize },
+    PrOpen,
+    FocusGroup { group: String },
 }
 
 fn kind_icon(k: &TabKind) -> IconName {
@@ -1314,6 +1173,18 @@ fn kind_icon(k: &TabKind) -> IconName {
         TabKind::File { .. } => IconName::FileCode,
         TabKind::Diff { .. } => IconName::FileDiff,
         TabKind::Pr { .. } => IconName::GitPullRequest,
+    }
+}
+
+/// An icon's file name (what scripts draw).
+fn icon_name(i: IconName) -> &'static str {
+    match i {
+        IconName::SquareTerminal => "square-terminal",
+        IconName::Bot => "bot",
+        IconName::FileCode => "file-code",
+        IconName::FileDiff => "file-diff",
+        IconName::GitPullRequest => "git-pull-request",
+        _ => "file",
     }
 }
 
@@ -1343,107 +1214,151 @@ fn shortcut_hint(id: &str) -> String {
 
 impl Render for TabsPlace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
+        let me = cx.entity().downgrade();
+        register_natives(&me, cx);
         if self.store.is_none() || !self.state.read(cx).is_open(&self.root) {
-            return div().size_full().flex().items_center().justify_center().child(empty(IconName::FolderX, t("tabs.closed"), String::new(), cx)).into_any_element();
+            return crate::jsui::surface("tabs", SharedString::from(format!("tabs-surface-{}", cx.entity_id().as_u64())))
+                .props(serde_json::json!({ "closed": true, "owner": cx.entity_id().as_u64() }))
+                .into_any_element();
         }
         if !cx.has_active_drag() && self.hover.is_some() {
             self.hover = None;
         }
-        let mut layout = self.layout(cx);
-        if let Some(d) = &self.divider {
-            layout.tree = d.tree.clone();
-        }
-        let tree = layout.tree.clone();
-        let mut focus = None;
-        let body = self.render_node(&tree, Vec::new(), &layout, &mut focus, window, cx);
+        let (props, focus) = self.props(window, cx);
         if self.want_focus && self.renaming.is_none() {
             self.want_focus = false;
             let h = focus.unwrap_or_else(|| self.focus.clone());
             window.focus(&h, cx);
         }
-        let folder_name = if same(&self.folder, &self.root) { t("tabs.main_checkout") } else { self.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
-        let ws_name = self.root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let folder_menu = matches!(self.menu, Some(Menu::Folder)).then(|| self.folder_menu(cx));
-        let tab_menu = match &self.menu {
-            Some(Menu::Tab(tab, at)) => {
-                let (tab, at) = (tab.clone(), *at);
-                Some(self.tab_menu(&tab, at, cx))
-            }
-            _ => None,
+        let owner = cx.entity_id().as_u64();
+        let mut v = serde_json::to_value(props).unwrap_or_default();
+        v["owner"] = owner.into();
+        crate::jsui::surface("tabs", SharedString::from(format!("tabs-surface-{owner}")))
+            .props(v)
+            .on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
+                Ok(m) => {
+                    let _ = me.update(cx, |this, cx| this.handle(m, window, cx));
+                }
+                Err(e) => cosmo_core::store::log_warn(&format!("tabs: {e}")),
+            })
+            .into_any_element()
+    }
+}
+
+// ---- natives ------------------------------------------------------------------------
+//
+// What the Tabs script (`ui/surfaces/tabs.js`) places but Rust draws:
+// `tabs_frame` (the place's keys, actions, the Ctrl+Tab switcher's keys, the
+// pointer while a divider drags), `tab_split` (a split of groups with its
+// dividers, sized from the live layout), `tab_drag` (a tab that drags and
+// takes a tab dropped before it), `tab_end` (the strip's empty end) and
+// `tab_group` (a press makes a group the focused one), `tab_body` (a group's content taking a dropped tab, with the zone shown).
+// A tab's content is the shared `terminal` native or `task_view`.
+
+struct Natives;
+impl Global for Natives {}
+
+thread_local! {
+    static PLACES: RefCell<HashMap<u64, WeakEntity<TabsPlace>>> = RefCell::new(HashMap::new());
+}
+
+fn owner(p: &gpui_shell::HostValue) -> Option<Entity<TabsPlace>> {
+    let id = p.get("owner").and_then(|v| v.as_number())? as u64;
+    PLACES.with(|m| m.borrow().get(&id).and_then(|w| w.upgrade()))
+}
+
+fn prop(p: &gpui_shell::HostValue, key: &str) -> String {
+    p.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string()
+}
+
+fn register_natives(me: &WeakEntity<TabsPlace>, cx: &mut App) {
+    let id = me.entity_id().as_u64();
+    PLACES.with(|m| {
+        let mut m = m.borrow_mut();
+        m.retain(|_, w| w.upgrade().is_some());
+        m.insert(id, me.clone());
+    });
+    if cx.has_global::<Natives>() {
+        return;
+    }
+    cx.set_global(Natives);
+    crate::ui::terminal::register_native(cx);
+    crate::overlays::task_natives::register(cx);
+
+    crate::jsui::bridge::native(cx, "tabs_frame", |p, children, _, cx| {
+        let Some(this) = owner(p) else { return div().size_full().children(children).into_any_element() };
+        let me = this.downgrade();
+        let (focus, dragging) = {
+            let t = this.read(cx);
+            (t.focus.clone(), t.divider.is_some())
         };
-        let focused = layout.focused.clone();
-        let header_new = matches!(&self.menu, Some(Menu::New(g)) if g == "header").then(|| self.new_menu(&focused, cx));
-        let header = row()
-            .id("tabs-header")
-            .h(px(64.))
-            .flex_none()
-            .pl(px(16.))
-            .pr(px(12.))
-            .gap(px(12.))
-            .border_b_1()
-            .border_color(p.sheet_line)
-            .child(avatar(ico(IconName::PanelsTopLeft, 18., p.fg2).into_any_element(), None, 36., cx))
-            .child(
-                col()
-                    .min_w_0()
-                    .flex_1()
-                    .child(div().text_size(px(14.)).line_height(px(20.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).truncate().child(format!("{} \u{b7} {ws_name}", t("tabs.title"))))
-                    .child(
-                        col().child(
-                            hit("tabs-folder")
-                                .flex()
-                                .flex_row()
-                                .items_center()
-                                .gap(px(4.))
-                                .mt(px(1.))
-                                .text_size(px(12.))
-                                .line_height(px(18.))
-                                .text_color(p.fg3)
-                                .cursor_pointer()
-                                .hover(|s| s.text_color(p.fg))
-                                .child(ico(IconName::GitBranch, 12., p.fg3))
-                                .child(div().truncate().child(folder_name))
-                                .child(ico(IconName::ChevronDown, 12., p.fg3))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    if matches!(this.menu, Some(Menu::Folder)) {
-                                        this.menu = None;
-                                    } else {
-                                        this.worktrees = cosmo_core::worktrees::list(&this.root).into_iter().filter(|w| !w.prunable).map(|w| w.path).collect();
-                                        this.menu = Some(Menu::Folder);
-                                    }
-                                    cx.notify();
-                                }))
-                                .children(folder_menu),
-                        ),
-                    ),
-            )
-            .child(
-                row()
-                    .gap(px(2.))
-                    .child(
-                        col()
-                            .child(icon_button_sized("tabs-new", IconName::Plus, t("tabs.new_tab"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                                this.menu = if matches!(&this.menu, Some(Menu::New(g)) if g == "header") { None } else { Some(Menu::New("header".into())) };
+        macro_rules! on {
+            ($d:expr, $a:ty, |$t:ident, $c:ident| $body:expr) => {{
+                let me = me.clone();
+                $d.on_action(move |_: &$a, _: &mut Window, cx: &mut App| {
+                    let _ = me.update(cx, |$t, $c| $body);
+                })
+            }};
+        }
+        let mut d = div().id("tabs").debug_selector(|| "tabs-view".into()).key_context(CONTEXT).track_focus(&focus).size_full().relative().flex().flex_col();
+        d = on!(d, RecentTab, |t, c| t.recent(true, c));
+        d = on!(d, RecentTabBack, |t, c| t.recent(false, c));
+        d = on!(d, NextTabAll, |t, c| t.cycle(true, false, c));
+        d = on!(d, PreviousTabAll, |t, c| t.cycle(false, false, c));
+        d = on!(d, NextTabSameType, |t, c| t.cycle(true, true, c));
+        d = on!(d, PreviousTabSameType, |t, c| t.cycle(false, true, c));
+        d = on!(d, NewTerminalTab, |t, c| t.new_terminal(None, c));
+        d = on!(d, CloseActiveTab, |t, c| t.close_active(c));
+        d = on!(d, CloseFileTabs, |t, c| t.close_file_tabs(c));
+        d = on!(d, SplitGroupRight, |t, c| t.split(Axis::Row, c));
+        d = on!(d, SplitGroupDown, |t, c| t.split(Axis::Column, c));
+        let (m1, m2) = (me.clone(), me.clone());
+        d = d
+            .on_modifiers_changed(move |ev: &ModifiersChangedEvent, _, cx| {
+                let _ = m1.update(cx, |this, cx| {
+                    if this.switcher.is_some() && !ev.modifiers.control {
+                        this.commit_switcher(cx);
+                    }
+                });
+            })
+            .capture_key_down(move |ev: &KeyDownEvent, window, cx| {
+                let _ = m2.update(cx, |this, cx| {
+                    if this.switcher.is_some() {
+                        match ev.keystroke.key.as_str() {
+                            "enter" => {
+                                this.commit_switcher(cx);
+                                cx.stop_propagation();
+                            }
+                            "escape" => {
+                                this.switcher = None;
+                                cx.stop_propagation();
                                 cx.notify();
-                            })))
-                            .children(header_new),
-                    )
-                    .child(icon_button_sized("tabs-split-right", IconName::SquareSplitHorizontal, t("tabs.split_right"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.split(Axis::Row, cx))))
-                    .child(icon_button_sized("tabs-split-down", IconName::SquareSplitVertical, t("tabs.split_down"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.split(Axis::Column, cx))))
-                    .when(!self.popout, |d| d.child(icon_button_sized("tabs-popout", IconName::SquareArrowOutUpRight, t("tabs.pop_out"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.pop_out(cx))))),
-            );
-        let switcher = self.switcher_view(&layout, cx);
+                            }
+                            _ => {}
+                        }
+                        return;
+                    }
+                    // "/" in an empty pane searches agents and files.
+                    if ev.keystroke.key == "/" && this.focus.is_focused(window) {
+                        let g = this.layout(cx).focused;
+                        if this.layout(cx).group(&g).is_some_and(|g| g.active.is_none()) {
+                            *this.landing_focus.entry(g).or_default() += 1;
+                            cx.stop_propagation();
+                            cx.notify();
+                        }
+                    }
+                });
+            });
         // While a divider drags, the pointer is followed anywhere in the window.
-        let drag_listener = self.divider.is_some().then(|| {
-            let e = cx.entity();
+        let follow = dragging.then(|| {
+            let (m2, m3) = (me.clone(), me.clone());
             canvas(
                 |_, _, _| {},
                 move |_, _, window, _| {
-                    let e2 = e.clone();
+                    let m2 = m2.clone();
                     window.on_mouse_event(move |ev: &MouseMoveEvent, phase, _, cx| {
                         if phase == DispatchPhase::Capture {
-                            e2.update(cx, |this, cx| {
+                            let _ = m2.update(cx, |this, cx| {
                                 if ev.pressed_button == Some(MouseButton::Left) {
                                     this.divider_to(ev.position, cx);
                                 } else {
@@ -1452,10 +1367,10 @@ impl Render for TabsPlace {
                             });
                         }
                     });
-                    let e3 = e.clone();
+                    let m3 = m3.clone();
                     window.on_mouse_event(move |_: &MouseUpEvent, phase, _, cx| {
                         if phase == DispatchPhase::Capture {
-                            e3.update(cx, |this, cx| this.end_divider(cx));
+                            let _ = m3.update(cx, |this, cx| this.end_divider(cx));
                         }
                     });
                 },
@@ -1463,62 +1378,195 @@ impl Render for TabsPlace {
             .absolute()
             .size_full()
         });
-        col()
-            .id("tabs")
-            .debug_selector(|| "tabs-view".into())
-            .key_context(CONTEXT)
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &RecentTab, _, cx| this.recent(true, cx)))
-            .on_action(cx.listener(|this, _: &RecentTabBack, _, cx| this.recent(false, cx)))
-            .on_action(cx.listener(|this, _: &NextTabAll, _, cx| this.cycle(true, false, cx)))
-            .on_action(cx.listener(|this, _: &PreviousTabAll, _, cx| this.cycle(false, false, cx)))
-            .on_action(cx.listener(|this, _: &NextTabSameType, _, cx| this.cycle(true, true, cx)))
-            .on_action(cx.listener(|this, _: &PreviousTabSameType, _, cx| this.cycle(false, true, cx)))
-            .on_action(cx.listener(|this, _: &NewTerminalTab, _, cx| this.new_terminal(None, cx)))
-            .on_action(cx.listener(|this, _: &CloseActiveTab, _, cx| this.close_active(cx)))
-            .on_action(cx.listener(|this, _: &CloseFileTabs, _, cx| this.close_file_tabs(cx)))
-            .on_action(cx.listener(|this, _: &SplitGroupRight, _, cx| this.split(Axis::Row, cx)))
-            .on_action(cx.listener(|this, _: &SplitGroupDown, _, cx| this.split(Axis::Column, cx)))
-            .on_modifiers_changed(cx.listener(|this, ev: &ModifiersChangedEvent, _, cx| {
-                if this.switcher.is_some() && !ev.modifiers.control {
-                    this.commit_switcher(cx);
+        d.children(children).children(follow).into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "tab_split", |p, children, _, cx| {
+        let Some(this) = owner(p) else { return div().children(children).into_any_element() };
+        let path: Vec<usize> = p.get("path").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|x| x.as_number()).map(|n| n as usize).collect()).unwrap_or_default();
+        let axis = if prop(p, "axis") == "column" { Axis::Column } else { Axis::Row };
+        let (weights, dragging, boxes) = {
+            let t = this.read(cx);
+            let tree = t.shown_tree(cx);
+            let mut node = &tree;
+            for i in &path {
+                match &node.node {
+                    Node::Split { children, .. } if *i < children.len() => node = &children[*i],
+                    _ => break,
                 }
-            }))
-            .capture_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
-                if this.switcher.is_some() {
-                    match ev.keystroke.key.as_str() {
-                        "enter" => {
-                            this.commit_switcher(cx);
+            }
+            let weights: Vec<f32> = match &node.node {
+                Node::Split { children, .. } => children.iter().map(|c| c.weight).collect(),
+                _ => vec![],
+            };
+            (weights, t.divider.as_ref().filter(|d| d.path == path).map(|d| d.index), t.boxes.clone())
+        };
+        let pl = pal(cx);
+        let key = path.clone();
+        let mut el = div().relative().size_full().min_w_0().min_h_0().flex().when(axis == Axis::Column, |d| d.flex_col()).child(
+            canvas(
+                move |b, _, _| {
+                    boxes.borrow_mut().insert(key.clone(), b);
+                },
+                |_, _, _, _| {},
+            )
+            .absolute()
+            .size_full(),
+        );
+        let me = this.downgrade();
+        for (i, child) in children.into_iter().enumerate() {
+            if i > 0 {
+                let (split_path, me) = (path.clone(), me.clone());
+                let name = format!("tab-divider-{}-{}", path.iter().map(|x| x.to_string()).collect::<Vec<_>>().join("."), i - 1);
+                el = el.child(
+                    div()
+                        .id(SharedString::from(name.clone()))
+                        .debug_selector(move || name.clone())
+                        .relative()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .map(|d| match axis {
+                            Axis::Row => d.w(px(6.)).h_full().cursor_col_resize(),
+                            Axis::Column => d.h(px(6.)).w_full().cursor_row_resize(),
+                        })
+                        .when(dragging == Some(i - 1), |d| d.child(div().absolute().size_full().rounded(px(3.)).bg(pl.accent).opacity(0.25)))
+                        .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
                             cx.stop_propagation();
-                        }
-                        "escape" => {
-                            this.switcher = None;
-                            cx.stop_propagation();
-                            cx.notify();
-                        }
-                        _ => {}
+                            let _ = me.update(cx, |this, cx| this.start_divider(split_path.clone(), i - 1, axis, ev.position, cx));
+                        }),
+                );
+            }
+            let w = weights.get(i).copied().unwrap_or(1.).max(0.01);
+            el = el.child(div().flex().flex_basis(px(0.)).flex_grow(w).min_w_0().min_h_0().child(child));
+        }
+        el.into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "tab_drag", |p, children, _, cx| {
+        let Some(this) = owner(p) else { return div().children(children).into_any_element() };
+        let (tab, group) = (prop(p, "tab"), prop(p, "group"));
+        let index = p.get("index").and_then(|v| v.as_number()).unwrap_or(0.) as usize;
+        let icon = match prop(p, "icon").as_str() {
+            "square-terminal" => IconName::SquareTerminal,
+            "bot" => IconName::Bot,
+            "file-diff" => IconName::FileDiff,
+            "git-pull-request" => IconName::GitPullRequest,
+            _ => IconName::FileCode,
+        };
+        let drag = DraggedTab { tab: tab.clone(), label: prop(p, "label").into(), icon };
+        let accent = pal(cx).accent;
+        let me = this.downgrade();
+        let own = tab.clone();
+        div()
+            .id(SharedString::from(format!("tab-drag-{tab}")))
+            .h_full()
+            .flex_none()
+            .max_w(px(220.))
+            .flex()
+            .on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone()))
+            .drag_over::<DraggedTab>(move |s, _, _, _| s.border_l_2().border_color(accent))
+            .on_drop(move |d: &DraggedTab, _, cx| {
+                cx.stop_propagation();
+                if d.tab != own {
+                    let _ = me.update(cx, |this, cx| this.drop_before(&d.tab, &group, index, cx));
+                }
+            })
+            .children(children)
+            .into_any_element()
+    });
+
+    // A group: a press anywhere in it (before its content sees it) makes it
+    // the focused group.
+    crate::jsui::bridge::native(cx, "tab_group", |p, children, _, _| {
+        let Some(this) = owner(p) else { return div().children(children).into_any_element() };
+        let gid = prop(p, "group");
+        let me = this.downgrade();
+        div()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .capture_any_mouse_down(move |_, _, cx| {
+                let _ = me.update(cx, |this, cx| {
+                    if this.layout(cx).focused != gid {
+                        let g = gid.clone();
+                        this.edit(cx, |l| l.focus_group(&g));
                     }
+                });
+            })
+            .children(children)
+            .into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "tab_end", |p, _, _, cx| {
+        let Some(this) = owner(p) else { return div().flex_1().into_any_element() };
+        let group = prop(p, "group");
+        let end = p.get("end").and_then(|v| v.as_number()).unwrap_or(0.) as usize;
+        let accent = pal(cx).accent;
+        let me = this.downgrade();
+        div()
+            .id(SharedString::from(format!("tab-strip-end-{group}")))
+            .flex_1()
+            .h_full()
+            .drag_over::<DraggedTab>(move |s, _, _, _| s.bg(accent.opacity(0.12)))
+            .on_drop(move |d: &DraggedTab, _, cx| {
+                cx.stop_propagation();
+                let _ = me.update(cx, |this, cx| this.drop_before(&d.tab, &group, end, cx));
+            })
+            .into_any_element()
+    });
+
+    crate::jsui::bridge::native(cx, "tab_body", |p, children, _, cx| {
+        let Some(this) = owner(p) else { return div().children(children).into_any_element() };
+        let gid = prop(p, "group");
+        let zone = this.read(cx).hover.as_ref().filter(|(g, _)| *g == gid).map(|(_, z)| *z).filter(|_| cx.has_active_drag());
+        let accent = pal(cx).accent;
+        let highlight = zone.map(|z| {
+            let base = div().absolute().bg(accent.opacity(0.14)).border_2().border_color(accent.opacity(0.6)).rounded(px(6.));
+            match z {
+                Zone::Center => base.inset_0(),
+                Zone::Left => base.top_0().bottom_0().left_0().w(relative(0.5)),
+                Zone::Right => base.top_0().bottom_0().right_0().w(relative(0.5)),
+                Zone::Up => base.left_0().right_0().top_0().h(relative(0.5)),
+                Zone::Down => base.left_0().right_0().bottom_0().h(relative(0.5)),
+            }
+        });
+        let (m1, m2) = (this.downgrade(), this.downgrade());
+        let (g3, g4) = (gid.clone(), gid.clone());
+        div()
+            .id(SharedString::from(format!("tab-body-{gid}")))
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .flex()
+            .children(children)
+            .on_drag_move(move |ev: &DragMoveEvent<DraggedTab>, _, cx| {
+                if !ev.bounds.contains(&ev.event.position) {
                     return;
                 }
-                // "/" in an empty pane searches agents and files.
-                if ev.keystroke.key == "/" && this.focus.is_focused(window) {
-                    let g = this.layout(cx).focused;
-                    if let Some((input, _, _)) = this.landing.get(&g) {
-                        let h = input.read(cx).focus_handle(cx);
-                        window.focus(&h, cx);
-                        cx.stop_propagation();
+                let b = ev.bounds;
+                let r = Rect { x: f32::from(b.origin.x), y: f32::from(b.origin.y), w: f32::from(b.size.width), h: f32::from(b.size.height) };
+                let zone = tabs::zone_at(r, f32::from(ev.event.position.x), f32::from(ev.event.position.y));
+                let _ = m1.update(cx, |this, cx| {
+                    if this.hover.as_ref() != Some(&(g3.clone(), zone)) {
+                        this.hover = Some((g3.clone(), zone));
+                        cx.notify();
                     }
-                }
-            }))
-            .size_full()
-            .relative()
-            .child(header)
-            .child(div().flex_1().min_h_0().p(px(8.)).bg(p.bg_sunk).flex().child(body))
-            .children(drag_listener)
-            .children(tab_menu)
-            .children(switcher)
+                });
+            })
+            .on_drop(move |d: &DraggedTab, _, cx| {
+                cx.stop_propagation();
+                let _ = m2.update(cx, |this, cx| {
+                    let zone = this.hover.as_ref().filter(|(g, _)| *g == g4).map(|(_, z)| *z).unwrap_or(Zone::Center);
+                    this.drop_tab(&d.tab, &g4, zone, cx);
+                });
+            })
+            .children(highlight)
             .into_any_element()
-    }
+    });
 }
 
 #[cfg(test)]
