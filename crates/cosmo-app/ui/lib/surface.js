@@ -35,6 +35,28 @@ function installTooltips() {
   };
 }
 
+/**
+ * Release the retained handles `view` keeps in its own fields, directly or
+ * in a Map or an array (`this.focus`, `this.scroll`, `this.replies`, …):
+ * anything with a `release()` the runtime gave it.
+ */
+function releaseHandles(view) {
+  const free = (v) => {
+    if (v && typeof v === "object" && typeof v.release === "function" && !(v instanceof View)) {
+      try {
+        v.release();
+      } catch (_) {
+        // Released already.
+      }
+    }
+  };
+  for (const v of Object.values(view)) {
+    if (v instanceof Map) for (const x of v.values()) free(x);
+    else if (Array.isArray(v)) for (const x of v) free(x);
+    else free(v);
+  }
+}
+
 export class Surface extends View {
   init(props, cx) {
     const renewing = props?.[RENEW];
@@ -70,15 +92,19 @@ export class Surface extends View {
 
   /**
    * The surface went off screen; its script view waits to be placed again.
-   * The instance that drew lets go of what it holds: timers, retained
-   * fields (`dispose`, optional in a surface).
+   * The instance that drew lets go of what it holds: its own `dispose`
+   * (optional: timers), then every retained handle it keeps (focus handles,
+   * list and field states; `releaseHandles`). The view lives on, so nothing
+   * else would release them, and the runtime holds at most 10 000.
    */
   park(cx) {
+    const at = this[CURRENT];
     try {
-      this[CURRENT].dispose?.(cx);
+      at.dispose?.(cx);
     } catch (e) {
       cosmo.log(this.sid, `dispose: ${e}`);
     }
+    releaseHandles(at);
   }
 
   /**
