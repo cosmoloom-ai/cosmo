@@ -1,6 +1,8 @@
-//! The Project views that keep their own logic: Diagrams, Screens,
-//! Manifest (standards), Memory and Skills. Each renders inside the sheet.
+//! The Project views that keep their own logic: Diagrams, API Contracts,
+//! Screens, Manifest (standards), Memory and Skills. Each renders inside
+//! the sheet.
 
+pub mod contracts;
 pub mod diagrams;
 pub mod memory;
 pub mod screens;

@@ -1,10 +1,11 @@
-// Project: the design artefacts — Plan, Diagrams (listed under their nav
-// item), Screens, Manifest, Memory, Skills — in a column beside the open one.
+// Project: the design artefacts — Plan, Diagrams and API Contracts (each
+// listed under its nav item), Screens, Manifest, Memory, Skills — in a
+// column beside the open one.
 // Code has no column (it is its own sidebar item). Each view is a Rust view
 // placed here (`place_view`, key `project-view`); a switch fades it in.
 //
 // Props: see `places/project.rs` (`Props`). Callbacks: go({ view }),
-// diagram({ name }).
+// diagram({ name }), contract({ rel }).
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
@@ -64,6 +65,30 @@ export default class Project extends Surface {
               .child(div().min_w_0().truncate().child(dg.title))
               .tooltip(dg.title.length > 24 ? dg.title : "")
               .on_click(() => this.emit("diagram", { name: dg.name })),
+          );
+        });
+      }
+      if (v.view === "Contracts" && s.current === "Contracts") {
+        s.contracts.forEach((c, i) => {
+          nav = nav.child(
+            hit(`contract-${i}`)
+              .h(28)
+              .pl(32)
+              .pr(8)
+              .flex()
+              .flex_row()
+              .items_center()
+              .gap(8)
+              .rounded(6)
+              .cursor_pointer()
+              .text_size(13)
+              .whitespace_nowrap()
+              .when(c.sel, (d) => d.bg(p.sel).text_color(p.fg).font_weight(MEDIUM))
+              .when(!c.sel, (d) => d.text_color(p.fg2).hover((x) => x.bg(p.hover)))
+              .child(ico(c.spec === "asyncapi" ? "radio" : c.spec === "openapi" ? "globe" : "file-code", 13, c.sel ? p.accent_text : p.fg3))
+              .child(div().min_w_0().truncate().child(c.name))
+              .tooltip(c.rel)
+              .on_click(() => this.emit("contract", { rel: c.rel })),
           );
         });
       }

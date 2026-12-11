@@ -21,6 +21,9 @@ miniz_oxide = "0.8"
 toml_edit = "0.22"
 # Agent state detection manifests (`detect.rs`).
 toml = "0.8"
+# API contracts (`contracts.rs`): OpenAPI / AsyncAPI YAML (already in the
+# build through the script engine's standard library).
+serde_yaml = "0.9"
 sha2 = "0.10"
 # Usage-limit reset times ("resets 3pm (Europe/Istanbul)") and per-day stats
 # in the user's own time zone (already in the build through GPUI).

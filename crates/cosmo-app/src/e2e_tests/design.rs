@@ -129,3 +129,76 @@ fn generate_several_diagrams_in_order_past_a_failure() {
     assert!(ui.bounds("batch-close").is_none());
     assert!(ui.close());
 }
+
+/// API Contracts sits under Diagrams: it lists the files in `contracts/`,
+/// opens one readable (operations by tag, channels for events) and shows
+/// its source.
+#[test]
+fn api_contracts_are_listed_and_shown() {
+    let Some(_g) = setup() else { return };
+    let root = repo();
+    std::fs::create_dir_all(root.join("contracts")).unwrap();
+    std::fs::write(
+        root.join("contracts/openapi.yaml"),
+        "openapi: 3.0.3\ninfo: {title: Shop, version: 1.0.0}\npaths:\n  /orders:\n    get:\n      tags: [orders]\n      summary: List orders\n      responses:\n        '200': {description: OK}\n    post:\n      tags: [orders]\n      summary: Place an order\n      requestBody:\n        content:\n          application/json:\n            schema: {type: object, properties: {sku: {type: string}}}\n      responses:\n        '201': {description: Created}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("contracts/asyncapi.yaml"),
+        "asyncapi: 3.0.0\ninfo: {title: Events, version: 1.0.0}\nchannels:\n  orders:\n    address: orders.placed\n    messages:\n      placed: {payload: {type: object, properties: {id: {type: string}}}}\noperations:\n  onPlaced:\n    action: receive\n    channel: {$ref: '#/channels/orders'}\n",
+    )
+    .unwrap();
+    let tools = temp("cosmo-ui-tools");
+    let mut ui = Ui::open(config(&fake_agent(&tools), &temp("cosmo-ui-wt")), &root);
+    go(&mut ui, Place::Project(ProjectView::Contracts));
+
+    assert!(ui.bounds("project.contracts").is_some(), "the nav item shows");
+    assert!(ui.bounds("contract-0").is_some() && ui.bounds("contract-1").is_some(), "both files are listed under it");
+    assert!(ui.bounds("jsui-error").is_none(), "the page draws");
+    // asyncapi.yaml sorts first; then the OpenAPI file.
+    ui.click("contract-1");
+    assert!(ui.bounds("contract-op-0-1").is_some(), "both operations of the tag show");
+    ui.click("contract-op-0-1");
+    ui.click("contract-0");
+    assert!(ui.bounds("contract-op-0-0").is_some(), "the event operation shows");
+    ui.click("contract-source");
+    assert!(ui.bounds("contract-op-0-0").is_none(), "the source replaces the overview");
+    assert!(ui.bounds("jsui-error").is_none());
+    assert!(ui.close());
+}
+
+/// A blank canvas from the creator: shapes from its palette, a logo from
+/// the picker's tree (searched), saved with the diagram.
+#[test]
+fn a_blank_canvas_takes_shapes_and_logos() {
+    let Some(_g) = setup() else { return };
+    let root = repo();
+    let tools = temp("cosmo-ui-tools");
+    let mut ui = Ui::open(config(&fake_agent(&tools), &temp("cosmo-ui-wt")), &root);
+    let store = ui.read(|s| s.ws.clone()).unwrap().store;
+    go(&mut ui, Place::Project(ProjectView::Diagrams));
+
+    ui.click_text("canvas-name");
+    ui.type_text("Sketch");
+    ui.click("create-canvas");
+    let saved = cosmo_core::diagrams::list(&store);
+    assert_eq!(saved.iter().map(|(_, d)| d.kind.as_str()).collect::<Vec<_>>(), ["freeform"], "a blank canvas is saved");
+    assert!(saved[0].1.nodes.is_empty());
+
+    ui.click("shape-box");
+    assert!(ui.bounds("sel-logo").is_some(), "the new box is selected and its logo picker shows");
+    ui.click("sel-logo");
+    assert!(ui.bounds("logo-group-languages").is_some(), "the picker lists groups");
+    ui.click("logo-group-database");
+    assert!(ui.bounds("logo-postgresql").is_some(), "a group opens to its logos");
+    ui.type_text("mongo");
+    assert!(ui.bounds("logo-mongodb").is_some(), "the search finds a logo");
+    assert!(ui.bounds("logo-postgresql").is_none(), "and hides the others");
+    ui.click("logo-mongodb");
+    ui.wait("the logo to be saved", 10, |ui| {
+        ui.pump(200);
+        cosmo_core::diagrams::list(&store).first().is_some_and(|(_, d)| d.nodes.first().and_then(|n| n.data.tech.as_deref()) == Some("MongoDB"))
+    });
+    assert!(ui.bounds("jsui-error").is_none());
+    assert!(ui.close());
+}

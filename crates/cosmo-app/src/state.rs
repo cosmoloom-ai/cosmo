@@ -32,6 +32,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub enum ProjectView {
     Plan,
     Diagrams,
+    /// The OpenAPI / AsyncAPI files in `contracts/`, listed under Diagrams.
+    Contracts,
     Screens,
     Code,
     Manifest,
@@ -42,12 +44,13 @@ pub enum ProjectView {
 impl ProjectView {
     /// The Project list. Code is not in it: it has its own item in the
     /// sidebar.
-    pub const ALL: [ProjectView; 6] = [ProjectView::Plan, ProjectView::Diagrams, ProjectView::Screens, ProjectView::Manifest, ProjectView::Memory, ProjectView::Skills];
+    pub const ALL: [ProjectView; 7] = [ProjectView::Plan, ProjectView::Diagrams, ProjectView::Contracts, ProjectView::Screens, ProjectView::Manifest, ProjectView::Memory, ProjectView::Skills];
 
     pub fn key(self) -> &'static str {
         match self {
             ProjectView::Plan => "project.plan",
             ProjectView::Diagrams => "project.diagrams",
+            ProjectView::Contracts => "project.contracts",
             ProjectView::Screens => "project.screens",
             ProjectView::Code => "project.code",
             ProjectView::Manifest => "project.manifest",

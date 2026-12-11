@@ -33,6 +33,7 @@ pub mod bus;
 pub mod cleanup;
 pub mod cli_path;
 pub mod config;
+pub mod contracts;
 pub mod copy_mode;
 pub mod control;
 pub mod control_socket;
