@@ -2065,5 +2065,6 @@
   "shortcut.save_file": "Save file",
   "shortcut.word_wrap": "Toggle word wrap",
   "shortcut.copy_relative_path": "Copy relative path",
-  "shortcut.markdown_preview": "Markdown preview / source"
+  "shortcut.markdown_preview": "Markdown preview / source",
+  "status.port_one": "1 port"
 }

@@ -1597,10 +1597,9 @@ impl CosmoApp {
         if !self.has_ws(cx) {
             return;
         }
+        // The script takes the keyboard when it opens.
         let v = cx.new(|cx| PortsPanel::new(self.status.clone(), self.state.clone(), cx));
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &PortsEvent, window, cx| this.close_overlay(window, cx)));
-        let h = v.read(cx).focus_target();
-        window.focus(&h, cx);
         self.overlay = Some(Overlay::Ports(v));
         cx.notify();
     }
