@@ -45,10 +45,6 @@ pub(crate) fn text(p: &HostValue, key: &str) -> String {
     p.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string()
 }
 
-pub(crate) fn flag(p: &HostValue, key: &str) -> bool {
-    p.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
-}
-
 /// Register `view` under `key` (placed with `place_view`). A key names one
 /// view at a time; the newest wins.
 pub fn put_view(key: impl Into<String>, view: impl Into<AnyView>) {
@@ -138,14 +134,6 @@ pub fn on<E: 'static, P: serde::de::DeserializeOwned + 'static>(me: &WeakEntity<
         }
         Err(e) => cosmo_core::store::log_warn(&format!("ui script callback: {e}")),
     }
-}
-
-/// A bridge action that runs `f` on the controller `me` (dropped: nothing).
-pub fn action<E: 'static, P: serde::de::DeserializeOwned + 'static>(cx: &mut App, name: &'static str, me: &WeakEntity<E>, f: impl Fn(&mut E, P, &mut Window, &mut Context<E>) + 'static) {
-    let me = me.clone();
-    bridge::action(cx, name, move |p: P, window, cx| {
-        let _ = me.update(cx, |this, cx| f(this, p, window, cx));
-    });
 }
 
 /// How an agent stands, by the kit's `statusDot` names.

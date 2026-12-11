@@ -6,13 +6,11 @@
 use super::{DiagramsPage, kind_icon};
 use crate::pages::{report, ws};
 use crate::state::UiRequest;
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::diagrams::import::{self, Format, Labels};
 use cosmo_core::diagrams::{Group, Kind};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Textarea;
 use gpui_kit::*;
+use serde::Serialize;
 
 /// Where one kind of a "Generate" stands.
 #[derive(Clone, Debug, PartialEq)]
@@ -34,13 +32,13 @@ pub(crate) struct Batch {
 }
 
 impl DiagramsPage {
-    fn ask_new(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn ask_new(&mut self, cx: &mut Context<Self>) {
         let kinds = self.picked_kinds();
         if kinds.is_empty() {
             report::<()>(&self.state, Err(anyhow::anyhow!(t("diagrams.pick_kind"))), None, cx);
             return;
         }
-        let subject = self.subject.read(cx).value().to_string();
+        let subject = self.subject.clone();
         let what = if subject.trim().is_empty() { "the whole system".to_string() } else { subject.clone() };
         let file = |kind: Kind| cosmo_core::model::slug(&format!("{} {subject}", kind.id()));
         let prompt = if let [kind] = kinds[..] {
@@ -72,16 +70,20 @@ Base them on the code and the project's requirements; never guess numbers.",
         });
     }
 
-    fn open_source_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_source_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("diagrams.open_file").into()) });
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
             let too_big = std::fs::metadata(&path).map(|m| m.len() > (import::MAX_IMPORT_CHARS as u64) * 4).unwrap_or(true);
             let text = if too_big { None } else { std::fs::read_to_string(&path).ok() };
-            let _ = this.update_in(cx, |this, window, cx| match text {
+            let _ = this.update_in(cx, |this, _, cx| match text {
                 Some(text) => {
-                    this.paste.update(cx, |s, cx| s.set_value(text, window, cx));
+                    // The paste box starts again with the file's text.
+                    this.paste_format = import::detect(&text);
+                    this.paste = text;
+                    this.fields_n += 1;
+                    cx.notify();
                 }
                 None => this.state.update(cx, |s, cx| {
                     s.toast(t("diagrams.open_failed"), true);
@@ -92,8 +94,8 @@ Base them on the code and the project's requirements; never guess numbers.",
         .detach();
     }
 
-    fn run_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.paste.read(cx).value().to_string();
+    pub(super) fn run_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.paste.clone();
         let Some(format) = self.paste_format else {
             self.paste_note = Some((t("diagrams.import_unknown"), true));
             cx.notify();
@@ -128,7 +130,8 @@ Base them on the code and the project's requirements; never guess numbers.",
                             cx.notify();
                         });
                         this.paste_note = None;
-                        this.paste.update(cx, |s, cx| s.set_value("", window, cx));
+                        this.paste.clear();
+                        this.fields_n += 1;
                         this.add_diagram(r.diagram, &title, window, cx);
                     }
                     Ok(None) => this.paste_note = Some((tf("diagrams.import_none", &[("format", format.name())]), true)),
@@ -231,7 +234,7 @@ Base them on the code and the project's requirements; never guess numbers.",
     }
 
     /// Close the finished list: the first diagram made opens.
-    fn close_batch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn close_batch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let first = self.batch.take().and_then(|b| b.items.into_iter().find_map(|it| if let ItemState::Done(k) = it.1 { Some(k) } else { None }));
         match first {
             Some(key) => self.open(key, window, cx),
@@ -240,192 +243,137 @@ Base them on the code and the project's requirements; never guess numbers.",
     }
 
     /// Progress of a "Generate": one row per kind.
-    pub(crate) fn batch_view(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let Some(b) = self.batch.as_ref() else { return div().into_any_element() };
+    pub(crate) fn batch_snap(&self) -> Option<BatchSnap> {
+        let b = self.batch.as_ref()?;
         let total = b.items.len();
         let finished = b.items.iter().filter(|it| !matches!(it.1, ItemState::Queued | ItemState::Generating)).count();
         let queued = b.items.iter().any(|it| it.1 == ItemState::Queued);
-        let head = row()
-            .gap(px(8.))
-            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(if b.running { t("diagrams.batch_title") } else { t("project.diagrams") }))
-            .child(muted(tf("diagrams.batch_progress", &[("done", &finished.to_string()), ("n", &total.to_string())]), cx))
-            .child(div().flex_1())
-            .when(b.running && queued && !b.cancel, |d| {
-                d.child(btn("batch-cancel", t("diagrams.cancel_rest"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(b) = this.batch.as_mut() {
-                        b.cancel = true;
-                    }
-                    cx.notify();
-                })))
-            })
-            .when(!b.running, |d| d.child(btn("batch-close", t("common.close"), Btn::Secondary, true, cx).on_click(cx.listener(|this, _, w, cx| this.close_batch(w, cx)))));
-        let rows: Vec<AnyElement> = b
+        let items = b
             .items
             .iter()
-            .enumerate()
-            .map(|(i, (k, st))| {
-                let (mark, label, tag_id, color): (AnyElement, String, &str, Hsla) = match st {
-                    ItemState::Queued => (status_dot(Status::Idle, cx).into_any_element(), t("diagrams.item_queued"), "queued", p.fg3),
-                    ItemState::Generating => (working_dots(cx).into_any_element(), t("diagrams.item_generating"), "generating", p.fg2),
-                    ItemState::Done(_) => (status_dot(Status::Done, cx).into_any_element(), t("diagrams.item_done"), "done", p.fg2),
-                    ItemState::Failed(_) => (status_dot(Status::Error, cx).into_any_element(), t("diagrams.item_failed"), "failed", p.st_err),
-                    ItemState::Cancelled => (status_dot(Status::Idle, cx).into_any_element(), t("diagrams.item_cancelled"), "cancelled", p.fg3),
+            .map(|(k, st)| {
+                let (state, status, label, color) = match st {
+                    ItemState::Queued => ("queued", "idle", t("diagrams.item_queued"), "fg3"),
+                    ItemState::Generating => ("generating", "working", t("diagrams.item_generating"), "fg2"),
+                    ItemState::Done(_) => ("done", "done", t("diagrams.item_done"), "fg2"),
+                    ItemState::Failed(_) => ("failed", "error", t("diagrams.item_failed"), "st_err"),
+                    ItemState::Cancelled => ("cancelled", "idle", t("diagrams.item_cancelled"), "fg3"),
                 };
-                let error = match st {
-                    ItemState::Failed(e) => Some(e.chars().take(240).collect::<String>()),
-                    _ => None,
-                };
-                let open = match st {
-                    ItemState::Done(key) => Some(key.clone()),
-                    _ => None,
-                };
-                div()
-                    .id(("batch-item", i))
-                    .p(px(12.))
-                    .rounded(px(8.))
-                    .bg(p.sheet)
-                    .border_1()
-                    .border_color(p.line)
-                    .when(open.is_some(), |d| d.cursor_pointer().hover(|s| s.bg(p.hover)))
-                    .child(
-                        row()
-                            .gap(px(10.))
-                            .items_start()
-                            .child(ico(kind_icon(*k), 16., p.fg3))
-                            .child(
-                                col()
-                                    .flex_1()
-                                    .min_w_0()
-                                    .gap(px(2.))
-                                    .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(t(&k.key())))
-                                    .children(error.map(|e| div().text_size(px(12.)).line_height(px(17.)).text_color(p.st_err).whitespace_normal().child(e))),
-                            )
-                            .child(hit(SharedString::from(format!("batch-{tag_id}-{i}"))).flex().flex_row().items_center().gap(px(6.)).flex_none().text_size(px(12.)).text_color(color).child(mark).child(label)),
-                    )
-                    .when_some(open, |d, key| d.on_click(cx.listener(move |this, _, w, cx| {
-                        this.batch = None;
-                        this.open(key.clone(), w, cx);
-                    })))
-                    .into_any_element()
+                BatchItem {
+                    icon: kind_icon(*k),
+                    label: t(&k.key()),
+                    state,
+                    status,
+                    state_label: label,
+                    color,
+                    error: match st {
+                        ItemState::Failed(e) => Some(e.chars().take(240).collect()),
+                        _ => None,
+                    },
+                    open: match st {
+                        ItemState::Done(key) => Some(key.clone()),
+                        _ => None,
+                    },
+                }
             })
             .collect();
-        scroll("batch").child(col().max_w(px(640.)).w_full().mx_auto().p(px(28.)).gap(px(12.)).child(head).child(col().gap(px(8.)).children(rows))).into_any_element()
+        Some(BatchSnap {
+            running: b.running,
+            title: if b.running { t("diagrams.batch_title") } else { t("project.diagrams") },
+            progress: tf("diagrams.batch_progress", &[("done", &finished.to_string()), ("n", &total.to_string())]),
+            can_cancel: b.running && queued && !b.cancel,
+            items,
+        })
     }
 
-    pub(crate) fn creator(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let groups: Vec<AnyElement> = Group::ALL
+    /// The creator: kinds by group, the subject, Generate / blank / ask, and
+    /// the import box.
+    pub(crate) fn creator_snap(&self) -> CreatorSnap {
+        let groups = Group::ALL
             .iter()
-            .map(|&g| {
-                let cards: Vec<AnyElement> = Kind::ALL
+            .map(|&g| KindGroup {
+                label: t(g.key()),
+                kinds: Kind::ALL
                     .into_iter()
                     .filter(|k| k.group() == g)
-                    .map(|k| {
-                        let sel = self.kinds.contains(&k);
-                        hit(SharedString::from(format!("kind-{}", k.id())))
-                            .p(px(12.))
-                            .rounded(px(8.))
-                            .bg(if sel { p.sel } else { p.sheet })
-                            .border_1()
-                            .border_color(if sel { crate::theme::alpha(p.accent, 0.5) } else { p.line })
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.hover))
-                            .child(
-                                row()
-                                    .gap(px(10.))
-                                    .items_start()
-                                    .child(ico(kind_icon(k), 16., if sel { p.accent_text } else { p.fg3 }))
-                                    .child(
-                                        col()
-                                            .gap(px(2.))
-                                            .min_w_0()
-                                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(t(&k.key())))
-                                            .child(div().text_size(px(12.)).text_color(p.fg3).child(t(&format!("{}.desc", k.key())))),
-                                    ),
-                            )
-                            .on_click(cx.listener(move |this, _, _, cx| this.toggle_kind(k, cx)))
-                            .into_any_element()
-                    })
-                    .collect();
-                col().gap(px(8.)).child(section_label(t(g.key()), cx)).child(div().grid().grid_cols(3).gap(px(8.)).children(cards)).into_any_element()
+                    .map(|k| KindCard { id: k.id(), icon: kind_icon(k), label: t(&k.key()), desc: t(&format!("{}.desc", k.key())), sel: self.kinds.contains(&k) })
+                    .collect(),
             })
             .collect();
-        let focused = is_focused(&self.subject, window, cx);
         let n = self.kinds.len();
-        let generate_label = if n > 1 { tf("diagrams.generate_n", &[("n", &n.to_string())]) } else { t("diagrams.generate") };
-        let start = col()
-            .gap(px(10.))
-            .child(text_field(&self.subject, focused, cx))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(div().flex_1().text_size(px(12.)).text_color(p.fg3).child(t("diagrams.generate_hint")))
-                    .child(btn_icon("blank", IconName::FilePlus, t("diagrams.blank"), Btn::Secondary, false, cx).on_click(cx.listener(|this, _, w, cx| this.create_blank(w, cx))))
-                    .child(btn_icon("ask-new-diagram", IconName::Bot, t("diagrams.ask_agent"), Btn::Secondary, false, cx).on_click(cx.listener(|this, _, _, cx| this.ask_new(cx))))
-                    .child(btn_icon("generate", IconName::Sparkles, generate_label, Btn::Primary, false, cx).on_click(cx.listener(|this, _, w, cx| this.create_ai(w, cx)))),
-            );
-        let detected = match self.paste_format {
-            Some(f) => tag(f.name(), Tone::Accent, cx).into_any_element(),
-            None => div().text_size(px(12.)).text_color(p.fg3).child(t("diagrams.paste_formats")).into_any_element(),
-        };
-        let open = self.menu == Some(super::Menu::Field("import_format"));
-        let format_items: Vec<AnyElement> = Format::ALL
-            .iter()
-            .enumerate()
-            .map(|(i, f)| {
-                let f = *f;
-                menu_item(("fmt", i), f.name(), self.paste_format == Some(f), cx)
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        this.paste_format = Some(f);
-                        this.menu = None;
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        let import_box = col()
-            .gap(px(10.))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(section_label(t("diagrams.import"), cx))
-                    .child(detected)
-                    .child(div().flex_1())
-                    .child(
-                        col()
-                            .child(dropdown("fmt-choose", self.paste_format.map(|f| f.name().to_string()).unwrap_or_else(|| t("diagrams.format")), Some(IconName::FileCode), cx).w(px(240.)).on_click(cx.listener(|this, _, _, cx| {
-                                let m = super::Menu::Field("import_format");
-                                this.menu = if this.menu.as_ref() == Some(&m) { None } else { Some(m) };
-                                cx.notify();
-                            })))
-                            .when(open, |d| d.child(menu_w(format_items, 240., Self::close_menu(cx), cx))),
-                    )
-                    .child(btn_icon("open-file", IconName::FolderOpen, t("diagrams.open_file"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, w, cx| this.open_source_file(w, cx)))),
-            )
-            .child(hit("paste").rounded(px(8.)).border_1().border_color(p.line_strong).p(px(4.)).font_family(crate::fonts::MONO).text_size(px(12.)).child(Textarea::new(&self.paste)))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .children(self.paste_note.clone().map(|(text, err)| div().flex_1().text_size(px(12.)).text_color(if err { p.st_err } else { p.fg2 }).child(text)))
-                    .child(div().flex_1())
-                    .child(btn_icon("do-import", IconName::Import, t("diagrams.import"), Btn::Secondary, false, cx).on_click(cx.listener(|this, _, w, cx| this.run_import(w, cx)))),
-            );
-        scroll("creator")
-            .child(
-                col()
-                    .max_w(px(940.))
-                    .w_full()
-                    .mx_auto()
-                    .p(px(28.))
-                    .gap(px(20.))
-                    .children(groups)
-                    .child(start)
-                    .child(div().h(px(1.)).bg(p.line))
-                    .child(import_box),
-            )
-            .into_any_element()
+        CreatorSnap {
+            groups,
+            n: self.fields_n,
+            subject: self.subject.clone(),
+            paste: self.paste.clone(),
+            generate_label: if n > 1 { tf("diagrams.generate_n", &[("n", &n.to_string())]) } else { t("diagrams.generate") },
+            detected: self.paste_format.map(|f| f.name().to_string()),
+            format_label: self.paste_format.map(|f| f.name().to_string()).unwrap_or_else(|| t("diagrams.format")),
+            formats: Format::ALL.iter().map(|f| FormatSnap { name: f.name().to_string(), on: self.paste_format == Some(*f) }).collect(),
+            note: self.paste_note.clone().map(|(text, err)| Note { text, err }),
+        }
     }
+}
+
+#[derive(Serialize)]
+pub(crate) struct BatchItem {
+    icon: &'static str,
+    label: String,
+    state: &'static str,
+    status: &'static str,
+    state_label: String,
+    color: &'static str,
+    error: Option<String>,
+    open: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct BatchSnap {
+    running: bool,
+    title: String,
+    progress: String,
+    can_cancel: bool,
+    items: Vec<BatchItem>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct KindCard {
+    id: &'static str,
+    icon: &'static str,
+    label: String,
+    desc: String,
+    sel: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct KindGroup {
+    label: String,
+    kinds: Vec<KindCard>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct FormatSnap {
+    name: String,
+    on: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct Note {
+    text: String,
+    err: bool,
+}
+
+#[derive(Serialize)]
+pub(crate) struct CreatorSnap {
+    groups: Vec<KindGroup>,
+    n: u64,
+    subject: String,
+    paste: String,
+    generate_label: String,
+    detected: Option<String>,
+    format_label: String,
+    formats: Vec<FormatSnap>,
+    note: Option<Note>,
 }
 
 /// The words for an importer warning.

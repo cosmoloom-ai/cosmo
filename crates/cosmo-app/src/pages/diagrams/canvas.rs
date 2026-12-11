@@ -7,17 +7,14 @@
 //! Ctrl + wheel to zoom at the cursor, Connect tool to draw edges (pin to
 //! pin on hardware boxes).
 
-use super::{AskTarget, DiagramsPage, Drag, Menu, Sel, Tool, snap};
+use super::{DiagramsPage, Drag, Sel, Tool, snap};
 use crate::theme::{Pal, alpha, pal};
 use crate::ui::*;
 use cosmo_core::diagrams::hw::{self, PIN_STUB};
 use cosmo_core::diagrams::layout::Rect;
 use cosmo_core::diagrams::scene::{Align, Icon, Ink, Paint, Prim, Scene, Seg, Stroke, Weight};
 use cosmo_core::diagrams::{self, Kind, Pos, is_container, parent_map};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::Input;
 use gpui_kit::*;
-use std::rc::Rc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Hit {
@@ -305,9 +302,6 @@ impl DiagramsPage {
 
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
-        if self.menu.is_some() && !matches!(self.menu, Some(Menu::Field(_))) {
-            self.menu = None;
-        }
         let at = self.to_doc(ev.position);
         if self.tool == Tool::Hand || self.space_down || ev.button == MouseButton::Middle {
             self.drag = Some(Drag::Pan { mouse: ev.position, start: self.pan });
@@ -341,11 +335,9 @@ impl DiagramsPage {
                 } else if !self.sel.nodes.contains(&id) {
                     self.select(Sel::node(&id), window, cx);
                 }
-                if ev.click_count >= 2
-                    && let Some(input) = self.inputs.get("label")
-                {
-                    let f = input.read(cx).focus_handle(cx);
-                    window.focus(&f, cx);
+                if ev.click_count >= 2 {
+                    // The inspector's label field takes the keyboard.
+                    self.label_focus += 1;
                 }
                 if !seq && let Some(doc) = &self.doc {
                     let mut ids: Vec<String> = self.sel.nodes.clone();
@@ -573,7 +565,9 @@ impl DiagramsPage {
         }
     }
 
-    pub(super) fn canvas_view(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    /// The canvas with what the script lays over it (`children`: the tool
+    /// strip, the zoom pill, the ask bar, the banner).
+    pub(super) fn canvas_view(&mut self, children: Vec<AnyElement>, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let p = pal(cx);
         let b = self.bounds.get();
         let size_now = (f32::from(b.size.width), f32::from(b.size.height));
@@ -685,10 +679,17 @@ impl DiagramsPage {
 
         let cursor_grab = self.tool == Tool::Hand || self.space_down || matches!(self.drag, Some(Drag::Pan { .. }));
         let connecting = self.tool == Tool::Connect;
-        let seq = self.doc.as_ref().is_some_and(|d| d.kind() == Kind::UmlSequence);
-        let empty = self.doc.as_ref().is_some_and(|d| d.nodes.is_empty());
         div()
             .id("diagram-canvas")
+            .track_focus(&self.focus)
+            .key_context("Diagrams")
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
+            .on_key_up(cx.listener(|this, ev: &KeyUpEvent, _, cx| {
+                if ev.keystroke.key == "space" {
+                    this.space_down = false;
+                    cx.notify();
+                }
+            }))
             .relative()
             .size_full()
             .overflow_hidden()
@@ -704,225 +705,17 @@ impl DiagramsPage {
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.on_scroll(ev, cx)))
             .child(painter)
             .children(images)
-            .when(empty, |d| d.child(div().absolute().inset_0().flex().items_center().justify_center().child(muted(t("diagrams.empty_hint"), cx))))
-            .child(self.tool_strip(seq, cx))
-            .child(self.zoom_pill(cx))
-            .child(self.ask_bar(cx))
-            .children(self.top_banner(cx))
+            .children(children)
             .into_any_element()
     }
+}
 
-    fn tool_button(&self, id: &'static str, icon: IconName, tip: String, on: bool, cx: &mut Context<Self>) -> Stateful<Div> {
-        let p = pal(cx);
-        icon_button_sized(id, icon, tip, 28., 15., cx).when(on, |d| d.bg(p.accent_soft).text_color(p.accent_text))
-    }
-
-    fn tool_strip(&self, seq: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let kind = self.doc.as_ref().map(|d| d.kind()).unwrap_or(Kind::HighLevel);
-        let add_items: Vec<AnyElement> = kind
-            .rules()
-            .0
-            .iter()
-            .map(|&nt| {
-                menu_row(SharedString::from(format!("add-{nt}")), Some(ico(super::node_icon(nt), 14., p.fg3).into_any_element()), t(&format!("dnode.{nt}")), None, false, cx)
-                    .on_click(cx.listener(move |this, _, w, cx| this.add_node(nt, w, cx)))
-                    .into_any_element()
-            })
-            .collect();
-        let strip = col()
-            .p(px(4.))
-            .gap(px(2.))
-            .rounded(px(10.))
-            .bg(p.raised)
-            .shadow(p.pop_shadow())
-            .child(self.tool_button("t-select", IconName::MousePointer2, format!("{} · V", t("diagrams.tool_select")), self.tool == Tool::Select, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.tool = Tool::Select;
-                cx.notify();
-            })))
-            .child(self.tool_button("t-hand", IconName::Hand, format!("{} · H", t("diagrams.tool_hand")), self.tool == Tool::Hand, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.tool = Tool::Hand;
-                cx.notify();
-            })))
-            .child(
-                col()
-                    .child(self.tool_button("t-add", IconName::Square, t("diagrams.add"), self.menu == Some(Menu::Add), cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.menu = if this.menu == Some(Menu::Add) { None } else { Some(Menu::Add) };
-                        cx.notify();
-                    })))
-                    .when(self.menu == Some(Menu::Add), |d| d.child(menu_w(add_items, 200., Self::close_menu(cx), cx))),
-            )
-            .child(self.tool_button("t-connect", IconName::Spline, format!("{} · C", t("diagrams.connect")), self.tool == Tool::Connect, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.tool = if this.tool == Tool::Connect { Tool::Select } else { Tool::Connect };
-                cx.notify();
-            })))
-            .when(seq, |d| d.child(self.tool_button("t-message", IconName::MoveRight, t("diagrams.add_message"), false, cx).on_click(cx.listener(|this, _, w, cx| this.add_message(w, cx)))))
-            .when(!seq, |d| d.child(self.tool_button("t-note", IconName::Type, t("dnode.note"), false, cx).on_click(cx.listener(|this, _, w, cx| this.add_node("note", w, cx)))))
-            .child(div().h(px(1.)).mx(px(4.)).my(px(2.)).bg(p.line))
-            .when(!seq, |d| d.child(self.tool_button("t-arrange", IconName::WandSparkles, t("diagrams.arrange"), false, cx).on_click(cx.listener(|this, _, _, cx| this.arrange(cx)))))
-            .child(self.tool_button("t-undo", IconName::Undo2, format!("{} · Ctrl Z", t("diagrams.undo")), false, cx).when(self.undo.is_empty(), |d| d.opacity(0.4)).on_click(cx.listener(|this, _, _, cx| this.undo(cx))));
-        div().absolute().top(px(16.)).left(px(16.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(strip).into_any_element()
-    }
-
-    fn zoom_pill(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let pill = row()
-            .h(px(36.))
-            .px(px(4.))
-            .gap(px(2.))
-            .rounded(px(10.))
-            .bg(p.raised)
-            .shadow(p.pop_shadow())
-            .child(icon_button_sized("z-out", IconName::Minus, t("diagrams.zoom_out"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.zoom_at(1. / 1.2, None, cx))))
-            .child(
-                div()
-                    .id("z-reset")
-                    .w(px(48.))
-                    .text_center()
-                    .text_size(px(12.))
-                    .font_family(crate::fonts::MONO)
-                    .text_color(p.fg2)
-                    .cursor_pointer()
-                    .child(format!("{:.0}%", self.zoom * 100.))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let z = 1. / this.zoom;
-                        this.zoom_at(z, None, cx);
-                    })),
-            )
-            .child(icon_button_sized("z-in", IconName::Plus, t("diagrams.zoom_in"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.zoom_at(1.2, None, cx))))
-            .child(div().w(px(1.)).h(px(18.)).mx(px(2.)).bg(p.line))
-            .child(icon_button_sized("z-fit", IconName::Scan, t("diagrams.fit"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.fit(cx))));
-        div().absolute().bottom(px(16.)).left(px(16.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(pill).into_any_element()
-    }
-
-    fn ask_bar(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let runs: Vec<_> = self.state.read(cx).runs.iter().filter(|r| r.state.is_live()).cloned().collect();
-        let default_agent = self.state.read(cx).config.oneshot_provider().kind;
-        let target_glyph = match &self.ask_target {
-            AskTarget::Run(id) => runs.iter().find(|r| r.id == *id).map(|r| agent_glyph(r.agent, 16., cx)).unwrap_or_else(|| agent_glyph(default_agent, 16., cx)),
-            _ => agent_glyph(default_agent, 16., cx),
-        };
-        let mut items = vec![menu_label(t("diagrams.ask_to"), cx)];
-        for r in runs {
-            let id = r.id.clone();
-            items.push(
-                menu_row(SharedString::from(format!("ask-{}", r.id)), Some(agent_glyph(r.agent, 14., cx)), r.title.clone(), None, self.ask_target == AskTarget::Run(r.id.clone()), cx)
-                    .on_click(cx.listener(move |this, _, w, cx| this.send_ask(AskTarget::Run(id.clone()), w, cx)))
-                    .into_any_element(),
-            );
-        }
-        items.push(menu_sep(cx));
-        items.push(
-            menu_row("ask-new", Some(ico(IconName::Plus, 14., p.fg3).into_any_element()), t("task.new"), None, self.ask_target == AskTarget::NewTask, cx)
-                .on_click(cx.listener(|this, _, w, cx| this.send_ask(AskTarget::NewTask, w, cx)))
-                .into_any_element(),
-        );
-        items.push(
-            menu_row("ask-quick", Some(ico(IconName::Zap, 14., p.fg3).into_any_element()), t("diagrams.ask_quick"), None, self.ask_target == AskTarget::Quick, cx)
-                .on_click(cx.listener(|this, _, w, cx| this.send_ask(AskTarget::Quick, w, cx)))
-                .into_any_element(),
-        );
-        let scope = if self.sel.is_empty() { t("diagrams.ask_placeholder") } else { t("diagrams.ask_selection") };
-        let _ = scope;
-        let bar = row()
-            .w(px(520.))
-            .h(px(44.))
-            .pl(px(12.))
-            .pr(px(6.))
-            .gap(px(8.))
-            .rounded(px(12.))
-            .bg(p.raised)
-            .shadow(p.composer_shadow())
-            .child(ico(IconName::Sparkles, 15., p.fg3))
-            .child(div().flex_1().min_w_0().child(Input::new(&self.ask).appearance(false)))
-            .child(
-                col()
-                    .child(
-                        div()
-                            .id("ask-target")
-                            .h(px(28.))
-                            .px(px(6.))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(4.))
-                            .rounded(px(6.))
-                            .cursor_pointer()
-                            .hover(|s| s.bg(p.hover))
-                            .child(target_glyph)
-                            .child(ico(IconName::ChevronDown, 11., p.fg4))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.menu = if this.menu == Some(Menu::Ask) { None } else { Some(Menu::Ask) };
-                                cx.notify();
-                            })),
-                    )
-                    .when(self.menu == Some(Menu::Ask), |d| d.child(menu_w(items, 260., Self::close_menu(cx), cx))),
-            )
-            .child(
-                div()
-                    .id("ask-send")
-                    .size(px(30.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(8.))
-                    .bg(p.accent)
-                    .cursor_pointer()
-                    .hover(|s| s.bg(p.accent_hover))
-                    .child(ico(IconName::ArrowUp, 15., p.accent_fg))
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        let target = this.ask_target.clone();
-                        this.send_ask(target, w, cx);
-                    })),
-            );
-        div()
-            .absolute()
-            .bottom(px(16.))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .child(div().on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(bar))
-            .into_any_element()
-    }
-
-    fn top_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = pal(cx);
-        let content: AnyElement = if let Some(b) = self.busy.clone() {
-            row().gap(px(10.)).child(busy(b, cx)).into_any_element()
-        } else if let Some((mode, _)) = &self.auto {
-            let text = if *mode == diagrams::layout::ArrangeMode::Full { t("diagrams.auto_full") } else { t("diagrams.auto_frames") };
-            row()
-                .gap(px(10.))
-                .child(ico(IconName::LayoutGrid, 14., p.accent_text))
-                .child(div().text_size(px(12.5)).text_color(p.fg2).child(text))
-                .child(btn("auto-keep", t("diagrams.keep"), Btn::Primary, true, cx).on_click(cx.listener(|this, _, _, cx| this.keep_arranged(cx))))
-                .child(btn("auto-original", t("diagrams.original"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| {
-                    if let Some((_, original)) = this.auto.take() {
-                        this.doc = Some(original);
-                        this.rebuild();
-                        this.fit_pending = true;
-                    }
-                    cx.notify();
-                })))
-                .into_any_element()
-        } else if self.tool == Tool::Connect {
-            row().gap(px(8.)).child(ico(IconName::Spline, 14., p.accent_text)).child(div().text_size(px(12.5)).text_color(p.fg2).child(t("diagrams.connect_hint"))).into_any_element()
-        } else {
-            return None;
-        };
-        let _ = Rc::new(());
-        Some(
-            div()
-                .absolute()
-                .top(px(16.))
-                .left_0()
-                .right_0()
-                .flex()
-                .justify_center()
-                .child(row().h(px(40.)).px(px(12.)).rounded(px(10.)).bg(p.raised).shadow(p.pop_shadow()).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation()).child(content))
-                .into_any_element(),
-        )
-    }
+/// The `diagram_canvas` native: the open diagram's canvas (the newest
+/// Diagrams page's), wrapping the script's chrome.
+pub(super) fn register(me: &WeakEntity<DiagramsPage>, cx: &mut App) {
+    let me = me.clone();
+    crate::jsui::bridge::native(cx, "diagram_canvas", move |_, children, window, cx| match me.upgrade() {
+        Some(page) => page.update(cx, |this, cx| this.canvas_view(children, window, cx)),
+        None => Empty.into_any_element(),
+    });
 }

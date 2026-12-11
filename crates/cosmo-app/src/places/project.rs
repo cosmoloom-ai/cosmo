@@ -1,16 +1,66 @@
 //! Project: the optional design artefacts — Plan, Diagrams (listed under
 //! the nav item), Screens, Code (the workspace's files in the code viewer),
 //! Manifest, Memory, Skills — in a secondary column inside the sheet.
+//!
+//! Drawn by the UI script `ui/surfaces/project.js` (the column); the open
+//! view is a Rust view placed in it (`project-view`).
 
+use super::natives::{self, on};
 use super::plan::{PlanEvent, PlanView};
 use crate::agents::code::CodeViewer;
+use crate::jsui;
 use crate::pages::diagrams::DiagramsPage;
 use crate::pages::{memory::MemoryPage, screens::ScreensPage, skills::SkillsPage, standards::ManifestPage};
 use crate::state::{AppState, Place, ProjectView};
-use crate::theme::pal;
-use crate::ui::*;
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+
+#[derive(Serialize)]
+struct NavItem {
+    key: &'static str,
+    view: String,
+    icon: &'static str,
+    on: bool,
+    active: bool,
+    count: usize,
+}
+
+#[derive(Serialize)]
+struct DiagramItem {
+    name: String,
+    title: String,
+    sel: bool,
+}
+
+#[derive(Serialize)]
+struct Props {
+    current: String,
+    nav: Option<Vec<NavItem>>,
+    diagrams: Vec<DiagramItem>,
+}
+
+#[derive(Deserialize)]
+struct Go {
+    view: String,
+}
+
+#[derive(Deserialize)]
+struct Open {
+    name: String,
+}
+
+fn view_icon(v: ProjectView) -> &'static str {
+    match v {
+        ProjectView::Plan => "list-checks",
+        ProjectView::Diagrams => "shapes",
+        ProjectView::Screens => "monitor",
+        ProjectView::Code => "file-code",
+        ProjectView::Manifest => "file-text",
+        ProjectView::Memory => "book-open",
+        ProjectView::Skills => "puzzle",
+    }
+}
 
 pub struct ProjectPlace {
     state: Entity<AppState>,
@@ -24,6 +74,7 @@ pub struct ProjectPlace {
 
 impl ProjectPlace {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        natives::ensure(cx);
         let sub = cx.observe(&state, |_, _, cx| cx.notify());
         Self { state, views: HashMap::new(), diagrams: None, code: None, last: None, _subs: vec![sub] }
     }
@@ -147,67 +198,28 @@ impl ProjectPlace {
         view
     }
 
-    fn nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
+    fn nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Vec<NavItem>, Vec<DiagramItem>) {
         let current = self.current(cx);
         let diagrams = self.diagrams(window, cx);
-        let (list, selected, creating) = {
-            let d = diagrams.read(cx);
-            (d.list.iter().map(|(n, doc)| (n.clone(), DiagramsPage::title_of(n, doc))).collect::<Vec<_>>(), d.selected.clone(), d.creating)
+        let d = diagrams.read(cx);
+        let open_diagram = d.selected.is_some() && !d.creating;
+        let nav = ProjectView::ALL
+            .iter()
+            .map(|&v| NavItem {
+                key: v.key(),
+                view: format!("{v:?}"),
+                icon: view_icon(v),
+                on: v == current && !(v == ProjectView::Diagrams && open_diagram),
+                active: v == current,
+                count: if v == ProjectView::Diagrams { d.list.len() } else { 0 },
+            })
+            .collect();
+        let list = if current == ProjectView::Diagrams {
+            d.list.iter().map(|(n, doc)| DiagramItem { name: n.clone(), title: DiagramsPage::title_of(n, doc), sel: d.selected.as_deref() == Some(n.as_str()) && !d.creating }).collect()
+        } else {
+            vec![]
         };
-        let mut nav = col().w(px(200.)).h_full().flex_none().p(px(8.)).gap(px(1.)).border_r_1().border_color(p.sheet_line);
-        for v in ProjectView::ALL {
-            let on = v == current && !(v == ProjectView::Diagrams && current == ProjectView::Diagrams && selected.is_some() && !creating);
-            let active = v == current;
-            nav = nav.child(
-                div()
-                    .id(SharedString::from(v.key()))
-                    .h(px(30.))
-                    .px(px(8.))
-                    .flex()
-                    .flex_row()
-                    .items_center()
-                    .gap(px(10.))
-                    .rounded(px(6.))
-                    .cursor_pointer()
-                    .text_size(px(13.))
-                    .when(on, |d| d.bg(p.sel).text_color(p.fg).font_weight(FontWeight::MEDIUM))
-                    .when(!on, |d| d.text_color(if active { p.fg } else { p.fg2 }).hover(|s| s.bg(p.hover)))
-                    .child(ico(v.icon(), 14., if active { p.accent_text } else { p.fg3 }))
-                    .child(div().flex_1().child(t(v.key())))
-                    .when(v == ProjectView::Diagrams && !list.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(p.fg3).child(list.len().to_string())))
-                    .on_click(cx.listener(move |this, _, _, cx| this.go(v, cx))),
-            );
-            if v == ProjectView::Diagrams && current == ProjectView::Diagrams {
-                for (i, (name, title)) in list.iter().enumerate() {
-                    let sel = selected.as_deref() == Some(name.as_str()) && !creating;
-                    let n = name.clone();
-                    let d = diagrams.clone();
-                    nav = nav.child(
-                        div()
-                            .id(("dg", i))
-                            .h(px(28.))
-                            .pl(px(32.))
-                            .pr(px(8.))
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .rounded(px(6.))
-                            .cursor_pointer()
-                            .text_size(px(13.))
-                            .whitespace_nowrap()
-                            .when(sel, |d| d.bg(p.sel).text_color(p.fg).font_weight(FontWeight::MEDIUM))
-                            .when(!sel, |d| d.text_color(p.fg2).hover(|s| s.bg(p.hover)))
-                            .child(div().truncate().child(title.clone()))
-                            .on_click(cx.listener(move |_, _, window, cx| {
-                                let n = n.clone();
-                                d.update(cx, |d, cx| d.open(n, window, cx));
-                            })),
-                    );
-                }
-            }
-        }
-        nav.into_any_element()
+        (nav, list)
     }
 }
 
@@ -215,11 +227,26 @@ impl Render for ProjectPlace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let current = self.current(cx);
         // Code is its own sidebar item: no Project list beside it.
-        let nav = (current != ProjectView::Code).then(|| self.nav(window, cx));
+        let (nav, diagrams) = if current != ProjectView::Code {
+            let (nav, list) = self.nav(window, cx);
+            (Some(nav), list)
+        } else {
+            (None, vec![])
+        };
         let view = self.view(current, window, cx);
+        natives::put_view("project-view", view);
         self.last = Some(current);
-        // A step switch fades the step's page in.
-        let view = crate::ui::motion::enter(div().flex_1().h_full().min_w_0().child(view), SharedString::from(format!("project-step-{current:?}")), 0., 4., crate::ui::motion::BASE);
-        row().size_full().items_start().children(nav).child(view)
+        let me = cx.entity().downgrade();
+        jsui::surface("project", "project-place")
+            .props(Props { current: format!("{current:?}"), nav, diagrams })
+            .on("go", on(&me, |this, p: Go, _, cx| {
+                if let Some(v) = ProjectView::ALL.into_iter().chain([ProjectView::Code]).find(|v| format!("{v:?}") == p.view) {
+                    this.go(v, cx);
+                }
+            }))
+            .on("diagram", on(&me, |this, p: Open, window, cx| {
+                let d = this.diagrams(window, cx);
+                d.update(cx, |d, cx| d.open(p.name, window, cx));
+            }))
     }
 }

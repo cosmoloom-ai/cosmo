@@ -8,6 +8,11 @@
 //! this page paints it, edits it (drag with snapping, multi-select,
 //! connect, undo / redo) and saves it. A file whose boxes overlap is shown
 //! arranged but written only when the user keeps it or edits.
+//!
+//! Drawn by the UI script `ui/surfaces/diagrams.js`; this entity is its
+//! controller. The canvas is the native `diagram_canvas` ([`canvas`]); the
+//! chrome over it, the inspector and the creator are the script's, and so
+//! are their text fields (what is typed comes back with the callbacks).
 
 mod canvas;
 mod create;
@@ -15,8 +20,9 @@ mod export;
 mod inspector;
 
 use super::{report, ws};
+use crate::jsui;
+use crate::places::natives::{self, on};
 use crate::state::{AppState, UiRequest};
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::config::AppConfig;
 use cosmo_core::diagrams::import::Format;
@@ -24,9 +30,9 @@ use cosmo_core::diagrams::layout::{self, ArrangeMode};
 use cosmo_core::diagrams::scene::{self, Scene};
 use cosmo_core::diagrams::{self, Diagram, Edge, Kind, Node, icons};
 use cosmo_core::{pipeline, providers};
-use gpui_kit::assets::IconName;
-use gpui_kit::component::input::{InputEvent, InputState, TextareaState};
 use gpui_kit::*;
+use serde::Deserialize;
+use serde_json::Value;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -64,17 +70,6 @@ pub(crate) enum Tool {
     Select,
     Hand,
     Connect,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Menu {
-    Add,
-    Export,
-    More,
-    Ask,
-    Problems,
-    /// An inspector dropdown by field key.
-    Field(&'static str),
 }
 
 pub(crate) enum Drag {
@@ -148,120 +143,109 @@ pub struct DiagramsPage {
     space_down: bool,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     focus: FocusHandle,
-    menu: Option<Menu>,
     // inspector
-    inputs: HashMap<&'static str, Entity<InputState>>,
-    areas: HashMap<&'static str, Entity<TextareaState>>,
-    syncing: bool,
-    /// The drawing changed outside the inspector: refill its fields on the next render.
-    needs_sync: bool,
+    /// The inspector's round: a new selection or a change outside it starts
+    /// its fields again from the drawing.
+    insp_n: u64,
+    /// Bumped to put the keyboard into the label field (a double-click).
+    label_focus: u64,
     show_doc: bool,
     // ask an agent
-    ask: Entity<InputState>,
+    /// The ask field's round (a sent request clears it).
+    ask_n: u64,
     ask_target: AskTarget,
     // creator
     /// The kinds picked (several generate one after another).
     kinds: Vec<Kind>,
     /// "Generate" with its progress per kind.
     pub(crate) batch: Option<create::Batch>,
-    subject: Entity<InputState>,
-    paste: Entity<TextareaState>,
+    /// The creator's fields (the script's): the subject and a pasted
+    /// source; `fields_n` starts them again (a file opened into the paste box).
+    subject: String,
+    paste: String,
+    fields_n: u64,
     paste_format: Option<Format>,
     paste_note: Option<(String, bool)>,
     busy: Option<SharedString>,
     source_mode: bool,
-    source: Entity<TextareaState>,
+    /// The source editor's text when it opened, and its round.
+    source_text: String,
+    source_n: u64,
     icons: Rc<Icons>,
     save_gen: u64,
     rev: u64,
     _subs: Vec<Subscription>,
 }
 
-pub fn kind_icon(k: Kind) -> IconName {
+pub fn kind_icon(k: Kind) -> &'static str {
     match k {
-        Kind::UmlUsecase => IconName::UserRound,
-        Kind::UmlClass => IconName::Braces,
-        Kind::UmlSequence => IconName::ArrowRightLeft,
-        Kind::UmlState => IconName::CircleDot,
-        Kind::UmlActivity => IconName::Workflow,
-        Kind::UmlComponent => IconName::Component,
-        Kind::UmlPackage => IconName::Package,
-        Kind::UmlDeployment => IconName::Server,
-        Kind::C4Context => IconName::Globe,
-        Kind::C4Container => IconName::Container,
-        Kind::C4Component => IconName::Boxes,
-        Kind::HighLevel => IconName::Cloud,
-        Kind::Microservice => IconName::Hexagon,
-        Kind::Erd => IconName::Table2,
-        Kind::Dataflow => IconName::Waypoints,
-        Kind::UxFlow => IconName::MousePointerClick,
-        Kind::NnArchitecture => IconName::BrainCircuit,
-        Kind::HwSchematic => IconName::CircuitBoard,
-        Kind::FpgaBlock => IconName::Microchip,
+        Kind::UmlUsecase => "user-round",
+        Kind::UmlClass => "braces",
+        Kind::UmlSequence => "arrow-right-left",
+        Kind::UmlState => "circle-dot",
+        Kind::UmlActivity => "workflow",
+        Kind::UmlComponent => "component",
+        Kind::UmlPackage => "package",
+        Kind::UmlDeployment => "server",
+        Kind::C4Context => "globe",
+        Kind::C4Container => "container",
+        Kind::C4Component => "boxes",
+        Kind::HighLevel => "cloud",
+        Kind::Microservice => "hexagon",
+        Kind::Erd => "table-2",
+        Kind::Dataflow => "waypoints",
+        Kind::UxFlow => "mouse-pointer-click",
+        Kind::NnArchitecture => "brain-circuit",
+        Kind::HwSchematic => "circuit-board",
+        Kind::FpgaBlock => "microchip",
     }
 }
 
-pub fn node_icon(t: &str) -> IconName {
+pub fn node_icon(t: &str) -> &'static str {
     match t {
-        "person" => IconName::User,
-        "system" | "participant" => IconName::Box,
-        "external-system" | "external-entity" => IconName::Globe,
-        "container" => IconName::Container,
-        "component" => IconName::Component,
-        "database" | "datastore" => IconName::Database,
-        "queue" => IconName::Rows3,
-        "class" => IconName::Braces,
-        "interface" => IconName::CircleDashed,
-        "enum" => IconName::ListOrdered,
-        "package" => IconName::Package,
-        "actor" => IconName::UserRound,
-        "entity" => IconName::Table2,
-        "screen" | "client" => IconName::Monitor,
-        "action" => IconName::Play,
-        "note" => IconName::StickyNote,
-        "node" => IconName::Server,
-        "artifact" => IconName::FileBox,
-        "api-gateway" => IconName::Router,
-        "service" | "process" => IconName::Cog,
-        "broker" => IconName::Radio,
-        "layer" => IconName::Layers,
-        "block" => IconName::Boxes,
-        "part" => IconName::Cpu,
-        "ip" => IconName::Grid3x3,
-        "zone" => IconName::Frame,
-        "trust-boundary" => IconName::ShieldCheck,
-        "state" => IconName::CircleDot,
-        "usecase" => IconName::Circle,
-        "decision" | "choice" | "merge" => IconName::Diamond,
-        _ => IconName::Square,
+        "person" => "user",
+        "system" | "participant" => "box",
+        "external-system" | "external-entity" => "globe",
+        "container" => "container",
+        "component" => "component",
+        "database" | "datastore" => "database",
+        "queue" => "rows-3",
+        "class" => "braces",
+        "interface" => "circle-dashed",
+        "enum" => "list-ordered",
+        "package" => "package",
+        "actor" => "user-round",
+        "entity" => "table-2",
+        "screen" | "client" => "monitor",
+        "action" => "play",
+        "note" => "sticky-note",
+        "node" => "server",
+        "artifact" => "file-box",
+        "api-gateway" => "router",
+        "service" | "process" => "cog",
+        "broker" => "radio",
+        "layer" => "layers",
+        "block" => "boxes",
+        "part" => "cpu",
+        "ip" => "grid-3x3",
+        "zone" => "frame",
+        "trust-boundary" => "shield-check",
+        "state" => "circle-dot",
+        "usecase" => "circle",
+        "decision" | "choice" | "merge" => "diamond",
+        _ => "square",
     }
 }
 
 impl DiagramsPage {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let subject = cx.new(|cx| InputState::new(window, cx).placeholder(t("diagrams.subject_placeholder")));
-        let ask = cx.new(|cx| InputState::new(window, cx).placeholder(t("diagrams.ask_placeholder")));
-        let source = cx.new(|cx| TextareaState::new(window, cx).auto_grow(20, 400));
-        let paste = cx.new(|cx| TextareaState::new(window, cx).auto_grow(6, 16).placeholder(t("diagrams.paste_placeholder")));
-        let mut subs = vec![cx.observe(&state, |this, state, cx| {
+        natives::ensure(cx);
+        let subs = vec![cx.observe(&state, |this, state, cx| {
             if state.read(cx).revision != this.rev {
                 this.reload(cx);
             }
         })];
-        subs.push(cx.subscribe_in(&ask, window, |this, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
-                let target = this.ask_target.clone();
-                this.send_ask(target, window, cx);
-            }
-        }));
-        subs.push(cx.subscribe(&paste, |this, input, ev: &InputEvent, cx| {
-            if matches!(ev, InputEvent::Change) {
-                let text = input.read(cx).value().to_string();
-                this.paste_format = diagrams::import::detect(&text);
-                this.paste_note = None;
-                cx.notify();
-            }
-        }));
+        canvas::register(&cx.weak_entity(), cx);
         let mut this = Self {
             state,
             list: vec![],
@@ -286,28 +270,28 @@ impl DiagramsPage {
             space_down: false,
             bounds: Rc::new(Cell::new(Bounds::default())),
             focus: cx.focus_handle(),
-            menu: None,
-            inputs: HashMap::new(),
-            areas: HashMap::new(),
-            syncing: false,
-            needs_sync: false,
+            insp_n: 0,
+            label_focus: 0,
             show_doc: false,
-            ask,
+            ask_n: 0,
             ask_target: AskTarget::NewTask,
             kinds: vec![Kind::C4Container],
             batch: None,
-            subject,
-            paste,
+            subject: String::new(),
+            paste: String::new(),
+            fields_n: 0,
             paste_format: None,
             paste_note: None,
             busy: None,
             source_mode: false,
-            source,
+            source_text: String::new(),
+            source_n: 0,
             icons: Rc::new(Icons::default()),
             save_gen: 0,
             rev: 0,
             _subs: subs,
         };
+        let _ = window;
         this.load_icons(cx);
         this.reload(cx);
         this.creating = this.list.is_empty();
@@ -347,7 +331,7 @@ impl DiagramsPage {
                     if let Some((_, d)) = self.list.iter().find(|(k, _)| *k == key).cloned() {
                         self.last_text = text;
                         self.show(d, false);
-                        self.needs_sync = true;
+                        self.insp_n += 1;
                     }
                 }
                 Err(_) if !path.exists() => {
@@ -387,7 +371,6 @@ impl DiagramsPage {
         self.source_mode = false;
         self.show_doc = false;
         self.sel = Sel::default();
-        self.menu = None;
         self.show(d, true);
         self.sync_inspector(window, cx);
         cx.notify();
@@ -414,7 +397,9 @@ impl DiagramsPage {
             }
         }
         self.last_edit = field.map(|f| (f, Instant::now()));
-        self.needs_sync |= field.is_none();
+        if field.is_none() {
+            self.insp_n += 1;
+        }
         self.redo.clear();
         self.auto = None;
         self.doc = Some(next);
@@ -433,7 +418,7 @@ impl DiagramsPage {
     fn undo(&mut self, cx: &mut Context<Self>) {
         let (Some(prev), Some(cur)) = (self.undo.pop(), self.doc.clone()) else { return };
         self.redo.push(cur);
-        self.needs_sync = true;
+        self.insp_n += 1;
         self.doc = Some(prev);
         self.last_edit = None;
         self.auto = None;
@@ -445,7 +430,7 @@ impl DiagramsPage {
     fn redo(&mut self, cx: &mut Context<Self>) {
         let (Some(next), Some(cur)) = (self.redo.pop(), self.doc.clone()) else { return };
         self.undo.push(cur);
-        self.needs_sync = true;
+        self.insp_n += 1;
         self.doc = Some(next);
         self.last_edit = None;
         self.auto = None;
@@ -552,7 +537,8 @@ impl DiagramsPage {
 
     /// The subject typed in the creator and the file name for a kind.
     pub(crate) fn subject_name(&self, kind: Kind, cx: &App) -> (String, String) {
-        let subject = self.subject.read(cx).value().to_string();
+        let _ = cx;
+        let subject = self.subject.clone();
         let name = format!("{} {}", kind.id(), subject);
         (subject, name)
     }
@@ -637,13 +623,13 @@ Allowed node types: {}. Allowed edge types: {}.",
         ))
     }
 
-    pub(crate) fn send_ask(&mut self, target: AskTarget, window: &mut Window, cx: &mut Context<Self>) {
-        let request = self.ask.read(cx).value().to_string();
+    pub(crate) fn send_ask(&mut self, request: String, target: AskTarget, cx: &mut Context<Self>) {
         if request.trim().is_empty() {
+            self.ask_target = target;
+            cx.notify();
             return;
         }
         self.ask_target = target.clone();
-        self.menu = None;
         match target {
             AskTarget::Quick => self.revise_quick(request, cx),
             AskTarget::Run(run) => {
@@ -664,7 +650,7 @@ Allowed node types: {}. Allowed edge types: {}.",
                 });
             }
         }
-        self.ask.update(cx, |s, cx| s.set_value("", window, cx));
+        self.ask_n += 1;
         cx.notify();
     }
 
@@ -703,9 +689,6 @@ Allowed node types: {}. Allowed edge types: {}.",
             self.last_edit = None;
             self.sync_inspector(window, cx);
         }
-        if !matches!(self.menu, Some(Menu::Ask) | Some(Menu::Export) | Some(Menu::More)) {
-            self.menu = None;
-        }
         cx.notify();
     }
 
@@ -731,7 +714,6 @@ Allowed node types: {}. Allowed edge types: {}.",
             n.data.size = Some(diagrams::Size { w: 420., h: 260. });
         }
         doc.nodes.push(n);
-        self.menu = None;
         self.tool = Tool::Select;
         self.commit(doc, None, cx);
         self.select(Sel::node(&id), window, cx);
@@ -833,7 +815,6 @@ Allowed node types: {}. Allowed edge types: {}.",
         let (Some(w), Some(key)) = (ws(&self.state, cx), self.selected.take()) else { return };
         report(&self.state, diagrams::delete(&w.store, &key), None, cx);
         self.doc = None;
-        self.menu = None;
         self.reload(cx);
         match self.list.first().map(|d| d.0.clone()) {
             Some(n) => self.open(n, window, cx),
@@ -841,8 +822,7 @@ Allowed node types: {}. Allowed edge types: {}.",
         }
     }
 
-    fn save_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let text = self.source.read(cx).value().to_string();
+    fn save_source(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let res = serde_json::from_str::<Diagram>(&text).map_err(anyhow::Error::from).map(|mut d| {
             d.migrate();
             layout::place_missing(&d)
@@ -860,15 +840,12 @@ Allowed node types: {}. Allowed edge types: {}.",
         }
     }
 
-    fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         if self.creating || self.source_mode || self.doc.is_none() {
             return;
         }
-        // typing in a field: the field gets the keys
-        let typing = self.inputs.values().any(|i| i.read(cx).focus_handle(cx).is_focused(window))
-            || self.areas.values().any(|a| a.read(cx).focus_handle(cx).is_focused(window))
-            || self.ask.read(cx).focus_handle(cx).is_focused(window);
-        if typing {
+        // Keys typed into a field over the canvas (the ask bar) stay there.
+        if !self.focus.is_focused(window) {
             return;
         }
         let k = &ev.keystroke;
@@ -883,7 +860,6 @@ Allowed node types: {}. Allowed edge types: {}.",
             "escape" => {
                 self.tool = Tool::Select;
                 self.drag = None;
-                self.menu = None;
                 self.select(Sel::default(), window, cx);
             }
             "v" if !ctrl => self.tool = Tool::Select,
@@ -909,120 +885,8 @@ Allowed node types: {}. Allowed edge types: {}.",
         cx.notify();
     }
 
-    // ---- rendering --------------------------------------------------------------
-
-    pub(crate) fn close_menu(cx: &mut Context<Self>) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
-        cx.listener(|this, _: &MouseDownEvent, _, cx| {
-            this.menu = None;
-            cx.notify();
-        })
-    }
-
-    fn toggle_menu(&mut self, m: Menu, cx: &mut Context<Self>) {
-        self.menu = if self.menu.as_ref() == Some(&m) { None } else { Some(m) };
-        cx.notify();
-    }
-
-    fn header(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let Some(doc) = self.doc.as_ref().filter(|_| !self.creating) else {
-            return panel_header(t("diagrams.new"), None, div(), cx).into_any_element();
-        };
-        let title = DiagramsPage::title_of(self.selected.as_deref().unwrap_or_default(), doc);
-        let problems = doc.problems();
-        let kind_tag = div()
-            .h(px(22.))
-            .px(px(7.))
-            .flex()
-            .items_center()
-            .rounded(px(4.))
-            .border_1()
-            .border_color(p.line_strong)
-            .text_size(px(11.5))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(p.fg2)
-            .child(doc.kind().tag());
-        let mut meta = row().gap(px(8.)).child(kind_tag);
-        if !problems.is_empty() {
-            let items: Vec<AnyElement> = problems.iter().enumerate().map(|(i, pr)| menu_row(("problem", i), Some(ico(IconName::TriangleAlert, 13., p.st_wait).into_any_element()), pr.clone(), None, false, cx).into_any_element()).collect();
-            meta = meta.child(
-                col()
-                    .child(
-                        chip("problems", tf("diagrams.problems", &[("n", &problems.len().to_string())]), Some(IconName::TriangleAlert), ChipKind::Ghost, cx)
-                            .text_color(p.st_wait_text)
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Problems, cx))),
-                    )
-                    .when(self.menu == Some(Menu::Problems), |d| d.child(menu_w(items, 420., Self::close_menu(cx), cx))),
-            );
-        }
-        let actions = row()
-            .gap(px(2.))
-            .child(col().child(btn_icon("export", IconName::Share, t("diagrams.export"), Btn::Ghost, true, cx).on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Export, cx)))).when(self.menu == Some(Menu::Export), |d| d.child(self.export_menu(cx))))
-            .child(col().child(icon_button("more", IconName::Ellipsis, t("diagrams.more"), cx).on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::More, cx)))).when(self.menu == Some(Menu::More), |d| d.child(self.more_menu(cx))));
-        panel_header(title, Some(meta.into_any_element()), actions, cx).into_any_element()
-    }
-
-    fn more_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let lead = |i: IconName| Some(ico(i, 14., p.fg3).into_any_element());
-        let can_undo = !self.undo.is_empty();
-        let can_redo = !self.redo.is_empty();
-        let items = vec![
-            menu_row("m-undo", lead(IconName::Undo2), t("diagrams.undo"), Some(kbd("Ctrl Z", cx).into_any_element()), false, cx)
-                .when(!can_undo, |d| d.opacity(0.45))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu = None;
-                    this.undo(cx)
-                }))
-                .into_any_element(),
-            menu_row("m-redo", lead(IconName::Redo2), t("diagrams.redo"), Some(kbd("Ctrl Y", cx).into_any_element()), false, cx)
-                .when(!can_redo, |d| d.opacity(0.45))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu = None;
-                    this.redo(cx)
-                }))
-                .into_any_element(),
-            menu_row("m-arrange", lead(IconName::WandSparkles), t("diagrams.arrange"), None, false, cx)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.menu = None;
-                    this.arrange(cx)
-                }))
-                .into_any_element(),
-            menu_sep(cx),
-            menu_row("m-props", lead(IconName::SlidersHorizontal), t("diagrams.properties"), None, self.show_doc, cx)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.menu = None;
-                    this.show_doc = !this.show_doc;
-                    this.sel = Sel::default();
-                    this.sync_inspector(window, cx);
-                    cx.notify();
-                }))
-                .into_any_element(),
-            menu_row("m-source", lead(IconName::Code), t("diagrams.source"), None, self.source_mode, cx)
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.menu = None;
-                    this.source_mode = !this.source_mode;
-                    if this.source_mode {
-                        let text = this.doc.as_ref().and_then(|d| serde_json::to_string_pretty(d).ok()).unwrap_or_default();
-                        this.source.update(cx, |s, cx| s.set_value(text, window, cx));
-                    }
-                    cx.notify();
-                }))
-                .into_any_element(),
-            menu_row("m-icons", lead(IconName::Cloud), t("diagrams.import_icons"), None, false, cx).on_click(cx.listener(|this, _, _, cx| this.import_icons(false, cx))).into_any_element(),
-            menu_row("m-icons-dir", lead(IconName::FolderOpen), t("diagrams.import_icons_folder"), None, false, cx).on_click(cx.listener(|this, _, _, cx| this.import_icons(true, cx))).into_any_element(),
-            menu_sep(cx),
-            menu_row("m-delete", Some(ico(IconName::Trash, 14., p.st_err).into_any_element()), t("diagrams.delete"), None, false, cx)
-                .text_color(p.st_err)
-                .on_click(cx.listener(|this, _, w, cx| this.delete_diagram(w, cx)))
-                .into_any_element(),
-        ];
-        menu_w(items, 240., Self::close_menu(cx), cx).into_any_element()
-    }
-
     /// Import an icon pack (a vendor ZIP, or a folder) into the shared store.
     fn import_icons(&mut self, folder: bool, cx: &mut Context<Self>) {
-        self.menu = None;
         let rx = cx.prompt_for_paths(PathPromptOptions { files: !folder, directories: folder, multiple: false, prompt: Some(t("diagrams.import_icons").into()) });
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
@@ -1057,32 +921,6 @@ Allowed node types: {}. Allowed edge types: {}.",
         .detach();
     }
 
-    fn editor(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        if self.source_mode {
-            return col()
-                .size_full()
-                .child(scroll("source").flex_1().p(px(16.)).font_family("JetBrains Mono").child(gpui_kit::component::input::Textarea::new(&self.source)))
-                .child(
-                    row()
-                        .p(px(12.))
-                        .gap(px(8.))
-                        .justify_end()
-                        .border_t_1()
-                        .border_color(p.sheet_line)
-                        .child(btn("cancel-source", t("common.cancel"), Btn::Secondary, false, cx).on_click(cx.listener(|this, _, _, cx| {
-                            this.source_mode = false;
-                            cx.notify();
-                        })))
-                        .child(btn("apply-source", t("diagrams.apply"), Btn::Primary, false, cx).on_click(cx.listener(|this, _, w, cx| this.save_source(w, cx)))),
-                )
-                .into_any_element();
-        }
-        let canvas = self.canvas_view(window, cx);
-        let inspector = self.inspector(window, cx);
-        row().size_full().items_start().child(div().flex_1().h_full().min_w_0().child(canvas)).children(inspector).into_any_element()
-    }
-
     /// Start a new diagram (the creator shows in place of the canvas).
     pub(crate) fn start_new(&mut self, cx: &mut Context<Self>) {
         // A finished batch makes way for the creator.
@@ -1090,7 +928,6 @@ Allowed node types: {}. Allowed edge types: {}.",
             self.batch = None;
         }
         self.creating = true;
-        self.menu = None;
         cx.notify();
     }
 
@@ -1109,35 +946,344 @@ pub(crate) fn snap(v: f32, grid: f32) -> f32 {
     (v / grid).round() * grid
 }
 
+#[derive(serde::Serialize)]
+struct HeaderSnap {
+    title: Option<String>,
+    kind_tag: String,
+    problems: Vec<String>,
+    export_scope: String,
+    mermaid_label: String,
+    can_undo: bool,
+    can_redo: bool,
+    show_doc: bool,
+    source_mode: bool,
+}
+
+#[derive(serde::Serialize)]
+struct AddType {
+    r#type: &'static str,
+    icon: &'static str,
+    label: String,
+}
+
+#[derive(serde::Serialize)]
+struct Banner {
+    kind: &'static str,
+    label: String,
+}
+
+#[derive(serde::Serialize)]
+struct AskRun {
+    id: String,
+    agent: String,
+    title: String,
+}
+
+#[derive(serde::Serialize)]
+struct AskSnap {
+    n: u64,
+    agent: String,
+    target: String,
+    runs: Vec<AskRun>,
+    placeholder: String,
+}
+
+#[derive(serde::Serialize)]
+struct EditorSnap {
+    tool: &'static str,
+    seq: bool,
+    empty: bool,
+    zoom: String,
+    add_types: Vec<AddType>,
+    can_undo: bool,
+    banner: Option<Banner>,
+    ask: AskSnap,
+    inspector: Option<inspector::InspectorSnap>,
+}
+
+#[derive(serde::Serialize)]
+struct SourceSnap {
+    n: u64,
+    text: String,
+}
+
+#[derive(serde::Serialize)]
+struct Props {
+    mode: &'static str,
+    header: HeaderSnap,
+    busy: Option<String>,
+    batch: Option<create::BatchSnap>,
+    creator: Option<create::CreatorSnap>,
+    editor: Option<EditorSnap>,
+    source: Option<SourceSnap>,
+}
+
+#[derive(Deserialize)]
+struct Text {
+    text: String,
+}
+
+#[derive(Deserialize)]
+struct Ask {
+    text: String,
+    target: String,
+}
+
+#[derive(Deserialize)]
+struct ToolArg {
+    tool: String,
+}
+
+#[derive(Deserialize)]
+struct ZoomArg {
+    by: String,
+}
+
+#[derive(Deserialize)]
+struct TypeArg {
+    r#type: String,
+}
+
+#[derive(Deserialize)]
+struct FormatArg {
+    format: String,
+}
+
+#[derive(Deserialize)]
+struct Subject {
+    subject: String,
+}
+
+#[derive(Deserialize)]
+struct KeyArg {
+    key: String,
+}
+
+impl DiagramsPage {
+    fn header_snap(&self) -> HeaderSnap {
+        let doc = self.doc.as_ref().filter(|_| !self.creating);
+        HeaderSnap {
+            title: doc.map(|d| DiagramsPage::title_of(self.selected.as_deref().unwrap_or_default(), d)),
+            kind_tag: doc.map(|d| d.kind().tag().to_string()).unwrap_or_default(),
+            problems: doc.map(|d| d.problems()).unwrap_or_default(),
+            export_scope: if self.sel.nodes.is_empty() { t("diagrams.export_all") } else { t("diagrams.export_selection") },
+            mermaid_label: if doc.is_some_and(|d| cosmo_core::diagrams::mermaid::native(d.kind())) { t("diagrams.mermaid_file") } else { t("diagrams.mermaid_flowchart") },
+            can_undo: !self.undo.is_empty(),
+            can_redo: !self.redo.is_empty(),
+            show_doc: self.show_doc,
+            source_mode: self.source_mode,
+        }
+    }
+
+    fn editor_snap(&self, cx: &App) -> EditorSnap {
+        let kind = self.doc.as_ref().map(|d| d.kind()).unwrap_or(Kind::HighLevel);
+        let runs: Vec<_> = self.state.read(cx).runs.iter().filter(|r| r.state.is_live()).cloned().collect();
+        let default_agent = self.state.read(cx).config.oneshot_provider().kind;
+        let (agent, target) = match &self.ask_target {
+            AskTarget::Run(id) => (runs.iter().find(|r| r.id == *id).map(|r| r.agent).unwrap_or(default_agent), format!("run:{id}")),
+            AskTarget::NewTask => (default_agent, "new".to_string()),
+            AskTarget::Quick => (default_agent, "quick".to_string()),
+        };
+        let banner = if let Some(b) = &self.busy {
+            Some(Banner { kind: "busy", label: b.to_string() })
+        } else if let Some((mode, _)) = &self.auto {
+            Some(Banner { kind: "auto", label: if *mode == ArrangeMode::Full { t("diagrams.auto_full") } else { t("diagrams.auto_frames") } })
+        } else if self.tool == Tool::Connect {
+            Some(Banner { kind: "connect", label: String::new() })
+        } else {
+            None
+        };
+        EditorSnap {
+            tool: match self.tool {
+                Tool::Select => "select",
+                Tool::Hand => "hand",
+                Tool::Connect => "connect",
+            },
+            seq: kind == Kind::UmlSequence,
+            empty: self.doc.as_ref().is_some_and(|d| d.nodes.is_empty()),
+            zoom: format!("{:.0}%", self.zoom * 100.),
+            add_types: kind.rules().0.iter().map(|&nt| AddType { r#type: nt, icon: node_icon(nt), label: t(&format!("dnode.{nt}")) }).collect(),
+            can_undo: !self.undo.is_empty(),
+            banner,
+            ask: AskSnap {
+                n: self.ask_n,
+                agent: agent.id().to_string(),
+                target,
+                runs: runs.iter().map(|r| AskRun { id: r.id.clone(), agent: r.agent.id().to_string(), title: r.title.clone() }).collect(),
+                placeholder: if self.sel.is_empty() { t("diagrams.ask_placeholder") } else { t("diagrams.ask_selection") },
+            },
+            inspector: self.inspector_snap(),
+        }
+    }
+
+    fn props(&self, cx: &App) -> Props {
+        let base = Props { mode: "editor", header: self.header_snap(), busy: None, batch: None, creator: None, editor: None, source: None };
+        if self.creating || self.doc.is_none() {
+            return match self.busy.clone() {
+                Some(b) => Props { mode: "busy", busy: Some(b.to_string()), ..base },
+                None if self.batch.is_some() => Props { mode: "batch", batch: self.batch_snap(), ..base },
+                None => Props { mode: "creator", creator: Some(self.creator_snap()), ..base },
+            };
+        }
+        if self.source_mode {
+            return Props { mode: "source", source: Some(SourceSnap { n: self.source_n, text: self.source_text.clone() }), ..base };
+        }
+        Props { editor: Some(self.editor_snap(cx)), ..base }
+    }
+
+    fn open_source(&mut self, cx: &mut Context<Self>) {
+        self.source_mode = !self.source_mode;
+        if self.source_mode {
+            self.source_text = self.doc.as_ref().and_then(|d| serde_json::to_string_pretty(d).ok()).unwrap_or_default();
+            self.source_n += 1;
+        }
+        cx.notify();
+    }
+}
+
 /// The diagram list lives in the Project navigation; this view is one
 /// header plus the canvas (or the creator).
 impl Render for DiagramsPage {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.needs_sync {
-            self.needs_sync = false;
-            self.sync_inspector(window, cx);
-        }
-        let main: AnyElement = if self.creating || self.doc.is_none() {
-            match self.busy.clone() {
-                Some(b) => div().p(px(28.)).child(busy(b, cx)).into_any_element(),
-                None if self.batch.is_some() => self.batch_view(cx),
-                None => self.creator(window, cx),
-            }
-        } else {
-            self.editor(window, cx)
-        };
-        col()
-            .size_full()
-            .track_focus(&self.focus)
-            .key_context("Diagrams")
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| this.key(ev, window, cx)))
-            .on_key_up(cx.listener(|this, ev: &KeyUpEvent, _, cx| {
-                if ev.keystroke.key == "space" {
-                    this.space_down = false;
-                    cx.notify();
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let me = cx.entity().downgrade();
+        jsui::surface("diagrams", "diagrams-page")
+            .props(self.props(cx))
+            // header
+            .on("export", on(&me, |this, p: FormatArg, _, cx| {
+                let f = match p.format.as_str() {
+                    "png" => export::Format::Png,
+                    "svg" => export::Format::Svg,
+                    _ => export::Format::Mermaid,
+                };
+                this.export(f, cx);
+            }))
+            .on("copy_mermaid", on(&me, |this, _: Value, _, cx| this.copy_mermaid(cx)))
+            .on("undo", on(&me, |this, _: Value, _, cx| this.undo(cx)))
+            .on("redo", on(&me, |this, _: Value, _, cx| this.redo(cx)))
+            .on("arrange", on(&me, |this, _: Value, _, cx| this.arrange(cx)))
+            .on("props", on(&me, |this, _: Value, window, cx| {
+                this.show_doc = !this.show_doc;
+                this.sel = Sel::default();
+                this.sync_inspector(window, cx);
+                cx.notify();
+            }))
+            .on("source", on(&me, |this, _: Value, _, cx| this.open_source(cx)))
+            .on("icons", on(&me, |this, _: Value, _, cx| this.import_icons(false, cx)))
+            .on("icons_dir", on(&me, |this, _: Value, _, cx| this.import_icons(true, cx)))
+            .on("delete_diagram", on(&me, |this, _: Value, window, cx| this.delete_diagram(window, cx)))
+            // canvas chrome
+            .on("tool", on(&me, |this, p: ToolArg, _, cx| {
+                this.tool = match p.tool.as_str() {
+                    "hand" => Tool::Hand,
+                    "connect" => Tool::Connect,
+                    _ => Tool::Select,
+                };
+                cx.notify();
+            }))
+            .on("add_node", on(&me, |this, p: TypeArg, window, cx| {
+                let kind = this.doc.as_ref().map(|d| d.kind()).unwrap_or(Kind::HighLevel);
+                if let Some(&nt) = kind.rules().0.iter().chain(["note"].iter()).find(|t| **t == p.r#type) {
+                    this.add_node(nt, window, cx);
                 }
             }))
-            .child(self.header(cx))
-            .child(div().flex_1().min_h_0().child(main))
+            .on("add_message", on(&me, |this, _: Value, window, cx| this.add_message(window, cx)))
+            .on("zoom", on(&me, |this, p: ZoomArg, _, cx| match p.by.as_str() {
+                "in" => this.zoom_at(1.2, None, cx),
+                "out" => this.zoom_at(1. / 1.2, None, cx),
+                "fit" => this.fit(cx),
+                _ => {
+                    let z = 1. / this.zoom;
+                    this.zoom_at(z, None, cx);
+                }
+            }))
+            .on("keep_arranged", on(&me, |this, _: Value, _, cx| this.keep_arranged(cx)))
+            .on("original", on(&me, |this, _: Value, _, cx| {
+                if let Some((_, original)) = this.auto.take() {
+                    this.doc = Some(original);
+                    this.rebuild();
+                    this.fit_pending = true;
+                }
+                cx.notify();
+            }))
+            .on("ask", on(&me, |this, p: Ask, _, cx| {
+                let target = match p.target.as_str() {
+                    "quick" => AskTarget::Quick,
+                    "new" => AskTarget::NewTask,
+                    other => other.strip_prefix("run:").map(|id| AskTarget::Run(id.to_string())).unwrap_or(AskTarget::NewTask),
+                };
+                this.send_ask(p.text, target, cx);
+            }))
+            // inspector
+            .on("field", on(&me, |this, p: inspector::FieldArg, _, cx| this.apply_field(&p.key, &p.text, cx)))
+            .on("choice", on(&me, |this, p: inspector::ChoiceArg, window, cx| this.set_choice(&p.key, p.value, window, cx)))
+            .on("button", on(&me, |this, p: KeyArg, window, cx| match p.key.as_str() {
+                "seq-left" | "seq-up" => this.move_seq(-1, window, cx),
+                "seq-right" | "seq-down" => this.move_seq(1, window, cx),
+                _ => this.reverse_edge(cx),
+            }))
+            .on("align", on(&me, |this, p: Value, _, cx| {
+                let how = p.get("how").and_then(|h| h.as_u64()).unwrap_or(0) as u8;
+                this.align(how, cx);
+            }))
+            .on("delete_selected", on(&me, |this, _: Value, window, cx| this.delete_selected(window, cx)))
+            .on("close_inspector", on(&me, |this, _: Value, window, cx| {
+                this.show_doc = false;
+                this.select(Sel::default(), window, cx);
+            }))
+            // source
+            .on("source_cancel", on(&me, |this, _: Value, _, cx| {
+                this.source_mode = false;
+                cx.notify();
+            }))
+            .on("source_apply", on(&me, |this, p: Text, window, cx| this.save_source(p.text, window, cx)))
+            // creator
+            .on("toggle_kind", on(&me, |this, p: Value, _, cx| {
+                if let Some(k) = p.get("id").and_then(|v| v.as_str()).and_then(|id| Kind::ALL.into_iter().find(|k| k.id() == id)) {
+                    this.toggle_kind(k, cx);
+                }
+            }))
+            .on("subject", on(&me, |this, p: Text, _, _| this.subject = p.text))
+            .on("blank", on(&me, |this, p: Subject, window, cx| {
+                this.subject = p.subject;
+                this.create_blank(window, cx);
+            }))
+            .on("ask_new", on(&me, |this, p: Subject, _, cx| {
+                this.subject = p.subject;
+                this.ask_new(cx);
+            }))
+            .on("generate", on(&me, |this, p: Subject, window, cx| {
+                this.subject = p.subject;
+                this.create_ai(window, cx);
+            }))
+            .on("format", on(&me, |this, p: Value, _, cx| {
+                let i = p.get("i").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+                if let Some(&f) = Format::ALL.get(i) {
+                    this.paste_format = Some(f);
+                }
+                cx.notify();
+            }))
+            .on("open_file", on(&me, |this, _: Value, window, cx| this.open_source_file(window, cx)))
+            .on("paste", on(&me, |this, p: Text, _, cx| {
+                this.paste_format = diagrams::import::detect(&p.text);
+                this.paste = p.text;
+                this.paste_note = None;
+                cx.notify();
+            }))
+            .on("import", on(&me, |this, p: Text, window, cx| {
+                this.paste = p.text;
+                this.run_import(window, cx);
+            }))
+            .on("batch_cancel", on(&me, |this, _: Value, _, cx| {
+                if let Some(b) = this.batch.as_mut() {
+                    b.cancel = true;
+                }
+                cx.notify();
+            }))
+            .on("batch_close", on(&me, |this, _: Value, window, cx| this.close_batch(window, cx)))
+            .on("open", on(&me, |this, p: KeyArg, window, cx| {
+                this.batch = None;
+                this.open(p.key, window, cx);
+            }))
     }
 }
+
