@@ -9,6 +9,8 @@
 //!   `"area"` (a multi-line field).
 //! * `task_focus` — a zero-size element tracking a controller's focus handle
 //!   (dialogs without a field still take the keyboard: Escape closes them).
+//! * `task_view` — a view a controller registered (a pane another dialog
+//!   shows too: Settings' Workspace Cleanup in the Resource Manager).
 //! * `task_float` — a layer over the window for menus and pickers: just under
 //!   what precedes it in a column (`up`: just over it), or at a point.
 //! * `task_tip` — the app's hover label around script children (script
@@ -34,6 +36,7 @@ enum Field {
     Input(WeakEntity<InputState>),
     Area(WeakEntity<TextareaState>),
     Focus(WeakFocusHandle),
+    View(AnyWeakView),
 }
 
 impl Field {
@@ -42,6 +45,7 @@ impl Field {
             Field::Input(e) => e.upgrade().is_some(),
             Field::Area(e) => e.upgrade().is_some(),
             Field::Focus(f) => f.upgrade().is_some(),
+            Field::View(v) => v.upgrade().is_some(),
         }
     }
 }
@@ -74,6 +78,19 @@ pub fn put_area(key: impl Into<String>, area: &Entity<TextareaState>) {
 /// Register a focus handle under `key` (placed with `task_focus`).
 pub fn put_focus(key: impl Into<String>, focus: &FocusHandle) {
     insert(key.into(), Field::Focus(focus.downgrade()));
+}
+
+/// Register a view under `key` (placed with `task_view`: a Rust view, or
+/// another surface's controller, inside a script).
+pub fn put_view(key: impl Into<String>, view: AnyView) {
+    insert(key.into(), Field::View(view.downgrade()));
+}
+
+fn view(key: &str) -> Option<AnyView> {
+    FIELDS.with(|m| match m.borrow().get(key) {
+        Some(Field::View(v)) => v.upgrade(),
+        _ => None,
+    })
 }
 
 fn input(key: &str) -> Option<Entity<InputState>> {
@@ -179,6 +196,11 @@ pub fn register(cx: &mut App) {
 
     bridge::native(cx, "task_focus", |p, _, _, _| match focus(&text(p, "field")) {
         Some(f) => div().absolute().size_0().track_focus(&f).into_any_element(),
+        None => Empty.into_any_element(),
+    });
+
+    bridge::native(cx, "task_view", |p, _, _, _| match view(&text(p, "field")) {
+        Some(v) => div().size_full().min_h_0().child(v).into_any_element(),
         None => Empty.into_any_element(),
     });
 

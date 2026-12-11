@@ -40,6 +40,11 @@ export function tip(key, text, child, mode) {
   return Native.new(`tip-${key}`, { kind: "task_tip", key, text: text ?? "", mode: mode ?? "" }).child(child);
 }
 
+/** A view a controller registered under `key` (fills its parent). */
+export function view(key) {
+  return Native.new(`view-${key}`, { kind: "task_view", field: key });
+}
+
 /** A layer over the window: under what precedes it in a column (`up`: over it), or at `{x, y}`. */
 export function float(key, child, opts = {}) {
   return Native.new(`float-${key}`, { kind: "task_float", ...opts }).child(child);

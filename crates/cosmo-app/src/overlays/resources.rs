@@ -10,18 +10,16 @@
 //!   checkout cannot be selected; unmerged branches are kept and reported);
 //! - **Cleanup rules**: Settings › Workspace Cleanup ([`super::cleanup`]).
 
-use gpui_kit::component::scroll::ScrollableElement as _;
 use super::cleanup::{CleanupSettings, Target, preview_all, targets, verdict};
 use crate::i18n::{t, tf};
 use crate::state::AppState;
-use crate::theme::pal;
-use crate::ui::*;
+use crate::ui::{Confirm, blocking, confirm_dialog};
 use cosmo_core::cleanup::{self, Blocker, PreviewRow};
 use cosmo_core::model::ago;
 use cosmo_core::resources::{Sampler, Usage, human_memory};
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
+use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -164,6 +162,7 @@ pub struct ResourceManager {
 
 impl ResourceManager {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::overlays::task_natives::register(cx);
         let sampler = shared_sampler();
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(t("resources.search")));
         let sub = cx.subscribe(&query, |_, _, ev: &InputEvent, cx| {
@@ -325,8 +324,58 @@ impl ResourceManager {
         .detach();
     }
 
-    fn resources_tab(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
+    fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        match msg {
+            Msg::Tab { tab } => {
+                self.tab = match tab.as_str() {
+                    "workspaces" => Tab::Workspaces,
+                    "rules" => Tab::Rules,
+                    _ => Tab::Resources,
+                };
+                if self.tab == Tab::Workspaces && self.rows.is_none() {
+                    self.scan(cx);
+                }
+            }
+            Msg::End { root, id } => {
+                if let Some(s) = self.sessions.iter().find(|s| s.root == root && s.id == id).cloned() {
+                    self.end(&s, cx);
+                }
+            }
+            Msg::KillAll => {
+                let n = self.sessions.len();
+                if n > 0 {
+                    self.ask = Some(Ask::KillAll(n));
+                }
+            }
+            Msg::Sort { by } => {
+                self.sort = match by.as_str() {
+                    "size" => Sort::Size,
+                    "name" => Sort::Name,
+                    _ => Sort::Activity,
+                }
+            }
+            Msg::Scan => self.scan(cx),
+            Msg::Check { path } => {
+                if !self.selected.remove(&path) {
+                    self.selected.insert(path);
+                }
+            }
+            Msg::Delete => {
+                let items: Vec<(PathBuf, PathBuf, String)> = self.rows.iter().flatten().filter(|(_, _, r)| self.selected.contains(&r.candidate.path)).map(|(_, root, r)| (root.clone(), r.candidate.path.clone(), r.candidate.name.clone())).collect();
+                if !items.is_empty() {
+                    self.ask = Some(Ask::Delete(items));
+                }
+            }
+            Msg::Close => return cx.emit(ResourcesEvent::Close),
+        }
+        // A click on a tab or a row keeps the keyboard here (Escape).
+        if !self.query.read(cx).focus_handle(cx).is_focused(window) {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
+    fn props(&self, cx: &App) -> Props {
         let total = self.sessions.iter().fold(Usage::default(), |mut acc, s| {
             if let Some(u) = s.pid.and_then(|p| self.sample.per_pid.get(&p)) {
                 acc.add(*u);
@@ -334,61 +383,52 @@ impl ResourceManager {
             acc
         });
         let (used, all) = self.sample.memory;
-        let stat = |label: String, value: String| col().flex_1().p(px(10.)).rounded(px(8.)).bg(p.bg_sunk).child(div().text_size(px(11.)).text_color(p.fg3).child(label)).child(div().text_size(px(16.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(value));
-        let stats = row()
-            .gap(px(8.))
-            .child(stat(t("resources.app"), format!("{:.0}% \u{b7} {}", self.sample.app.cpu, human_memory(self.sample.app.memory))))
-            .child(stat(t("resources.sessions_total"), format!("{:.0}% \u{b7} {}", total.cpu, human_memory(total.memory))))
-            .child(stat(t("resources.computer_memory"), format!("{} / {}", human_memory(used), human_memory(all))));
-        let mut list = col().gap(px(1.));
-        let mut last: Option<PathBuf> = None;
-        for (i, s) in self.sessions.iter().enumerate() {
-            if last.as_ref() != Some(&s.root) {
-                list = list.child(div().pt(px(10.)).pb(px(4.)).child(section_label(s.project.clone(), cx)));
-                last = Some(s.root.clone());
+        let none = || "\u{2014}".to_string();
+        let mut groups: Vec<SessionGroup> = vec![];
+        for s in &self.sessions {
+            if groups.last().is_none_or(|g| g.root != s.root.display().to_string()) {
+                groups.push(SessionGroup { root: s.root.display().to_string(), project: s.project.clone(), rows: vec![] });
             }
             let u = s.pid.and_then(|p| self.sample.per_pid.get(&p)).copied();
-            let s2 = s.clone();
             let folder = s.cwd.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            list = list.child(
-                row()
-                    .h(px(36.))
-                    .px(px(8.))
-                    .gap(px(10.))
-                    .rounded(px(6.))
-                    .hover(|d| d.bg(p.hover))
-                    .child(ico(if s.agent { IconName::Bot } else { IconName::SquareTerminal }, 14., p.fg3))
-                    .child(col().flex_1().min_w_0().child(div().truncate().text_size(px(13.)).text_color(p.fg).child(s.title.clone())).child(div().truncate().text_size(px(11.)).text_color(p.fg3).child(format!("{folder} \u{b7} pid {}", s.pid.map(|p| p.to_string()).unwrap_or_else(|| "\u{2014}".into())))))
-                    .child(div().w(px(60.)).text_right().font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg2).child(u.map(|u| format!("{:.0}%", u.cpu)).unwrap_or_else(|| "\u{2014}".into())))
-                    .child(div().w(px(80.)).text_right().font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg2).child(u.map(|u| human_memory(u.memory)).unwrap_or_else(|| "\u{2014}".into())))
-                    .child(btn(("res-end", i), t("resources.end"), Btn::Ghost, true, cx).on_click(cx.listener(move |this, _, _, cx| this.end(&s2, cx)))),
-            );
+            if let Some(g) = groups.last_mut() {
+                g.rows.push(SessionRow {
+                    id: s.id.clone(),
+                    agent: s.agent,
+                    title: s.title.clone(),
+                    sub: format!("{folder} \u{b7} pid {}", s.pid.map(|p| p.to_string()).unwrap_or_else(none)),
+                    cpu: u.map(|u| format!("{:.0}%", u.cpu)).unwrap_or_else(none),
+                    mem: u.map(|u| human_memory(u.memory)).unwrap_or_else(none),
+                });
+            }
         }
-        if self.sessions.is_empty() {
-            list = list.child(div().py(px(24.)).child(muted(t("resources.no_sessions"), cx)));
+        let workspaces = (self.tab == Tab::Workspaces).then(|| self.workspace_rows(cx));
+        Props {
+            tab: match self.tab {
+                Tab::Resources => "resources",
+                Tab::Workspaces => "workspaces",
+                Tab::Rules => "rules",
+            },
+            app: format!("{:.0}% \u{b7} {}", self.sample.app.cpu, human_memory(self.sample.app.memory)),
+            sessions_total: format!("{:.0}% \u{b7} {}", total.cpu, human_memory(total.memory)),
+            memory: format!("{} / {}", human_memory(used), human_memory(all)),
+            running: tf("resources.running", &[("n", &self.sessions.len().to_string())]),
+            sessions: groups,
+            count: self.sessions.len(),
+            sort: match self.sort {
+                Sort::Activity => "activity",
+                Sort::Size => "size",
+                Sort::Name => "name",
+            },
+            scanning: self.scanning,
+            scanned: self.rows.is_some(),
+            selected: self.selected.len(),
+            delete_label: tf("resources.delete_selected", &[("n", &self.selected.len().to_string())]),
+            workspaces: workspaces.unwrap_or_default(),
         }
-        let n = self.sessions.len();
-        col()
-            .p(px(16.))
-            .gap(px(12.))
-            .child(stats)
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(div().flex_1().child(section_label(tf("resources.running", &[("n", &n.to_string())]), cx)))
-                    .child(btn_icon("res-kill-all", IconName::OctagonX, t("resources.kill_all"), Btn::Danger, true, cx).when(n == 0, |d| d.opacity(0.5)).on_click(cx.listener(move |this, _, _, cx| {
-                        if n > 0 {
-                            this.ask = Some(Ask::KillAll(n));
-                            cx.notify();
-                        }
-                    }))),
-            )
-            .child(list)
-            .into_any_element()
     }
 
-    fn workspaces_tab(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
+    fn workspace_rows(&self, cx: &App) -> Vec<WsRow> {
         let query = self.query.read(cx).value().to_string();
         let mut rows: Vec<&(String, PathBuf, PreviewRow)> = self.rows.iter().flatten().filter(|(proj, _, r)| cosmo_core::workspace_status::matches(&query, &[proj, &r.candidate.name, r.candidate.branch.as_deref().unwrap_or(""), r.candidate.status.as_deref().unwrap_or("")])).collect();
         match self.sort {
@@ -396,119 +436,47 @@ impl ResourceManager {
             Sort::Size => rows.sort_by_key(|(_, _, r)| std::cmp::Reverse(r.candidate.size.unwrap_or(0))),
             Sort::Name => rows.sort_by_key(|(_, _, r)| r.candidate.name.to_lowercase()),
         }
-        let focused = is_focused(&self.query, window, cx);
-        let sel = self.selected.len();
-        let toolbar = row()
-            .gap(px(8.))
-            .child(div().w(px(240.)).child(text_field(&self.query, focused, cx).h(px(30.))))
-            .child(
-                segmented(cx)
-                    .child(seg("res-sort-act", t("resources.sort_activity"), self.sort == Sort::Activity, cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.sort = Sort::Activity;
-                        cx.notify();
-                    })))
-                    .child(seg("res-sort-size", t("resources.sort_size"), self.sort == Sort::Size, cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.sort = Sort::Size;
-                        cx.notify();
-                    })))
-                    .child(seg("res-sort-name", t("resources.sort_name"), self.sort == Sort::Name, cx).on_click(cx.listener(|this, _, _, cx| {
-                        this.sort = Sort::Name;
-                        cx.notify();
-                    }))),
-            )
-            .child(div().flex_1())
-            .when(self.scanning, |d| d.child(div().text_size(px(12.)).text_color(p.fg3).child(t("resources.scanning"))))
-            .child(icon_button_sized("res-rescan", IconName::RefreshCw, t("common.refresh"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.scan(cx))))
-            .child(btn_icon("res-delete", IconName::Trash, tf("resources.delete_selected", &[("n", &sel.to_string())]), Btn::Danger, true, cx).when(sel == 0, |d| d.opacity(0.5)).on_click(cx.listener(|this, _, _, cx| {
-                let items: Vec<(PathBuf, PathBuf, String)> = this.rows.iter().flatten().filter(|(_, _, r)| this.selected.contains(&r.candidate.path)).map(|(_, root, r)| (root.clone(), r.candidate.path.clone(), r.candidate.name.clone())).collect();
-                if !items.is_empty() {
-                    this.ask = Some(Ask::Delete(items));
-                    cx.notify();
+        rows.into_iter()
+            .map(|(project, _, r)| {
+                let c = &r.candidate;
+                let g = &c.git;
+                let mut git_bits = vec![];
+                if g.dirty > 0 {
+                    git_bits.push(tf("resources.git_dirty", &[("n", &g.dirty.to_string())]));
                 }
-            })));
-        let header = row()
-            .h(px(26.))
-            .px(px(8.))
-            .gap(px(10.))
-            .text_size(px(11.))
-            .text_color(p.fg3)
-            .child(div().w(px(16.)))
-            .child(div().flex_1().child(t("resources.col_workspace")))
-            .child(div().w(px(84.)).child(t("resources.col_status")))
-            .child(div().w(px(56.)).text_right().child(t("resources.col_activity")))
-            .child(div().w(px(70.)).text_right().child(t("resources.col_size")))
-            .child(div().w(px(150.)).child(t("resources.col_git")))
-            .child(div().w(px(180.)).child(t("resources.col_rules")));
-        let mut list = col().gap(px(1.)).child(header);
-        for (i, (project, _, r)) in rows.iter().enumerate() {
-            let c = &r.candidate;
-            let blocked = Self::deletable(r);
-            let on = self.selected.contains(&c.path);
-            let path = c.path.clone();
-            let g = &c.git;
-            let mut git_bits = vec![];
-            if g.dirty > 0 {
-                git_bits.push(tf("resources.git_dirty", &[("n", &g.dirty.to_string())]));
-            }
-            if c.blockers.contains(&Blocker::UnpushedCommits) {
-                git_bits.push(t("cleanup.keep_unpushed"));
-            }
-            if c.reasons.contains(&cleanup::Reason::Merged) {
-                git_bits.push(t("cleanup.reason_merged"));
-            } else if c.reasons.contains(&cleanup::Reason::Unchanged) {
-                git_bits.push(t("cleanup.reason_unchanged"));
-            }
-            if git_bits.is_empty() {
-                git_bits.push(match g.clean {
-                    Some(true) => t("resources.git_clean"),
-                    _ => t("cleanup.keep_git_unknown"),
-                });
-            }
-            if let Some(n) = c.open_pr.or(g.merged_pr) {
-                git_bits.push(format!("#{n}"));
-            }
-            let (del, why) = verdict(&r.evaluation);
-            let check = hit(("res-check", i))
-                .size(px(14.))
-                .flex_none()
-                .rounded(px(3.))
-                .border_1()
-                .border_color(p.line_strong)
-                .when(on, |d| d.bg(p.accent).border_color(p.accent).child(ico(IconName::Check, 10., p.accent_fg)))
-                .when(blocked.is_none(), |d| d.cursor_pointer())
-                .when(blocked.is_some(), |d| d.opacity(0.35))
-                .when_some(blocked.clone(), |d, why| d.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(why.clone()).build(window, cx)))
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.selected.remove(&path) {
-                        this.selected.insert(path.clone());
-                    }
-                    cx.notify();
-                }));
-            let check: AnyElement = if blocked.is_some() { div().size(px(14.)).flex_none().rounded(px(3.)).border_1().border_color(p.line).opacity(0.35).into_any_element() } else { check.into_any_element() };
-            let status = c.status.as_deref().map(crate::shell::sidebar::status_label).unwrap_or_else(|| "\u{2014}".into());
-            list = list.child(
-                row()
-                    .h(px(42.))
-                    .px(px(8.))
-                    .gap(px(10.))
-                    .rounded(px(6.))
-                    .text_size(px(12.))
-                    .when(on, |d| d.bg(p.sel))
-                    .child(check)
-                    .child(col().flex_1().min_w_0().child(div().truncate().text_color(p.fg).child(c.name.clone())).child(div().truncate().text_size(px(11.)).text_color(p.fg3).child(format!("{project}{}", if c.is_main { format!(" \u{b7} {}", t("resources.main")) } else { String::new() }))))
-                    .child(div().w(px(84.)).truncate().text_color(p.fg2).child(status))
-                    .child(div().w(px(56.)).text_right().text_color(p.fg3).child(if c.last_activity > 0 { ago(c.last_activity as i64) } else { "\u{2014}".into() }))
-                    .child(div().w(px(70.)).text_right().text_color(p.fg2).child(c.size.map(cleanup::human_size).unwrap_or_else(|| "\u{2014}".into())))
-                    .child(div().w(px(150.)).truncate().text_color(p.fg2).child(git_bits.join(" \u{b7} ")))
-                    .child(div().w(px(180.)).truncate().text_color(if del { p.st_err } else { p.fg3 }).child(why)),
-            );
-        }
-        if self.rows.is_none() {
-            list = list.child(div().py(px(24.)).child(muted(t("resources.scanning"), cx)));
-        } else if rows.is_empty() {
-            list = list.child(div().py(px(24.)).child(muted(t("cleanup.no_worktrees"), cx)));
-        }
-        col().p(px(16.)).gap(px(10.)).child(toolbar).child(list).into_any_element()
+                if c.blockers.contains(&Blocker::UnpushedCommits) {
+                    git_bits.push(t("cleanup.keep_unpushed"));
+                }
+                if c.reasons.contains(&cleanup::Reason::Merged) {
+                    git_bits.push(t("cleanup.reason_merged"));
+                } else if c.reasons.contains(&cleanup::Reason::Unchanged) {
+                    git_bits.push(t("cleanup.reason_unchanged"));
+                }
+                if git_bits.is_empty() {
+                    git_bits.push(match g.clean {
+                        Some(true) => t("resources.git_clean"),
+                        _ => t("cleanup.keep_git_unknown"),
+                    });
+                }
+                if let Some(n) = c.open_pr.or(g.merged_pr) {
+                    git_bits.push(format!("#{n}"));
+                }
+                let (del, why) = verdict(&r.evaluation);
+                WsRow {
+                    path: c.path.display().to_string(),
+                    name: c.name.clone(),
+                    sub: format!("{project}{}", if c.is_main { format!(" \u{b7} {}", t("resources.main")) } else { String::new() }),
+                    blocked: Self::deletable(r),
+                    on: self.selected.contains(&c.path),
+                    status: c.status.as_deref().map(crate::shell::sidebar::status_label).unwrap_or_else(|| "\u{2014}".into()),
+                    activity: if c.last_activity > 0 { ago(c.last_activity as i64) } else { "\u{2014}".into() },
+                    size: c.size.map(cleanup::human_size).unwrap_or_else(|| "\u{2014}".into()),
+                    git: git_bits.join(" \u{b7} "),
+                    del,
+                    why,
+                }
+            })
+            .collect()
     }
 
     fn ask_view(&self, window: &Window, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -538,52 +506,89 @@ impl ResourceManager {
     }
 }
 
+/// What the manager's script asks for (`emit("do", { op, ... })`).
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    Tab { tab: String },
+    End { root: PathBuf, id: String },
+    KillAll,
+    Sort { by: String },
+    Scan,
+    Check { path: PathBuf },
+    Delete,
+    Close,
+}
+
+#[derive(Serialize)]
+struct SessionRow {
+    id: String,
+    /// An agent (else a terminal).
+    agent: bool,
+    title: String,
+    /// "folder · pid 123".
+    sub: String,
+    cpu: String,
+    mem: String,
+}
+
+#[derive(Serialize)]
+struct SessionGroup {
+    root: String,
+    project: String,
+    rows: Vec<SessionRow>,
+}
+
+#[derive(Serialize)]
+struct WsRow {
+    path: String,
+    name: String,
+    sub: String,
+    /// Why it cannot be selected (main checkout, running, uncommitted…).
+    blocked: Option<String>,
+    on: bool,
+    status: String,
+    activity: String,
+    size: String,
+    git: String,
+    /// The cleanup rules would delete it; `why` says what they would do.
+    del: bool,
+    why: String,
+}
+
+#[derive(Serialize)]
+struct Props {
+    tab: &'static str,
+    app: String,
+    sessions_total: String,
+    memory: String,
+    running: String,
+    sessions: Vec<SessionGroup>,
+    count: usize,
+    sort: &'static str,
+    scanning: bool,
+    scanned: bool,
+    selected: usize,
+    delete_label: String,
+    workspaces: Vec<WsRow>,
+}
+
 impl Render for ResourceManager {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let tab = self.tab;
-        let tabs = segmented(cx)
-            .child(seg("res-tab-res", t("resources.tab_resources"), tab == Tab::Resources, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.tab = Tab::Resources;
-                cx.notify();
-            })))
-            .child(seg("res-tab-ws", t("resources.tab_workspaces"), tab == Tab::Workspaces, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.tab = Tab::Workspaces;
-                if this.rows.is_none() {
-                    this.scan(cx);
-                }
-                cx.notify();
-            })))
-            .child(seg("res-tab-rules", t("resources.tab_rules"), tab == Tab::Rules, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.tab = Tab::Rules;
-                cx.notify();
-            })));
-        let body: AnyElement = match tab {
-            Tab::Resources => self.resources_tab(cx),
-            Tab::Workspaces => self.workspaces_tab(window, cx),
-            Tab::Rules => {
-                let state = self.state.clone();
-                self.rules.get_or_insert_with(|| cx.new(|cx| CleanupSettings::new(state, cx))).clone().into_any_element()
+        crate::overlays::task_natives::put("res-query", &self.query);
+        crate::overlays::task_natives::put_focus("resources", &self.focus);
+        if self.tab == Tab::Rules {
+            let state = self.state.clone();
+            let rules = self.rules.get_or_insert_with(|| cx.new(|cx| CleanupSettings::new(state, cx))).clone();
+            crate::overlays::task_natives::put_view("res-rules", rules.into());
+        }
+        let me = cx.entity().downgrade();
+        let surface = crate::jsui::surface("resources", "resources-surface").props(self.props(cx)).on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
+            Ok(m) => {
+                let _ = me.update(cx, |this, cx| this.handle(m, window, cx));
             }
-        };
-        modal(cx)
-            .id("resources")
-            .w(px(900.))
-            .h(px(600.))
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    cx.emit(ResourcesEvent::Close);
-                }
-            }))
-            .child(modal_header(
-                t("resources.title"),
-                Some(ico(IconName::Gauge, 16., p.accent_text).into_any_element()),
-                Some(tabs.into_any_element()),
-                icon_button_sized("res-close", IconName::X, t("common.close"), 28., 14., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(ResourcesEvent::Close))),
-                cx,
-            ))
-            .child(div().id("res-body").flex_1().min_h_0().overflow_y_scrollbar().child(body))
-            .children(self.ask_view(window, cx))
+            Err(e) => cosmo_core::store::log_warn(&format!("resources: {e}")),
+        });
+        div().flex().flex_col().min_h_0().child(surface).children(self.ask_view(window, cx))
     }
 }
