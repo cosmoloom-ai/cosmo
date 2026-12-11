@@ -12,7 +12,7 @@ import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, col, field, float, hit, ico
 import { badgeTile, focusPoint } from "../lib/tasks.js";
 
 /** Column widths: role, then the selects (agent, model, effort, access, workspace). */
-const W = [120, 160, 112, 100, 140, 156];
+const W = [120, 160, 112, 124, 140, 156];
 
 export default class Crew extends Surface {
   setup() {
