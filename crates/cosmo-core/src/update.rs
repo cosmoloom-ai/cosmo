@@ -22,6 +22,18 @@
 //! - A `.deb` (or anything else): Cosmo says a version is out and opens its
 //!   release page; the package manager installs it (`.deb` rule).
 //!
+//! A small helper started as the app quits does the work ([`spawn_apply`]):
+//! it waits for the app to exit, puts the update in place and opens the app
+//! again. On Windows a program still running from the install (an agent's
+//! `cosmo` command) is renamed aside first (Windows renames a running
+//! program but does not overwrite it), and a folder that cannot be moved
+//! is replaced file by file. The background core never holds the install:
+//! it runs from its own copy of the program (`ptyd::client`), so agents and
+//! terminals keep running through an update. What went wrong is written
+//! to `updates/apply-error.txt`; the next start compares its own version
+//! with the one it was updating to ([`take_applied`]) and says so when the
+//! update did not apply.
+//!
 //! Only a release build (`packaging/package` sets `COSMO_RELEASE`) looks for
 //! updates, or one pointed at a test server with `COSMO_RELEASES_URL`;
 //! `COSMO_NO_UPDATE=1` turns them off. All
@@ -522,8 +534,12 @@ pub struct Ready {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Step {
-    /// Run the setup silently.
-    Installer { setup: PathBuf },
+    /// Run the setup silently over the install in `dir`.
+    Installer {
+        setup: PathBuf,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        dir: Option<PathBuf>,
+    },
     /// Put `staged` (a folder or bundle) in place of `install`.
     Replace { install: PathBuf, staged: PathBuf },
 }
@@ -541,7 +557,7 @@ fn ready_file(config_dir: &Path) -> PathBuf {
 pub fn ready(config_dir: &Path, current: &str) -> Option<Ready> {
     let r: Ready = serde_json::from_str(&std::fs::read_to_string(ready_file(config_dir)).ok()?).ok()?;
     let there = match &r.step {
-        Step::Installer { setup } => setup.is_file(),
+        Step::Installer { setup, .. } => setup.is_file(),
         Step::Replace { staged, .. } => staged.exists(),
     };
     (there && newer(&r.version, current)).then_some(r)
@@ -582,13 +598,17 @@ pub fn stage(fetch: &dyn Fetch, offer: &Offer, install: &Install, target: &str, 
     std::fs::create_dir_all(&dir).with_context(|| dir.display().to_string())?;
     let step = match (choose(&offer.manifest, target, install), install) {
         (Download::Installer(a), _) => {
+            let install_dir = match install {
+                Install::WindowsInstaller { dir } => Some(dir.clone()),
+                _ => None,
+            };
             let setup = dir.join(format!("cosmo-{}-setup.exe", offer.version));
             fetch.to_file(&a.url, &setup)?;
             if let Err(e) = verify(&setup, &a.sha256) {
                 let _ = std::fs::remove_file(&setup);
                 return Err(e);
             }
-            Step::Installer { setup }
+            Step::Installer { setup, dir: install_dir }
         }
         (Download::AppImage(a), Install::AppImage { file }) => {
             let staged = beside(file, ".new");
@@ -644,41 +664,156 @@ fn ps_quote(s: &Path) -> String {
     format!("'{}'", s.to_string_lossy().replace('\'', "''"))
 }
 
-/// The detached helper that applies `ready` once process `pid` has exited
-/// and, with `relaunch`, opens the app again (relaunch script).
-/// Returns the program and its arguments.
-pub fn apply_command(ready: &Ready, pid: u32, relaunch: Option<&Path>, os: &str) -> (String, Vec<String>) {
-    if os == "windows" {
-        let wait = format!("Wait-Process -Id {pid} -ErrorAction SilentlyContinue");
-        let body = match &ready.step {
-            Step::Installer { setup } => format!("Start-Process -FilePath {} -ArgumentList '/S' -Wait", ps_quote(setup)),
-            Step::Replace { install, staged } => {
-                let old = beside(install, ".old");
-                format!(
-                    "Remove-Item -LiteralPath {old} -Recurse -Force -ErrorAction SilentlyContinue; try {{ Move-Item -LiteralPath {cur} -Destination {old} -ErrorAction Stop; try {{ Move-Item -LiteralPath {new} -Destination {cur} -ErrorAction Stop }} catch {{ Move-Item -LiteralPath {old} -Destination {cur} }} }} catch {{}}",
-                    old = ps_quote(&old),
-                    cur = ps_quote(install),
-                    new = ps_quote(staged)
-                )
-            }
-        };
-        let again = relaunch.map(|exe| format!("; Start-Process -FilePath {}", ps_quote(exe))).unwrap_or_default();
-        let script = format!("{wait}; {body}{again}");
-        return ("powershell".into(), vec!["-NoProfile".into(), "-NonInteractive".into(), "-WindowStyle".into(), "Hidden".into(), "-Command".into(), script]);
+/// `<config>/updates/applying.json`: the version the helper was started to
+/// put in place. The next start reads it ([`take_applied`]).
+fn applying_file(config_dir: &Path) -> PathBuf {
+    updates_dir(config_dir).join("applying.json")
+}
+
+/// Why the helper could not put the update in place (it writes this file).
+pub fn apply_error_file(config_dir: &Path) -> PathBuf {
+    updates_dir(config_dir).join("apply-error.txt")
+}
+
+#[derive(Serialize, Deserialize)]
+struct Applying {
+    version: String,
+}
+
+/// What became of the update the previous run left to be put in place.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Applied {
+    pub version: String,
+    /// This program is that version (or a later one).
+    pub ok: bool,
+    /// What the helper reported (empty when it reported nothing).
+    pub error: String,
+}
+
+/// Read and forget the record of the update the previous run started to
+/// apply (`current`: this program's version). A program still older than
+/// that version means the files were not replaced.
+pub fn take_applied(config_dir: &Path, current: &str) -> Option<Applied> {
+    let text = std::fs::read_to_string(applying_file(config_dir)).ok();
+    let error = std::fs::read_to_string(apply_error_file(config_dir)).map(|e| e.trim().to_string()).unwrap_or_default();
+    let _ = std::fs::remove_file(applying_file(config_dir));
+    let _ = std::fs::remove_file(apply_error_file(config_dir));
+    let a: Applying = serde_json::from_str(&text?).ok()?;
+    Some(Applied { ok: !newer(&a.version, current), version: a.version, error })
+}
+
+/// The ending of a file the Windows helper renamed aside because a program
+/// still ran from it (Windows renames a running program but does not
+/// replace or delete it): `cosmo.exe.<n>.replaced`.
+pub const SET_ASIDE: &str = ".replaced";
+
+/// Remove the files set aside in `dir` once nothing runs from them (a
+/// file still in use stays for the next start).
+pub fn sweep_set_aside(dir: &Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        if e.file_name().to_string_lossy().ends_with(SET_ASIDE) && e.path().is_file() {
+            let _ = std::fs::remove_file(e.path());
+        }
     }
-    // sh -c '<script>' <pid> <install> <staged> <old> <relaunch>: $0 is the
-    // pid, $1–$4 the rest.
+}
+
+/// The Windows helper: waits for process `pid`, puts the update in place,
+/// writes what went wrong to `report`, then opens `relaunch`.
+///
+/// - The NSIS setup runs silently. A program of the install that still
+///   runs (an agent's `cosmo` command) cannot be overwritten: it is set
+///   aside first, so the setup writes the new one.
+/// - A folder is swapped whole when it can be renamed (`Directory.Move`:
+///   all or nothing; PowerShell's `Move-Item` moves what it can of a folder
+///   it cannot rename and leaves both halves broken). A process working in
+///   it (its current folder, an open file) keeps it from moving; it is
+///   then replaced file by file, a file in use set aside first, the app's
+///   program last (so a failure on the way leaves the old version running,
+///   and the next start says so).
+fn windows_script(ready: &Ready, pid: u32, relaunch: Option<&Path>, report: &Path) -> String {
+    let prelude = format!(
+        "$ErrorActionPreference = 'Stop'; $aside = New-Object System.Collections.ArrayList; \
+         function Set-Aside($p) {{ $n = (Split-Path -Leaf $p) + '.' + [DateTime]::UtcNow.Ticks + '{SET_ASIDE}'; Rename-Item -LiteralPath $p -NewName $n; [void]$aside.Add(@($p, (Join-Path (Split-Path $p) $n))) }}; \
+         function Test-InUse($p) {{ try {{ [IO.File]::Open($p, 'Open', 'ReadWrite', 'None').Close(); $false }} catch {{ $true }} }}; \
+         try {{ Wait-Process -Id {pid} -Timeout 600 -ErrorAction SilentlyContinue }} catch {{}}; "
+    );
+    let body = match &ready.step {
+        Step::Installer { setup, dir } => {
+            let aside = dir
+                .as_ref()
+                .map(|d| {
+                    format!(
+                        "$dir = {}; if (Test-Path -LiteralPath $dir) {{ Get-ChildItem -LiteralPath $dir -File | Where-Object {{ $_.Extension -eq '.exe' -and $_.Name -ne 'uninstall.exe' -and (Test-InUse $_.FullName) }} | ForEach-Object {{ Set-Aside $_.FullName }} }}; ",
+                        ps_quote(d)
+                    )
+                })
+                .unwrap_or_default();
+            format!(
+                "{aside}$p = Start-Process -FilePath {} -ArgumentList '/S' -Wait -PassThru; if ($p.ExitCode -ne 0) {{ throw \"the installer stopped with exit code $($p.ExitCode)\" }}",
+                ps_quote(setup)
+            )
+        }
+        Step::Replace { install, staged } => format!(
+            "$cur = {cur}; $new = {new}; $old = {old}; \
+             if (-not (Test-Path -LiteralPath $new)) {{ throw \"the downloaded update is gone ($new)\" }}; \
+             Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue; \
+             $moved = $false; foreach ($i in 1..6) {{ try {{ [IO.Directory]::Move($cur, $old); $moved = $true; break }} catch {{ Start-Sleep -Milliseconds 500 }} }}; \
+             if ($moved) {{ \
+               try {{ [IO.Directory]::Move($new, $cur) }} catch {{ [IO.Directory]::Move($old, $cur); throw }}; \
+               Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue \
+             }} else {{ \
+               foreach ($f in @(Get-ChildItem -LiteralPath $new -Force | Sort-Object {{ $_.Name -eq 'cosmo-desktop.exe' }})) {{ \
+                 $dest = Join-Path $cur $f.Name; \
+                 if (Test-Path -LiteralPath $dest) {{ try {{ Remove-Item -LiteralPath $dest -Recurse -Force }} catch {{ Set-Aside $dest }} }}; \
+                 if ($f.PSIsContainer) {{ [IO.Directory]::Move($f.FullName, $dest) }} else {{ [IO.File]::Move($f.FullName, $dest) }} \
+               }}; \
+               Remove-Item -LiteralPath $new -Recurse -Force -ErrorAction SilentlyContinue \
+             }}",
+            cur = ps_quote(install),
+            new = ps_quote(staged),
+            old = ps_quote(&beside(install, ".old"))
+        ),
+    };
+    // On failure the files set aside go back where nothing took their place.
+    let failed = format!(
+        "$e = $_.Exception.Message; foreach ($a in $aside) {{ if (-not (Test-Path -LiteralPath $a[0])) {{ try {{ Rename-Item -LiteralPath $a[1] -NewName (Split-Path -Leaf $a[0]) }} catch {{}} }} }}; [IO.File]::WriteAllText({}, $e)",
+        ps_quote(report)
+    );
+    let again = relaunch.map(|exe| format!("; Start-Process -FilePath {}", ps_quote(exe))).unwrap_or_default();
+    format!("{prelude}try {{ {body} }} catch {{ {failed} }}{again}")
+}
+
+/// Windows PowerShell (its full path: the app's PATH may not have it).
+fn powershell() -> PathBuf {
+    match std::env::var_os("SystemRoot") {
+        Some(root) => PathBuf::from(root).join("System32").join("WindowsPowerShell").join("v1.0").join("powershell.exe"),
+        None => PathBuf::from("powershell"),
+    }
+}
+
+/// The detached helper that applies `ready` once process `pid` has exited
+/// and, with `relaunch`, opens the app again (relaunch script); what went
+/// wrong goes to `report`. Returns the program and its arguments.
+pub fn apply_command(ready: &Ready, pid: u32, relaunch: Option<&Path>, os: &str, report: &Path) -> (String, Vec<String>) {
+    if os == "windows" {
+        let script = windows_script(ready, pid, relaunch, report);
+        return (powershell().to_string_lossy().to_string(), vec!["-NoProfile".into(), "-NonInteractive".into(), "-WindowStyle".into(), "Hidden".into(), "-Command".into(), script]);
+    }
+    // sh -c '<script>' <pid> <install> <staged> <old> <relaunch> <report>:
+    // $0 is the pid, $1–$5 the rest.
     let (install, staged) = match &ready.step {
         Step::Replace { install, staged } => (install.clone(), staged.clone()),
-        Step::Installer { setup } => (setup.clone(), setup.clone()),
+        Step::Installer { setup, .. } => (setup.clone(), setup.clone()),
     };
     let old = beside(&install, ".old");
     let open = if os == "macos" { r#"open "$4""# } else { r#"exec "$4""# };
     let script = format!(
-        r#"while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; rm -rf "$3"; if mv "$1" "$3"; then if mv "$2" "$1"; then rm -rf "$3"; else mv "$3" "$1"; fi; fi; if [ -n "$4" ]; then {open}; fi"#
+        r#"while kill -0 "$0" 2>/dev/null; do sleep 0.2; done; rm -rf "$3"; if e=$(mv "$1" "$3" 2>&1); then if e=$(mv "$2" "$1" 2>&1); then rm -rf "$3"; else mv "$3" "$1"; printf '%s\n' "$e" > "$5"; fi; else printf '%s\n' "$e" > "$5"; fi; if [ -n "$4" ]; then {open}; fi"#
     );
     let again = relaunch.map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-    ("sh".into(), vec!["-c".into(), script, pid.to_string(), install.to_string_lossy().to_string(), staged.to_string_lossy().to_string(), old.to_string_lossy().to_string(), again])
+    let s = |p: &Path| p.to_string_lossy().to_string();
+    ("sh".into(), vec!["-c".into(), script, pid.to_string(), s(&install), s(&staged), s(&old), again, s(report)])
 }
 
 /// What opens the app again after an update: the bundle on macOS, else the
@@ -691,23 +826,49 @@ pub fn relaunch_target(install: &Install, exe: &Path) -> PathBuf {
     }
 }
 
-/// Start the helper (detached). Called by the app as it quits.
-pub fn spawn_apply(ready: &Ready, relaunch: Option<&Path>) -> Result<()> {
-    let (program, args) = apply_command(ready, std::process::id(), relaunch, os());
-    let mut cmd = std::process::Command::new(program);
-    cmd.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+/// Start the helper (detached) and note the version it puts in place, so
+/// the next start can tell whether it did. Called by the app as it quits.
+pub fn spawn_apply(ready: &Ready, relaunch: Option<&Path>, config_dir: &Path) -> Result<()> {
+    std::fs::create_dir_all(updates_dir(config_dir))?;
+    let report = apply_error_file(config_dir);
+    let _ = std::fs::remove_file(&report);
+    std::fs::write(applying_file(config_dir), serde_json::to_string(&Applying { version: ready.version.clone() })?)?;
+    let (program, args) = apply_command(ready, std::process::id(), relaunch, os(), &report);
+    spawn_helper(&program, &args).inspect_err(|e| {
+        let _ = std::fs::write(&report, format!("{e:#}"));
+    })
+}
+
+/// Start `program` with `args` so it outlives this process: its own
+/// process group (session on Unix), working in the temp folder (a process
+/// working in the install folder keeps Windows from moving it).
+fn spawn_helper(program: &str, args: &[String]) -> Result<()> {
+    use std::process::{Command, Stdio};
+    let make = || {
+        let mut cmd = Command::new(program);
+        cmd.args(args).current_dir(std::env::temp_dir()).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        cmd
+    };
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt as _;
-        // CREATE_NO_WINDOW | DETACHED_PROCESS
-        cmd.creation_flags(0x0800_0000 | 0x0000_0008);
+        // A hidden console of its own (CREATE_NO_WINDOW), not none:
+        // Windows PowerShell started with DETACHED_PROCESS exits at once
+        // without running its command. Out of the app's job when allowed.
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
+        make()
+            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB)
+            .spawn()
+            .or_else(|_| make().creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP).spawn())
+            .context("update helper")?;
     }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt as _;
-        cmd.process_group(0);
+        make().process_group(0).spawn().context("update helper")?;
     }
-    cmd.spawn().context("update helper")?;
     Ok(())
 }
 
@@ -932,7 +1093,7 @@ mod tests {
         let install = Install::WindowsInstaller { dir: cfg.join("app") };
         let fake = Fake::new(&[("https://dl/setup.exe", body)]);
         let r = stage(&fake, &offer, &install, "windows-x86_64", &cfg).unwrap().unwrap();
-        assert!(matches!(&r.step, Step::Installer { setup } if setup.is_file()));
+        assert!(matches!(&r.step, Step::Installer { setup, dir: Some(d) } if setup.is_file() && d == &cfg.join("app")));
         assert_eq!(ready(&cfg, "0.1.0"), Some(r.clone()));
         assert_eq!(ready(&cfg, "9.0.0"), None);
         forget_ready(&cfg);
@@ -948,23 +1109,223 @@ mod tests {
 
     #[test]
     fn apply_command_waits_then_installs() {
-        let r = Ready { version: "0.2.0".into(), step: Step::Installer { setup: PathBuf::from(r"C:\cfg\updates\cosmo-0.2.0-setup.exe") } };
-        let (prog, args) = apply_command(&r, 42, Some(Path::new(r"C:\Apps\Cosmo's\cosmo-desktop.exe")), "windows");
-        assert_eq!(prog, "powershell");
+        let report = Path::new(r"C:\cfg\updates\apply-error.txt");
+        let r = Ready { version: "0.2.0".into(), step: Step::Installer { setup: PathBuf::from(r"C:\cfg\updates\cosmo-0.2.0-setup.exe"), dir: Some(PathBuf::from(r"C:\Apps\Cosmo's")) } };
+        let (prog, args) = apply_command(&r, 42, Some(Path::new(r"C:\Apps\Cosmo's\cosmo-desktop.exe")), "windows", report);
+        assert!(prog.to_lowercase().ends_with("powershell.exe"), "{prog}");
         let script = args.last().unwrap();
-        assert!(script.starts_with("Wait-Process -Id 42"));
-        assert!(script.contains(r"Start-Process -FilePath 'C:\cfg\updates\cosmo-0.2.0-setup.exe' -ArgumentList '/S' -Wait"));
+        assert!(script.contains("Wait-Process -Id 42 "));
+        assert!(script.contains(r"Start-Process -FilePath 'C:\cfg\updates\cosmo-0.2.0-setup.exe' -ArgumentList '/S' -Wait -PassThru"));
+        // A program of the install still running is set aside first.
+        assert!(script.contains(r"$dir = 'C:\Apps\Cosmo''s'") && script.contains("Set-Aside $_.FullName"));
+        // What went wrong is written down, then the app opens again.
+        assert!(script.contains(r"[IO.File]::WriteAllText('C:\cfg\updates\apply-error.txt', $e)"));
         assert!(script.ends_with(r"Start-Process -FilePath 'C:\Apps\Cosmo''s\cosmo-desktop.exe'"));
-        let (_, args) = apply_command(&r, 42, None, "windows");
+        let (_, args) = apply_command(&r, 42, None, "windows", report);
         assert!(!args.last().unwrap().contains("cosmo-desktop.exe"));
+        // A ready.json written before the install folder was recorded still reads.
+        let old: Ready = serde_json::from_str(r#"{"version":"0.2.0","step":{"kind":"installer","setup":"C:/s.exe"}}"#).unwrap();
+        assert_eq!(old.step, Step::Installer { setup: PathBuf::from("C:/s.exe"), dir: None });
         let swap = Ready { version: "0.2.0".into(), step: Step::Replace { install: PathBuf::from("/Applications/Cosmo.app"), staged: PathBuf::from("/Applications/Cosmo.app.new") } };
-        let (prog, args) = apply_command(&swap, 7, Some(Path::new("/Applications/Cosmo.app")), "macos");
+        let (prog, args) = apply_command(&swap, 7, Some(Path::new("/Applications/Cosmo.app")), "macos", Path::new("/cfg/updates/apply-error.txt"));
         assert_eq!(prog, "sh");
-        assert!(args[1].contains("kill -0") && args[1].contains("mv \"$1\" \"$3\"") && args[1].contains("open \"$4\""));
+        assert!(args[1].contains("kill -0") && args[1].contains("mv \"$1\" \"$3\"") && args[1].contains("open \"$4\"") && args[1].contains("> \"$5\""));
         let old = beside(Path::new("/Applications/Cosmo.app"), ".old").to_string_lossy().to_string();
-        assert_eq!(&args[2..], ["7", "/Applications/Cosmo.app", "/Applications/Cosmo.app.new", old.as_str(), "/Applications/Cosmo.app"]);
-        let (_, args) = apply_command(&swap, 7, None, "linux");
-        assert_eq!(args.last().unwrap(), "");
+        assert_eq!(&args[2..], ["7", "/Applications/Cosmo.app", "/Applications/Cosmo.app.new", old.as_str(), "/Applications/Cosmo.app", "/cfg/updates/apply-error.txt"]);
+        let (_, args) = apply_command(&swap, 7, None, "linux", Path::new("/r"));
+        assert_eq!(args[args.len() - 2], "");
+    }
+
+    #[test]
+    fn a_failed_apply_is_reported_once() {
+        let cfg = std::env::temp_dir().join(format!("cosmo-update-applied-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cfg);
+        assert_eq!(take_applied(&cfg, "0.1.0"), None);
+        std::fs::create_dir_all(updates_dir(&cfg)).unwrap();
+        let write = |error: &str| {
+            std::fs::write(applying_file(&cfg), r#"{"version":"0.2.0"}"#).unwrap();
+            if !error.is_empty() {
+                std::fs::write(apply_error_file(&cfg), error).unwrap();
+            }
+        };
+        // Still the old version: it did not apply, with the helper's reason.
+        write("Access to the path is denied.\r\n");
+        assert_eq!(take_applied(&cfg, "0.1.0"), Some(Applied { version: "0.2.0".into(), ok: false, error: "Access to the path is denied.".into() }));
+        assert_eq!(take_applied(&cfg, "0.1.0"), None, "told once");
+        // No reason written (the helper never ran): still a failure.
+        write("");
+        assert!(matches!(take_applied(&cfg, "0.1.0"), Some(Applied { ok: false, ref error, .. }) if error.is_empty()));
+        // The new version runs: it applied.
+        write("");
+        assert_eq!(take_applied(&cfg, "0.2.0"), Some(Applied { version: "0.2.0".into(), ok: true, error: String::new() }));
+        assert!(!apply_error_file(&cfg).exists() && !applying_file(&cfg).exists());
+        let _ = std::fs::remove_dir_all(&cfg);
+    }
+
+    #[test]
+    fn set_aside_files_are_swept() {
+        let dir = std::env::temp_dir().join(format!("cosmo-update-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["cosmo.exe", "cosmo.exe.638700000000000000.replaced", "notes.old"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        sweep_set_aside(&dir);
+        let mut left: Vec<String> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        left.sort();
+        assert_eq!(left, ["cosmo.exe", "notes.old"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The Windows helper, run for real against a scratch install.
+    #[cfg(windows)]
+    mod windows_helper {
+        use super::*;
+        use std::process::{Command, Stdio};
+
+        fn scratch(name: &str) -> PathBuf {
+            let dir = std::env::temp_dir().join(format!("cosmo-update-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            dir
+        }
+
+        /// A process id that has already ended.
+        fn ended_pid() -> u32 {
+            let mut c = Command::new("cmd.exe").args(["/c", "exit"]).stdout(Stdio::null()).spawn().unwrap();
+            let pid = c.id();
+            c.wait().unwrap();
+            pid
+        }
+
+        /// Run the helper script to its end (no relaunch).
+        fn run(ready: &Ready, report: &Path) {
+            let (program, args) = apply_command(ready, ended_pid(), None, "windows", report);
+            let out = Command::new(program).args(args).stdin(Stdio::null()).output().unwrap();
+            assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+
+        /// `ping` copied into the install as `cosmo.exe` and kept running
+        /// (an agent's `cosmo` command), working in the install folder.
+        fn busy(install: &Path) -> std::process::Child {
+            let exe = install.join("cosmo.exe");
+            std::fs::copy(PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join(r"System32\PING.EXE"), &exe).unwrap();
+            Command::new(&exe).args(["-n", "60", "127.0.0.1"]).current_dir(install).stdout(Stdio::null()).spawn().unwrap()
+        }
+
+        fn names(dir: &Path) -> Vec<String> {
+            let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+            v.sort();
+            v
+        }
+
+        #[test]
+        fn folder_is_swapped_whole() {
+            let root = scratch("swap");
+            let (install, staged) = (root.join("cosmo"), root.join("cosmo.new"));
+            std::fs::create_dir_all(&install).unwrap();
+            std::fs::create_dir_all(&staged).unwrap();
+            std::fs::write(install.join("version.txt"), "old").unwrap();
+            std::fs::write(install.join("gone.txt"), "old only").unwrap();
+            std::fs::write(staged.join("version.txt"), "new").unwrap();
+            let report = root.join("report.txt");
+            run(&Ready { version: "9.0.0".into(), step: Step::Replace { install: install.clone(), staged: staged.clone() } }, &report);
+            assert!(!report.exists(), "{:?}", std::fs::read_to_string(&report));
+            assert_eq!(std::fs::read_to_string(install.join("version.txt")).unwrap(), "new");
+            assert!(!install.join("gone.txt").exists() && !staged.exists() && !beside(&install, ".old").exists());
+            let _ = std::fs::remove_dir_all(&root);
+        }
+
+        #[test]
+        fn folder_in_use_is_replaced_file_by_file() {
+            let root = scratch("inuse");
+            let (install, staged) = (root.join("cosmo"), root.join("cosmo.new"));
+            std::fs::create_dir_all(&install).unwrap();
+            std::fs::create_dir_all(&staged).unwrap();
+            std::fs::write(install.join("version.txt"), "old").unwrap();
+            std::fs::write(staged.join("version.txt"), "new").unwrap();
+            std::fs::write(staged.join("cosmo.exe"), "new cli").unwrap();
+            let mut agent = busy(&install);
+            let report = root.join("report.txt");
+            run(&Ready { version: "9.0.0".into(), step: Step::Replace { install: install.clone(), staged: staged.clone() } }, &report);
+            assert!(!report.exists(), "{:?}", std::fs::read_to_string(&report));
+            assert_eq!(std::fs::read_to_string(install.join("version.txt")).unwrap(), "new");
+            assert_eq!(std::fs::read_to_string(install.join("cosmo.exe")).unwrap(), "new cli");
+            let aside: Vec<String> = names(&install).into_iter().filter(|n| n.ends_with(SET_ASIDE)).collect();
+            assert_eq!(aside.len(), 1, "the running program is set aside: {:?}", names(&install));
+            assert!(!staged.exists());
+            sweep_set_aside(&install);
+            assert_eq!(names(&install).len(), 3, "still running: it stays");
+            let _ = agent.kill();
+            let _ = agent.wait();
+            sweep_set_aside(&install);
+            assert_eq!(names(&install), ["cosmo.exe", "version.txt"]);
+            let _ = std::fs::remove_dir_all(&root);
+        }
+
+        #[test]
+        fn a_folder_with_an_open_file_is_never_half_moved() {
+            use std::os::windows::fs::OpenOptionsExt as _;
+            let root = scratch("open");
+            let (install, staged) = (root.join("cosmo"), root.join("cosmo.new"));
+            std::fs::create_dir_all(&install).unwrap();
+            std::fs::create_dir_all(&staged).unwrap();
+            for f in ["LICENSE", "cosmo-desktop.exe", "cosmo.exe"] {
+                std::fs::write(install.join(f), format!("old {f}")).unwrap();
+                std::fs::write(staged.join(f), format!("new {f}")).unwrap();
+            }
+            // Another program holds a file open without sharing it.
+            let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(install.join("LICENSE")).unwrap();
+            let report = root.join("report.txt");
+            run(&Ready { version: "9.0.0".into(), step: Step::Replace { install: install.clone(), staged: staged.clone() } }, &report);
+            drop(held);
+            assert!(report.exists(), "a failure is written down");
+            // The install keeps every file and the old app; nothing went to .old.
+            assert_eq!(names(&install), ["LICENSE", "cosmo-desktop.exe", "cosmo.exe"]);
+            assert_eq!(std::fs::read_to_string(install.join("cosmo-desktop.exe")).unwrap(), "old cosmo-desktop.exe");
+            assert_eq!(std::fs::read_to_string(install.join("LICENSE")).unwrap(), "old LICENSE");
+            assert!(!beside(&install, ".old").exists());
+            // What was not used stays staged, to try again.
+            assert!(staged.join("cosmo-desktop.exe").exists());
+            let _ = std::fs::remove_dir_all(&root);
+        }
+
+        #[test]
+        fn a_failure_is_written_down() {
+            let root = scratch("fail");
+            let install = root.join("cosmo");
+            std::fs::create_dir_all(&install).unwrap();
+            std::fs::write(install.join("version.txt"), "old").unwrap();
+            let report = root.join("report.txt");
+            run(&Ready { version: "9.0.0".into(), step: Step::Replace { install: install.clone(), staged: root.join("missing.new") } }, &report);
+            assert!(std::fs::read_to_string(&report).unwrap().contains("gone"));
+            assert_eq!(std::fs::read_to_string(install.join("version.txt")).unwrap(), "old");
+            // A setup that fails: the program set aside for it comes back.
+            let mut agent = busy(&install);
+            let setup = root.join("setup.cmd");
+            std::fs::write(&setup, "@exit /b 2\r\n").unwrap();
+            run(&Ready { version: "9.0.0".into(), step: Step::Installer { setup, dir: Some(install.clone()) } }, &report);
+            assert!(std::fs::read_to_string(&report).unwrap().contains("exit code 2"));
+            assert_eq!(names(&install), ["cosmo.exe", "version.txt"]);
+            let _ = agent.kill();
+            let _ = agent.wait();
+            let _ = std::fs::remove_dir_all(&root);
+        }
+
+        #[test]
+        fn the_helper_runs_after_spawning() {
+            // Started the way the app starts it, PowerShell runs its command.
+            let root = scratch("spawn");
+            let done = root.join("done.txt");
+            let script = format!("Set-Content -LiteralPath {} -Value ran", ps_quote(&done));
+            spawn_helper(&powershell().to_string_lossy(), &["-NoProfile".into(), "-NonInteractive".into(), "-WindowStyle".into(), "Hidden".into(), "-Command".into(), script]).unwrap();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while !done.exists() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            assert!(done.exists(), "the helper did not run its command");
+            let _ = std::fs::remove_dir_all(&root);
+        }
     }
 
     #[test]

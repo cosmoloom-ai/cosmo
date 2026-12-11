@@ -53,6 +53,8 @@ pub struct Updater {
     relaunch: bool,
     /// The version a "available" notice was shown for (once each).
     told: Option<String>,
+    /// The last run's update did not apply: what to say about it.
+    apply_failed: Option<String>,
     _clock: Option<Task<()>>,
 }
 
@@ -81,6 +83,9 @@ impl Updater {
         let live = up::enabled() && !cfg!(test);
         let install = up::detect_install(&up::Surroundings::here(), up::os());
         let dir = AppConfig::dir();
+        // The update the last run left to be put in place: did it apply?
+        let applied = if live { up::take_applied(&dir, up::CURRENT) } else { None };
+        let mut apply_failed = None;
         let ready = if live { up::ready(&dir, up::CURRENT) } else { None };
         if live && ready.is_none() {
             // Installed (or given up): what was downloaded for it goes.
@@ -89,6 +94,36 @@ impl Updater {
             if let Install::Folder { dir: root } | Install::MacBundle { app: root } = &install {
                 let _ = std::fs::remove_dir_all(up::beside(root, ".old"));
             }
+        }
+        if live && let Install::Folder { dir: root } | Install::WindowsInstaller { dir: root } = &install {
+            // Programs the update set aside while they still ran.
+            up::sweep_set_aside(root);
+        }
+        if let Some(a) = applied {
+            if a.ok {
+                if !a.error.is_empty() {
+                    cosmo_core::store::log_warn(&format!("update to {}: {}", a.version, a.error));
+                }
+            } else {
+                // Not silent: the log says why, a toast says it did not apply
+                // (a still-staged update is offered again).
+                let why = if a.error.is_empty() { t("update.apply_failed_unknown") } else { a.error.trim_end_matches('.').to_string() };
+                cosmo_core::store::log_warn(&format!("update to {} did not apply ({} still runs): {why}", a.version, up::CURRENT));
+                apply_failed = Some(tf("update.apply_failed", &[("version", &a.version), ("current", up::CURRENT), ("error", &why)]));
+            }
+        }
+        if let Some(text) = apply_failed.clone() {
+            // Once the window is up (a toast at start would be gone before
+            // it shows); Settings › Updates keeps saying it.
+            let state = state.clone();
+            cx.spawn(async move |_, cx| {
+                cx.background_executor().timer(Duration::from_secs(3)).await;
+                state.update(cx, |s, cx| {
+                    s.toast(text, true);
+                    cx.notify();
+                });
+            })
+            .detach();
         }
         let clock = live.then(|| {
             cx.spawn(async move |this, cx| {
@@ -112,6 +147,7 @@ impl Updater {
             install,
             relaunch: false,
             told: None,
+            apply_failed,
             _clock: clock,
         }
     }
@@ -327,6 +363,11 @@ pub fn on_quit(cx: &mut App) {
     if cfg!(test) || !up::enabled() {
         return;
     }
+    // One helper per run, however often quitting is reported.
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     let Some(u) = get(cx) else { return };
     let (ready, relaunch, install, auto) = {
         let u = u.read(cx);
@@ -338,7 +379,8 @@ pub fn on_quit(cx: &mut App) {
     }
     let exe = up::Surroundings::here().exe;
     let again = relaunch.then(|| up::relaunch_target(&install, &exe));
-    if let Err(e) = up::spawn_apply(&ready, again.as_deref()) {
+    STARTED.store(true, std::sync::atomic::Ordering::Relaxed);
+    if let Err(e) = up::spawn_apply(&ready, again.as_deref(), &AppConfig::dir()) {
         cosmo_core::store::log_warn(&format!("update: {e:#}"));
     }
 }
@@ -381,7 +423,7 @@ impl UpdatesSettings {
             Phase::Manual => tf("update.manual", &[("version", &v)]),
             Phase::Held(until) => tf("update.held", &[("version", &v), ("date", &day(*until))]),
             Phase::Downloading => tf("update.downloading", &[("version", &v)]),
-            Phase::Ready => tf("update.ready", &[("version", &v)]),
+            Phase::Ready => u.apply_failed.clone().unwrap_or_else(|| tf("update.ready", &[("version", &v)])),
             Phase::Failed(e) if e.is_empty() => t("update.failed"),
             Phase::Failed(e) => tf("update.check_failed", &[("error", e)]),
         }
