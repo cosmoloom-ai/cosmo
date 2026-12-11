@@ -9,9 +9,9 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, QUICK, SEMIBOLD, btn, btnIcon, col, enter, fade, hit, ico, modal, modalFooter, probe, row, seg, segmented, shield, tag } from "../lib/kit.js";
+import { BASE, QUICK, SEMIBOLD, btn, btnIcon, col, enter, fade, hit, ico, modal, modalFooter, probe, row, seg, segmented, shield, tag, toggle, withTip } from "../lib/kit.js";
 import { logo } from "../lib/shell.js";
-import { focusPoint, tip, toggle, view } from "../lib/tasks.js";
+import { focusPoint, view } from "../lib/tasks.js";
 
 export default class Onboarding extends Surface {
   do(op, args) {
@@ -105,7 +105,7 @@ export default class Onboarding extends Surface {
           .child(div().flex_1())
           .when(on, (d) => d.child(ico("circle-check", 14, p.accent_text))),
       )
-      .when(!!body, (d) => d.child(div().text_size(12).line_height("17px").text_color(p.fg3).whitespace_normal().child(body)))
+      .when(!!body, (d) => d.child(div().text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(body)))
       .on_click(onClick);
   }
 
@@ -114,7 +114,7 @@ export default class Onboarding extends Surface {
   }
 
   hint(text, p) {
-    return div().text_size(12).line_height("17px").text_color(p.fg3).whitespace_normal().child(text);
+    return div().text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(text);
   }
 
   body(s, th) {
@@ -156,7 +156,7 @@ export default class Onboarding extends Surface {
             row()
               .gap(10)
               .child(btnIcon("ob-skills", "sparkles", t("onboarding.skills_install"), "primary", false, th).when(s.installing, (d) => d.opacity(0.6)).on_click(() => this.do("skills")))
-              .child(tip("ob-skills-state", s.skills, tag(s.skills, s.skills_tone, p).flex_shrink(1).min_w_0().overflow_hidden(), "shrink")),
+              .child(withTip(tag(s.skills, s.skills_tone, p).flex_shrink(1).min_w_0().overflow_hidden(), s.skills)),
           );
       default:
         return col()

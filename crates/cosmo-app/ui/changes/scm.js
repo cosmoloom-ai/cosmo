@@ -7,8 +7,8 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, field, hit, ico, iconButton, row, sectionLabel, tag, withTip } from "../lib/kit.js";
-import { checkBox, dots, floatMenu, guarded, mitem, mlabel, mrow, msep, muted, nums, shutBy } from "../lib/session.js";
+import { MEDIUM, SEMIBOLD, btn, btnIcon, checkBox, col, dots, field, floatMenu, hit, ico, iconButton, menuLabel, menuRow, menuSep, muted, row, sectionLabel, tag, withTip } from "../lib/kit.js";
+import { guarded, nums, shutBy } from "../lib/session.js";
 
 /** A menu whose open state Rust keeps: shown under its trigger. */
 export function rustMenu(view, cx, key, open, items, width, th, closeOp) {
@@ -54,8 +54,8 @@ export function commitArea(view, cx, c, th) {
   ).on_click(() => guarded(view, "sc-menu", () => op("more")));
   const items = c.menu.map((m) =>
     m.sep
-      ? msep(p)
-      : mrow(m.id, null, m.label, th)
+      ? menuSep(p)
+      : menuRow(m.id, null, m.label, th.colors)
           .when(!m.on, (d) => d.opacity(0.45))
           .on_click(() => {
             if (m.on) op(m.op);
@@ -119,7 +119,7 @@ export function commitArea(view, cx, c, th) {
     )
     .child(message)
     .child(col().child(row().child(primary).child(chevron)).when(!!menu, (d) => d.child(menu)))
-    .when(!!c.error, (d) => d.child(div().text_size(12).line_height("17px").text_color(p.st_err).whitespace_normal().child(c.error)))
+    .when(!!c.error, (d) => d.child(div().text_size(12).line_height("18px").text_color(p.st_err).whitespace_normal().child(c.error)))
     .when(!!c.failure, (d) => d.child(failure(view, c.failure, th)));
 }
 
@@ -142,8 +142,8 @@ function branchMenu(view, cx, b, th) {
         }),
       ),
   ];
-  if (b.create) items.push(mrow("sc-br-create", "plus", b.create, th).on_click(() => view.op("branch_create", { name: b.query })));
-  b.list.forEach((x, i) => items.push(mitem(`sc-br-${i}`, x.name, x.on, th, () => view.op("branch_switch", { name: x.name }))));
+  if (b.create) items.push(menuRow("sc-br-create", "plus", b.create, th.colors).on_click(() => view.op("branch_create", { name: b.query })));
+  b.list.forEach((x, i) => items.push(menuRow(`sc-br-${i}`, null, x.name, th.colors, { selected: x.on }).on_click(() => view.op("branch_switch", { name: x.name }))));
   return rustMenu(view, cx, "sc-branches", true, items, 260, th, "branches_close");
 }
 
@@ -264,7 +264,7 @@ export function refs(view, r, th) {
 /** The review notes of this checkout; Send to agent. */
 export function notesShelf(view, cx, n, th) {
   const p = th.colors;
-  const items = [mlabel(t("notes.send_to"), p), ...n.agents.map((a, i) => mitem(`notes-to-${i}`, a.title, false, th, () => view.op("notes_to", { run: a.id }))), mrow("notes-new-agent", "plus", t("notes.new_agent"), th).on_click(() => view.op("notes_to", { run: null }))];
+  const items = [menuLabel(t("notes.send_to"), p), ...n.agents.map((a, i) => menuRow(`notes-to-${i}`, null, a.title, th.colors).on_click(() => view.op("notes_to", { run: a.id }))), menuRow("notes-new-agent", "plus", t("notes.new_agent"), th.colors).on_click(() => view.op("notes_to", { run: null }))];
   const send = col()
     .child(btnIcon("notes-send", "send", t("notes.send"), "secondary", true, th).when(n.open === 0, (d) => d.opacity(0.5)).on_click(() => guarded(view, "notes-menu", () => view.op("notes_menu"))))
     .when(n.menu, (d) => d.child(rustMenu(view, cx, "notes-menu", true, items, 240, th, "notes_menu_close")));
@@ -344,7 +344,7 @@ export function noteBox(view, d, th) {
 /** The Create PR composer (in place of the file list). */
 export function prComposer(view, cx, c, th) {
   const p = th.colors;
-  const bases = c.bases.map((b) => mitem(`sc-base-${b.name}`, b.name, b.on, th, () => view.op("base", { name: b.name })));
+  const bases = c.bases.map((b) => menuRow(`sc-base-${b.name}`, null, b.name, th.colors, { selected: b.on }).on_click(() => view.op("base", { name: b.name })));
   const basePick = col()
     .child(
       hit("sc-base")
@@ -375,7 +375,7 @@ export function prComposer(view, cx, c, th) {
       .cursor_pointer()
       .text_size(12)
       .text_color(p.fg2)
-      .child(checkBox(on, p))
+      .child(checkBox(on, th))
       .child(div().min_w_0().truncate().child(label))
       .on_click(() => view.op(opName));
   return div()
@@ -409,7 +409,7 @@ export function prComposer(view, cx, c, th) {
         .when(c.same, (d) => d.child(muted(t("sc.same_base"), p)))
         .child(toggle("sc-draft-toggle", c.draft, t("sc.draft"), "draft_toggle"))
         .when(!!c.stack, (d) => d.child(toggle("sc-stack-toggle", c.stack.on, c.stack.label, "stack_toggle")))
-        .when(!!c.error, (d) => d.child(div().text_size(12).line_height("17px").text_color(p.st_err).whitespace_normal().child(c.error)))
+        .when(!!c.error, (d) => d.child(div().text_size(12).line_height("18px").text_color(p.st_err).whitespace_normal().child(c.error)))
         .child(
           row()
             .gap(8)

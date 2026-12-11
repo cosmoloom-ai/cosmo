@@ -10,8 +10,8 @@
 import { Native, t } from "cosmo";
 import { div } from "gpui-kit";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, empty, field, fieldText, hit, ico, iconButton, row, seg, segmented, tag } from "../lib/kit.js";
-import { busy, code, labeled, muted, page } from "../lib/places.js";
+import { MEDIUM, SEMIBOLD, btn, btnIcon, busy, code, col, empty, field, fieldText, hit, ico, iconButton, labeled, muted, row, seg, segmented, tag } from "../lib/kit.js";
+import { page } from "../lib/places.js";
 
 export default class Screens extends Surface {
   render(_cx) {
@@ -83,7 +83,7 @@ export default class Screens extends Surface {
       .id(`screen-${c.name}`)
       .gap(8)
       .cursor_pointer()
-      .child(row().gap(6).child(div().text_size(12.5).font_weight(MEDIUM).text_color(p.fg).max_w(200).truncate().child(c.title)).child(tag(c.device, "accent", p)))
+      .child(row().gap(6).child(div().text_size(12).font_weight(MEDIUM).text_color(p.fg).max_w(200).truncate().child(c.title)).child(tag(c.device, "accent", p)))
       .child(
         div()
           .w(c.w)

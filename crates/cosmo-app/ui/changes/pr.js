@@ -6,8 +6,8 @@
 
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, field, hit, ico, iconButton, row, sectionLabel, seg, segmented, tag, withTip } from "../lib/kit.js";
-import { checkBox, dots, guarded, mitem, muted, nums, outcome, pathLabel, person } from "../lib/session.js";
+import { MEDIUM, SEMIBOLD, btn, btnIcon, checkBox, col, dots, field, hit, ico, iconButton, menuRow, muted, row, sectionLabel, seg, segmented, tag, withTip } from "../lib/kit.js";
+import { guarded, nums, outcome, pathLabel, person } from "../lib/session.js";
 import { rustMenu } from "./scm.js";
 
 /** The page (in place of the files; the PR file's diff beside it when wide). */
@@ -20,7 +20,7 @@ export function prPage(view, cx, m, th) {
       row()
         .items_start()
         .gap(8)
-        .child(div().flex_1().min_w_0().text_size(13).line_height("19px").font_weight(SEMIBOLD).text_color(p.fg).whitespace_normal().child(d.title))
+        .child(div().flex_1().min_w_0().text_size(13).line_height("20px").font_weight(SEMIBOLD).text_color(p.fg).whitespace_normal().child(d.title))
         .child(iconButton("sc-pr-open", "external-link", t("git.open_browser"), 24, 13, p).on_click(() => view.op("url", { url: d.url }))),
     )
     .child(
@@ -83,7 +83,7 @@ function actions(view, cx, d, th) {
   let r = row().flex_wrap().gap(6);
   if (a.busy) return r.child(dots("pr-acting", a.busy));
   if (a.merge) {
-    const items = a.merge.methods.map((label, i) => mitem(`pr-method-${i}`, label, false, th, () => view.op("merge", { i })));
+    const items = a.merge.methods.map((label, i) => menuRow(`pr-method-${i}`, null, label, th.colors).on_click(() => view.op("merge", { i })));
     r = r.child(
       col()
         .child(
@@ -262,7 +262,7 @@ function comment(view, d, g, i, th) {
     .border_color(g.on ? p.accent : p.card_line)
     .cursor_pointer()
     .hover((s) => s.bg(p.hover))
-    .child(div().pt(2).child(checkBox(g.on, p)))
+    .child(div().pt(2).child(checkBox(g.on, th)))
     .child(
       col()
         .flex_1()
@@ -278,7 +278,7 @@ function comment(view, d, g, i, th) {
             .when(g.outdated, (x) => x.child(tag(t("sc.outdated"), "neutral", p)))
             .when(g.resolved, (x) => x.child(tag(t("sc.resolved"), "ok", p))),
         )
-        .child(div().text_size(12).line_height("17px").text_color(p.fg).whitespace_normal().child(g.body))
+        .child(div().text_size(12).line_height("18px").text_color(p.fg).whitespace_normal().child(g.body))
         .when(!!g.replies, (x) => x.child(div().text_size(11).text_color(p.fg3).child(g.replies)))
         .child(reply),
     )
@@ -306,7 +306,7 @@ function files(view, m, d, th) {
         .when(!x.sel, (y) => y.hover((s) => s.bg(p.hover)))
         .when(x.viewed, (y) => y.opacity(0.6))
         .child(
-          withTip(div().id(`pr-viewed-${i}`).child(checkBox(x.viewed, p)), t("pr.viewed")).on_click((_e, cx) => {
+          withTip(div().id(`pr-viewed-${i}`).child(checkBox(x.viewed, th)), t("pr.viewed")).on_click((_e, cx) => {
             cx.stop_propagation();
             view.op("viewed", { path: x.path });
           }),
@@ -331,7 +331,7 @@ function timeline(view, d, th) {
     let e = col()
       .gap(4)
       .child(row().gap(6).text_size(11).text_color(p.fg3).child(person(it.actor, 16)).child(div().flex_none().font_weight(MEDIUM).text_color(p.fg2).child(it.actor)).child(div().min_w_0().truncate().child(it.event)).child(div().flex_none().child(it.when)));
-    if (it.detail) e = e.child(div().pl(22).text_size(12).line_height("17px").text_color(p.fg).whitespace_normal().child(it.detail));
+    if (it.detail) e = e.child(div().pl(22).text_size(12).line_height("18px").text_color(p.fg).whitespace_normal().child(it.detail));
     if (it.comment !== null && it.comment !== undefined) {
       let reacts = row()
         .pl(22)

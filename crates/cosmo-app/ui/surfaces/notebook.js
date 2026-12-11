@@ -17,8 +17,8 @@ import { div } from "gpui-kit";
 import { Scrollbar } from "gpui-base";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { btn, btnIcon, col, dot, empty, ico, probe, row, withAlpha } from "../lib/kit.js";
-import { iconBtn, menuRow, placeMenu, vsep } from "../lib/work.js";
+import { btn, btnIcon, col, dot, empty, floatMenu, ico, iconButton, menuRow, probe, row, withAlpha } from "../lib/kit.js";
+import { vsep } from "../lib/work.js";
 
 export default class Notebook extends Surface {
   do(op, args) {
@@ -59,56 +59,63 @@ export default class Notebook extends Surface {
 
   toolbar(s, th, cx) {
     const p = th.colors;
-    const pyMenu = s.py_menu && s.py_menu.length ? placeMenu(this, cx, "nb-py-menu", s.py_menu.map((py, i) => menuRow(`nb-py-${i}`, null, py.label, p, null, py.on).on_click(() => this.do("py", { i }))), 260, th, () => this.do("py_close")) : null;
-    return row()
-      .h(36)
-      .flex_none()
-      .px(12)
+    const pyMenu = s.py_menu && s.py_menu.length ? floatMenu(this, cx, "nb-py-menu", s.py_menu.map((py, i) => menuRow(`nb-py-${i}`, null, py.label, p, { trail: null, selected: py.on }).on_click(() => this.do("py", { i }))), 260, th, () => this.do("py_close"), { priority: 3 }) : null;
+    // The actions wrap onto a second line in a narrow pane (a 1000 px
+    // window with the sidebar open) instead of being squeezed or cut; the
+    // kernel's status and the Python picker keep their place on the right.
+    const actions = row()
+      .flex_1()
+      .min_w_0()
+      .flex_wrap()
       .gap(4)
-      .border_b_1()
-      .border_color(p.sheet_line)
-      .overflow_hidden()
       .child(btnIcon("nb-run-all", "play", t("nb.run_all"), "ghost", true, th).on_click(() => this.do("run_all")))
-      .child(iconBtn("nb-interrupt", "square", t("nb.interrupt"), 28, 13, p, () => this.do("interrupt")))
-      .child(iconBtn("nb-restart", "refresh-cw", t("nb.restart"), 28, 14, p, () => this.do("restart")))
+      .child(iconButton("nb-interrupt", "square", t("nb.interrupt"), 28, 13, p, () => this.do("interrupt")))
+      .child(iconButton("nb-restart", "refresh-cw", t("nb.restart"), 28, 14, p, () => this.do("restart")))
       .child(btn("nb-clear", t("nb.clear_outputs"), "ghost", true, th).on_click(() => this.do("clear")))
       .child(vsep(p))
       .child(btnIcon("nb-add-code", "plus", t("nb.code"), "ghost", true, th).on_click(() => this.do("add", { code: true })))
-      .child(btnIcon("nb-add-md", "plus", t("nb.markdown"), "ghost", true, th).on_click(() => this.do("add", { code: false })))
-      .child(div().flex_1())
-      .child(row().gap(6).min_w(0).flex_shrink(1).text_size(12).text_color(p.fg3).whitespace_nowrap().child(dot(p[s.tone] ?? p.fg4, 7)).child(div().min_w_0().truncate().child(s.status)).tooltip(s.status))
+      .child(btnIcon("nb-add-md", "plus", t("nb.markdown"), "ghost", true, th).on_click(() => this.do("add", { code: false })));
+    const status = row().gap(6).min_w_0().max_w(200).text_size(12).text_color(p.fg3).whitespace_nowrap().child(dot(p[s.tone] ?? p.fg4, 7)).child(div().min_w_0().truncate().child(s.status)).tooltip(s.status);
+    const python = col()
+      .flex_none()
       .child(
-        col()
-          .flex_shrink(1)
+        probe(div().id("nb-python"), "nb-python")
+          .h(28)
           .min_w(90)
-          .child(
-            probe(div().id("nb-python"), "nb-python")
-              .h(28)
-              .max_w(220)
-              .px(10)
-              .flex()
-              .flex_row()
-              .items_center()
-              .gap(6)
-              .rounded(6)
-              .cursor_pointer()
-              .text_size(12)
-              .text_color(p.fg)
-              .shadow([{ x: 0, y: 0, blur: 0, spread: 1, color: p.line_strong }])
-              .hover((d) => d.bg(p.hover))
-              .child(div().min_w_0().truncate().child(s.py_label))
-              .child(ico("chevron-down", 12, p.fg4))
-              .tooltip(s.py_label)
-              .on_click(() => this.do("py_menu")),
-          )
-          .when(!!pyMenu, (d) => d.child(pyMenu)),
-      );
+          .max_w(220)
+          .px(10)
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(6)
+          .rounded(6)
+          .cursor_pointer()
+          .text_size(12)
+          .text_color(p.fg)
+          .shadow([{ x: 0, y: 0, blur: 0, spread: 1, color: p.line_strong }])
+          .hover((d) => d.bg(p.hover))
+          .child(div().flex_1().min_w_0().truncate().child(s.py_label))
+          .child(ico("chevron-down", 12, p.fg4))
+          .tooltip(s.py_label)
+          .on_click(() => this.do("py_menu")),
+      )
+      .when(!!pyMenu, (d) => d.child(pyMenu));
+    return row()
+      .min_h(36)
+      .flex_none()
+      .px(12)
+      .py(4)
+      .gap(12)
+      .border_b_1()
+      .border_color(p.sheet_line)
+      .child(actions)
+      .child(row().flex_none().max_w("45%").gap(10).child(status).child(python));
   }
 
   banners(s, th) {
     const p = th.colors;
     const bar = (id) => probe(row().id(id), id).flex_none().px(16).py(8).gap(10).bg(p.bg_sunk).border_b_1().border_color(p.sheet_line).text_size(12).text_color(p.fg2);
-    const text = (x) => div().flex_1().min_w_0().line_height("17px").whitespace_normal().child(x);
+    const text = (x) => div().flex_1().min_w_0().line_height("18px").whitespace_normal().child(x);
     const out = [];
     if (s.trust) {
       out.push(
@@ -128,7 +135,7 @@ export default class Notebook extends Surface {
       );
     }
     if (s.notice) {
-      out.push(bar("nb-notice").child(text(s.notice)).child(iconBtn("nb-notice-x", "x", t("nb.dismiss"), 22, 12, p, () => this.do("notice_close"))));
+      out.push(bar("nb-notice").child(text(s.notice)).child(iconButton("nb-notice-x", "x", t("nb.dismiss"), 22, 12, p, () => this.do("notice_close"))));
     }
     return out;
   }
@@ -140,11 +147,11 @@ export default class Notebook extends Surface {
     const tools = row()
       .gap(2)
       .when(!c.selected, (d) => d.invisible().group_hover(group, (s) => s.visible()))
-      .when(c.code, (d) => d.child(iconBtn(`nb-run-${c.uid}`, "play", t("nb.run"), 24, 12, p, () => this.do("run", { uid: c.uid }))))
+      .when(c.code, (d) => d.child(iconButton(`nb-run-${c.uid}`, "play", t("nb.run"), 24, 12, p, () => this.do("run", { uid: c.uid }))))
       .child(btn(`nb-kind-${c.uid}`, t(c.code ? "nb.markdown" : "nb.code"), "ghost", true, th).on_click(() => this.do("kind", { uid: c.uid })))
-      .when(!c.first, (d) => d.child(iconBtn(`nb-up-${c.uid}`, "arrow-up", t("nb.move_up"), 24, 12, p, () => this.do("move", { uid: c.uid, by: -1 }))))
-      .when(!c.last, (d) => d.child(iconBtn(`nb-down-${c.uid}`, "arrow-down", t("nb.move_down"), 24, 12, p, () => this.do("move", { uid: c.uid, by: 1 }))))
-      .child(iconBtn(`nb-del-${c.uid}`, "delete", t("nb.delete"), 24, 12, p, () => this.do("delete", { uid: c.uid })));
+      .when(!c.first, (d) => d.child(iconButton(`nb-up-${c.uid}`, "arrow-up", t("nb.move_up"), 24, 12, p, () => this.do("move", { uid: c.uid, by: -1 }))))
+      .when(!c.last, (d) => d.child(iconButton(`nb-down-${c.uid}`, "arrow-down", t("nb.move_down"), 24, 12, p, () => this.do("move", { uid: c.uid, by: 1 }))))
+      .child(iconButton(`nb-del-${c.uid}`, "delete", t("nb.delete"), 24, 12, p, () => this.do("delete", { uid: c.uid })));
     return probe(div().id(group), group)
       .group(group)
       .flex()

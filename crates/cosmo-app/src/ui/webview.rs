@@ -41,6 +41,24 @@ impl Global for Registry {}
 thread_local! {
     /// Something is drawn over the window this frame.
     static COVERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Where the menus and pickers open now are (laid out this frame).
+    static MENUS: std::cell::RefCell<Vec<Bounds<Pixels>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A menu or picker floating over the window was laid out at `bounds` this
+/// frame (the `float` native): while one is open, the hover labels of what
+/// lies outside it do not show ([`outside_menu`]).
+pub fn note_menu(bounds: Bounds<Pixels>) {
+    MENUS.with(|m| m.borrow_mut().push(bounds));
+}
+
+/// A menu is open and `at` is not on it: a hover label there would cover
+/// the menu (a tab's label over its own context menu).
+pub fn outside_menu(at: Point<Pixels>) -> bool {
+    MENUS.with(|m| {
+        let m = m.borrow();
+        !m.is_empty() && !m.iter().any(|b| b.contains(&at))
+    })
 }
 
 /// Something is being drawn over the window this frame (a scrim, a modal, a
@@ -60,6 +78,7 @@ fn covered() -> bool {
 /// hidden.
 pub fn begin_frame(allowed: bool, cx: &mut App) {
     COVERED.with(|c| c.set(false));
+    MENUS.with(|m| m.borrow_mut().clear());
     let reg = cx.default_global::<Registry>();
     reg.allowed = allowed;
     reg.floats.clear();

@@ -10,8 +10,7 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, field, fieldText, hit, ico, row, sectionLabel, setField, tag } from "../lib/kit.js";
-import { busy, card, cut, glyph, muted, textField, tipButton, toggle } from "../lib/forms.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, card, col, cut, field, fieldText, hit, ico, iconButton, muted, row, sectionLabel, setField, tag, textField, toggle } from "../lib/kit.js";
 
 export function render(ctx) {
   const { view, th } = ctx;
@@ -49,7 +48,7 @@ function list(s, th, act) {
       .child(ico("server", 14, x.problem ? p.warn : p.accent))
       .child(
         lines(x.title, x.line, p, x.not_found ? tag(t("mcp.command_not_found"), "err", p) : null).child(
-          row().child(cut(x.summary, div().text_size(11.5).text_color(p.fg3))),
+          row().child(cut(x.summary, div().text_size(11).text_color(p.fg3))),
         ),
       )
       .child(ico("chevron-right", 14, p.fg3)),
@@ -59,7 +58,7 @@ function list(s, th, act) {
       .gap(8)
       .py(6)
       .child(ico("server", 14, p.fg3))
-      .child(lines(d.name, d.detail, p).child(row().child(cut(d.where, div().text_size(11.5).text_color(p.fg3)))))
+      .child(lines(d.name, d.detail, p).child(row().child(cut(d.where, div().text_size(11).text_color(p.fg3)))))
       .child(btn(`mcp-copy-${i}`, t("mcp.copy"), "ghost", true, th).on_click(() => act("copy", { key: d.key })));
     if (d.can_move) r = r.child(btn(`mcp-move-${i}`, t("mcp.move"), "secondary", true, th).on_click(() => act("ask_move", { key: d.key })));
     return col()
@@ -93,14 +92,14 @@ function list(s, th, act) {
   return col()
     .p(24)
     .gap(16)
-    .child(div().text_size(13).line_height("19px").text_color(p.fg2).whitespace_normal().child(t("mcp.intro")))
+    .child(div().text_size(13).line_height("20px").text_color(p.fg2).whitespace_normal().child(t("mcp.intro")))
     .child(
       row()
         .gap(8)
         .child(btnIcon("mcp-add", "plus", t("mcp.add_server"), "primary", false, th).on_click(() => act("show_add")))
         .child(div().flex_1())
-        .when(s.busy, (d) => d.child(busy("mcp", t("mcp.working"))))
-        .child(tipButton("mcp-refresh", "refresh-cw", t("mcp.refresh"), 28, 16, p, () => act("refresh"))),
+        .when(s.busy, (d) => d.child(busy(t("mcp.working"), p, "mcp")))
+        .child(iconButton("mcp-refresh", "refresh-cw", t("mcp.refresh"), 28, 16, p, () => act("refresh"))),
     )
     .child(
       col()
@@ -170,7 +169,7 @@ function serverPage(view, sv, th, act) {
   const agents = sv.agents.map((a) =>
     row()
       .gap(10)
-      .child(glyph(`mcp-a-${a.key}`, a.agent, 16))
+      .child(agentGlyph(a.agent, 16, `mcp-a-${a.key}`))
       .child(div().flex_1().min_w_0().truncate().text_size(13).text_color(p.fg).child(a.label))
       .child(toggle(`mcp-agent-${a.key}`, a.on, th, () => act("agent", { key: a.key }))),
   );
@@ -189,7 +188,7 @@ function serverPage(view, sv, th, act) {
       .child(div().flex_1().min_w_0().text_size(13).text_color(p.fg).whitespace_normal().child(t("mcp.later")))
       .child(toggle("mcp-ws-later", sv.later, th, () => act("later"))),
   );
-  const label = (text) => div().w(110).flex_none().text_size(12.5).text_color(p.fg2).child(text);
+  const label = (text) => div().w(110).flex_none().text_size(12).text_color(p.fg2).child(text);
   const launch = [
     row().gap(10).child(label(t("mcp.name"))).child(textField(view, "mcp-name", { value: sv.name, rev: sv.rev, placeholder: t("mcp.name") })),
     row()
@@ -202,7 +201,7 @@ function serverPage(view, sv, th, act) {
         .gap(10)
         .child(div().w(110).flex_none().flex().child(cut(v.key, div().font_family(th.fonts.mono).text_size(12).text_color(p.fg))))
         .child(textField(view, `mcp-val-${v.key}`, { value: v.value, rev: sv.rev, masked: true, placeholder: t("mcp.value_saved") }))
-        .child(tipButton(`mcp-val-x-${i}`, "x", t("common.remove"), 28, 14, p, () => act("value_remove", { key: v.key }))),
+        .child(iconButton(`mcp-val-x-${i}`, "x", t("common.remove"), 28, 14, p, () => act("value_remove", { key: v.key }))),
     ),
     row()
       .gap(10)

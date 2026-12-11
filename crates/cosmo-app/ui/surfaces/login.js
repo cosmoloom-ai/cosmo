@@ -13,22 +13,20 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { SEMIBOLD, SLOW, btn, btnIcon, col, enter, hit, ico, modal, modalFooter, row, tag } from "../lib/kit.js";
-import { modalHeader } from "../lib/shell.js";
-import { busy, cut, glyph, tipButton } from "../lib/forms.js";
+import { SEMIBOLD, SLOW, agentGlyph, btn, btnIcon, busy, col, cut, enter, hit, ico, iconButton, modal, modalFooter, modalHeader, row, tag } from "../lib/kit.js";
 
 export default class Login extends Surface {
   render(cx) {
     const th = this.theme();
     const p = th.colors;
     const s = this.props();
-    const close = tipButton("login-close", "x", t("common.close"), 28, 14, p, () => this.emit("close"));
+    const close = iconButton("login-close", "x", t("common.close"), 28, 14, p, () => this.emit("close"));
     const hint = row()
       .px(20)
       .py(10)
       .gap(10)
       .child(ico("info", 14, p.fg3))
-      .child(div().flex_1().min_w_0().text_size(12).line_height("17px").text_color(p.fg2).whitespace_normal().child(s.hint ?? ""))
+      .child(div().flex_1().min_w_0().text_size(12).line_height("18px").text_color(p.fg2).whitespace_normal().child(s.hint ?? ""))
       .when(!!s.slash, (d) => d.child(btnIcon("login-type", "keyboard", t("login.type", { command: s.slash ?? "" }), "secondary", true, th).on_click(() => this.emit("type"))));
     // The link to open and the code to enter.
     const link = s.url
@@ -37,7 +35,7 @@ export default class Login extends Surface {
           .child(ico("link", 13, p.fg3))
           .child(cut(s.url, div().font_family(th.fonts.mono).text_size(12).text_color(p.fg2)))
           .child(btnIcon("login-open-url", "external-link", t("login.open_browser"), "primary", true, th).on_click(() => this.emit("open_url")))
-          .child(tipButton("login-copy-url", s.copied === "url" ? "check" : "copy", t("login.copy_link"), 24, 13, p, () => this.emit("copy_url")))
+          .child(iconButton("login-copy-url", s.copied === "url" ? "check" : "copy", t("login.copy_link"), 24, 13, p, () => this.emit("copy_url")))
       : null;
     const code = s.code
       ? row()
@@ -65,10 +63,10 @@ export default class Login extends Surface {
             .when(!!code, (d) => d.child(code))
         : null;
     let body = null;
-    if (s.error) body = div().px(20).py(16).text_size(13).line_height("19px").text_color(p.st_err).whitespace_normal().child(s.error);
+    if (s.error) body = div().px(20).py(16).text_size(13).line_height("20px").text_color(p.st_err).whitespace_normal().child(s.error);
     else if (s.terminal) body = div().mx(20).flex_1().min_h(240).flex().flex_col().child(Native.new("login-terminal", { kind: "login_terminal" }));
     const outcome = s.busy
-      ? busy("login", s.busy)
+      ? busy(s.busy, p, "login")
       : row()
           .gap(8)
           .min_w_0()
@@ -86,7 +84,7 @@ export default class Login extends Surface {
       .id("login-panel-card")
       .w(760)
       .h(560)
-      .child(modalHeader(s.title ?? "", glyph("login", s.agent, 18), [], close, p))
+      .child(modalHeader(s.title ?? "", agentGlyph(s.agent, 18, "login"), [], close, p))
       .child(hint)
       .when(!!found, (d) => d.child(found))
       .child(col().flex_1().min_h_0().pb(12).when(!!body, (d) => d.child(body)))

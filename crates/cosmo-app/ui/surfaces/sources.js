@@ -13,8 +13,8 @@
 import { Native, t } from "cosmo";
 import { div } from "gpui-kit";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, empty, field, fieldText, hit, ico, iconButton, row, sectionLabel, seg, segmented, tag } from "../lib/kit.js";
-import { busy, chip, cut, floatMenu, mitem, muted, pick, toggleMenu } from "../lib/places.js";
+import { MEDIUM, SEMIBOLD, btn, btnIcon, busy, chip, col, cutText, empty, field, fieldText, hit, ico, iconButton, menuRow, muted, row, sectionLabel, seg, segmented, tag } from "../lib/kit.js";
+import { pick, toggleMenu, viewMenu } from "../lib/places.js";
 
 function person(name, size) {
   return Native.new(`person-${name}-${size}`, { kind: "place_person", name, size });
@@ -72,7 +72,7 @@ export default class Sources extends Surface {
   dropdown(dd, th, cx) {
     const p = th.colors;
     let c = col().flex_none().child(chip(`dd-${dd.key}`, dd.label, null, true, p).child(ico("chevron-down", 12, p.fg4)).on_click((_e, cx) => toggleMenu(this, dd.key, cx)));
-    if (this.menu === dd.key) c = c.child(floatMenu(this, cx, dd.key, dd.items.map((it) => mitem(it.id, it.label, it.on, th).on_click(pick(this, () => this.do(it.op, it.arg)))), dd.width, th));
+    if (this.menu === dd.key) c = c.child(viewMenu(this, cx, dd.key, dd.items.map((it) => menuRow(it.id, null, it.label, th.colors, { selected: it.on }).on_click(pick(this, () => this.do(it.op, it.arg)))), dd.width, th));
     return c;
   }
 
@@ -189,7 +189,7 @@ export default class Sources extends Surface {
               .when(r.sel, (d) => d.bg(p.sel))
               .when(!r.sel, (d) => d.hover((x) => x.bg(p.hover)))
               .child(ico(r.icon, 16, p[r.color] ?? p.fg3))
-              .child(col().flex_1().min_w_0().gap(2).child(cut(r.title, p)).child(row().gap(6).min_w_0().overflow_hidden().text_size(12).text_color(p.fg3).children(r.meta.map((m) => this.meta(m, th)))))
+              .child(col().flex_1().min_w_0().gap(2).child(cutText(r.title, p)).child(row().gap(6).min_w_0().overflow_hidden().text_size(12).text_color(p.fg3).children(r.meta.map((m) => this.meta(m, th)))))
               .on_click(() => this.do(r.op, r.arg)),
           ),
         );
@@ -230,7 +230,7 @@ export default class Sources extends Surface {
                       .items_start()
                       .gap(6)
                       .child(div().pt(2).child(ico(k.icon, 13, p[k.color] ?? p.fg3)))
-                      .child(col().flex_1().min_w_0().gap(2).child(div().text_size(12).line_height("17px").text_color(p.fg).whitespace_normal().child(k.title)).when(!!k.meta, (d) => d.child(div().text_size(11).text_color(p.fg3).truncate().child(k.meta))))
+                      .child(col().flex_1().min_w_0().gap(2).child(div().text_size(12).line_height("18px").text_color(p.fg).whitespace_normal().child(k.title)).when(!!k.meta, (d) => d.child(div().text_size(11).text_color(p.fg3).truncate().child(k.meta))))
                       .when(k.wt, (d) =>
                         d.child(
                           iconButton(`pc-wt-${k.item}`, "git-branch", t("int.create_worktree"), 22, 12, p).on_click((_e, cx) => {

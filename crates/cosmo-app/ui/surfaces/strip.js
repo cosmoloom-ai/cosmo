@@ -15,8 +15,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, MEDIUM, enter, hit, ico, probe, row } from "../lib/kit.js";
-import { SYSTEM_RED, WHITE, countBadge, hoverIco, logo } from "../lib/shell.js";
+import { BASE, MEDIUM, enter, hit, hoverIco, ico, probe, row } from "../lib/kit.js";
+import { countBadge, logo, SYSTEM_RED, WHITE } from "../lib/shell.js";
 
 export default class Strip extends Surface {
   render(cx) {

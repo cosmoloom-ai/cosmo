@@ -12,8 +12,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, field, hit, ico, modal, probe, row, sectionLabel, seg, segmented } from "../lib/kit.js";
-import { focusPoint, header, iconTip, muted, tip, view } from "../lib/tasks.js";
+import { MEDIUM, SEMIBOLD, btn, btnIcon, col, field, hit, ico, iconButton, modal, modalHeader, muted, probe, row, sectionLabel, seg, segmented, withTip } from "../lib/kit.js";
+import { focusPoint, view } from "../lib/tasks.js";
 
 export default class Resources extends Surface {
   do(op, args) {
@@ -46,7 +46,7 @@ export default class Resources extends Surface {
         this.do("close");
       })
       .child(focusPoint("resources"))
-      .child(header(t("resources.title"), ico("gauge", 16, p.accent_text), [tabs], iconTip("res-close", "x", t("common.close"), 28, 14, p, () => this.do("close")), p))
+      .child(modalHeader(t("resources.title"), ico("gauge", 16, p.accent_text), [tabs], iconButton("res-close", "x", t("common.close"), 28, 14, p, () => this.do("close")), p))
       .child(body);
   }
 
@@ -81,7 +81,7 @@ export default class Resources extends Surface {
               col()
                 .flex_1()
                 .min_w_0()
-                .child(tip(`res-t-${ix}`, r.title, div().truncate().text_size(13).text_color(p.fg).child(r.title), "full"))
+                .child(withTip(div().truncate().text_size(13).text_color(p.fg).child(r.title), r.title))
                 .child(div().truncate().text_size(11).text_color(p.fg3).child(r.sub)),
             )
             .child(div().w(60).flex_none().text_right().font_family(th.fonts.mono).text_size(12).text_color(p.fg2).child(r.cpu))
@@ -128,7 +128,7 @@ export default class Resources extends Surface {
       .child(sorts)
       .child(div().flex_1())
       .when(s.scanning, (d) => d.child(div().flex_none().text_size(12).text_color(p.fg3).child(t("resources.scanning"))))
-      .child(iconTip("res-rescan", "refresh-cw", t("common.refresh"), 28, 14, p, () => this.do("scan")))
+      .child(iconButton("res-rescan", "refresh-cw", t("common.refresh"), 28, 14, p, () => this.do("scan")))
       .child(btnIcon("res-delete", "trash", s.delete_label, "danger", true, th).when(s.selected === 0, (d) => d.opacity(0.5)).on_click(() => this.do("delete")));
     const cols = row()
       .h(26)
@@ -154,7 +154,7 @@ export default class Resources extends Surface {
   wsRow(r, i, th) {
     const p = th.colors;
     const check = r.blocked
-      ? tip(`res-check-${i}`, r.blocked, div().size(14).flex_none().rounded(3).border_1().border_color(p.line).opacity(0.35))
+      ? withTip(div().size(14).flex_none().rounded(3).border_1().border_color(p.line).opacity(0.35), r.blocked)
       : hit(`res-check-${i}`)
           .size(14)
           .flex_none()
@@ -180,13 +180,13 @@ export default class Resources extends Surface {
         col()
           .flex_1()
           .min_w_0()
-          .child(tip(`res-n-${i}`, r.name, div().truncate().text_color(p.fg).child(r.name), "full"))
+          .child(withTip(div().truncate().text_color(p.fg).child(r.name), r.name))
           .child(div().truncate().text_size(11).text_color(p.fg3).child(r.sub)),
       )
       .child(div().w(84).flex_none().truncate().text_color(p.fg2).child(r.status))
       .child(div().w(56).flex_none().text_right().text_color(p.fg3).child(r.activity))
       .child(div().w(70).flex_none().text_right().text_color(p.fg2).child(r.size))
-      .child(tip(`res-g-${i}`, r.git, div().w(150).truncate().text_color(p.fg2).child(r.git)))
-      .child(tip(`res-w-${i}`, r.why, div().w(180).truncate().text_color(r.del ? p.st_err : p.fg3).child(r.why)));
+      .child(withTip(div().w(150).truncate().text_color(p.fg2).child(r.git), r.git))
+      .child(withTip(div().w(180).truncate().text_color(r.del ? p.st_err : p.fg3).child(r.why), r.why));
   }
 }

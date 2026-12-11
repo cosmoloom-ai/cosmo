@@ -9,8 +9,8 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { btn, btnIcon, empty, ico, modal, probe, row, seg, segmented } from "../lib/kit.js";
-import { focusPoint, header, iconTip, muted, tip } from "../lib/tasks.js";
+import { btn, btnIcon, empty, ico, iconButton, modal, modalHeader, muted, probe, row, seg, segmented, withTip } from "../lib/kit.js";
+import { focusPoint } from "../lib/tasks.js";
 
 export default class Emulator extends Surface {
   do(op, args) {
@@ -59,7 +59,7 @@ export default class Emulator extends Surface {
       )
       .when(!s.android && s.has_device, (r) => r.child(div().min_w_0().child(muted(t("emulator.ios_view"), p))))
       .child(div().flex_1())
-      .when(!!s.error, (r) => r.child(tip("emu-error", s.error, div().max_w(260).truncate().text_size(12).text_color(p.st_err).child(s.error ?? ""), "shrink")))
+      .when(!!s.error, (r) => r.child(withTip(div().max_w(260).truncate().text_size(12).text_color(p.st_err).child(s.error ?? ""), s.error)))
       .when(s.has_device, (r) => r.child(btn("emu-attach", t("emulator.attach"), "primary", true, th).on_click(() => this.do("attach"))));
 
     return probe(modal(th).id("emulator"), "emulator")
@@ -73,7 +73,7 @@ export default class Emulator extends Surface {
         this.do("close");
       })
       .child(focusPoint("emulator"))
-      .child(header(t("emulator.title"), ico("smartphone", 16, p.accent_text), [], iconTip("emu-close", "x", t("common.close"), 28, 14, p, () => this.do("close")), p))
+      .child(modalHeader(t("emulator.title"), ico("smartphone", 16, p.accent_text), [], iconButton("emu-close", "x", t("common.close"), 28, 14, p, () => this.do("close")), p))
       .when(s.devices.length > 0, (d) => d.child(div().id("emu-devices").flex_none().px(16).py(8).overflow_x_scrollbar().child(devices)))
       .child(screen)
       .child(controls)

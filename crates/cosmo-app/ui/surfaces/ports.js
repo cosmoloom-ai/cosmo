@@ -9,8 +9,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { col, empty, ico, iconButton, modal, probe, row } from "../lib/kit.js";
-import { closeButton, modalHeader } from "../lib/shell.js";
+import { closeButton, col, empty, ico, iconButton, modal, modalHeader, probe, row } from "../lib/kit.js";
 
 export default class Ports extends Surface {
   setup(cx) {
@@ -40,7 +39,7 @@ export default class Ports extends Surface {
           col()
             .flex_1()
             .min_w_0()
-            .child(div().text_size(12).line_height("17px").text_color(p.fg).truncate().child(r.process || t("ports.unknown_process")))
+            .child(div().text_size(12).line_height("18px").text_color(p.fg).truncate().child(r.process || t("ports.unknown_process")))
             .child(
               div()
                 .id(`port-where-${i}`)

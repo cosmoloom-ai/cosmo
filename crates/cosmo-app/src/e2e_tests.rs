@@ -1257,6 +1257,7 @@ fn chat_shows_the_terminal_until_the_agent_is_ready() {
 }
 
 mod automations;
+mod chat_keys;
 mod control;
 mod design;
 mod look;

@@ -10,8 +10,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { btn, col, field, ico, modal, modalFooter, probe, row, seg, segmented } from "../lib/kit.js";
-import { Menus, float, focusPoint, header, iconTip, labeled, menuItem, menuLabel, popMenu, selectBox, tip, toggle } from "../lib/tasks.js";
+import { btn, col, field, float, ico, iconButton, labeled, menuLabel, menuRow, Menus, modal, modalFooter, modalHeader, popMenu, probe, row, seg, segmented, selectBox, toggle } from "../lib/kit.js";
+import { focusPoint } from "../lib/tasks.js";
 
 export default class Worktree extends Surface {
   setup() {
@@ -41,7 +41,7 @@ export default class Worktree extends Surface {
             .rounded(8)
             .bg(p.raised)
             .shadow(th.shadows.pop)
-            .children(s.shortcodes.map((c, i) => menuItem(`wt-sc-${i}`, c.code, false, p, div().w(18).flex_none().child(c.emoji)).on_click(() => this.do("shortcode", { emoji: c.emoji }))));
+            .children(s.shortcodes.map((c, i) => menuRow(`wt-sc-${i}`, null, c.code, p, { lead: div().w(18).flex_none().child(c.emoji) }).on_click(() => this.do("shortcode", { emoji: c.emoji }))));
 
     const nameField = field(this, "wt-name", {
       value: s.name,
@@ -70,7 +70,7 @@ export default class Worktree extends Surface {
           .rounded(8)
           .bg(p.st_wait_soft)
           .child(ico("info", 14, p.st_wait_text))
-          .child(div().flex_1().min_w_0().text_size(12).line_height("17px").text_color(p.fg2).whitespace_normal().child(s.sync.text))
+          .child(div().flex_1().min_w_0().text_size(12).line_height("18px").text_color(p.fg2).whitespace_normal().child(s.sync.text))
           .child(btn("wt-sync", s.sync.action, "ghost", true, th).on_click(() => this.do("sync")))
       : null;
 
@@ -81,7 +81,7 @@ export default class Worktree extends Surface {
             .gap(8)
             .child(ico("list-tree", 14, p.fg3))
             .child(div().flex_1().min_w_0().truncate().text_size(13).text_color(p.fg).child(s.parent))
-            .child(iconTip("wt-parent-x", "x", t("side.no_parent"), 22, 12, p, () => this.do("no_parent"))),
+            .child(iconButton("wt-parent-x", "x", t("side.no_parent"), 22, 12, p, () => this.do("no_parent"))),
           p,
         )
       : null;
@@ -103,19 +103,15 @@ export default class Worktree extends Surface {
       setup = div().text_size(12).text_color(p.fg3).child(t(s.setup === "run" ? "wt.setup_runs" : "wt.setup_skipped"));
     }
 
-    const branch = tip(
-      "wt-branch",
-      s.branch,
-      row()
-        .min_w_0()
-        .gap(6)
-        .font_family(th.fonts.mono)
-        .text_size(12)
-        .text_color(p.fg3)
-        .child(ico(s.pr ? "git-pull-request" : "git-branch", 12, p.fg3))
-        .child(div().min_w_0().truncate().child(s.branch)),
-      "full",
-    );
+    const branch = row()
+      .min_w_0()
+      .gap(6)
+      .font_family(th.fonts.mono)
+      .text_size(12)
+      .text_color(p.fg3)
+      .child(ico(s.pr ? "git-pull-request" : "git-branch", 12, p.fg3))
+      .child(div().min_w_0().truncate().child(s.branch))
+      .tooltip(s.branch);
 
     const body = col()
       .id("wt-body")
@@ -142,7 +138,7 @@ export default class Worktree extends Surface {
         this.do("escape");
       })
       .child(focusPoint("worktree"))
-      .child(header(t("sidebar.new_worktree"), ico("git-branch", 16, p.accent_text), [], iconTip("wt-close", "x", t("common.close"), 28, 14, p, () => this.do("close")), p))
+      .child(modalHeader(t("sidebar.new_worktree"), ico("git-branch", 16, p.accent_text), [], iconButton("wt-close", "x", t("common.close"), 28, 14, p, () => this.do("close")), p))
       .child(body)
       .child(
         modalFooter(
@@ -171,7 +167,7 @@ export default class Worktree extends Surface {
     const items = [div().px(8).pt(4).pb(4).flex_none().child(search)];
     s.refs.forEach((r, i) => {
       items.push(
-        menuItem(`from-${i}`, r.label, r.selected, p, ico(r.icon, 14, p.fg3), r.detail ? div().flex_none().max_w(140).truncate().text_size(11).text_color(p.fg3).child(r.detail) : null).on_click(() =>
+        menuRow(`from-${i}`, null, r.label, p, { selected: r.selected, lead: ico(r.icon, 14, p.fg3), trail: r.detail ? div().flex_none().max_w(140).truncate().text_size(11).text_color(p.fg3).child(r.detail) : null }).on_click(() =>
           this.do("pick", { name: r.name }),
         ),
       );

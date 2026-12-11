@@ -8,8 +8,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, btn, field, col, hit, ico, modal, probe, row, segmented } from "../lib/kit.js";
-import { Menus, agentGlyph, crewGlyph, float, focusPoint, iconTip, menuItem, menuLabel, popMenu, segIcon, tip } from "../lib/tasks.js";
+import { MEDIUM, agentGlyph, btn, col, crewGlyph, field, float, hit, ico, iconButton, menuLabel, menuRow, Menus, modal, popMenu, probe, row, seg, segmented, withTip } from "../lib/kit.js";
+import { focusPoint } from "../lib/tasks.js";
 
 const ACCESS = [
   ["access.default", ""],
@@ -57,17 +57,12 @@ export default class Launcher extends Surface {
     }
 
     const access = segmented(p).children(
-      ACCESS.map(([key, icon], ix) => segIcon(key, icon, t(key), s.access === ix, th).on_click(() => this.emit("do", { op: "access", ix }))),
+      ACCESS.map(([key, icon], ix) => seg(key, t(key), s.access === ix, th, icon).on_click(() => this.emit("do", { op: "access", ix }))),
     );
     const place = segmented(p)
-      .child(segIcon("pl-wt", "git-branch", t("task.new_worktree"), s.worktree, th).on_click(() => this.emit("do", { op: "place", worktree: true })))
-      .child(segIcon("pl-main", "", t("task.current_branch"), !s.worktree, th).on_click(() => this.emit("do", { op: "place", worktree: false })));
-    const branch = tip(
-      "la-branch",
-      s.branch,
-      row().min_w_0().gap(6).ml(4).font_family(th.fonts.mono).text_size(12).text_color(p.fg3).child(ico("git-branch", 12, p.fg3)).child(div().min_w_0().truncate().child(s.branch)),
-      "shrink",
-    );
+      .child(seg("pl-wt", t("task.new_worktree"), s.worktree, th, "git-branch").on_click(() => this.emit("do", { op: "place", worktree: true })))
+      .child(seg("pl-main", t("task.current_branch"), !s.worktree, th, "").on_click(() => this.emit("do", { op: "place", worktree: false })));
+    const branch = withTip(row().min_w_0().gap(6).ml(4).font_family(th.fonts.mono).text_size(12).text_color(p.fg3).child(ico("git-branch", 12, p.fg3)).child(div().min_w_0().truncate().child(s.branch)), s.branch);
     const start = btn("la-start", t(s.session ? "session.start" : "task.start"), "primary", false, th)
       .when(!s.can_start, (d) => d.opacity(0.6))
       .child(div().text_size(11).font_weight(MEDIUM).opacity(0.75).child(`${s.modifier} ↵`))
@@ -93,7 +88,7 @@ export default class Launcher extends Surface {
               // Enter and Ctrl+Enter start it.
               onEnter: () => this.emit("do", { op: "start" }),
             })))
-      .child(iconTip("la-attach", "paperclip", t("chat.attach"), 28, 14, p, () => this.emit("do", { op: "attach" })));
+      .child(iconButton("la-attach", "paperclip", t("chat.attach"), 28, 14, p, () => this.emit("do", { op: "attach" })));
 
     const footer = row()
       .flex_none()
@@ -140,7 +135,7 @@ export default class Launcher extends Surface {
   agentRow(a, th, cx) {
     const p = th.colors;
     let r = this.pickRow(`la-${a.id}`, a.selected, p)
-      .child(div().size(20).flex_none().flex().items_center().justify_center().child(agentGlyph(`la-${a.id}`, a.id, 18)))
+      .child(div().size(20).flex_none().flex().items_center().justify_center().child(agentGlyph(a.id, 18, `la-${a.id}`)))
       .child(div().flex_1().min_w_0().truncate().text_size(13).text_color(p.fg).child(a.label))
       .on_click(() => this.emit("do", { op: "agent", id: a.id }));
     if (!a.selected) return r.child(div().flex_shrink(1).min_w_0().truncate().text_size(12).text_color(p.fg3).child(a.meta));
@@ -177,7 +172,7 @@ export default class Launcher extends Surface {
         this.menus.toggle(id, cx);
       });
     const items = options.map((o) =>
-      menuItem(o.key, o.label, o.selected, p).on_click((_e, cx) => {
+      menuRow(o.key, null, o.label, p, { selected: o.selected }).on_click((_e, cx) => {
         cx.stop_propagation();
         this.emit("do", op === "model" ? { op, id: o.id } : { op, ix: Number(o.id) });
         this.menus.close(cx);
@@ -192,9 +187,9 @@ export default class Launcher extends Surface {
   crewRow(c, th) {
     const p = th.colors;
     return this.pickRow(`lc-${c.id}`, c.selected, p)
-      .child(crewGlyph(`lc-${c.id}`, c.id, 20))
+      .child(crewGlyph(c.id, 20, `lc-${c.id}`))
       .child(div().flex_1().min_w_0().truncate().text_size(13).text_color(p.fg).child(c.name))
-      .child(row().gap(6).flex_none().children(c.agents.map((a, i) => agentGlyph(`lc-${c.id}-${i}`, a, 14))))
+      .child(row().gap(6).flex_none().children(c.agents.map((a, i) => agentGlyph(a, 14, `lc-${c.id}-${i}`))))
       .on_click(() => this.emit("do", { op: "crew", id: c.id }));
   }
 
@@ -222,9 +217,9 @@ export default class Launcher extends Surface {
       .gap(12)
       .rounded(8)
       .text_color(p.fg3)
-      .child(div().size(20).flex_none().flex().items_center().justify_center().opacity(0.85).child(agentGlyph(`lmiss-${m.id}`, m.id, 18)))
+      .child(div().size(20).flex_none().flex().items_center().justify_center().opacity(0.85).child(agentGlyph(m.id, 18, `lmiss-${m.id}`)))
       .child(div().flex_1().min_w_0().truncate().text_size(13).child(m.label))
-      .child(tip(`linst-${m.id}`, m.tip, install));
+      .child(withTip(install, m.tip));
   }
 }
 

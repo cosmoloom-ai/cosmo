@@ -14,8 +14,8 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { SEMIBOLD, col, empty, ico, iconButton, row, seg, segmented, statusDot, withTip } from "../lib/kit.js";
-import { chip, nums, toneColor } from "../lib/session.js";
+import { SEMIBOLD, chip, col, empty, ico, iconButton, row, seg, segmented, statusDot, toneColor, withTip } from "../lib/kit.js";
+import { nums } from "../lib/session.js";
 import { conflictsView, membersBar, membersOverview, recipesView } from "../changes/dialogs.js";
 import { ctxMenu, diffColumn, fileList } from "../changes/files.js";
 import { prPage } from "../changes/pr.js";
@@ -98,7 +98,7 @@ export default class Changes extends Surface {
     if (m.pr_chip) {
       const c = m.pr_chip;
       const mark = c.checks === "failed" ? ico("x", 12, p.st_err) : c.checks === "running" ? statusDot("working", p) : c.checks === "passed" ? ico("check", 12, p.st_done) : null;
-      chipEl = withTip(chip("sc-pr-chip", `#${c.n}`, "git-pull-request", true, th, toneColor(c.tone, p)).when(!!mark, (d) => d.child(mark)), t("sc.pr_tab")).on_click(() => this.op("tab", { pr: true }));
+      chipEl = withTip(chip("sc-pr-chip", `#${c.n}`, "git-pull-request", true, th.colors, toneColor(c.tone, p)).when(!!mark, (d) => d.child(mark)), t("sc.pr_tab")).on_click(() => this.op("tab", { pr: true }));
     }
     return row()
       .h(40)

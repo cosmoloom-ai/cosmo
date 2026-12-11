@@ -14,8 +14,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, dot, field, hit, ico, iconButton, row, sectionLabel, seg, segmented, statusDot, withTip } from "../lib/kit.js";
-import { agentGlyph, badge, busy, checkBox, chip, code, floatMenu, grid, marker, mitem, mrow, msep, mlabel, muted, pick, select, toggleMenu } from "../lib/places.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, checkBox, chip, code, col, dot, field, hit, ico, iconButton, menuLabel, menuRow, menuSep, muted, row, sectionLabel, seg, segmented, statusDot, withTip } from "../lib/kit.js";
+import { badge, grid, marker, pick, select, toggleMenu, viewMenu } from "../lib/places.js";
 
 export default class Plan extends Surface {
   setup() {
@@ -55,10 +55,10 @@ export default class Plan extends Surface {
         // "+" between the design steps and Tasks adds an optional step.
         let add = col().child(iconButton("add-step", "plus", t("plan.add_step"), 24, 14, p).on_click((_e, cx) => toggleMenu(this, "steps", cx)));
         if (this.menu === "steps") {
-          const items = [mlabel(t("plan.optional_steps"), p)].concat(
-            s.steps_menu.map((m) => mrow(`sm-${m.key}`, m.icon, m.label, th, { selected: m.on }).on_click(pick(this, () => this.emit("step_enabled", { step: m.key, on: !m.on })))),
+          const items = [menuLabel(t("plan.optional_steps"), p)].concat(
+            s.steps_menu.map((m) => menuRow(`sm-${m.key}`, m.icon, m.label, th.colors, { selected: m.on }).on_click(pick(this, () => this.emit("step_enabled", { step: m.key, on: !m.on })))),
           );
-          add = add.child(floatMenu(this, cx, "steps", items, 240, th));
+          add = add.child(viewMenu(this, cx, "steps", items, 240, th));
         }
         r = r.child(add).child(div().px(4).child(ico("chevron-right", 12, p.fg4)));
       }
@@ -118,10 +118,10 @@ export default class Plan extends Surface {
     const p = th.colors;
     let c = col().child(iconButton("plan-more", "ellipsis", t("common.more"), 28, 14, p).on_click((_e, cx) => toggleMenu(this, "more", cx)));
     if (this.menu === "more") {
-      const item = (id, icon, label, ev) => mrow(id, icon, label, th).on_click(pick(this, () => this.emit(ev)));
+      const item = (id, icon, label, ev) => menuRow(id, icon, label, th.colors).on_click(pick(this, () => this.emit(ev)));
       const items = [item("pm-ask", "message-circle-question-mark", t("plan.ask_questions"), "ask"), item("pm-derive", "sparkles", t("plan.derive"), "derive"), item("pm-gen", "list-checks", t("flow.generate_tasks"), "generate")];
-      if (!s.intent.offer) items.push(msep(p), item("pm-analyse", "scan-search", t("plan.analyse"), "offer"));
-      c = c.child(floatMenu(this, cx, "more", items, 240, th));
+      if (!s.intent.offer) items.push(menuSep(p), item("pm-analyse", "scan-search", t("plan.analyse"), "offer"));
+      c = c.child(viewMenu(this, cx, "more", items, 240, th));
     }
     return c;
   }
@@ -184,13 +184,13 @@ export default class Plan extends Surface {
     let body = col().pb(16);
     if (it.offer && !it.interviewing) body = body.child(this.analysis(it, th));
     if (it.interviewing) {
-      let qs = col().px(20).gap(14).child(div().text_size(12.5).line_height("19px").text_color(p.fg3).child(it.idea));
+      let qs = col().px(20).gap(14).child(div().text_size(12).line_height("20px").text_color(p.fg3).child(it.idea));
       it.questions.forEach((q, i) => {
         qs = qs.child(
           col()
             .id(`q-${i}`)
             .gap(6)
-            .child(div().text_size(13).line_height("19px").text_color(p.fg).font_weight(MEDIUM).child(q.question))
+            .child(div().text_size(13).line_height("20px").text_color(p.fg).font_weight(MEDIUM).child(q.question))
             .child(
               field(this, `ans-${it.n}-${i}`, {
                 value: q.answer,
@@ -254,9 +254,9 @@ export default class Plan extends Surface {
         .gap(8)
         .py(3)
         .cursor_pointer()
-        .text_size(12.5)
+        .text_size(12)
         .text_color(p.fg2)
-        .child(checkBox(on, p, th.dark))
+        .child(checkBox(on, th))
         .child(div().flex_1().min_w_0().child(label))
         .on_click(() => this.emit(ev));
     return div()
@@ -479,8 +479,8 @@ export default class Plan extends Surface {
     let body = col().max_w(880).w_full().mx_auto().p(24).gap(16).child(header);
     if (st.ptype) {
       const pt = st.ptype;
-      const picker = select(this, cx, "ptype", pt.label, null, 220, th, () => pt.options.map((o) => mitem(`pt-${o.key}`, o.label, o.on, th).on_click(pick(this, () => this.emit("project_type", { key: o.key })))));
-      body = body.child(row().gap(10).flex_wrap().child(div().text_size(12.5).text_color(p.fg2).child(t("plan.project_type"))).child(div().w(220).child(picker)).child(muted(t("plan.project_type_hint"), p)));
+      const picker = select(this, cx, "ptype", pt.label, null, 220, th, () => pt.options.map((o) => menuRow(`pt-${o.key}`, null, o.label, th.colors, { selected: o.on }).on_click(pick(this, () => this.emit("project_type", { key: o.key })))));
+      body = body.child(row().gap(10).flex_wrap().child(div().text_size(12).text_color(p.fg2).child(t("plan.project_type"))).child(div().w(220).child(picker)).child(muted(t("plan.project_type_hint"), p)));
     }
     let groups = col().gap(16);
     for (const g of st.groups) {
@@ -497,14 +497,14 @@ export default class Plan extends Surface {
             row()
               .items_start()
               .gap(10)
-              .child(div().pt(1).child(checkBox(o.on, p, th.dark)))
+              .child(div().pt(1).child(checkBox(o.on, th)))
               .child(
                 col()
                   .flex_1()
                   .min_w_0()
                   .gap(2)
                   .child(div().text_size(13).font_weight(MEDIUM).text_color(o.unusual ? p.fg2 : p.fg).child(o.label))
-                  .child(div().text_size(12).line_height("17px").text_color(p.fg3).child(o.desc)),
+                  .child(div().text_size(12).line_height("18px").text_color(p.fg3).child(o.desc)),
               )
               .when(o.output, (d) =>
                 d.child(

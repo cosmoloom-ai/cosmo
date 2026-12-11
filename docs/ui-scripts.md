@@ -9,6 +9,7 @@ describes the architecture; `crates/cosmo-app/src/jsui/` is the code.
 - [The window](#the-window)
 - [The bridge](#the-bridge)
 - [Natives](#natives)
+- [The kit](#the-kit)
 - [Tooltips and text fields](#tooltips-and-text-fields)
 - [Theme, text, icons](#theme-text-icons)
 - [Tests and selectors](#tests-and-selectors)
@@ -64,8 +65,8 @@ export default class Confirm extends Surface {
 Every view is a script: the window itself is `app` (next section), the rest `toasts`, `confirm`,
 `inbox`, `sidebar`, `session`, `changes` and the shell chrome: `strip` (breadcrumb, bell, Inbox
 button, window controls; also the welcome screen's strip), `status_bar`, `ports`, `bell_panel`,
-`tip`, `pet`, `crash` and `keymap`. Pieces the chrome surfaces share (the Cosmo mark, keyboard
-hints, count badges, modal headers) are in `ui/lib/shell.js`.
+`tip`, `pet`, `crash` and `keymap`. The chrome's own pieces (the Cosmo mark, the count badge) are
+in `ui/lib/shell.js`; keyboard hints and modal headers come from the kit.
 
 Settings (`settings`) is one surface whose sections are pane modules in `ui/settings/` (General,
 Agents with Accounts, Skills and Plugins, MCP servers, Integrations, Machines, Repositories,
@@ -73,9 +74,9 @@ Project, Notifications, Appearance, Terminal, Shortcuts); Workspace cleanup is t
 pane places. `overlays/settings.rs` is the controller: the section, the search, each pane's Rust
 state and work; every pane is a topic (`set.<pane>`) and one action (`set.<pane>` with an `op`).
 Text the user types comes to Rust in those actions; Rust sets fields again with a value and a
-counter (`rev`). The form controls the panes share (settings row, switch, segmented choice,
-select and its menu, stepper, colour swatch, cut text with its hover label) are in
-`ui/lib/forms.js`. The agent sign-in panel (`login`) is a surface around a Rust terminal (the
+counter (`rev`). Settings' own pieces (the search that filters rows, the settings row, a pane's
+intro and group titles, a stepper, a colour swatch) are in `ui/lib/forms.js`; switches,
+segmented choices, selects and their menus are the kit's. The agent sign-in panel (`login`) is a surface around a Rust terminal (the
 `login_terminal` native).
 
 The task overlays and pickers are scripts too: `launcher` (New task / New session), `worktree`
@@ -83,18 +84,19 @@ The task overlays and pickers are scripts too: `launcher` (New task / New sessio
 Manager), `cleanup` (Settings › Workspace Cleanup, also inside the Resource Manager), `emulator`,
 `onboarding`, `agent_picker`, `palette` (command and jump palette) and `quick_open`. Their Rust
 views stay the controllers (state, git, saving): each `render` returns the surface with its props
-and one `do` callback whose payload names the operation (`{ op: "start" }`). Menus that open under
-their trigger, selects, switches and steppers they share are in `ui/lib/tasks.js`. The palette and
-Quick Open lists are virtual (`v_virtual_list`) and keep the keyboard's row in view.
+and one `do` callback whose payload names the operation (`{ op: "start" }`). Their own pieces
+(the controller's focus point, a view it registered, the crew editor's badge tile) are in
+`ui/lib/tasks.js`. The palette and Quick Open lists are virtual (`v_virtual_list`) and keep the
+keyboard's row in view.
 
 The places and Project pages are surfaces too: `agents` (with the tabs `tasks`, `activity`,
 `history`, `usage`, `automations`), `plan`, `project` (the Project column), `diagrams`, `screens`,
-`manifest`, `memory`, `skills` and `git`. Their pieces are in `ui/lib/places.js` (page headers,
-cards, switches, selects with their menus, dialogs, busy markers), their natives in
-`places/natives.rs`: `place_view` (a Rust view inside a page: Project's open view, Git's Changes, a tab
-of the Agents page), `place_float` / `place_layer` (menus and dialogs over the window), `place_text`
-(selectable text), `place_image`, `place_person`, `place_dots`, `place_spin` and `place_focus` (where
-the keyboard goes back to when a dialog closes). Heavy views stay native: `diagram_canvas` (paints and
+`manifest`, `memory`, `skills` and `git`. Their own pieces are in `ui/lib/places.js` (page
+headers and frames, priority badges, counts, grids, and the menu state a page keeps on its view:
+`toggleMenu`, `pick`, `select`, `viewMenu`), their natives in `places/natives.rs`: `place_view` (a
+Rust view inside a page: Project's open view, Git's Changes, a tab of the Agents page),
+`place_text` (selectable text), `place_image`, `place_person` and `place_focus` (where the keyboard
+goes back to when a dialog closes). Heavy views stay native: `diagram_canvas` (paints and
 edits a diagram; the script lays its tool strip, zoom pill and ask bar over it), `screens_canvas` (the
 web view's area) and `git_diff`. Long lists are virtual (`uniform_list`: Activity, Git history) and
 come from topics (`activity`, `history`, `git`) so they are built once per change, not per frame.
@@ -104,7 +106,8 @@ pane menus, rename in place), `tabs` (the Tabs place: groups, tab strips, the em
 the Ctrl+Tab switcher), `floating_terminal`, `code` (the code viewer: file tree, bar, banner, status
 line, Markdown contents, the table's toolbar, the send box, the formatter dialog), `file_search`
 (Search in files) and `notebook`. Their Rust views stay the controllers (files, saving, shells,
-layouts, keys) with one `do` callback; the pieces they share are in `ui/lib/work.js`. Long lists do
+layouts, keys) with one `do` callback; their own pieces (the place header, the `terminal` native)
+are in `ui/lib/work.js`. Long lists do
 not travel in props every frame: the file tree's rows come from the `code.tree` query and Search's
 results from `search.rows`, asked again only when the props' fingerprint (`tree_sig`, `rows_rev`)
 moves on, and both lists are virtual.
@@ -118,8 +121,8 @@ controller runs with the same methods its Rust view called. The conversation is 
 tail-following list (gpui-component's `MessageScroller`): only the rows on screen are drawn,
 each by the script; Rust says when to go to the end or to a row (find, the reply strip) with
 counters in the model, and the script splices the list by row keys so the reader keeps their
-place. Reasoning is not shown. Pieces the two share (selectable text, counts, cards, chips,
-floating menus, layers) are in `ui/lib/session.js`; the rows in `ui/session/chat.js`, the
+place. Reasoning is not shown. Pieces only the two use (selectable text, +/− counts, the "needs
+you" card, a scrolling box the app moves, path labels) are in `ui/lib/session.js`; the rows in `ui/session/chat.js`, the
 composer in `ui/session/composer.js`, the panel's parts in `ui/changes/*`.
 
 A surface that takes the keyboard when it opens (`keymap`, `ports`, `bell_panel`, `crash`)
@@ -191,24 +194,26 @@ nothing re-renders nothing, and a change re-renders only the surfaces that read 
 
 Built in (`jsui/natives.rs`): `agent_glyph`, `crew_glyph`, `clamp` (text cut after N lines with an
 ellipsis), `shield` (swallows the mouse over its parent, Rust's `occlude`), `float_marker` and `cover`
-(web views make room / hide), `tip` (a tooltip) and `field` (a text field, `jsui/field.rs`); the
-last two are what the kit's tooltips and `field` place (next section). Heavy views (terminal, code editor, diff, diagram canvas, web view) are
-registered by the code that owns them and placed with `Native.new`.
+(web views make room / hide), `float` (its children in a layer over the window: just under what
+precedes it in a column, just over it with `up`, or at `{ x, y }`; `priority` orders layers),
+`layer` (its children over the whole window, sized as it: dialogs), `dots` (the working dots, with
+a label), `tip` (a tooltip) and `field` (a text field, `jsui/field.rs`). Every surface's menus,
+pickers, dialogs and busy markers use these through the kit (`float`, `floatMenu`, `layer`,
+`overWindow`, `dialog`, `dots`, `busy`); `tip` and `field` are what the kit's tooltips and `field`
+place (below). Heavy views (terminal, code editor, diff, diagram canvas, web view) are registered by
+the code that owns them and placed with `Native.new`.
 
 A native may wrap script children. The sidebar's (`shell/sidebar/natives.rs`) show the patterns
 gpui-shell has no script API for: `side_frame` (a box whose width follows a drag of its edge
-without re-rendering the script), `side_drag` (drag source and drop target around a row),
-`side_float` (a menu in a layer over the window, at a point or under its trigger) and `side_layer`
-(a full-window dialog layer). Settings' (`overlays/settings/natives.rs`): `set_frame` (the dialog's box: its size,
-the resize edges and corner, Escape, and the keyboard when the field that had it goes away),
-`set_view` (a Rust view inside a pane), `set_float` (a select's menu over the window) and
-`set_busy` (working dots).
+without re-rendering the script) and `side_drag` (drag source and drop target around a row).
+Settings' (`overlays/settings/natives.rs`): `set_frame` (the dialog's box: its size, the resize
+edges and corner, Escape, and the keyboard when the field that had it goes away) and `set_view` (a
+Rust view inside a pane).
 
 The task overlays (`overlays/task_natives.rs`) add `task_focus` (a dialog's focus handle: what the
 app focuses when it opens, before its text field is drawn, and where the keyboard goes when a field
 goes), `task_view` (a Rust view inside a script: the Workspace Cleanup pane inside the Resource
-Manager, the agent picker inside onboarding) and `task_float` (a menu or picker in a layer just
-under its trigger, or over it). The board registers `board_card`, `board_lane`, `board_lanes` and
+Manager, the agent picker inside onboarding). The board registers `board_card`, `board_lane`, `board_lanes` and
 `board_resize` (drag a card to a lane, resize the lanes without re-rendering the script); the
 emulator pane `emu_screen` (the device's screen, a press taps there).
 
@@ -223,7 +228,7 @@ another; the drop zone shows). The Tabs place (`places/tabs.rs`): `tabs_frame`, 
 with the same zones); a tab's content is `terminal` or `task_view`. The code viewer
 (`agents/code.rs`): `code_frame` (focus, keys, editor actions), `code_editor`, `code_markdown`,
 `code_image`, `code_diff`, `code_csv` (the table's grid and its cell editor), `pdf` (a PDF's text,
-page by page, selectable), `code_confirm`, `code_layer` (a full-window layer), `tree_drag` and
+page by page, selectable), `code_confirm`, `tree_drag` and
 `tree_root` (move entries, take files from the system). Notebooks (`editor/notebook_view.rs`):
 `nb_frame`, `notebook_cell` (a cell's editor or drawn source) and `nb_outputs`.
 
@@ -233,11 +238,30 @@ terminal, the code viewer, the Changes panel — painting and keys unchanged), `
 steers, Shift+Tab the access mode, Up / Down, Tab, Escape, Ctrl+V of images), `ses_keys` (the
 chat's keyboard: Y / N, number keys, Esc, Ctrl+F) and `ses_focus`, `sel_text` (text the mouse
 selects, one run of the window's selection, with find and `code` tints), `ses_scroll` (a
-scrolling box the app moves to a child), `ses_float` / `ses_layer`, `ses_dots`, `ses_ring`,
+scrolling box the app moves to a child), `ses_ring`,
 `ses_img`, `ses_diagram`, `ses_diff`, `ses_arrive` and `annotate_canvas`. The Changes
 panel's (`agents/changes/natives.rs`): `ch_diff` (the diff with its notes, line clicks and AI
 marks, an image comparison, a PR file's diff) and `ch_keys` (F7, Ctrl+Shift+A). The panel's
 Rust frame keeps its text selection apart from the chat's.
+
+## The kit
+
+`ui/lib/kit.js` is what surfaces import. It re-exports the kit's modules: `kit/base.js` (motion
+durations, the type and spacing scales, `row`/`col`, the selectors `probe`/`hit`, `shield`, icons,
+`withTip`, `withAlpha`, `ring`, `clamp`, the `enter`/`fade` animations), `kit/field.js` (text
+fields), `kit/controls.js` (buttons, icon buttons, segments and segmented choices, switches, check
+boxes, select triggers, chips, tags, keyboard hints), `kit/menus.js` (the menu box, menu rows,
+labels and separators, `float`, `layer`, `popMenu`, `floatMenu` and the `Menus` bookkeeping: a
+press outside shuts a menu, and the click on its own trigger that follows does not open it again)
+and `kit/blocks.js` (text styles, cards, empty states, modal headers and footers, `overWindow` and
+`dialog` over the window, status dots, avatars, agent and crew logos, working dots and the busy
+marker). A piece only one area draws stays in that area's file (`lib/forms.js`, `lib/tasks.js`,
+`lib/places.js`, `lib/session.js`, `lib/sidebar.js`, `lib/work.js`, `lib/shell.js`); a piece a
+second area needs moves into the kit.
+
+One scale for every surface (`TEXT`, `LINE`, `SPACE` in `kit/base.js`): text is 10, 11, 12, 13, 14,
+15, 16 or 20 px; wrapping text is 16 px apart at 11 px, 18 px at 12, 20 px at 13 (22 px for
+reading text); gaps and paddings are 2, 4, 6, 8, 10, 12, 16, 20, 24 or 32 px.
 
 ## Tooltips and text fields
 
@@ -247,7 +271,9 @@ div. The runtime's own tooltip needs its window root, which Cosmo's window does 
 over the element carrying the app's tooltip. The element keeps its own `on_hover`, hover style and
 clicks (the two hover listeners are on two elements: GPUI takes one per element, and the
 runtime's tooltip on an element with `on_hover` stopped the app). Kit `iconButton(id, icon, tip,
-…)` shows its `tip`. Containers only: not on an `svg` or a text.
+…)` shows its `tip`. Containers only: not on an `svg` or a text. While a menu or picker is open
+(the `float` native), the hover labels of what lies outside it wait until it closes: a tab's
+label never covers the tab's own context menu.
 
 **Text fields.** Scripts cannot focus a text input of their own, so a field is a Rust input the
 script places with the kit (one line or several):
@@ -269,7 +295,8 @@ focusField(this, cx, "name");     // give it the keyboard (or move the `focus` o
 fieldText(this, "name");          // the text so far
 ```
 
-`key` names the field in its surface: while it is drawn under that key it is the same input; a
+The placeholder (and `masked`) follow the script: a field on screen relabels when the language
+changes. `key` names the field in its surface: while it is drawn under that key it is the same input; a
 field drawn again after a gap (or under a new key, e.g. `rename-${n}`) is a new one and starts
 from `value`. Handlers run as tasks (they may `act`, `emit`, `cx.notify()`). The script hears one
 `enter` per key press and a `change` only when the text changed. The keyboard goes back to the app
@@ -297,7 +324,9 @@ piece of the kit (`btn`, `iconButton`, `seg`, `menuRow`, `hit`) carries its id a
 keeps the selectors the Rust one had and its tests run unchanged.
 
 `jsui/tests.rs` covers the layer itself (broken scripts, hot reload, incremental topics,
-tooltips next to `on_hover`, the `field` native's keyboard and events);
+tooltips next to `on_hover` and while a menu is open, the `field` native's keyboard, events and
+placeholder, the dark scrim painted); `jsui::bridge::props_of` (tests only) reads the props a
+surface was last given (`e2e_tests/chat_keys.rs` reads the session's find bar that way);
 `e2e_tests/perf.rs` (`--ignored perf_`) measures it.
 
 ## Scripts ship inside the binary
@@ -322,6 +351,7 @@ surface; nothing takes the app down. In dev mode the runtime writes `ui/gpui-kit
   the system is an action or a topic.
 - Every colour from the `theme` topic, every string through `t`.
 - Use the kit (`ui/lib/kit.js`) and keep the Rust UI's element ids: they are the tests' selectors.
+  Sizes come from the kit's scale (above); no half pixel text sizes.
 - Buttons are clickable divs: a click must not move the keyboard focus.
 - A number passed to `line_height` is a multiple of the font size; write pixels as `"20px"`.
 - `tooltip(text)` works on any div, also next to its `on_hover` (see above).

@@ -11,8 +11,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, field, hit, ico, row, sectionLabel, seg, segmented, tag, withTip } from "../lib/kit.js";
-import { card, checkBox, code, cut, grid, labeled, muted, page, toggle } from "../lib/places.js";
+import { MEDIUM, SEMIBOLD, btn, btnIcon, card, checkBox, code, col, cutText, field, hit, ico, labeled, muted, row, sectionLabel, seg, segmented, tag, toggle, withTip } from "../lib/kit.js";
+import { grid, page } from "../lib/places.js";
 
 export default class Manifest extends Surface {
   render(_cx) {
@@ -54,8 +54,8 @@ export default class Manifest extends Surface {
         .child(
           col()
             .gap(2)
-            .child(row().gap(8).child(div().flex_1().min_w_0().child(cut(title, p))).child(div().flex_none().text_size(12).text_color(p.fg3).child(String(n))))
-            .when(!!sub, (d) => d.child(div().text_size(11.5).text_color(p.fg3).truncate().child(sub))),
+            .child(row().gap(8).child(div().flex_1().min_w_0().child(cutText(title, p))).child(div().flex_none().text_size(12).text_color(p.fg3).child(String(n))))
+            .when(!!sub, (d) => d.child(div().text_size(11).text_color(p.fg3).truncate().child(sub))),
         )
         .on_click(() => this.emit("scope", { i }));
     return col()
@@ -136,11 +136,11 @@ export default class Manifest extends Surface {
                 row()
                   .gap(8)
                   .flex_wrap()
-                  .child(div().text_size(13.5).font_weight(SEMIBOLD).text_color(p.fg).child(r.title))
+                  .child(div().text_size(14).font_weight(SEMIBOLD).text_color(p.fg).child(r.title))
                   .child(code(r.code, th))
                   .when(!r.enabled, (d) => d.child(tag(t("rules.off"), "neutral", p))),
               )
-              .child(div().text_size(12.5).text_color(p.fg3).child(r.summary)),
+              .child(div().text_size(12).text_color(p.fg3).child(r.summary)),
           )
           .child(levels),
       )
@@ -170,7 +170,7 @@ export default class Manifest extends Surface {
             .px(14)
             .pb(14)
             .gap(8)
-            .child(div().text_size(12.5).text_color(p.fg).line_height("19px").child(r.instructions))
+            .child(div().text_size(12).text_color(p.fg).line_height("20px").child(r.instructions))
             .child(labeled(t("rules.note"), field(this, `note-${r.code}-${s.note_n}`, { value: r.note, placeholder: t("rules.note_placeholder"), ...this.input("note") }), p)),
         ),
       );
@@ -191,14 +191,14 @@ export default class Manifest extends Surface {
           row()
             .items_start()
             .gap(10)
-            .child(div().mt(1).child(checkBox(pr.sel, p, th.dark)))
+            .child(div().mt(1).child(checkBox(pr.sel, th)))
             .child(
               col()
                 .flex_1()
                 .min_w_0()
                 .gap(4)
                 .child(row().gap(6).child(div().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(pr.label)).when(pr.suggested, (d) => d.child(tag(t("rules.suggested"), "accent", p))))
-                .child(div().text_size(11.5).text_color(p.fg3).child(pr.desc)),
+                .child(div().text_size(11).text_color(p.fg3).child(pr.desc)),
             ),
         )
         .on_click(() => this.emit("preset", { i })),
@@ -207,7 +207,7 @@ export default class Manifest extends Surface {
     return card(th)
       .p(16)
       .gap(12)
-      .child(row().gap(12).child(div().flex_1().text_size(13.5).font_weight(SEMIBOLD).text_color(p.fg).child(t("rules.preset"))).child(muted(t("rules.preset_hint"), p)))
+      .child(row().gap(12).child(div().flex_1().text_size(14).font_weight(SEMIBOLD).text_color(p.fg).child(t("rules.preset"))).child(muted(t("rules.preset_hint"), p)))
       .child(grid(2, 10, tiles))
       .child(
         row()
@@ -233,7 +233,7 @@ export default class Manifest extends Surface {
         row()
           .gap(8)
           .child(ico("folder-search", 14, p.accent_text))
-          .child(div().flex_1().text_size(13.5).font_weight(SEMIBOLD).text_color(p.fg).child(t("rules.found_title")))
+          .child(div().flex_1().text_size(14).font_weight(SEMIBOLD).text_color(p.fg).child(t("rules.found_title")))
           .child(btn("dismiss-found", t("rules.dismiss"), "ghost", true, th).on_click(() => this.emit("dismiss_found"))),
       )
       .child(muted(t("rules.found_hint"), p))

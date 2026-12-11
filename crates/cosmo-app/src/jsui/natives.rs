@@ -11,6 +11,14 @@ fn num(p: &HostValue, key: &str, default: f32) -> f32 {
     p.get(key).and_then(|v| v.as_number()).map(|n| n as f32).unwrap_or(default)
 }
 
+fn opt(p: &HostValue, key: &str) -> Option<f32> {
+    p.get(key).and_then(|v| v.as_number()).map(|n| n as f32)
+}
+
+fn flag(p: &HostValue, key: &str) -> bool {
+    p.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
+}
+
 fn text(p: &HostValue, key: &str) -> String {
     p.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string()
 }
@@ -24,6 +32,15 @@ fn color(p: &HostValue, key: &str) -> Option<Hsla> {
         8 => rgba(v).into(),
         _ => return None,
     })
+}
+
+/// A hover label that shows nothing (one that would cover an open menu).
+struct NoTip;
+
+impl Render for NoTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
 }
 
 pub fn register(cx: &mut App) {
@@ -66,6 +83,11 @@ pub fn register(cx: &mut App) {
             .inset_0()
             .when(!tip.is_empty(), |d| {
                 d.tooltip(move |window, cx| {
+                    // A menu is open elsewhere (this element's own context
+                    // menu, say): the label would cover it.
+                    if crate::ui::webview::outside_menu(window.mouse_position()) {
+                        return cx.new(|_| NoTip).into();
+                    }
                     let tip = tip.clone();
                     gpui_kit::component::tooltip::Tooltip::element(move |_, _| div().debug_selector(|| "jsui-tooltip".into()).child(tip.clone())).build(window, cx)
                 })
@@ -82,5 +104,37 @@ pub fn register(cx: &mut App) {
     bridge::native(cx, "cover", |_, _, _, _| {
         crate::ui::webview::note_cover();
         Empty.into_any_element()
+    });
+    // Its children in a layer over the window (menus, pickers; kit.js
+    // `float`, `floatMenu`): just under what precedes it in a column, just
+    // over it with `up`, or at `{ x, y }` in the window (a right-click).
+    // `priority` orders layers (2; a picker over a dialog's menu takes 3).
+    bridge::native(cx, "float", |p, children, _, _| {
+        // Web views under the layer make room for it.
+        crate::ui::webview::note_cover();
+        let priority = opt(p, "priority").unwrap_or(2.) as usize;
+        let place = anchored().snap_to_window_with_margin(px(8.));
+        // Where it is: hover labels outside it wait until it closes.
+        let body = div().relative().children(children).child(canvas(|bounds, _, _| crate::ui::webview::note_menu(bounds), |_, _, _, _| {}).absolute().inset_0());
+        match (opt(p, "x"), opt(p, "y")) {
+            (Some(x), Some(y)) => deferred(place.position(point(px(x), px(y))).child(body)).with_priority(priority).into_any_element(),
+            // A zero-height line in the column places it.
+            _ if flag(p, "up") => div().w_full().h_0().child(deferred(place.anchor(Anchor::BottomLeft).child(body)).with_priority(priority)).into_any_element(),
+            _ => div().w_full().h_0().child(deferred(place.child(body)).with_priority(priority)).into_any_element(),
+        }
+    });
+    // Its children over the whole window, sized as it (dialogs; kit.js
+    // `layer`, `dialog`). `priority` 3 (over menus), or as given.
+    bridge::native(cx, "layer", |p, children, window, _| {
+        crate::ui::webview::note_cover();
+        let size = window.viewport_size();
+        let priority = opt(p, "priority").unwrap_or(3.) as usize;
+        deferred(anchored().position(point(px(0.), px(0.))).child(div().w(size.width).h(size.height).children(children))).with_priority(priority).into_any_element()
+    });
+    // Three working dots (they loop; still with reduced motion), with a
+    // label after them when given: `{ label }` (kit.js `dots`).
+    bridge::native(cx, "dots", |p, _, _, cx| {
+        let label = text(p, "label");
+        if label.is_empty() { crate::ui::working_dots(cx).into_any_element() } else { crate::ui::busy(label, cx).into_any_element() }
     });
 }

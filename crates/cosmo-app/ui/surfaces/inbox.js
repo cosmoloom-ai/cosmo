@@ -8,9 +8,7 @@ import { div } from "gpui-kit";
 import { Input, InputState } from "gpui-base";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import {
-  SEMIBOLD, SLOW, btn, btnIcon, clamp, col, empty, enter, hit, ico, iconButton, menu, menuRow, probe, row, sectionLabel, seg, segmented, shield, tag,
-} from "../lib/kit.js";
+import { SEMIBOLD, SLOW, agentGlyph, btn, btnIcon, clamp, col, crewGlyph, empty, enter, hit, ico, iconButton, menu, menuRow, probe, row, sectionLabel, seg, segmented, shield, tag } from "../lib/kit.js";
 
 export default class Inbox extends Surface {
   setup(cx) {
@@ -188,9 +186,9 @@ export default class Inbox extends Surface {
       case "error":
         return ico("x", 18, p.st_err);
       case "agent":
-        return Native.new(`iglyph-${i.id}`, { kind: "agent_glyph", agent: i.glyph.agent, size: 18 });
+        return agentGlyph(i.glyph.agent, 18, `inbox-${i.id}`);
       case "crew":
-        return Native.new(`iglyph-${i.id}`, { kind: "crew_glyph", crew: i.glyph.crew, size: 18 });
+        return crewGlyph(i.glyph.crew, 18, `inbox-${i.id}`);
       default:
         return ico("bot", 18, p.fg3);
     }

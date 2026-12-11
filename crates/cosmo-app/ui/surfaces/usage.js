@@ -7,8 +7,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, col, hit, ico, iconButton, row, sectionLabel, tag, withAlpha, withTip } from "../lib/kit.js";
-import { agentGlyph, busy, card } from "../lib/places.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, busy, card, col, hit, ico, iconButton, row, sectionLabel, tag, withAlpha, withTip } from "../lib/kit.js";
 
 export default class Usage extends Surface {
   render(_cx) {

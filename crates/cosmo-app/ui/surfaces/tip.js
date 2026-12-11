@@ -10,8 +10,7 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, SEMIBOLD, btn, col, enter, ico, probe, row, shield } from "../lib/kit.js";
-import { kbd } from "../lib/shell.js";
+import { BASE, SEMIBOLD, btn, col, enter, ico, kbd, probe, row, shield } from "../lib/kit.js";
 
 export default class Tip extends Surface {
   render(cx) {

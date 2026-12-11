@@ -5,23 +5,9 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { BASE, MEDIUM, QUICK, SEMIBOLD, SLOW, btn, btnIcon, col, empty, enter, fade, field, hit, ico, iconButton, modal, modalFooter, row, seg, segmented, shield, tag, withAlpha, withTip } from "../lib/kit.js";
-import { chip, dots, guarded, layer, mitem, muted, pathLabel, scrollBox, toneColor } from "../lib/session.js";
+import { MEDIUM, SEMIBOLD, btn, btnIcon, chip, col, dots, empty, field, hit, ico, iconButton, menuRow, modal, modalFooter, muted, overWindow, row, seg, segmented, tag, toneColor, withAlpha, withTip } from "../lib/kit.js";
+import { guarded, pathLabel, scrollBox } from "../lib/session.js";
 import { rustMenu } from "./scm.js";
-
-/** A full-window dialog: scrim, the card fading in. */
-function overWindow(view, cx, key, card, th, onScrim) {
-  const p = th.colors;
-  return layer(
-    key,
-    div()
-      .size_full()
-      .relative()
-      .child(shield(`${key}-block`))
-      .child(fade(view, cx, hit(`${key}-scrim`).absolute().inset_0().bg(p.scrim).on_click(() => onScrim?.()), `${key}-scrim-in`, QUICK))
-      .child(col().absolute().inset_0().items_center().justify_center().child(enter(view, cx, card, `${key}-in`, 0, 8, SLOW))),
-  );
-}
 
 /** The conflict review. */
 export function conflictsView(view, cx, r, th, win) {
@@ -97,7 +83,7 @@ export function conflictsView(view, cx, r, th, win) {
     .h(Math.max(420, win.h - 80))
     .child(header)
     .child(body);
-  return overWindow(view, cx, "conflict-review", card, th, () => view.op("cf_close"));
+  return overWindow(view, cx, "conflict-review", card, th, { onScrim: () => view.op("cf_close"), pad: 0 });
 }
 
 function conflictFile(view, f, th) {
@@ -146,7 +132,7 @@ function conflictFile(view, f, th) {
 function blockCard(view, i, b, th) {
   const p = th.colors;
   const pane = (side, tint) => {
-    let code = col().py(4).bg(withAlpha(tint, 0.05)).font_family(th.fonts.mono).text_size(12).line_height("19px").text_color(p.fg);
+    let code = col().py(4).bg(withAlpha(tint, 0.05)).font_family(th.fonts.mono).text_size(12).line_height("20px").text_color(p.fg);
     if (side.lines.length === 0) code = code.child(div().px(8).text_color(p.fg4).child(t("conflict.empty_side")));
     for (const l of side.lines) code = code.child(div().px(8).whitespace_nowrap().overflow_hidden().child(l === "" ? " " : l));
     return col()
@@ -189,7 +175,7 @@ export function recipesView(view, cx, e, th, win) {
   const scope = segmented(p)
     .child(seg("rcp-global", t("recipe.global"), !e.repo, th).on_click(() => view.op("rcp_scope", { repo: false })))
     .child(seg("rcp-repo", t("recipe.repo"), e.repo, th).on_click(() => view.op("rcp_scope", { repo: true })));
-  const agents = e.agents.map((a, i) => mitem(`rcp-agent-${i}`, a.label, a.on, th, () => view.op("rcp_agent", { id: a.id })));
+  const agents = e.agents.map((a, i) => menuRow(`rcp-agent-${i}`, null, a.label, th.colors, { selected: a.on }).on_click(() => view.op("rcp_agent", { id: a.id })));
   const agent = col()
     .child(
       hit("rcp-agent-pick")
@@ -255,7 +241,7 @@ export function recipesView(view, cx, e, th, win) {
     p,
   );
   const card = modal(th).w(620).max_h(win.h - 80).child(head).child(div().id("rcp-body").flex_1().min_h_0().overflow_y_scrollbar().child(body)).child(footer);
-  return overWindow(view, cx, "recipes", card, th, null);
+  return overWindow(view, cx, "recipes", card, th, { pad: 0 });
 }
 
 /** All repos | each member, and the PR rollup badge. */
@@ -292,7 +278,7 @@ export function membersOverview(view, m, th) {
   let list = col().gap(10);
   m.rows.forEach((s, i) => {
     const pr = s.pr
-      ? chip(`tf-pr-${i}`, `#${s.pr.n}`, "git-pull-request", true, th, toneColor(s.pr.tone, p)).on_click(() => view.op("url", { url: s.pr.url }))
+      ? chip(`tf-pr-${i}`, `#${s.pr.n}`, "git-pull-request", true, th.colors, toneColor(s.pr.tone, p)).on_click(() => view.op("url", { url: s.pr.url }))
       : s.create_pr
         ? btn(`tf-create-pr-${i}`, t("tf.create_pr"), "ghost", true, th).on_click(() => view.op("member", { id: s.id, select: null }))
         : div();

@@ -27,7 +27,7 @@ pub use surface::{JsUi, surface};
 
 /// One line of numbers for the perf notes: runtime start, surface loads,
 /// script renders and the bridge's work so far.
-#[cfg_attr(not(test), allow(dead_code))]
+#[cfg(test)]
 pub fn perf_line(cx: &gpui_kit::App) -> String {
     let Some(ui) = cx.try_global::<JsUi>() else { return "no script runtime".into() };
     let m = ui.runtime.read_metrics();

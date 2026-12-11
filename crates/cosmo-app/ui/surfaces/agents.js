@@ -14,8 +14,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, btnIcon, col, empty, enter, field, fieldText, hit, ico, probe, row, sectionLabel, seg, segmented, statusDot, withTip } from "../lib/kit.js";
-import { agentGlyph, count, crewGlyph, cut, floatMenu, mitem, pick, toggle, toggleMenu, view } from "../lib/places.js";
+import { BASE, agentGlyph, btnIcon, col, crewGlyph, cutText, empty, enter, field, fieldText, hit, ico, menuRow, probe, row, sectionLabel, seg, segmented, statusDot, toggle, withTip } from "../lib/kit.js";
+import { count, pick, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 const TABS = [
   ["sessions", "hub-t-sessions", "hub.sessions"],
@@ -103,7 +103,7 @@ export default class Agents extends Surface {
       .hover((d) => d.bg(p.hover))
       .child(statusDot(r.status, p))
       .child(glyphBox(r.crew ? crewGlyph(r.crew, 16) : agentGlyph(r.agent, 16)))
-      .child(col().flex_1().min_w_0().child(cut(r.title, p)).child(div().truncate().text_size(12).text_color(p.fg3).child(r.sub)))
+      .child(col().flex_1().min_w_0().child(cutText(r.title, p)).child(div().truncate().text_size(12).text_color(p.fg3).child(r.sub)))
       .when(!!r.branch, (d) =>
         d.child(withTip(row().flex_none().max_w(220).gap(4).font_family(th.fonts.mono).text_size(12).text_color(p.fg3).child(ico("git-branch", 12, p.fg3)).child(div().min_w_0().truncate().child(r.branch)), r.branch)),
       )
@@ -159,9 +159,9 @@ export default class Agents extends Surface {
         .on_click((_e, cx) => toggleMenu(this, "bc", cx)),
     );
     if (open) {
-      const items = [mitem("bc-all", t("hub.all_running"), !b.crew, th, ico("bot", 14, p.fg3), count(b.all_n, p)).on_click(pick(this, () => this.emit("target", { crew: null })))];
-      for (const c of b.crews) items.push(mitem(`bc-crew-${c.id}`, c.name, b.crew === c.id, th, crewGlyph(c.id, 14), count(c.n, p)).on_click(pick(this, () => this.emit("target", { crew: c.id }))));
-      picker = picker.child(floatMenu(this, cx, "bc", items, 240, th));
+      const items = [menuRow("bc-all", null, t("hub.all_running"), th.colors, { selected: !b.crew, lead: ico("bot", 14, p.fg3), trail: count(b.all_n, p) }).on_click(pick(this, () => this.emit("target", { crew: null })))];
+      for (const c of b.crews) items.push(menuRow(`bc-crew-${c.id}`, null, c.name, th.colors, { selected: b.crew === c.id, lead: crewGlyph(c.id, 14), trail: count(c.n, p) }).on_click(pick(this, () => this.emit("target", { crew: c.id }))));
+      picker = picker.child(viewMenu(this, cx, "bc", items, 240, th));
     }
     const reach = b.n_targets === 1 ? t("hub.broadcast_one") : t("hub.broadcast_n", { n: b.n_targets });
     return div()
@@ -223,7 +223,7 @@ export default class Agents extends Surface {
         .cursor_pointer()
         .hover((d) => d.bg(p.hover))
         .child(glyphBox(crewGlyph(c.id, 20)))
-        .child(col().flex_1().min_w_0().child(cut(c.name, p)).child(div().truncate().text_size(12).text_color(p.fg3).child(c.meta)))
+        .child(col().flex_1().min_w_0().child(cutText(c.name, p)).child(div().truncate().text_size(12).text_color(p.fg3).child(c.meta)))
         .child(row().flex_none().gap(6).children(c.agents.map((a) => agentGlyph(a, 14))))
         .child(
           btnIcon(`hub-crew-start-${c.id}`, "play", t("hub.start"), "secondary", true, th).on_click((_e, cx) => {
@@ -250,7 +250,7 @@ export default class Agents extends Surface {
       .rounded(8)
       .hover((d) => d.bg(p.hover))
       .child(glyphBox(agentGlyph(a.id, 18)).when(!installed, (d) => d.opacity(0.6)))
-      .child(col().flex_1().min_w_0().child(cut(a.label, p, 13, installed ? p.fg : p.fg3)).child(div().truncate().text_size(12).text_color(p.fg3).child(a.meta)));
+      .child(col().flex_1().min_w_0().child(cutText(a.label, p, 13, installed ? p.fg : p.fg3)).child(div().truncate().text_size(12).text_color(p.fg3).child(a.meta)));
     if (installed) {
       r = r.child(
         withTip(

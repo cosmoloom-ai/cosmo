@@ -1,9 +1,9 @@
 // Shell pieces shared by the chrome surfaces (strip, status bar, bell
-// panel, ports, keymap, tip, crash): the Cosmo mark, keyboard hints, the
-// count badge, the modal header. Wave 8 merges what stays into kit.js.
+// panel, ports, keymap, tip, crash): the Cosmo mark and the
+// count badge (keyboard hints and the modal header come from the kit).
 
 import { div, svg } from "gpui-kit";
-import { MEDIUM, SEMIBOLD, hoverIco, iconButton, row, withAlpha } from "./kit.js";
+import { SEMIBOLD, hoverIco, withAlpha } from "./kit.js";
 
 /**
  * Colours that are not the theme's: the window's close button turns the
@@ -25,25 +25,6 @@ export function logo(size, p) {
     .flex_none()
     .child(svg("brand/mark-ink-tight.svg").absolute().top(0).left(0).size(size).text_color(p.fg))
     .child(svg("brand/mark-accent-tight.svg").absolute().top(0).left(0).size(size).text_color(p.accent));
-}
-
-/** Keyboard hint (`ui::kbd`): 18 px, outlined, 11 px. */
-export function kbd(text, th) {
-  const p = th.colors;
-  return row()
-    .h(18)
-    .px(5)
-    .rounded(4)
-    .flex_none()
-    .text_size(11)
-    .line_height("16px")
-    .font_weight(MEDIUM)
-    .text_color(p.fg3)
-    .whitespace_nowrap()
-    .when(!th.dark, (d) => d.bg(p.sheet))
-    .border_1()
-    .border_color(p.line_strong)
-    .child(text);
 }
 
 /** "3", "99+": the count badge over an icon button (Inbox, bell). */
@@ -69,29 +50,8 @@ export function countBadge(n, p) {
     .child(n > 99 ? "99+" : String(n));
 }
 
-/**
- * Modal header (`ui::modal_header`): 52 px, optional icon, title, extras,
- * close. `close` is the close button (an `iconButton`).
- */
-export function modalHeader(title, icon, extras, close, p) {
-  return row()
-    .h(52)
-    .flex_none()
-    .pl(20)
-    .pr(12)
-    .gap(12)
-    .border_b_1()
-    .border_color(p.line)
-    .when(!!icon, (d) => d.child(icon))
-    .child(div().flex_1().min_w_0().truncate().text_size(15).font_weight(SEMIBOLD).text_color(p.fg).child(title))
-    .children(extras ?? [])
-    .child(close);
-}
-
-/** The close button of a dialog (`iconButton` "x" with the Close tip). */
-export function closeButton(id, tip, p) {
-  return iconButton(id, "x", tip, 28, 14, p);
-}
+// Keyboard hints, modal headers and close buttons are the kit's.
+export { kbd, modalHeader, closeButton } from "./kit.js";
 
 // `hoverIco` is the kit's now (its icon buttons brighten with it).
 export { hoverIco, withAlpha };

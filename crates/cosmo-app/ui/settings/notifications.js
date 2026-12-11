@@ -6,8 +6,8 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { col, row } from "../lib/kit.js";
-import { cut, intro, segs, srow, tipButton, toggle } from "../lib/forms.js";
+import { col, cut, iconButton, row, segs, toggle } from "../lib/kit.js";
+import { intro, srow } from "../lib/forms.js";
 
 const POSITIONS = ["top_left", "top_right", "bottom_left", "bottom_right"];
 
@@ -55,9 +55,9 @@ export function render(ctx) {
       row()
         .gap(6)
         .child(div().max_w(200).flex().child(cut(s.name, div().text_size(12).text_color(p.fg2))))
-        .child(tipButton(`snd-test-${s.id}`, "play", t("notify.test"), 26, 13, p, () => act("test", { request: s.request })))
-        .child(tipButton(`snd-pick-${s.id}`, "folder-open", t("notify.choose_sound"), 26, 13, p, () => act("pick", { request: s.request })))
-        .when(s.custom, (d) => d.child(tipButton(`snd-clear-${s.id}`, "rotate-ccw", t("notify.use_built_in"), 26, 13, p, () => act("clear", { request: s.request })))),
+        .child(iconButton(`snd-test-${s.id}`, "play", t("notify.test"), 26, 13, p, () => act("test", { request: s.request })))
+        .child(iconButton(`snd-pick-${s.id}`, "folder-open", t("notify.choose_sound"), 26, 13, p, () => act("pick", { request: s.request })))
+        .when(s.custom, (d) => d.child(iconButton(`snd-clear-${s.id}`, "rotate-ccw", t("notify.use_built_in"), 26, 13, p, () => act("clear", { request: s.request })))),
     );
   }
   for (const a of n.agents) add(a.label, toggle(`sw-asnd-${a.id}`, a.on, th, () => act("agent", { id: a.id })));

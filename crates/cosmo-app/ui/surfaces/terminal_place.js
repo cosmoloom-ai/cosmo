@@ -17,8 +17,8 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { col, empty, field, ico, probe, row, statusDot, withAlpha } from "../lib/kit.js";
-import { detailLine, iconBtn, menuLabel, menuRow, menuSep, placeHeader, placeMenu, terminal, titleText } from "../lib/work.js";
+import { col, empty, field, floatMenu, ico, iconButton, menuLabel, menuRow, menuSep, probe, row, statusDot, withAlpha } from "../lib/kit.js";
+import { detailLine, placeHeader, terminal, titleText } from "../lib/work.js";
 
 const PANE_ITEMS = [
   ["hm-split-right", "square-split-horizontal", "term.split_right", "split_right"],
@@ -113,14 +113,14 @@ export default class TerminalPlace extends Surface {
       .flex_none()
       .child(
         col()
-          .child(iconBtn("term-new", "plus", t("term.new_menu"), 28, 14, p, () => this.do("new_menu")))
+          .child(iconButton("term-new", "plus", t("term.new_menu"), 28, 14, p, () => this.do("new_menu")))
           .when(!!newMenu, (d) => d.child(newMenu)),
       )
-      .child(iconBtn("term-split-right", "square-split-horizontal", t("term.split_right"), 28, 14, p, () => this.do("split", { down: false })))
-      .child(iconBtn("term-split-down", "square-split-vertical", t("term.split_down"), 28, 14, p, () => this.do("split", { down: true })))
-      .when(s.several, (d) => d.child(iconBtn("term-zoom", s.zoomed ? "minimize-2" : "maximize-2", t(s.zoomed ? "term.unzoom" : "term.zoom"), 28, 14, p, () => this.do("zoom"))))
-      .child(iconBtn("term-open-tabs", "panels-top-left", t("term.open_in_tabs"), 28, 14, p, () => this.do("open_tabs")))
-      .child(iconBtn("term-close", "x", t("term.close"), 28, 14, p, () => this.do("close")));
+      .child(iconButton("term-split-right", "square-split-horizontal", t("term.split_right"), 28, 14, p, () => this.do("split", { down: false })))
+      .child(iconButton("term-split-down", "square-split-vertical", t("term.split_down"), 28, 14, p, () => this.do("split", { down: true })))
+      .when(s.several, (d) => d.child(iconButton("term-zoom", s.zoomed ? "minimize-2" : "maximize-2", t(s.zoomed ? "term.unzoom" : "term.zoom"), 28, 14, p, () => this.do("zoom"))))
+      .child(iconButton("term-open-tabs", "panels-top-left", t("term.open_in_tabs"), 28, 14, p, () => this.do("open_tabs")))
+      .child(iconButton("term-close", "x", t("term.close"), 28, 14, p, () => this.do("close")));
     return placeHeader("term-header", "square-terminal", title, lines, [...chips, buttons], p).on_mouse_down("right", (e) => this.do("pane_menu", { x: e.position.x, y: e.position.y }));
   }
 
@@ -203,7 +203,7 @@ export default class TerminalPlace extends Surface {
     if (m.several) items.push(menuRow("hm-move-new-tab", "square-arrow-out-up-right", t("term.move_new_tab"), p).on_click(() => this.do("move_new_tab")));
     m.layouts.forEach((name, i) => items.push(menuRow(`hm-move-into-${i}`, "arrow-right-left", name, p).on_click(() => this.do("move_into", { i }))));
     m.others.forEach((name, i) => items.push(menuRow(`hm-move-ws-${i}`, "folder-git-2", name, p).on_click(() => this.do("move_ws", { i }))));
-    return placeMenu(this, cx, "term-pane-menu", items, 230, th, () => this.closeMenu(), { x: m.x, y: m.y });
+    return floatMenu(this, cx, "term-pane-menu", items, 230, th, () => this.closeMenu(), { at: { x: m.x, y: m.y }, priority: 3 });
   }
 
   newMenu(s, th, cx) {
@@ -215,14 +215,14 @@ export default class TerminalPlace extends Surface {
       m.shells.forEach((label, i) => items.push(menuRow(`nm-shell-${i}`, "terminal", label, p).on_click(() => this.do("new_terminal", { shell: i, quick: null }))));
     }
     items.push(menuLabel(t("term.quick_commands"), p));
-    if (!m.quick.length) items.push(div().px(12).py(6).max_w(260).text_size(12).line_height("17px").text_color(p.fg3).whitespace_normal().child(t("term.quick_commands_empty")));
+    if (!m.quick.length) items.push(div().px(12).py(6).max_w(260).text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(t("term.quick_commands_empty")));
     m.quick.forEach((q, i) =>
       items.push(
-        menuRow(`nm-quick-${i}`, "zap", q.label, p, div().max_w(120).truncate().text_size(11).text_color(p.fg4).child(q.command))
+        menuRow(`nm-quick-${i}`, "zap", q.label, p, { trail: div().max_w(120).truncate().text_size(11).text_color(p.fg4).child(q.command) })
           .tooltip(q.command)
           .on_click(() => this.do("new_terminal", { shell: null, quick: i })),
       ),
     );
-    return placeMenu(this, cx, "term-new-menu", items, 260, th, () => this.closeMenu());
+    return floatMenu(this, cx, "term-new-menu", items, 260, th, () => this.closeMenu(), { priority: 3 });
   }
 }

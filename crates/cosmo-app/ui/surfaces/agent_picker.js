@@ -9,8 +9,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, QUICK, col, dot, enter, field, hit, ico, probe, row, sectionLabel, setField, shield } from "../lib/kit.js";
-import { Menus, agentGlyph, float, focusPoint, tip } from "../lib/tasks.js";
+import { MEDIUM, QUICK, agentGlyph, col, dot, enter, field, float, hit, ico, Menus, probe, row, sectionLabel, setField, shield, withTip } from "../lib/kit.js";
+import { focusPoint } from "../lib/tasks.js";
 
 export default class AgentPicker extends Surface {
   setup() {
@@ -43,8 +43,8 @@ export default class AgentPicker extends Surface {
       .border_color(s.open ? p.accent : p.border)
       .cursor_pointer()
       .hover((d) => d.bg(p.hover))
-      .child(agentGlyph(`${s.id}-trigger`, s.agent, 16))
-      .child(div().flex_none().text_size(12.5).font_weight(MEDIUM).text_color(p.fg).child(s.label))
+      .child(agentGlyph(s.agent, 16, `${s.id}-trigger`))
+      .child(div().flex_none().text_size(12).font_weight(MEDIUM).text_color(p.fg).child(s.label))
       .child(div().flex_1().min_w_0().text_size(12).text_color(p.muted).truncate().child(s.summary))
       .child(ico("chevron-down", 13, p.faint))
       .on_click(() => {
@@ -69,7 +69,7 @@ export default class AgentPicker extends Surface {
       .gap(8)
       .rounded(6)
       .cursor_pointer()
-      .text_size(12.5)
+      .text_size(12)
       .text_color(o.selected ? p.fg : p.muted)
       .when(o.selected, (d) => d.bg(p.sel).font_weight(MEDIUM))
       .when(!o.selected, (d) => d.hover((h) => h.bg(p.hover)))
@@ -96,15 +96,10 @@ export default class AgentPicker extends Surface {
     const p = th.colors;
     const check = (o) => (o.selected ? ico("check", 13, p.accent) : null);
     const agents = s.agents.map((a) =>
-      tip(
-        a.key,
-        a.tip,
-        this.option(a, agentGlyph(a.key, a.id, 16), th, () => this.do("agent", { id: a.id }))
+      withTip(this.option(a, agentGlyph(a.id, 16, a.key), th, () => this.do("agent", { id: a.id }))
           .when(!a.installed, (d) => d.opacity(0.6))
           .child(dot(a.installed ? p.ok : p.faint, 6))
-          .when(a.selected, (d) => d.child(ico("check", 13, p.accent))),
-        "full",
-      ),
+          .when(a.selected, (d) => d.child(ico("check", 13, p.accent))), a.tip),
     );
     const models = s.models.map((m) => this.option(m, null, th, () => this.do("model", { id: m.id })).when(m.selected, (d) => d.child(check(m))));
     models.push(
@@ -123,10 +118,10 @@ export default class AgentPicker extends Surface {
                 },
               }),
             )
-        : div().px(8).pt(6).text_size(11.5).text_color(p.faint).whitespace_normal().child(t("picker.no_model_flag")),
+        : div().px(8).pt(6).text_size(11).text_color(p.faint).whitespace_normal().child(t("picker.no_model_flag")),
     );
     const iconOpt = (o, op, payload) =>
-      tip(o.key, o.tip, this.option(o, o.icon ? ico(o.icon, 13, p.faint) : null, th, () => this.do(op, payload)).when(o.selected, (d) => d.child(check(o))), "full");
+      withTip(this.option(o, o.icon ? ico(o.icon, 13, p.faint) : null, th, () => this.do(op, payload)).when(o.selected, (d) => d.child(check(o))), o.tip);
     const efforts = s.efforts.map((e) => iconOpt(e, "effort", { ix: Number(e.id) }));
 
     const columns = row()

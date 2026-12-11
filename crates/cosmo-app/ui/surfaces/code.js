@@ -9,7 +9,7 @@
 // Rust (`agents/code.rs`, `editor/tree.rs`) keeps the files, the editor,
 // saving and sending; its natives draw what a script cannot (`code_frame`,
 // `code_editor`, `code_markdown`, `code_image`, `code_diff`, `code_csv`,
-// `pdf`, `code_confirm`, `code_layer`, `tree_drag`, `tree_root`). The tree's
+// `pdf`, `code_confirm`, `tree_drag`, `tree_root`). The tree's
 // rows come from the `code.tree` query whenever `side.tree_sig` moves on,
 // and the list is virtual.
 //
@@ -19,10 +19,9 @@ import { div } from "gpui-kit";
 import { Scrollbar, v_virtual_list } from "gpui-base";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, MEDIUM, QUICK, SEMIBOLD, btn, btnIcon, col, empty, enter, fade, field, fieldText, ico, modal, probe, row, sectionLabel, seg, segmented, shield, statusDot, withAlpha } from "../lib/kit.js";
-import { agentGlyph, crewGlyph, labeled, view } from "../lib/tasks.js";
-import { kbd } from "../lib/shell.js";
-import { iconBtn, menuLabel, menuRow, menuSep, placeMenu, strong, vsep } from "../lib/work.js";
+import { BASE, MEDIUM, QUICK, SEMIBOLD, agentGlyph, btn, btnIcon, col, crewGlyph, empty, enter, fade, field, fieldText, float, floatMenu, ico, iconButton, kbd, labeled, layer, menuLabel, menuRow, menuSep, modal, probe, row, sectionLabel, seg, segmented, shield, statusDot } from "../lib/kit.js";
+import { view } from "../lib/tasks.js";
+import { strong, vsep } from "../lib/work.js";
 
 const ROW = 29;
 
@@ -83,11 +82,11 @@ export default class Code extends Surface {
       .pr(6)
       .gap(2)
       .child(div().flex_1().text_size(12).font_weight(SEMIBOLD).text_color(p.fg2).child(t("code.files")))
-      .child(iconBtn("ft-new-file", "file-plus", t("code.new_file"), 24, 14, p, () => this.do("tree_new", { folder: false })))
-      .child(iconBtn("ft-new-folder", "folder-plus", t("code.new_folder"), 24, 14, p, () => this.do("tree_new", { folder: true })))
-      .child(iconBtn("ft-search", "search", t("code.search_files"), 24, 14, p, () => this.do("search")))
-      .child(iconBtn("ft-refresh", "refresh-cw", t("common.refresh"), 24, 14, p, () => this.do("refresh")))
-      .child(iconBtn("ft-collapse", "chevrons-up-down", t("code.collapse_all"), 24, 14, p, () => this.do("collapse")));
+      .child(iconButton("ft-new-file", "file-plus", t("code.new_file"), 24, 14, p, () => this.do("tree_new", { folder: false })))
+      .child(iconButton("ft-new-folder", "folder-plus", t("code.new_folder"), 24, 14, p, () => this.do("tree_new", { folder: true })))
+      .child(iconButton("ft-search", "search", t("code.search_files"), 24, 14, p, () => this.do("search")))
+      .child(iconButton("ft-refresh", "refresh-cw", t("common.refresh"), 24, 14, p, () => this.do("refresh")))
+      .child(iconButton("ft-collapse", "chevrons-up-down", t("code.collapse_all"), 24, 14, p, () => this.do("collapse")));
     const list = div()
       .id("cv-tree")
       .flex_1()
@@ -209,7 +208,7 @@ export default class Code extends Surface {
     if (m.dir) {
       items.push(menuRow("tm-new-file", "file-plus", t("code.new_file"), p).on_click(op("new_file")));
       items.push(menuRow("tm-new-folder", "folder-plus", t("code.new_folder"), p).on_click(op("new_folder")));
-      items.push(menuRow("tm-find", "folder-search", t("code.find_in_folder"), p, kbd(mac ? "Cmd Shift F" : "Ctrl Shift F", th)).on_click(op("find")));
+      items.push(menuRow("tm-find", "folder-search", t("code.find_in_folder"), p, { trail: kbd(mac ? "Cmd Shift F" : "Ctrl Shift F", th) }).on_click(op("find")));
     }
     if (m.path) {
       if (!m.dir) items.push(menuRow("tm-open", "file-text", t("code.open"), p).on_click(op("open")));
@@ -218,10 +217,10 @@ export default class Code extends Surface {
       items.push(menuRow("tm-delete", "trash", t("common.delete"), p).on_click(op("delete")));
       items.push(menuSep(p));
       items.push(menuRow("tm-copy-path", "copy", t("code.copy_path"), p).on_click(op("copy_path")));
-      items.push(menuRow("tm-copy-rel", "copy", t("code.copy_relative_path"), p, kbd(mac ? "Cmd Alt Shift C" : "Ctrl Alt Shift C", th)).on_click(op("copy_rel")));
+      items.push(menuRow("tm-copy-rel", "copy", t("code.copy_relative_path"), p, { trail: kbd(mac ? "Cmd Alt Shift C" : "Ctrl Alt Shift C", th) }).on_click(op("copy_rel")));
       items.push(menuRow("tm-reveal", "folder-open", m.reveal, p).on_click(op("reveal")));
     }
-    return placeMenu(this, cx, "cv-tree-menu", items, 240, th, () => this.do("tree_menu_close"), { x: m.x, y: m.y });
+    return floatMenu(this, cx, "cv-tree-menu", items, 240, th, () => this.do("tree_menu_close"), { at: { x: m.x, y: m.y }, priority: 3 });
   }
 
   // ---- the bar, banner and status line -----------------------------------------------
@@ -244,7 +243,7 @@ export default class Code extends Surface {
       .gap(8)
       .border_b_1()
       .border_color(p.sheet_line)
-      .when(s.in_session, (d) => d.child(iconBtn("cv-chat", "message-square", t("session.chat"), 28, 14, p, () => this.do("chat"))))
+      .when(s.in_session, (d) => d.child(iconButton("cv-chat", "message-square", t("session.chat"), 28, 14, p, () => this.do("chat"))))
       .child(div().flex_1().min_w_0().child(crumb.tooltip(b.full)))
       .when(b.md !== null && b.md !== undefined, (d) =>
         d.child(
@@ -262,9 +261,9 @@ export default class Code extends Surface {
       )
       .when(!!b.zoom, (d) =>
         d
-          .child(iconBtn("cv-zoom-out", "minus", t("code.zoom_out"), 28, 14, p, () => this.do("zoom", { by: -1 })))
+          .child(iconButton("cv-zoom-out", "minus", t("code.zoom_out"), 28, 14, p, () => this.do("zoom", { by: -1 })))
           .child(btn("cv-zoom-fit", b.zoom, "ghost", true, th).min_w(48).justify_center().on_click(() => this.do("zoom", { by: 0 })))
-          .child(iconBtn("cv-zoom-in", "plus", t("code.zoom_in"), 28, 14, p, () => this.do("zoom", { by: 1 }))),
+          .child(iconButton("cv-zoom-in", "plus", t("code.zoom_in"), 28, 14, p, () => this.do("zoom", { by: 1 }))),
       )
       .when(!!b.stat, (d) =>
         d
@@ -284,13 +283,13 @@ export default class Code extends Surface {
               .child(seg("cv-diff", t("code.diff"), b.diff, th).on_click(() => this.do("diff", { on: true }))),
           ),
       )
-      .child(iconBtn("cv-ext", "external-link", t("code.open_external"), 28, 14, p, () => this.do("external")))
-      .child(col().child(iconBtn("cv-more", "ellipsis", t("code.more"), 28, 14, p, () => this.do("more"))).when(!!more, (d) => d.child(more)));
+      .child(iconButton("cv-ext", "external-link", t("code.open_external"), 28, 14, p, () => this.do("external")))
+      .child(col().child(iconButton("cv-more", "ellipsis", t("code.more"), 28, 14, p, () => this.do("more"))).when(!!more, (d) => d.child(more)));
   }
 
   moreMenu(m, th, cx) {
     const p = th.colors;
-    const check = (id, label, on, which, hint) => menuRow(id, null, label, p, hint ? kbd(hint, th) : null, on).on_click(() => this.do("setting", { which }));
+    const check = (id, label, on, which, hint) => menuRow(id, null, label, p, { trail: hint ? kbd(hint, th) : null, selected: on }).on_click(() => this.do("setting", { which }));
     const items = [
       check("cm-wrap", t("code.word_wrap"), m.wrap, "wrap", "Alt Z"),
       check("cm-final", t("code.final_newline"), m.final_newline, "final"),
@@ -306,7 +305,7 @@ export default class Code extends Surface {
       menuRow("cm-copy-rel", null, t("code.copy_relative_path"), p).on_click(() => this.do("copy_path", { relative: true })),
       menuRow("cm-reveal", null, m.reveal, p).on_click(() => this.do("reveal")),
     ];
-    return placeMenu(this, cx, "cv-more-menu", items, 250, th, () => this.do("more_close"));
+    return floatMenu(this, cx, "cv-more-menu", items, 250, th, () => this.do("more_close"), { priority: 3 });
   }
 
   banner(comparing, th) {
@@ -484,9 +483,9 @@ export default class Code extends Surface {
               ];
       return col()
         .child(btn(id, label, "ghost", true, th).on_click(() => this.do("csv_menu", { which })))
-        .when(open, (d) => d.child(placeMenu(this, cx, `${id}-m`, items, 220, th, () => this.do("csv_menus_close"))));
+        .when(open, (d) => d.child(floatMenu(this, cx, `${id}-m`, items, 220, th, () => this.do("csv_menus_close"), { priority: 3 })));
     };
-    const delims = b.delims.map((key, i) => menuRow(`csv-d-${key}`, null, t(key), p, null, b.delim === key).on_click(() => this.do("csv_delim", { i })));
+    const delims = b.delims.map((key, i) => menuRow(`csv-d-${key}`, null, t(key), p, { trail: null, selected: b.delim === key }).on_click(() => this.do("csv_delim", { i })));
     const toolbar = row()
       .h(36)
       .flex_none()
@@ -530,7 +529,7 @@ export default class Code extends Surface {
               .child(ico("chevron-down", 12, p.fg4))
               .on_click(() => this.do("csv_delim_menu")),
           )
-          .when(b.delim_menu, (d) => d.child(placeMenu(this, cx, "csv-delim-m", delims, 180, th, () => this.do("csv_menus_close")))),
+          .when(b.delim_menu, (d) => d.child(floatMenu(this, cx, "csv-delim-m", delims, 180, th, () => this.do("csv_menus_close"), { priority: 3 }))),
       )
       .child(div().flex_1())
       .when(!!b.sel_label, (d) => d.child(div().min_w_0().flex_shrink(1).truncate().text_color(p.fg4).child(b.sel_label)))
@@ -593,7 +592,7 @@ export default class Code extends Surface {
       .cursor_pointer()
       .whitespace_nowrap()
       .hover((s) => s.bg(p.accent_hover))
-      .when(!!sd.agent, (d) => d.child(agentGlyph("send", sd.agent, 14)))
+      .when(!!sd.agent, (d) => d.child(agentGlyph(sd.agent, 14, "send")))
       .child(sd.send)
       .child(div().opacity(0.75).font_weight(MEDIUM).child("↵"))
       .on_click(() => this.do("send", { note: note() }));
@@ -642,7 +641,7 @@ export default class Code extends Surface {
       )
       .child(row().mt(8).child(main).child(col().child(more).when(!!menu, (d) => d.child(menu))));
     const placed = enter(this, cx, box, `note-box-in-${sd.note_n}`, 0, 4, QUICK);
-    if (sd.x !== null && sd.x !== undefined) return Native.new("send-float", { kind: "task_float", x: sd.x, y: sd.y, priority: 1 }).child(placed);
+    if (sd.x !== null && sd.x !== undefined) return float("send", placed, { x: sd.x, y: sd.y, priority: 1 });
     return div().absolute().bottom(36).left(300).child(placed);
   }
 
@@ -669,7 +668,7 @@ export default class Code extends Surface {
           .when(!r.current, (d) => d.hover((s) => s.bg(p.hover)))
           .child(statusDot(r.status, p))
           .child(div().flex_1().min_w_0().truncate().child(r.title))
-          .child(agentGlyph(`to-${r.id}`, r.agent, 14))
+          .child(agentGlyph(r.agent, 14, `to-${r.id}`))
           .on_click(() => this.do("send_to", { run: r.id, note: note() })),
       );
     }
@@ -690,14 +689,14 @@ export default class Code extends Surface {
           .text_color(p.fg)
           .whitespace_nowrap()
           .hover((s) => s.bg(p.hover))
-          .child(crewGlyph(`to-crew-${c.id}`, c.id, 14))
+          .child(crewGlyph(c.id, 14, `to-crew-${c.id}`))
           .child(div().flex_1().min_w_0().truncate().child(c.name))
           .on_click(() => this.do("send_crew", { crew: c.id, note: note() })),
       );
     }
     items.push(menuSep(p));
-    items.push(menuRow("to-new", "plus", t("task.new"), p, kbd(this.s.mac ? "Cmd N" : "Ctrl N", th)).on_click(() => this.do("send_new", { note: note() })));
-    return placeMenu(this, cx, "send-menu", items, 260, th, () => this.do("send_menu_close"));
+    items.push(menuRow("to-new", "plus", t("task.new"), p, { trail: kbd(this.s.mac ? "Cmd N" : "Ctrl N", th) }).on_click(() => this.do("send_new", { note: note() })));
+    return floatMenu(this, cx, "send-menu", items, 260, th, () => this.do("send_menu_close"), { priority: 3 });
   }
 
   // ---- the formatter dialog ---------------------------------------------------------
@@ -715,7 +714,7 @@ export default class Code extends Surface {
       .p(20)
       .gap(12)
       .child(div().text_size(15).font_weight(SEMIBOLD).text_color(p.fg).child(t("code.formatter_title")))
-      .child(div().text_size(12).line_height("17px").text_color(p.fg3).whitespace_normal().child(t("code.formatter_hint")))
+      .child(div().text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(t("code.formatter_hint")))
       .child(labeled(t("code.formatter_command"), field(this, cmdKey, { value: f.command, placeholder: t("code.formatter_placeholder"), autofocus: true, select_all: true, onEnter: save, onEscape: close }), p))
       .child(labeled(t("code.formatter_include"), field(this, incKey, { value: f.include, onEnter: save, onEscape: close }), p))
       .child(
@@ -725,7 +724,7 @@ export default class Code extends Surface {
           .child(btn("fmt-cancel", t("common.cancel"), "ghost", false, th).on_click(close))
           .child(btn("fmt-save", t("code.formatter_save"), "primary", false, th).on_click(save)),
       );
-    const layer = div()
+    const scrim = div()
       .size_full()
       .bg(p.scrim)
       .flex()
@@ -734,6 +733,6 @@ export default class Code extends Surface {
       .px(16)
       .child(shield("fmt-shield"))
       .child(enter(this, cx, box, `formatter-in-${f.n}`, 0, 8, BASE));
-    return Native.new("fmt-layer", { kind: "code_layer" }).child(fade(this, cx, layer, `formatter-scrim-in-${f.n}`, QUICK));
+    return layer("fmt", fade(this, cx, scrim, `formatter-scrim-in-${f.n}`, QUICK), { priority: 2 });
   }
 }

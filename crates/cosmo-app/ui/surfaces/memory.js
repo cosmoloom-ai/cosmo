@@ -9,8 +9,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { btn, btnIcon, col, field, hit, ico, row, withTip } from "../lib/kit.js";
-import { code, cut, page } from "../lib/places.js";
+import { btn, btnIcon, code, col, cutText, field, hit, ico, row, withTip } from "../lib/kit.js";
+import { page } from "../lib/places.js";
 
 export default class Memory extends Surface {
   render(cx) {
@@ -48,10 +48,10 @@ export default class Memory extends Surface {
                       row()
                         .gap(8)
                         .child(ico(n.readme ? "book-open" : "file-text", 14, p.fg3))
-                        .child(div().flex_1().min_w_0().child(cut(n.name, p, 13, p.fg)))
+                        .child(div().flex_1().min_w_0().child(cutText(n.name, p, 13, p.fg)))
                         .child(div().flex_none().text_size(11).text_color(p.fg4).child(n.ago)),
                     )
-                    .when(!!n.first, (d) => d.child(div().pl(22).text_size(11.5).text_color(p.fg4).truncate().child(n.first))),
+                    .when(!!n.first, (d) => d.child(div().pl(22).text_size(11).text_color(p.fg4).truncate().child(n.first))),
                 )
                 .on_click(() => this.emit("select", { name: n.name }));
             }),

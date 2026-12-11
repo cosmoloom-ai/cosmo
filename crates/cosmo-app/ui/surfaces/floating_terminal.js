@@ -10,8 +10,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, SEMIBOLD, col, enter, ico, probe, row, shield } from "../lib/kit.js";
-import { iconBtn, terminal } from "../lib/work.js";
+import { BASE, SEMIBOLD, col, enter, ico, iconButton, probe, row, shield } from "../lib/kit.js";
+import { terminal } from "../lib/work.js";
 
 export default class FloatingTerminal extends Surface {
   do(op, args) {
@@ -38,7 +38,7 @@ export default class FloatingTerminal extends Surface {
       .child(div().min_w_0().truncate().child(tab.title))
       .tooltip(tab.title)
       .child(
-        iconBtn(`float-tab-close-${i}`, "x", t("term.close"), 20, 11, p, (_e, cx) => {
+        iconButton(`float-tab-close-${i}`, "x", t("term.close"), 20, 11, p, (_e, cx) => {
           cx.stop_propagation();
           this.do("close", { i });
         }),
@@ -71,10 +71,10 @@ export default class FloatingTerminal extends Surface {
           .gap(4)
           .overflow_x_scroll()
           .children(tabs.map((tab, i) => this.tab(tab, i, i === s.active, p)))
-          .child(iconBtn("float-new", "plus", t("term.new"), 24, 13, p, () => this.do("new"))),
+          .child(iconButton("float-new", "plus", t("term.new"), 24, 13, p, () => this.do("new"))),
       )
       .child(div().flex_none().text_size(11).text_color(p.fg4).whitespace_nowrap().child(s.keys))
-      .child(iconBtn("float-hide", "minimize-2", t("term.floating_hide"), 24, 13, p, () => this.do("hide")));
+      .child(iconButton("float-hide", "minimize-2", t("term.floating_hide"), 24, 13, p, () => this.do("hide")));
     const panel = probe(col().id("floating-terminal"), "floating-terminal")
       .size_full()
       .bg(p.raised)

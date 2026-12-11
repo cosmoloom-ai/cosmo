@@ -14,8 +14,8 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, QUICK, SEMIBOLD, col, empty, fade, hit, ico, row, withTip } from "../lib/kit.js";
-import { shown, textField, tipButton } from "../lib/forms.js";
+import { MEDIUM, QUICK, SEMIBOLD, col, empty, fade, hit, ico, iconButton, row, textField, withTip } from "../lib/kit.js";
+import { shown } from "../lib/forms.js";
 import * as general from "../settings/general.js";
 import * as agents from "../settings/agents.js";
 import * as extensions from "../settings/extensions.js";
@@ -172,7 +172,7 @@ export default class Settings extends Surface {
       .border_b_1()
       .border_color(p.line)
       .child(div().flex_1().min_w_0().truncate().text_size(15).font_weight(SEMIBOLD).text_color(p.fg).child(visible.length ? current.label : t("settings.search")))
-      .child(tipButton("set-close", "x", t("common.close"), 28, 14, p, () => this.emit("close")));
+      .child(iconButton("set-close", "x", t("common.close"), 28, 14, p, () => this.emit("close")));
 
     const main = col()
       .flex_1()

@@ -14,8 +14,7 @@ import { div } from "gpui-kit";
 import { Scrollbar, v_virtual_list } from "gpui-base";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { SEMIBOLD, col, field, ico, probe, row, withAlpha } from "../lib/kit.js";
-import { iconBtn } from "../lib/work.js";
+import { SEMIBOLD, col, field, ico, iconButton, probe, row, withAlpha } from "../lib/kit.js";
 
 const FILE_H = 26;
 const MATCH_H = 24;
@@ -65,8 +64,8 @@ export default class FileSearch extends Surface {
       .px(10)
       .gap(6)
       .child(div().flex_1().text_size(12).font_weight(SEMIBOLD).text_color(p.fg2).child(t("search.title")))
-      .child(iconBtn("se-filters", "ellipsis", t("search.filters"), 24, 14, p, () => this.do("filters")))
-      .child(iconBtn("se-close", "x", t("search.back"), 24, 14, p, () => this.do("close")));
+      .child(iconButton("se-filters", "ellipsis", t("search.filters"), 24, 14, p, () => this.do("filters")))
+      .child(iconButton("se-close", "x", t("search.back"), 24, 14, p, () => this.do("close")));
     const query = row()
       .gap(4)
       .child(
@@ -110,7 +109,7 @@ export default class FileSearch extends Surface {
             .text_color(p.fg3)
             .child(ico("folder", 12, p.fg3))
             .child(div().flex_1().min_w_0().truncate().child(s.scope).tooltip(s.scope))
-            .child(iconBtn("se-scope-x", "x", t("search.all_files"), 20, 12, p, () => this.do("all_files"))),
+            .child(iconButton("se-scope-x", "x", t("search.all_files"), 20, 12, p, () => this.do("all_files"))),
         ),
       )
       .when(s.filters, (d) =>
@@ -118,7 +117,7 @@ export default class FileSearch extends Surface {
           .child(field(this, "se-include", { placeholder: t("search.include"), h: 28, onChange: (text) => this.do("include", { text }), onEnter: () => this.do("run"), onEscape: () => this.do("close") }))
           .child(field(this, "se-exclude", { placeholder: t("search.exclude"), h: 28, onChange: (text) => this.do("exclude", { text }), onEnter: () => this.do("run"), onEscape: () => this.do("close") })),
       );
-    const status = s.status ? div().px(12).pt(6).flex_none().text_size(12).line_height("17px").text_color(s.status.error ? p.st_err : p.fg3).whitespace_normal().child(s.status.text) : null;
+    const status = s.status ? div().px(12).pt(6).flex_none().text_size(12).line_height("18px").text_color(s.status.error ? p.st_err : p.fg3).whitespace_normal().child(s.status.text) : null;
     const rows = this.rows;
     const sizes = rows.map((r) => (r.kind === "file" ? FILE_H : MATCH_H));
     const list =

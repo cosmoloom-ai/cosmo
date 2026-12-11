@@ -6,13 +6,14 @@
 //!   Escape, and the keyboard while no field has it (a field that goes
 //!   away, a pane that changes, leaves it to the dialog);
 //! * `set_view` — a Rust view inside a pane (the default agent picker,
-//!   Workspace Cleanup);
-//! * `set_float` — a menu in a layer over the window, under its trigger;
-//! * `set_busy` — the working dots and a label.
+//!   Workspace Cleanup).
+//!
+//! Menus and working dots are the shared `float` and `dots` natives
+//! (`jsui`).
 
 use super::{Edge, NoGhost, SettingsModal, SettingsResize, dragged_size, fit_size, DEFAULT_SIZE};
 use crate::jsui::bridge;
-use crate::ui::{busy, hit, modal};
+use crate::ui::{hit, modal};
 use gpui_kit::*;
 use gpui_shell::HostValue;
 use std::collections::HashMap;
@@ -120,13 +121,4 @@ pub(crate) fn register_common(cx: &mut App) {
         None => Empty.into_any_element(),
     });
 
-    bridge::native(cx, "set_float", |_, children, _, _| {
-        // Web views under a menu make room for it.
-        crate::ui::webview::note_cover();
-        let place = anchored().snap_to_window_with_margin(px(8.));
-        // Under what precedes it in a column (a zero-height line there).
-        div().w_full().h_0().child(deferred(place.child(div().children(children))).with_priority(2)).into_any_element()
-    });
-
-    bridge::native(cx, "set_busy", |p, _, _, cx| busy(text(p, "label"), cx).into_any_element());
 }

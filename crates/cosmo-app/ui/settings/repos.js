@@ -7,8 +7,8 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { SEMIBOLD, btn, col, row, tag } from "../lib/kit.js";
-import { cut, muted, shown, srow, toggle } from "../lib/forms.js";
+import { SEMIBOLD, btn, col, cut, muted, row, tag, toggle } from "../lib/kit.js";
+import { shown, srow } from "../lib/forms.js";
 
 export function render(ctx) {
   const { view, th, p, q, title } = ctx;
@@ -44,7 +44,7 @@ export function render(ctx) {
             ),
         )
         .when(r.no_code, (d) => d.child(muted(t("rt.no_code"), p)))
-        .children(r.lines.map((l) => div().text_size(12).line_height("17px").text_color(p.fg2).whitespace_normal().child(l))),
+        .children(r.lines.map((l) => div().text_size(12).line_height("18px").text_color(p.fg2).whitespace_normal().child(l))),
     );
   return col()
     .child(div().px(24).py(14).border_b_1().border_color(p.line).text_size(12).line_height("18px").text_color(p.fg2).whitespace_normal().child(t("rt.intro")))
