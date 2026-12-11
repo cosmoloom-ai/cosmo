@@ -606,9 +606,10 @@ impl DiagramsPage {
                 let o = hw::IP_TYPES.iter().map(|k| (k.to_string(), t(&format!("dpart.{k}")))).collect();
                 items.push(choice("ip_type", t("diagrams.f_ip_type"), n.data.ip_type.clone().unwrap_or_default(), o));
             }
-            if n.node_type == "screen" {
-                let cur = n.data.platform.clone().unwrap_or_else(|| "mobile".into());
-                items.push(chips("platform", t("diagrams.f_platform"), &cur, &[("mobile", t("diagrams.mobile")), ("web", t("diagrams.web"))]));
+            if matches!(n.node_type.as_str(), "screen" | "client") {
+                // No platform shows none picked (never a guessed "mobile").
+                let cur = n.data.platform.clone().unwrap_or_default();
+                items.push(chips("platform", t("diagrams.f_platform"), &cur, &[("web", t("diagrams.web")), ("mobile", t("diagrams.mobile")), ("desktop", t("diagrams.desktop"))]));
             }
             for key in node_fields(kind, &n) {
                 items.push(self.text_item(key));

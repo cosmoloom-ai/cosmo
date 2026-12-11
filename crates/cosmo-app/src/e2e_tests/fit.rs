@@ -1,8 +1,8 @@
 //! The smallest window (1000x680) with the sidebar showing: Git › Changes
 //! (the Changes panel and its diff), Git › History with a commit's panel
-//! and Project › Plan (beside the Project column) fit the page: nothing
-//! reaches past its right edge and the columns keep their minimums. Local
-//! git only, no agents.
+//! and Project › Plan's pages (beside the Project column, which lists them)
+//! fit the page: nothing reaches past its right edge. Local git only, no
+//! agents.
 
 use super::*;
 use crate::state::{GitView, Place, ProjectView};
@@ -60,22 +60,22 @@ fn git_and_plan_fit_the_smallest_window_beside_the_sidebar() {
         inside(&mut ui, what);
     }
 
-    // Project › Plan beside the Project column: the three columns fit.
+    // Project › Plan beside the Project column, which lists its pages:
+    // each page fits.
     go(&mut ui, Place::Project(ProjectView::Plan));
-    ui.wait("the plan's columns", 15, |ui| ui.bounds("flow-tasks").is_some());
-    // The Project column gave way: its rows fit it (the Diagrams count shows).
-    let first = ui.bounds("flow-intent").unwrap();
-    for what in ["project.plan", "project.diagrams"] {
-        let b = ui.bounds(what).unwrap();
-        assert!(b.origin.x + b.size.width <= first.origin.x, "`{what}` {b:?} fits the Project column (the plan starts at {first:?})");
-    }
-    for what in ["flow-intent", "flow-reqs", "flow-tasks", "plan-more"] {
-        inside(&mut ui, what);
-    }
-    for (what, least) in [("flow-intent", 150.), ("flow-reqs", 190.), ("flow-tasks", 190.)] {
-        // Inside its 1 px border.
-        let w = ui.bounds(what).unwrap().size.width;
-        assert!(w >= px(least - 1.5), "`{what}` keeps its {least} px: {w:?}");
+    ui.wait("the plan's pages", 15, |ui| ui.bounds("plan-Tasks").is_some());
+    for (nav, page) in [("plan-Intent", "page-intent"), ("plan-Requirements", "page-reqs"), ("plan-Tasks", "page-tasks")] {
+        ui.click(nav);
+        ui.wait(page, 15, |ui| ui.bounds(page).is_some());
+        // The Project column's rows end where the page starts.
+        let start = ui.bounds(page).unwrap();
+        for what in ["project.plan", "project.diagrams", nav] {
+            let b = ui.bounds(what).unwrap();
+            assert!(b.origin.x + b.size.width <= start.origin.x, "`{what}` {b:?} fits the Project column (the page starts at {start:?})");
+        }
+        for what in [page, "plan-more", "plan-platform"] {
+            inside(&mut ui, what);
+        }
     }
     assert!(ui.bounds("jsui-error").is_none());
     assert!(ui.close());

@@ -36,13 +36,13 @@ fn step_x_removes_a_step() {
     go(&mut ui, Place::Project(ProjectView::Plan));
     let enabled = |s: Step| pipeline::state(&store).step(s).enabled;
 
-    // Stepper: Intent, Requirements, Architecture, Database, Tasks.
-    ui.click("step-3");
+    // Stepper: Manifest, Intent, Requirements, Architecture, Database, Tasks.
+    ui.click("step-Database");
     ui.click("rm-step-Database");
     assert!(!enabled(Step::Database), "an empty step goes at once");
     assert!(ui.bounds("confirm-ok").is_none(), "no question for an empty step");
 
-    ui.click("step-2");
+    ui.click("step-Architecture");
     ui.click("rm-step-Architecture");
     assert!(ui.bounds("confirm-ok").is_some(), "a step with work asks first");
     ui.click("confirm-cancel");

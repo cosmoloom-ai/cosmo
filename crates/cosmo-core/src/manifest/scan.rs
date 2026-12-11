@@ -1,6 +1,6 @@
 //! "Find sub-projects": a bounded walk of the workspace that turns marker
-//! files (package.json, go.mod, pyproject.toml, Cargo.toml, CMakeLists.txt,
-//! platformio.ini, *.xpr, *.qpf, HDL sources, notebooks…) into one
+//! files (package.json, go.mod, pyproject.toml, Cargo.toml, pubspec.yaml,
+//! CMakeLists.txt, platformio.ini, *.xpr, *.qpf, HDL sources, notebooks…) into one
 //! suggestion per folder with the presets that fit. Suggestions only:
 //! nothing is written until the user adds a project.
 
@@ -122,7 +122,9 @@ pub fn presets_from_package_json(text: &str) -> Vec<Preset> {
     }
     let has = |names: &[&str]| names.iter().any(|n| deps.contains(*n));
     let mut out = vec![];
-    if has(&["electron", "@tauri-apps/api", "@tauri-apps/cli", "react-native", "expo"]) {
+    if has(&["react-native", "expo", "@capacitor/core", "@ionic/core", "@nativescript/core"]) {
+        out.push(Preset::Mobile);
+    } else if has(&["electron", "@tauri-apps/api", "@tauri-apps/cli"]) {
         out.push(Preset::Desktop);
     } else if has(&[
         "next", "express", "fastify", "koa", "hono", "@nestjs/core", "nuxt", "@sveltejs/kit", "@remix-run/node", "@angular/core", "vite", "react-dom", "vue", "svelte",
@@ -219,6 +221,12 @@ pub fn suggest(files: &[String], read: impl Fn(&str) -> Option<String>, taken: i
         let (dir, name) = (dir_of(f), name_of(f));
         if name == "package.json" {
             add(dir, &presets_from_package_json(&read(f).unwrap_or_default()), name.into());
+        } else if name == "pubspec.yaml" {
+            // Flutter is a mobile app first; plain Dart is a library.
+            add(dir, &[if has_word(&read(f).unwrap_or_default(), &["flutter"]) { Preset::Mobile } else { Preset::Library }], name.into());
+        } else if name == "AndroidManifest.xml" {
+            // `app/src/main/AndroidManifest.xml`: the app is the folder above `src`.
+            add(root_above(dir, &["main", "src"]), &[Preset::Mobile], name.into());
         } else if name == "go.mod" {
             add(dir, &[Preset::Web], name.into());
         } else if name == "Cargo.toml" {
@@ -278,7 +286,7 @@ pub fn detect(root: &Path, taken: impl Fn(&str) -> bool) -> Detected {
     let files = list_files(root);
     let read = |rel: &str| {
         let name = name_of(rel);
-        let wanted = name == "package.json" || name == "Cargo.toml" || is_python_manifest(name);
+        let wanted = name == "package.json" || name == "Cargo.toml" || name == "pubspec.yaml" || is_python_manifest(name);
         if !wanted {
             return None;
         }
@@ -328,6 +336,24 @@ mod tests {
         assert_eq!(find("fpga"), Some(vec![Preset::Fpga]));
         assert_eq!(find("ml"), Some(vec![Preset::Ml]));
         assert!(find("ml/notebooks").is_none(), "notebooks fold into their project");
+    }
+
+    #[test]
+    fn mobile_apps_are_found() {
+        let f = files(&["app/package.json", "flutter_app/pubspec.yaml", "dart_lib/pubspec.yaml", "android/app/src/main/AndroidManifest.xml", "desk/package.json"]);
+        let read = |p: &str| match p {
+            "app/package.json" => Some(r#"{"dependencies":{"react-native":"0.76","expo":"52"}}"#.to_string()),
+            "desk/package.json" => Some(r#"{"devDependencies":{"electron":"33"}}"#.to_string()),
+            "flutter_app/pubspec.yaml" => Some("dependencies:\n  flutter:\n    sdk: flutter\n".to_string()),
+            _ => Some("name: lib\n".to_string()),
+        };
+        let d = suggest(&f, read, |_| false);
+        let find = |p: &str| d.projects.iter().find(|s| s.path == p).map(|s| s.presets.clone());
+        assert_eq!(find("app"), Some(vec![Preset::Mobile]), "React Native is a mobile app, not a desktop one");
+        assert_eq!(find("flutter_app"), Some(vec![Preset::Mobile]));
+        assert_eq!(find("dart_lib"), Some(vec![Preset::Library]));
+        assert_eq!(find("android/app"), Some(vec![Preset::Mobile]));
+        assert_eq!(find("desk"), Some(vec![Preset::Desktop]));
     }
 
     #[test]

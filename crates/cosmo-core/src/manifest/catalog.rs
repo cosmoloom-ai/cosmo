@@ -1,7 +1,7 @@
 //! The built-in rule library and the presets that switch rules on.
 //!
 //! General groups (architecture, SOLID, simplicity, quality, IEEE standards)
-//! are offered in every manifest. Domain groups (embedded, FPGA, HLS, ML)
+//! are offered in every manifest. Domain groups (mobile, embedded, FPGA, HLS, ML)
 //! only appear where a preset that uses them is chosen, so a web manifest is
 //! never cluttered with firmware or RTL rules.
 
@@ -15,6 +15,7 @@ pub enum Group {
     Simplicity,
     Quality,
     Standards,
+    Mobile,
     Embedded,
     Fpga,
     Hls,
@@ -22,11 +23,12 @@ pub enum Group {
 }
 
 impl Group {
-    pub const ALL: [Group; 9] = [
+    pub const ALL: [Group; 10] = [
         Group::Architecture,
         Group::Solid,
         Group::Simplicity,
         Group::Quality,
+        Group::Mobile,
         Group::Embedded,
         Group::Fpga,
         Group::Hls,
@@ -41,6 +43,7 @@ impl Group {
             Group::Simplicity => "rules.cat.simplicity",
             Group::Quality => "rules.cat.quality",
             Group::Standards => "rules.cat.standards",
+            Group::Mobile => "rules.cat.mobile",
             Group::Embedded => "rules.cat.embedded",
             Group::Fpga => "rules.cat.fpga",
             Group::Hls => "rules.cat.hls",
@@ -51,6 +54,7 @@ impl Group {
     /// The presets that carry a domain group; `None` = a general group.
     pub fn presets(self) -> Option<&'static [Preset]> {
         match self {
+            Group::Mobile => Some(&[Preset::Mobile]),
             Group::Embedded => Some(&[Preset::Embedded]),
             Group::Fpga | Group::Hls => Some(&[Preset::Fpga]),
             Group::Ml => Some(&[Preset::Ml]),
@@ -122,6 +126,16 @@ pub const RULES: &[Rule] = &[
     rule("P-IEEE-1016", Group::Standards, "IEEE 1016 design description", "Design decisions are recorded with context, views and rationale.", "Record architecture decisions in docs/ with context, decision, alternatives and consequences; keep the diagrams current when the design changes.", Rec),
     rule("P-IEEE-29119", Group::Standards, "IEEE 29119 testing", "The test approach is documented and the critical tests trace to requirements.", "Keep a short test plan; map each critical test to the requirement it verifies and report results in the task.", Rec),
     rule("P-IEEE-730", Group::Standards, "IEEE 730 quality assurance", "Reviews and checks are defined and followed.", "Have every change reviewed and run lint and the existing tests before it is merged; note the outcome in the task.", Rec),
+    // ---- mobile apps: Apple HIG, Material Design, WCAG 2.2 / EN 301 549, OWASP MASVS, App Store Review Guidelines, Google Play policies
+    rule("P-MOB-GUIDELINES", Group::Mobile, "Platform design guidelines", "Screens follow Apple's Human Interface Guidelines on iOS and Material Design on Android.", "Design and build every screen to the platform's guidelines (Apple HIG on iOS, Material Design on Android): native navigation patterns, system controls and gestures, safe areas, light and dark appearance. Do not ship a web page in an app frame.", Req),
+    rule("P-MOB-A11Y", Group::Mobile, "Accessible touch UI", "Touch targets of at least 44×44 pt / 48×48 dp, dynamic type, VoiceOver and TalkBack labels, WCAG 2.2 AA contrast.", "Give every control a touch target of at least 44×44 pt (iOS) or 48×48 dp (Android), an accessibility label for VoiceOver and TalkBack, and support dynamic type / font scaling without clipping; keep WCAG 2.2 AA contrast. Never rely on hover.", Req),
+    rule("P-MOB-SCREENS", Group::Mobile, "Every screen size", "Layouts adapt to small and large phones, tablets, both orientations and split view.", "Build layouts that adapt from small phones to tablets, in portrait and landscape and in split view; keep primary actions within thumb reach and respect notches and system bars.", Rec),
+    rule("P-MOB-OFFLINE", Group::Mobile, "Offline-first", "The app stays usable without a network: local data, queued changes, clear sync state.", "Keep the data a user needs on the device, queue changes made offline and sync them when the network returns with a stated conflict rule; show the sync state instead of failing silently or blocking the screen.", Rec),
+    rule("P-MOB-PRIVACY", Group::Mobile, "Privacy and permissions", "Permissions asked in context and only when needed; privacy manifest and data-safety labels kept true; no tracking without consent.", "Ask for a permission only when the feature needs it, explain why first, and keep working when it is denied. Keep the iOS privacy manifest and the Play data-safety form true to what the code collects; no tracking without consent (App Tracking Transparency, GDPR/KVKK).", Req),
+    rule("P-MOB-SECURE", Group::Mobile, "Secure storage and transport", "Secrets in Keychain / Keystore, TLS everywhere, no secrets in the app binary (OWASP MASVS).", "Store tokens and keys only in the Keychain or Android Keystore, use TLS for every request, never embed API secrets in the app (it can be unpacked), and follow OWASP MASVS for storage, network and authentication.", Req),
+    rule("P-MOB-PERF", Group::Mobile, "Fast, frugal apps", "Fast cold start, no I/O on the main thread, care for battery, memory and data use.", "Keep the main thread free of network, disk and heavy work; aim for a cold start under two seconds; batch background work and network calls to spare battery and data; release memory when the app goes to the background.", Rec),
+    rule("P-MOB-COMPAT", Group::Mobile, "Old app versions keep working", "Installed versions stay in use for months: the backend stays compatible and can ask for an update.", "Assume older app versions stay installed: keep the API backward-compatible for them, version every request, and provide a minimum-version check that asks users to update instead of breaking.", Req),
+    rule("P-MOB-STORE", Group::Mobile, "Store-ready releases", "Builds follow the App Store Review Guidelines and Google Play policies; signed, versioned, rolled out in stages.", "Keep builds within the App Store Review Guidelines and Google Play policies, sign them with keys kept outside the repository, raise the version and build number every release and roll out in stages with crash reporting on.", Rec),
     // ---- embedded / IoT: NASA/JPL Power of Ten, MISRA C, CERT C, Barr Group, IEC 61508, ETSI EN 303 645
     rule("P-EMB-MEM", Group::Embedded, "No dynamic memory after start-up", "Memory is allocated statically or once at initialisation; buffers have fixed, checked bounds.", "Do not allocate on a heap after initialisation; use static or pool buffers with fixed sizes and check every index and length.", Req),
     rule("P-EMB-BOUNDED", Group::Embedded, "Bounded loops, no recursion", "Every loop has a provable upper bound and no function calls itself.", "Give every loop a fixed upper bound (retries and polling too) and never use recursion, so stack use and worst-case timing stay predictable.", Req),
@@ -174,6 +188,7 @@ pub const RENAMED: &[(&str, &str)] = &[("P-STATIC-MEM", "P-EMB-MEM"), ("P-CDC", 
 pub enum Preset {
     #[serde(alias = "web_saas")]
     Web,
+    Mobile,
     Desktop,
     Library,
     Cli,
@@ -183,11 +198,12 @@ pub enum Preset {
 }
 
 impl Preset {
-    pub const ALL: [Preset; 7] = [Preset::Web, Preset::Desktop, Preset::Library, Preset::Cli, Preset::Embedded, Preset::Fpga, Preset::Ml];
+    pub const ALL: [Preset; 8] = [Preset::Web, Preset::Mobile, Preset::Desktop, Preset::Library, Preset::Cli, Preset::Embedded, Preset::Fpga, Preset::Ml];
 
     pub fn key(self) -> &'static str {
         match self {
             Preset::Web => "preset.web",
+            Preset::Mobile => "preset.mobile",
             Preset::Desktop => "preset.desktop",
             Preset::Library => "preset.library",
             Preset::Cli => "preset.cli",
@@ -203,6 +219,13 @@ impl Preset {
             Preset::Web => (
                 &["P-HEX", "P-ACYCLIC", "P-API-VER", "P-DDD", "P-SRP", "P-OCP", "P-LSP", "P-ISP", "P-DIP", "P-DRY", "P-KISS", "P-YAGNI", "P-TDD", "P-CLEAN-CODE"],
                 &[],
+            ),
+            Preset::Mobile => (
+                &[
+                    "P-HEX", "P-ACYCLIC", "P-API-VER", "P-SRP", "P-OCP", "P-LSP", "P-ISP", "P-DIP", "P-DRY", "P-KISS", "P-YAGNI", "P-TDD", "P-CLEAN-CODE",
+                    "P-MOB-GUIDELINES", "P-MOB-A11Y", "P-MOB-SCREENS", "P-MOB-OFFLINE", "P-MOB-PRIVACY", "P-MOB-SECURE", "P-MOB-PERF", "P-MOB-COMPAT", "P-MOB-STORE",
+                ],
+                &[("P-HEX", Rec)],
             ),
             Preset::Desktop => (
                 &["P-HEX", "P-ACYCLIC", "P-SRP", "P-OCP", "P-LSP", "P-ISP", "P-DIP", "P-DRY", "P-KISS", "P-YAGNI", "P-CLEAN-CODE"],
