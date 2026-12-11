@@ -8,6 +8,7 @@ describes the architecture; `crates/cosmo-app/src/jsui/` is the code.
 - [A surface](#a-surface)
 - [The bridge](#the-bridge)
 - [Natives](#natives)
+- [Tooltips and text fields](#tooltips-and-text-fields)
 - [Theme, text, icons](#theme-text-icons)
 - [Tests and selectors](#tests-and-selectors)
 - [Scripts ship inside the binary](#scripts-ship-inside-the-binary)
@@ -80,7 +81,8 @@ back when it closes.
 | `this.query(name, payload)` | `bridge::query(cx, name, \|P, cx\| R)` | Answers at once (no window). |
 | `this.emit(event, payload)` | `.on(event, \|payload, window, cx\| …)` on the surface | The call site's own callbacks. |
 | `this.props()` | `.props(T)` on the surface | The call site's data. |
-| `this.watch(topic, handler, cx)` | (topics) | `handler(cx)` runs as a task on every change: the place to create retained state per item (a text field), which `render` may not. |
+| `this.watch(topic, handler, cx)` | (topics) | `handler(cx)` runs as a task on every change: the place to create retained state per item, which `render` may not. |
+| (kit `field` handlers) | `bridge::post(cx, sid, event)` from a native | A native tells the script something (a text field's `change`, `enter`, …); every surface listens from `init`. |
 | `Native.new(id, { kind, … })` | `bridge::native(cx, kind, \|props, children, window, cx\| AnyElement)` | A Rust element placed by the script; it may wrap script children. |
 
 Topics are incremental: nothing is serialized while no surface reads a topic, a notify that changes
@@ -91,15 +93,54 @@ nothing re-renders nothing, and a change re-renders only the surfaces that read 
 
 Built in (`jsui/natives.rs`): `agent_glyph`, `crew_glyph`, `clamp` (text cut after N lines with an
 ellipsis), `shield` (swallows the mouse over its parent, Rust's `occlude`), `float_marker` and `cover`
-(web views make room / hide). Heavy views (terminal, code editor, diff, diagram canvas, web view) are
+(web views make room / hide), `tip` (a tooltip) and `field` (a text field, `jsui/field.rs`); the
+last two are what the kit's tooltips and `field` place (next section). Heavy views (terminal, code editor, diff, diagram canvas, web view) are
 registered by the code that owns them and placed with `Native.new`.
 
 A native may wrap script children. The sidebar's (`shell/sidebar/natives.rs`) show the patterns
 gpui-shell has no script API for: `side_frame` (a box whose width follows a drag of its edge
 without re-rendering the script), `side_drag` (drag source and drop target around a row),
-`side_float` (a menu in a layer over the window, at a point or under its trigger), `side_layer`
-(a full-window dialog layer) and `side_input` (a Rust text field that takes the keyboard when it
-opens: scripts cannot focus a text field themselves).
+`side_float` (a menu in a layer over the window, at a point or under its trigger) and `side_layer`
+(a full-window dialog layer).
+
+## Tooltips and text fields
+
+**Tooltips.** Write `el.tooltip(text)` (or kit `withTip(el, text)`, which skips an empty text) on a
+div. The runtime's own tooltip needs its window root, which Cosmo's window does not have, so
+`Surface` (`ui/lib/surface.js`) makes every element's `tooltip(text)` place the `tip` native: a box
+over the element carrying the app's tooltip. The element keeps its own `on_hover`, hover style and
+clicks (the two hover listeners are on two elements: GPUI takes one per element, and the
+runtime's tooltip on an element with `on_hover` stopped the app). Kit `iconButton(id, icon, tip,
+…)` shows its `tip`. Containers only: not on an `svg` or a text.
+
+**Text fields.** Scripts cannot focus a text input of their own, so a field is a Rust input the
+script places with the kit (one line or several):
+
+```js
+import { field, setField, focusField, fieldText } from "../lib/kit.js";
+
+field(this, "name", {
+  value: s.name, rev: s.name_rev,        // the text; set again whenever `rev` changes
+  placeholder: t("x.name"), autofocus: true, select_all: true, h: 28, id: "name-field",
+  onChange: (text) => this.act("x.name", { text }),
+  onEnter: (text, cx, ev) => this.act("x.save"),   // ev.secondary / ev.shift: the modifiers
+  onEscape: () => this.emit("close"),               // Escape then goes no further
+  onBlur: (text) => …, onFocus: (text) => …,
+});
+// multiline: true, rows: 3, max_rows: 8 (grows), submit_on_enter: true; masked: true (secrets)
+setField(this, cx, "name", "");   // set the text from the script (a clear after a submit)
+focusField(this, cx, "name");     // give it the keyboard (or move the `focus` option)
+fieldText(this, "name");          // the text so far
+```
+
+`key` names the field in its surface: while it is drawn under that key it is the same input; a
+field drawn again after a gap (or under a new key, e.g. `rename-${n}`) is a new one and starts
+from `value`. Handlers run as tasks (they may `act`, `emit`, `cx.notify()`). The script hears one
+`enter` per key press and a `change` only when the text changed. The keyboard goes back to the app
+when a field closes: the Rust side of the action that closes it focuses the app again (the
+sidebar's `give_back_focus`). Text the app owns (a rename, a filter) comes to Rust in actions;
+Rust sets it again through a topic value and a counter (`value`/`rev`, `focus`), as the sidebar's
+rename does for a picked `:shortcode:`.
 
 ## Theme, text, icons
 
@@ -119,7 +160,8 @@ piece of the kit (`btn`, `iconButton`, `seg`, `menuRow`, `hit`) carries its id a
 `probe(el, id)`, a zero-size native covering the element (debug builds only), so a migrated surface
 keeps the selectors the Rust one had and its tests run unchanged.
 
-`jsui/tests.rs` covers the layer itself (broken scripts, hot reload, incremental topics);
+`jsui/tests.rs` covers the layer itself (broken scripts, hot reload, incremental topics,
+tooltips next to `on_hover`, the `field` native's keyboard and events);
 `e2e_tests/perf.rs` (`--ignored perf_`) measures it.
 
 ## Scripts ship inside the binary
@@ -146,10 +188,11 @@ surface; nothing takes the app down. In dev mode the runtime writes `ui/gpui-kit
 - Use the kit (`ui/lib/kit.js`) and keep the Rust UI's element ids: they are the tests' selectors.
 - Buttons are clickable divs: a click must not move the keyboard focus.
 - A number passed to `line_height` is a multiple of the font size; write pixels as `"20px"`.
-- One element takes one hover handler: `on_hover` and `tooltip` on the same element stop the app
-  (GPUI refuses a second hover listener). Put them on two nested elements.
+- `tooltip(text)` works on any div, also next to its `on_hover` (see above).
 - An icon's colour is its own (`svg` does not inherit the text colour): an icon that changes
-  colour under the pointer is two icons, one shown at a time (`hoverIco` in `lib/shell.js`).
+  colour under the pointer is two icons, one shown at a time (kit `hoverIco`; `iconButton` and a
+  ghost `btnIcon` use it).
+- Text fields are the kit's `field`, never a script-made `InputState` that has to take focus.
 - An element that must not let clicks through gets a `shield()` (first child of a container; never
   inside the clickable element itself, wrap it instead).
 - No dynamic `import()`, no storage, network, file or process access: scripts get no capabilities.
