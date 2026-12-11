@@ -58,6 +58,12 @@ pub(super) struct Snap {
 #[derive(Serialize, PartialEq)]
 struct Rename {
     target: String,
+    /// The field: key `rename-<n>`, its text (set again when `set` moves),
+    /// the keyboard back to it when `focus` moves.
+    n: u64,
+    text: String,
+    set: u64,
+    focus: u64,
     /// `:shortcode` suggestions for what is being typed: (code, emoji).
     suggestions: Vec<(String, String)>,
 }
@@ -85,6 +91,9 @@ struct External {
 struct Links {
     root: PathBuf,
     path: PathBuf,
+    /// The URL field's text, set again when `set` moves (cleared after an add).
+    text: String,
+    set: u64,
     items: Vec<Link>,
 }
 
@@ -256,15 +265,21 @@ impl Sidebar {
             _ => "",
         };
         let rows = self.ws_rows(cx);
-        let query = self.query(cx);
+        let query = self.query();
         let mut shown = vec![];
         let workspaces: Vec<Ws> = rows.iter().map(|w| self.ws_snap(w, !query.is_empty(), &mut shown, cx)).collect();
         *self.shown.borrow_mut() = shown;
         let all_folded = rows.iter().all(|w| self.folded.contains(&w.root.display().to_string()));
-        let rename = self.rename.as_ref().map(|(target, input)| {
-            let value = input.read(cx).value().to_string();
-            let suggestions = wtc::typing_shortcode(&value).map(|q| wtc::shortcode_matches(q, 6)).unwrap_or_default();
-            Rename { target: target.key(), suggestions: suggestions.into_iter().map(|(c, e)| (c.to_string(), e.to_string())).collect() }
+        let rename = self.rename.as_ref().map(|r| {
+            let suggestions = wtc::typing_shortcode(&r.text).map(|q| wtc::shortcode_matches(q, 6)).unwrap_or_default();
+            Rename {
+                target: r.target.key(),
+                n: r.n,
+                text: r.text.clone(),
+                set: r.set,
+                focus: r.focus,
+                suggestions: suggestions.into_iter().map(|(c, e)| (c.to_string(), e.to_string())).collect(),
+            }
         });
         Snap {
             mac: cfg!(target_os = "macos"),
@@ -283,13 +298,15 @@ impl Sidebar {
             rename,
             kept: self.kept.as_ref().map(|k| Kept { branches: k.branches.clone(), open: k.open }),
             externals: self.externals.as_ref().map(|r| self.externals_snap(r, cx)),
-            links: self.links.as_ref().map(|(root, path, _)| Links {
-                root: root.clone(),
-                path: path.clone(),
+            links: self.links.as_ref().map(|l| Links {
+                root: l.root.clone(),
+                path: l.wt.clone(),
+                text: l.text.clone(),
+                set: l.set,
                 items: self
                     .refs
-                    .get(root)
-                    .and_then(|m| m.get(&worktree_meta::key(path)))
+                    .get(&l.root)
+                    .and_then(|m| m.get(&worktree_meta::key(&l.wt)))
                     .map(|l| l.iter().map(|r| Link { key: r.key.clone(), url: r.url.clone(), review: r.group == cosmo_core::work_items::Group::Review }).collect())
                     .unwrap_or_default(),
             }),

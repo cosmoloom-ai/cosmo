@@ -5,8 +5,31 @@
 // (topics), runs actions, calls its call site's callbacks and hears about
 // changes; Rust keeps all the logic.
 
-import { View } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import * as cosmo from "cosmo";
+
+const TIPS = Symbol.for("cosmo.tooltips");
+
+/**
+ * Script `tooltip(text)` in Cosmo's window. The runtime draws its own
+ * tooltips in a layer of its window root, which Cosmo's window does not
+ * have, so a plain `tooltip()` would show nothing; and on an element that
+ * also has `on_hover` it would stop the app (GPUI takes one hover listener
+ * per element). So every element's `tooltip(text)` becomes the `tip` native:
+ * a box over the element carrying the app's own tooltip, with its own hover
+ * listener. Empty text: no tooltip. Installed once, on the shared element
+ * prototype, from the first render.
+ */
+function installTooltips() {
+  const proto = Object.getPrototypeOf(div());
+  if (proto[TIPS]) return;
+  proto[TIPS] = true;
+  proto.tooltip = function (text) {
+    if (text === null || text === undefined || text === "") return this;
+    if (typeof text !== "string") throw new TypeError("tooltip(text) expects a string");
+    return this.child(cosmo.Native.new(`tip-${this.__id}`, { kind: "tip", key: String(this.__id), text }));
+  };
+}
 
 export class Surface extends View {
   init(props, cx) {
@@ -17,7 +40,14 @@ export class Surface extends View {
     /** Keys whose enter animation has started (`enter` in kit.js). */
     this.entered = new Set();
     this.enterQueued = false;
-    this.listening = false;
+    /** Text fields placed with kit `field`: key -> { handlers, text, ... }. */
+    this.fields = new Map();
+    const render = this.render;
+    this.render = (cx) => {
+      installTooltips();
+      return render.call(this, cx);
+    };
+    this.listen(cx);
     this.setup?.(cx);
   }
 
@@ -59,15 +89,33 @@ export class Surface extends View {
     cosmo.watch(this.sid, topic);
     if (!this.watchers.has(topic)) this.watchers.set(topic, []);
     this.watchers.get(topic).push(handler);
-    if (this.listening) return;
-    this.listening = true;
+  }
+
+  /**
+   * What this surface hears, as a task: a watched topic's name, or an
+   * event a native posted (a text field's `change`, `enter`, ...).
+   */
+  listen(cx) {
     cx.spawn(async (cx) => {
       for (;;) {
-        const topic = await cosmo.next_event(this.sid);
-        if (topic === null || topic === undefined) return;
-        for (const h of this.watchers.get(topic) ?? []) h(cx);
+        const ev = await cosmo.next_event(this.sid);
+        if (ev === null || ev === undefined) return;
+        if (typeof ev === "string") {
+          for (const h of this.watchers.get(ev) ?? []) h(cx);
+        } else if (ev.kind === "field") {
+          this.fieldEvent(ev, cx);
+        }
       }
     });
+  }
+
+  /** A text field's event: keep its text, run the script's handler. */
+  fieldEvent(ev, cx) {
+    const f = this.fields.get(ev.key);
+    if (!f) return;
+    f.text = ev.value;
+    const h = { change: f.onChange, enter: f.onEnter, escape: f.onEscape, focus: f.onFocus, blur: f.onBlur }[ev.type];
+    h?.(ev.value, cx, ev);
   }
 
   /** Mark enter animations started on the next tick (see kit.js `enter`). */

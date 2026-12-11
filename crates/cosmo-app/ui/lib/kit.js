@@ -56,6 +56,100 @@ export function ico(name, size, color) {
   return svg(`icons/${name}.svg`).size(size).flex_none().text_color(color);
 }
 
+/**
+ * An icon that turns `hover` while the pointer is over the ancestor named
+ * `group` (`.group(name)`). An svg keeps its own colour (it does not follow
+ * the text colour), so this is two icons, one shown at a time.
+ */
+export function hoverIco(group, name, size, color, hover) {
+  return div()
+    .relative()
+    .size(size)
+    .flex_none()
+    .child(div().absolute().top(0).left(0).group_hover(group, (s) => s.invisible()).child(ico(name, size, color)))
+    .child(div().absolute().top(0).left(0).invisible().group_hover(group, (s) => s.visible()).child(ico(name, size, hover)));
+}
+
+/**
+ * `el` with a hover label; empty `text`: `el` as it is. The same as
+ * `el.tooltip(text)` (which Surface makes work in Cosmo's window): a box
+ * over `el` with the app's tooltip, so `el` may have its own `on_hover`.
+ * A container only (a div), not an svg or text.
+ */
+export function withTip(el, text) {
+  return text ? el.tooltip(text) : el;
+}
+
+/**
+ * A text field (the `field` native: a Rust input, so it can take the
+ * keyboard). `key` names it in the surface: a new key is a new field, which
+ * starts from `opts.value`. Options:
+ * - `value`, `rev`: the text; applied again whenever `rev` changes (or use
+ *   `setField`);
+ * - `placeholder`, `masked`, `h` (height of one line, 32), `id` (selector
+ *   on the field's box, for the UI tests);
+ * - `multiline` with `rows` (3) and `max_rows` (it grows between them),
+ *   `submit_on_enter`;
+ * - `autofocus`, `select_all` (when it appears), `focus` (any value: it
+ *   takes the keyboard whenever this changes; or use `focusField`);
+ * - handlers, each `(text, cx, event)`: `onChange`, `onEnter` (event has
+ *   `secondary`, `shift`), `onEscape` (then Escape goes no further),
+ *   `onFocus`, `onBlur`. They run as tasks: `cx.notify()`, `act()` work.
+ * The text so far: `fieldText(view, key)`.
+ */
+export function field(view, key, opts = {}) {
+  let f = view.fields.get(key);
+  if (!f) {
+    f = { text: opts.value ?? "", n: 0, set: null, focusN: 0, rev: null };
+    view.fields.set(key, f);
+  }
+  Object.assign(f, { onChange: opts.onChange, onEnter: opts.onEnter, onEscape: opts.onEscape, onFocus: opts.onFocus, onBlur: opts.onBlur, rev: opts.rev ?? null });
+  // A `setField` holds until the caller's own `rev` moves on.
+  if (f.set && f.set.rev !== f.rev) f.set = null;
+  const el = Native.new(`field-${key}`, {
+    kind: "field",
+    sid: view.sid,
+    key,
+    value: f.set ? f.set.value : opts.value ?? "",
+    rev: [opts.rev ?? null, f.n],
+    focus: [opts.focus ?? null, f.focusN],
+    placeholder: opts.placeholder ?? "",
+    masked: !!opts.masked,
+    h: opts.h ?? 32,
+    multiline: !!opts.multiline,
+    rows: opts.rows ?? 3,
+    max_rows: opts.max_rows ?? opts.rows ?? 3,
+    submit_on_enter: !!opts.submit_on_enter,
+    autofocus: !!opts.autofocus,
+    select_all: !!opts.select_all,
+    escape: !!opts.onEscape,
+  });
+  return opts.id ? probe(div().w_full().relative(), opts.id).child(el) : el;
+}
+
+/** Set field `key`'s text from the script (a clear after a submit). */
+export function setField(view, cx, key, value) {
+  const f = view.fields.get(key);
+  if (!f) return;
+  f.n += 1;
+  f.set = { value, rev: f.rev };
+  f.text = value;
+  cx.notify();
+}
+
+/** Give field `key` the keyboard. */
+export function focusField(view, cx, key) {
+  const f = view.fields.get(key);
+  if (!f) return;
+  f.focusN += 1;
+  cx.notify();
+}
+
+/** Field `key`'s text so far ("" before it was drawn). */
+export function fieldText(view, key) {
+  return view.fields.get(key)?.text ?? "";
+}
+
 /** A filled dot. */
 export function dot(color, size) {
   return div().size(size).rounded_full().bg(color).flex_none();
@@ -141,17 +235,24 @@ export function btn(id, label, kind, small, th) {
   return label ? b.child(label) : b;
 }
 
-/** A button with a leading icon (`ui::btn_icon`). */
+/** A button with a leading icon (`ui::btn_icon`); a ghost's icon brightens with its text. */
 export function btnIcon(id, icon, label, kind, small, th) {
   const p = th.colors;
+  const size = small ? 12 : 14;
+  if (kind === "ghost" || !kind) return btn(id, "", kind, small, th).group(`${id}-g`).child(hoverIco(`${id}-g`, icon, size, p.fg2, p.fg)).child(label);
   const color = kind === "primary" ? p.accent_fg : kind === "danger" ? p.st_err : p.fg2;
-  return btn(id, "", kind, small, th).child(ico(icon, small ? 12 : 14, color)).child(label);
+  return btn(id, "", kind, small, th).child(ico(icon, size, color)).child(label);
 }
 
-/** A square icon button with a tooltip (`ui::icon_button_sized`). */
+/**
+ * A square icon button with a tooltip (`ui::icon_button_sized`): the icon
+ * brightens under the pointer, as the Rust one does.
+ */
 export function iconButton(id, icon, tip, size, iconSize, p) {
-  let b = div()
+  const group = `${id}-g`;
+  const b = div()
     .id(id)
+    .group(group)
     .size(size)
     .flex_none()
     .flex()
@@ -161,8 +262,7 @@ export function iconButton(id, icon, tip, size, iconSize, p) {
     .cursor_pointer()
     .text_color(p.fg2)
     .hover((s) => s.bg(p.hover).text_color(p.fg));
-  if (tip) b = b.tooltip(tip);
-  return probe(b, id).child(svg(`icons/${icon}.svg`).size(iconSize).flex_none().text_color(p.fg2));
+  return withTip(probe(b, id), tip).child(hoverIco(group, icon, iconSize, p.fg2, p.fg));
 }
 
 /** One option of a segmented control (`ui::seg`). */

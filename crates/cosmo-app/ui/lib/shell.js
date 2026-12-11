@@ -3,7 +3,7 @@
 // count badge, the modal header. Wave 8 merges what stays into kit.js.
 
 import { div, svg } from "gpui-kit";
-import { MEDIUM, SEMIBOLD, ico, iconButton, row, withAlpha } from "./kit.js";
+import { MEDIUM, SEMIBOLD, hoverIco, iconButton, row, withAlpha } from "./kit.js";
 
 /**
  * Colours that are not the theme's: the window's close button turns the
@@ -93,18 +93,5 @@ export function closeButton(id, tip, p) {
   return iconButton(id, "x", tip, 28, 14, p);
 }
 
-/**
- * An icon that takes another colour while the pointer is over the element
- * named `group` (`.group(group)`): an icon's colour is its own, so the two
- * colours are two icons, one shown at a time.
- */
-export function hoverIco(group, name, size, color, hover) {
-  return div()
-    .relative()
-    .size(size)
-    .flex_none()
-    .child(div().absolute().top(0).left(0).group_hover(group, (s) => s.invisible()).child(ico(name, size, color)))
-    .child(div().absolute().top(0).left(0).invisible().group_hover(group, (s) => s.visible()).child(ico(name, size, hover)));
-}
-
-export { withAlpha };
+// `hoverIco` is the kit's now (its icon buttons brighten with it).
+export { hoverIco, withAlpha };

@@ -7,17 +7,17 @@
 //! * `side_float` — a menu in a layer over the window: at a point (a
 //!   right-click) or just under what precedes it;
 //! * `side_layer` — a full-window layer (the sheets);
-//! * `side_input` — the text fields (filter, inline rename, linked work),
-//!   Rust inputs: they take the keyboard when they open;
 //! * `side_chevron`, `side_spin`, `side_logo` — a fold chevron that turns,
-//!   a spinner, a repository's logo file;
-//! * `side_tip` — a hover label around script children.
+//!   a spinner, a repository's logo file.
+//!
+//! The text fields (filter, inline rename, linked work) are the shared
+//! `field` native and the tooltips the shared `tip` (`jsui`).
 
 use super::{DragGhost, SideResize, Sidebar, WsDrag};
 use crate::jsui::bridge;
 use crate::shell::side_prefs::{self, SidebarPrefs};
 use crate::theme::pal;
-use crate::ui::{ico, is_focused, motion, text_field};
+use crate::ui::{ico, motion};
 use cosmo_core::git::same_path;
 use gpui_kit::assets::IconName;
 use gpui_kit::*;
@@ -134,40 +134,6 @@ pub(super) fn register(me: &WeakEntity<Sidebar>, cx: &mut App) {
         deferred(anchored().position(point(px(0.), px(0.))).child(div().w(size.width).h(size.height).children(children))).with_priority(3).into_any_element()
     });
 
-    let m = me.clone();
-    bridge::native(cx, "side_input", move |p, _, window, cx| {
-        let Some(this) = m.upgrade() else { return Empty.into_any_element() };
-        let field = text(p, "field");
-        let input = {
-            let s = this.read(cx);
-            match field.as_str() {
-                "filter" => Some(s.filter.clone()),
-                "rename" => s.rename.as_ref().map(|(_, i)| i.clone()),
-                "link" => s.links.as_ref().map(|l| l.2.clone()),
-                _ => None,
-            }
-        };
-        let Some(input) = input else { return Empty.into_any_element() };
-        let focused = is_focused(&input, window, cx);
-        let m = m.clone();
-        div()
-            .w_full()
-            // Escape closes the field (a rename keeps the old name).
-            .on_key_down(move |ev: &KeyDownEvent, window, cx| {
-                if ev.keystroke.key != "escape" {
-                    return;
-                }
-                cx.stop_propagation();
-                let _ = m.update(cx, |this, cx| match field.as_str() {
-                    "filter" => this.set_filtering(false, window, cx),
-                    "rename" => this.cancel_rename(window, cx),
-                    _ => this.close_links(window, cx),
-                });
-            })
-            .child(text_field(&input, focused, cx).h(px(num(p, "h").unwrap_or(28.))))
-            .into_any_element()
-    });
-
     bridge::native(cx, "side_chevron", |p, _, window, cx| {
         let key = text(p, "key");
         let open = flag(p, "open");
@@ -198,24 +164,6 @@ pub(super) fn register(me: &WeakEntity<Sidebar>, cx: &mut App) {
         ico(IconName::LoaderCircle, num(p, "size").unwrap_or(14.), pal(cx).accent_text)
             .with_animation(SharedString::from(format!("spin-{key}")), Animation::new(Duration::from_millis(900)).repeat(), |i, v| i.rotate(percentage(v)))
             .into_any_element()
-    });
-
-    // A hover label (the app's tooltip) around script children: script
-    // `tooltip()` needs the runtime's own window root, which Cosmo's window
-    // does not have. `mode`: "grow" (a name filling its row), "shrink" (a
-    // name that gives way), "full" (a line of a column), else its children's
-    // size.
-    bridge::native(cx, "side_tip", |p, children, _, _| {
-        let tip = SharedString::from(text(p, "text"));
-        let d = div().id(SharedString::from(format!("tip-{}", text(p, "key")))).flex();
-        let d = match text(p, "mode").as_str() {
-            "grow" => d.flex_row().items_center().flex_1().min_w_0(),
-            "shrink" => d.flex_row().items_center().flex_shrink_1().min_w(px(24.)),
-            // A whole line of a column (a menu row, a path).
-            "full" => d.flex_col().w_full().min_w_0(),
-            _ => d.flex_row().items_center().flex_none(),
-        };
-        d.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)).children(children).into_any_element()
     });
 
     bridge::native(cx, "side_logo", |p, _, _, _| img(PathBuf::from(text(p, "path"))).size(px(num(p, "size").unwrap_or(16.))).into_any_element());

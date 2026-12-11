@@ -3,6 +3,7 @@
 //! same way by the code that owns it ([`super::bridge::native`]).
 
 use super::bridge;
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_shell::HostValue;
 
@@ -51,6 +52,28 @@ pub fn register(cx: &mut App) {
             .child(text(p, "text"))
             .into_any_element()
     });
+    // A hover label over its parent: kit.js `withTip`, and what a script's
+    // `tooltip(text)` becomes (`ui/lib/surface.js`). The runtime's own
+    // tooltip needs its window root, which Cosmo's window does not have; this
+    // is the app's tooltip on a box covering the parent, so the parent's own
+    // hover handler, hover style and clicks stay as they are.
+    // `{ key, text }`.
+    bridge::native(cx, "tip", |p, _, _, _| {
+        let tip = SharedString::from(text(p, "text"));
+        div()
+            .id(SharedString::from(format!("tip-{}", text(p, "key"))))
+            .absolute()
+            .inset_0()
+            .when(!tip.is_empty(), |d| {
+                d.tooltip(move |window, cx| {
+                    let tip = tip.clone();
+                    gpui_kit::component::tooltip::Tooltip::element(move |_, _| div().debug_selector(|| "jsui-tooltip".into()).child(tip.clone())).build(window, cx)
+                })
+            })
+            .into_any_element()
+    });
+    // A text field (a Rust input) the script places: `jsui/field.rs`.
+    bridge::native(cx, "field", |p, _, window, cx| super::field::field(p, window, cx));
     // Swallows the mouse over its parent (Rust's `occlude`); kit.js `shield`.
     bridge::native(cx, "shield", |_, _, _, _| div().absolute().inset_0().occlude().into_any_element());
     // Its parent floats over the page: web views under it make room.
