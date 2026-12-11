@@ -77,15 +77,23 @@ pub fn register(cx: &mut App) {
     // `{ key, text }`.
     bridge::native(cx, "tip", |p, _, _, _| {
         let tip = SharedString::from(text(p, "text"));
+        // Where the element is (its label shows only if it is not under an
+        // open menu, wherever the pointer went meanwhile).
+        let here: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>> = Default::default();
+        let seen = here.clone();
         div()
             .id(SharedString::from(format!("tip-{}", text(p, "key"))))
             .absolute()
             .inset_0()
             .when(!tip.is_empty(), |d| {
-                d.tooltip(move |window, cx| {
+                d.child(canvas(move |bounds, _, _| seen.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0()).tooltip(move |window, cx| {
                     // A menu is open elsewhere (this element's own context
-                    // menu, say): the label would cover it.
-                    if crate::ui::webview::outside_menu(window.mouse_position()) {
+                    // menu, say): the label would cover it. The element's
+                    // own place decides, not only the pointer: a label that
+                    // was waiting when a right-click opened a menu at the
+                    // pointer stays hidden.
+                    let at = here.get().map(|b| b.center()).unwrap_or_else(|| window.mouse_position());
+                    if crate::ui::webview::outside_menu(at) || crate::ui::webview::outside_menu(window.mouse_position()) {
                         return cx.new(|_| NoTip).into();
                     }
                     let tip = tip.clone();
