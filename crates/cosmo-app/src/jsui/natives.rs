@@ -7,6 +7,12 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use gpui_shell::HostValue;
 
+thread_local! {
+    /// Presses on elements with a hover label (`tip`): a press cancels a
+    /// label still waiting to show.
+    static TIP_PRESSES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 fn num(p: &HostValue, key: &str, default: f32) -> f32 {
     p.get(key).and_then(|v| v.as_number()).map(|n| n as f32).unwrap_or(default)
 }
@@ -77,19 +83,22 @@ pub fn register(cx: &mut App) {
     // `{ key, text }`.
     bridge::native(cx, "tip", |p, _, _, _| {
         let tip = SharedString::from(text(p, "text"));
-        // What was over the window when the pointer came: a label that was
-        // still waiting to show when a dialog or menu came up (the click on
-        // this element opened it) stays hidden.
+        // What was over the window and how many presses there were when
+        // the pointer came: a label that was still waiting to show when a
+        // dialog or menu came up (the click on this element opened it), or
+        // when the element was pressed, stays hidden.
         let covers = crate::ui::webview::cover_gen();
+        let presses = TIP_PRESSES.with(std::cell::Cell::get);
         div()
             .id(SharedString::from(format!("tip-{}", text(p, "key"))))
             .absolute()
             .inset_0()
+            .on_any_mouse_down(|_, _, _| TIP_PRESSES.with(|n| n.set(n.get() + 1)))
             .when(!tip.is_empty(), |d| {
                 d.tooltip(move |window, cx| {
                     // A menu is open elsewhere (this element's own context
                     // menu, say): the label would cover it.
-                    if crate::ui::webview::outside_menu(window.mouse_position()) || crate::ui::webview::cover_gen() != covers {
+                    if crate::ui::webview::outside_menu(window.mouse_position()) || crate::ui::webview::cover_gen() != covers || TIP_PRESSES.with(std::cell::Cell::get) != presses {
                         return cx.new(|_| NoTip).into();
                     }
                     let tip = tip.clone();
