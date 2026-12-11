@@ -119,8 +119,6 @@ fn selectable_text(id: SharedString, text: &str, needle: &str, code: bool, cx: &
     selectable(id, out, cx).highlights(highlights).into_any_element()
 }
 
-/// Three accent dots that loop (the working row, busy labels).
-
 /// The context ring: how much of the window the conversation uses.
 fn ring(f: f32, cx: &App) -> AnyElement {
     let p = pal(cx);
