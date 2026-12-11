@@ -416,23 +416,7 @@ impl CosmoApp {
     /// folder (the first recent one) as they did.
     fn start_workspaces(&self, initial: Option<PathBuf>, cx: &App) -> (Vec<PathBuf>, Option<PathBuf>) {
         let s = self.state.read(cx);
-        let mut paths: Vec<PathBuf> = vec![];
-        let mut active = None;
-        if s.prefs.open_last {
-            match &s.prefs.open_workspaces {
-                Some(list) => paths = list.iter().filter(|p| p.is_dir()).cloned().collect(),
-                None if initial.is_none() => paths.extend(s.config.recent.first().filter(|p| p.is_dir()).cloned()),
-                None => {}
-            }
-            active = s.prefs.active_workspace.clone().filter(|a| paths.iter().any(|p| same_path(p, a)));
-        }
-        if let Some(i) = initial {
-            if !paths.iter().any(|p| same_path(p, &i)) {
-                paths.push(i.clone());
-            }
-            active = Some(i);
-        }
-        (paths, active)
+        start_workspaces(&s.prefs, &s.config, initial)
     }
 
     /// The session view, once shown (headless UI tests).
@@ -2141,4 +2125,38 @@ fn place_motion_key(place: Place) -> Option<&'static str> {
 /// The repository a folder lies in, when the folder is not its root.
 pub fn repo_above(dir: &std::path::Path) -> Option<PathBuf> {
     dir.ancestors().skip(1).find(|d| d.join(".git").exists()).map(|d| d.to_path_buf())
+}
+
+/// The workspaces the window opens at start (the last ones, and the folder
+/// it was started with) and the one shown.
+fn start_workspaces(prefs: &crate::prefs::UiPrefs, config: &AppConfig, initial: Option<PathBuf>) -> (Vec<PathBuf>, Option<PathBuf>) {
+    let mut paths: Vec<PathBuf> = vec![];
+    let mut active = None;
+    if prefs.open_last {
+        match &prefs.open_workspaces {
+            Some(list) => paths = list.iter().filter(|p| p.is_dir()).cloned().collect(),
+            None if initial.is_none() => paths.extend(config.recent.first().filter(|p| p.is_dir()).cloned()),
+            None => {}
+        }
+        active = prefs.active_workspace.clone().filter(|a| paths.iter().any(|p| same_path(p, a)));
+    }
+    if let Some(i) = initial {
+        if !paths.iter().any(|p| same_path(p, &i)) {
+            paths.push(i.clone());
+        }
+        active = Some(i);
+    }
+    (paths, active)
+}
+
+/// Process start: the workspaces the window will open list their
+/// worktrees with `git` now, off the UI thread (opening one waits for that
+/// list when its sessions ran in worktrees).
+pub fn prefetch_start(config: &AppConfig, initial: Option<PathBuf>) {
+    let config = config.clone();
+    let _ = std::thread::Builder::new().name("start-prefetch".into()).spawn(move || {
+        for path in start_workspaces(&crate::prefs::UiPrefs::load(), &config, initial).0 {
+            cosmo_core::worktrees::prefetch(&path);
+        }
+    });
 }

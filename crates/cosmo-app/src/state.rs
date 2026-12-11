@@ -375,6 +375,9 @@ impl AppState {
             self.activate(&ws.root);
             return;
         }
+        // Its sessions' folders are checked against its worktrees below:
+        // `git` lists them meanwhile.
+        cosmo_core::worktrees::prefetch(&ws.root);
         self.locks.push((ws.root.clone(), lock));
         if let Some(p) = self.park_active() {
             self.parked.push(p);
