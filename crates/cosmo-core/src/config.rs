@@ -105,6 +105,10 @@ pub struct AppConfig {
     /// Terminals that start again after a restart show the screen and
     /// history they had (off by default, as output can hold secrets).
     pub terminal_history: bool,
+    /// Hand Cosmo's own MCP server (`cosmo mcp serve`, [`crate::mcp::server`])
+    /// to every agent session, so agents can use the app and the
+    /// workspace's files as tools (Settings → MCP servers; on by default).
+    pub cosmo_mcp_server: bool,
 }
 
 impl Default for AppConfig {
@@ -126,6 +130,7 @@ impl Default for AppConfig {
             keep_running_in_background: true,
             resume_agents_on_restore: true,
             terminal_history: false,
+            cosmo_mcp_server: true,
         }
     }
 }

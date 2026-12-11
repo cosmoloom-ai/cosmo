@@ -37,6 +37,31 @@ model / effort / resume flags, API-key variable, install command, homepage).
 - **Questions** an agent asks with `cosmo ask` appear in its chat as cards (options as buttons,
   Approve / Deny for `--approval`) and in the Inbox; answering either settles both.
 
+## Cosmo's MCP server
+
+`cosmo mcp serve` is an MCP server (stdio, JSON-RPC 2.0; `crates/cosmo-core/src/mcp/server.rs`)
+through which agents use Cosmo as tools instead of learning the `cosmo` command line:
+
+- **The app** (needs Cosmo running; otherwise the tool says so): `app_status`, `workspace_list`,
+  `terminal_list` / `terminal_read` / `terminal_send` / `terminal_create` / `terminal_wait`,
+  `agent_list` / `agent_read` / `agent_start` / `agent_prompt` / `agent_wait`, `file_open`,
+  `notification_show`, and `app_call` for any other control API method (`api_methods` lists them).
+- **The workspace's files** (work without the app, under the same locks as the app and the CLI):
+  `task_list` / `task_add` / `task_update`, `requirements_read` (intent and requirements),
+  `memory_list` / `memory_read` / `memory_add`, `manifest_rules`, `diagram_list` / `diagram_read`
+  (Mermaid or JSON), `screen_list` / `screen_read`.
+- **People and agents**: `ask_user` (as `cosmo ask --wait`: a card in the chat and the Inbox) and
+  `send_message` (as `cosmo send`).
+- Resources: `cosmo://intent`, `cosmo://requirements`, `cosmo://tasks`, `cosmo://manifest`,
+  `cosmo://memory/<note>`, `cosmo://diagram/<key>`, `cosmo://screen/<name>`.
+
+Every session of Claude Code, Codex, OpenCode, Copilot and Amp that Cosmo starts gets it as the
+server `cosmo` (`mcp::launch`), started as `cosmo mcp serve --workspace <root> --run <run> --role
+<role>`; a server of yours named `cosmo` takes its place, and a workspace on another machine goes
+without. Settings → MCP servers → "Cosmo's own server" (`cosmo_mcp_server` in `config.json`) turns
+it off. Elsewhere, add it by hand, e.g. `claude mcp add cosmo -- cosmo mcp serve --workspace .`;
+without `--workspace` it uses `COSMO_WORKSPACE`, else the nearest folder with a `.cosmo` folder.
+
 ## Workspace layout
 
 ```

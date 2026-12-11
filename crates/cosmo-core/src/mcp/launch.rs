@@ -10,6 +10,12 @@
 //!   deeper).
 //! - Copilot CLI: `--additional-mcp-config @<file>`. Amp: `--mcp-config <file>`.
 //!
+//! Cosmo's own server ([`super::server`]) comes first, unless it is turned
+//! off or the workspace is on another machine (where the `cosmo` path here
+//! means nothing): `cosmo mcp serve` with the workspace, run and role as
+//! arguments, since an agent may start servers with few of its own
+//! variables. A server of the user's with the same name takes its place.
+//!
 //! Saved values never appear on a command line or in a file. A command
 //! server with saved environment starts through `cosmo mcp run <id>`
 //! ([`super::bridge`]), which reads them from the keychain. A URL server's
@@ -19,7 +25,7 @@
 //! variable there, so a URL server with saved headers is left out for them
 //! (and the reason is given).
 
-use super::{Endpoint, McpServer, McpStore, Saved, agent_key, vault};
+use super::{Endpoint, McpServer, McpStore, Saved, Workspaces, agent_key, same_name, vault};
 use crate::providers::AgentKind;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
@@ -45,10 +51,12 @@ pub struct Delivery {
 /// Reads the keychain, so it belongs off the UI thread. `files_dir` takes
 /// the run's files, `cli` is the `cosmo` program, `base_env` the launch's
 /// environment so far, `opencode_v2` whether the OpenCode started is
-/// version 2 or later.
-pub fn for_launch(agent: AgentKind, opencode_v2: bool, root: &Path, files_dir: &Path, run_id: &str, cli: &Path, base_env: &[(String, String)]) -> Delivery {
+/// version 2 or later, `cosmo_server` whether Cosmo's own server goes too
+/// (Settings → MCP servers).
+#[allow(clippy::too_many_arguments)]
+pub fn for_launch(agent: AgentKind, opencode_v2: bool, cosmo_server: bool, root: &Path, files_dir: &Path, run_id: &str, cli: &Path, base_env: &[(String, String)]) -> Delivery {
     let Some(key) = agent_key(agent) else { return Delivery::default() };
-    let ready: Vec<Ready> = McpStore::user()
+    let mut ready: Vec<Ready> = McpStore::user()
         .for_launch(key, Some(root))
         .into_iter()
         .map(|server| {
@@ -56,7 +64,29 @@ pub fn for_launch(agent: AgentKind, opencode_v2: bool, root: &Path, files_dir: &
             Ready { server, saved }
         })
         .collect();
+    if cosmo_server && crate::remote::place_of(root).is_none() && !ready.iter().any(|r| same_name(&r.server.name, super::server::NAME)) {
+        let role = base_env.iter().rev().find(|(k, _)| k == "COSMO_ROLE").map(|(_, v)| v.as_str());
+        ready.insert(0, own_server(cli, root, run_id, role));
+    }
     deliver_as(agent, opencode_v2, &ready, files_dir, run_id, cli, base_env)
+}
+
+/// Cosmo's own server for a session of run `run_id` in the workspace at `root`.
+pub fn own_server(cli: &Path, root: &Path, run_id: &str, role: Option<&str>) -> Ready {
+    let mut args: Vec<String> = ["mcp", "serve", "--workspace"].map(String::from).into();
+    args.push(root.display().to_string());
+    args.extend(["--run".to_string(), run_id.to_string()]);
+    if let Some(role) = role.filter(|r| !r.trim().is_empty()) {
+        args.extend(["--role".to_string(), role.to_string()]);
+    }
+    let server = McpServer {
+        id: super::server::NAME.into(),
+        name: super::server::NAME.into(),
+        endpoint: Endpoint::Command { command: cli.display().to_string(), args, env_keys: vec![] },
+        agents_off: vec![],
+        workspaces: Workspaces::default(),
+    };
+    Ready { server, saved: Saved::default() }
 }
 
 /// [`for_launch`] with the servers given (the OpenCode version follows the agent).
@@ -455,6 +485,27 @@ mod tests {
         let only = vec![four().remove(2)];
         let none = deliver(AgentKind::from_id("amp").unwrap(), &only, &dir, "q", &cli(), &[]);
         assert!(none.args.is_empty() && none.files.is_empty() && none.skipped.len() == 1);
+    }
+
+    #[test]
+    fn every_session_gets_cosmos_own_server() {
+        let dir = test_dir("deliver-own");
+        let root = Path::new("/work/app");
+        let env = vec![("COSMO_ROLE".to_string(), "lead".to_string())];
+        let d = for_launch(AgentKind::CLAUDE_CODE, false, true, root, &dir, "run9", &cli(), &env);
+        let list = &json_file(&dir.join("run9-mcp-claude.json"))["mcpServers"];
+        assert_eq!(
+            list["cosmo"],
+            json!({"type": "stdio", "command": "/usr/local/bin/cosmo", "args": ["mcp", "serve", "--workspace", root.display().to_string(), "--run", "run9", "--role", "lead"]})
+        );
+        assert_eq!(d.args.len(), 1);
+        let codex = for_launch(AgentKind::CODEX, false, true, root, &dir, "run9", &cli(), &env);
+        assert!(codex.args.iter().any(|a| a == "mcp_servers.cosmo.command='/usr/local/bin/cosmo'"), "{:?}", codex.args);
+        // Turned off in the settings: not there.
+        let off = for_launch(AgentKind::CLAUDE_CODE, false, false, root, &dir, "run10", &cli(), &env);
+        let file = dir.join("run10-mcp-claude.json");
+        assert!(!file.exists() || json_file(&file)["mcpServers"].get("cosmo").is_none(), "{off:?}");
+        assert_eq!(own_server(&cli(), root, "r", None).server.detail(), format!("/usr/local/bin/cosmo mcp serve --workspace {} --run r", root.display()));
     }
 
     #[test]

@@ -12,7 +12,9 @@ pub const USAGE: &str = "usage: cosmo mcp list [--json]
        cosmo mcp add --paste \"<url | command | mcpServers block | claude/codex mcp add line>\"
        cosmo mcp rm <name>
        cosmo mcp enable|disable <name> [--agent claude_code|codex|opencode|copilot|amp] [--workspace PATH]
-       cosmo mcp import [<name>]        list (or copy into Cosmo) servers set up in agents' own configs";
+       cosmo mcp import [<name>]        list (or copy into Cosmo) servers set up in agents' own configs
+       cosmo mcp serve [--workspace PATH] [--run ID] [--role ROLE]
+                                        Cosmo's own MCP server on stdio (agents get it automatically)";
 
 fn json_of(s: &McpServer) -> serde_json::Value {
     serde_json::json!({
@@ -160,6 +162,20 @@ pub fn run(rest: &[String], json: bool) -> Result<()> {
                 }
                 _ => bail!("{USAGE}"),
             }
+        }
+        // Cosmo's own server. Its workspace, run and role come as arguments
+        // (what Cosmo writes into an agent's config), else from the variables
+        // of a Cosmo terminal, else from the folder it starts in.
+        "serve" => {
+            let (opts, words, _) = split(rest, &["--workspace", "--run", "--role"]);
+            if !words.is_empty() {
+                bail!("usage: cosmo mcp serve [--workspace PATH] [--run ID] [--role ROLE]");
+            }
+            let get = |flag: &str, var: &str| opts.iter().find(|(f, _)| *f == flag).map(|(_, v)| v.to_string()).or_else(|| std::env::var(var).ok()).filter(|v| !v.trim().is_empty());
+            let root = get("--workspace", "COSMO_WORKSPACE")
+                .map(|w| std::path::absolute(&w).unwrap_or_else(|_| PathBuf::from(w)))
+                .unwrap_or_else(|| cosmo_core::store::find_workspace(&std::env::current_dir().unwrap_or_default()));
+            mcp::server::Serve::new(root, get("--run", "COSMO_RUN_ID"), get("--role", "COSMO_ROLE")).run()
         }
         // The bridge agents start a command server with saved values through.
         "run" => {

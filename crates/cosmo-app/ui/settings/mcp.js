@@ -3,7 +3,8 @@
 // repository's (read only); Add a server (the catalogue, or a pasted URL,
 // command, `mcpServers` block or `claude mcp add` lines); a server's page
 // (a switch per agent, the workspace checklist with "Workspaces added
-// later", its launch or connection with saved values).
+// later", its launch or connection with saved values). Above the list, the
+// switch for Cosmo's own server (`cosmo mcp serve`) for every new session.
 //
 // Topic `set.mcp` ({ view: list | add | server, ... }); action `set.mcp`.
 // Saved values are Rust fields (they never enter the script).
@@ -89,10 +90,29 @@ function list(s, th, act) {
       .child(sectionLabel(title, p))
       .when(!!hint, (d) => d.child(muted(hint, p)))
       .child(card(th).px(12).py(4).children(body));
+  // Cosmo's own server: a switch, not a row of the list (it has no page).
+  const own = card(th)
+    .px(12)
+    .py(10)
+    .child(
+      row()
+        .gap(10)
+        .child(ico("server", 14, p.accent))
+        .child(
+          col()
+            .flex_1()
+            .min_w_0()
+            .gap(2)
+            .child(div().text_size(13).font_weight(MEDIUM).text_color(p.fg).child(t("mcp.cosmo_server")))
+            .child(div().text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(t("mcp.cosmo_server_hint"))),
+        )
+        .child(toggle("mcp-cosmo-server", !!s.cosmo_server, th, () => act("cosmo_server"))),
+    );
   return col()
     .p(24)
     .gap(16)
     .child(div().text_size(13).line_height("20px").text_color(p.fg2).whitespace_normal().child(t("mcp.intro")))
+    .child(own)
     .child(
       row()
         .gap(8)
