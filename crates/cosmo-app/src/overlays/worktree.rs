@@ -12,15 +12,15 @@
 //! The worktree goes outside the repository (Settings >
 //! Worktree folder) and nests under its repo in the sidebar.
 
+use crate::i18n::{t, tf};
 use crate::state::AppState;
-use crate::theme::pal;
-use crate::ui::*;
+use crate::ui::blocking;
 use cosmo_core::worktree_create::{self as wtc, CreateRequest, Divergence, RefChoice, RefKind};
 use cosmo_core::worktree_meta::{self, Origin, SetupPolicy};
 use cosmo_core::git;
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -100,6 +100,7 @@ pub struct NewWorktree {
 
 impl NewWorktree {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::overlays::task_natives::register(cx);
         let prefill = NEXT_NAME.lock().ok().and_then(|mut n| n.take()).unwrap_or_default();
         let name = cx.new(|cx| InputState::new(window, cx).placeholder(t("wt.new_placeholder_blank")).default_value(prefill));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("wt.from_search")));
@@ -108,11 +109,12 @@ impl NewWorktree {
             InputEvent::Change => cx.notify(),
             _ => {}
         });
-        let sub2 = cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, _, cx| match ev {
+        let sub2 = cx.subscribe_in(&search, window, |this, _, ev: &InputEvent, window, cx| match ev {
             InputEvent::Change => this.search_refs(cx),
             InputEvent::PressEnter { .. } => {
                 if let Some(r) = this.refs.first().cloned() {
                     this.pick(r.name, cx);
+                    this.name.update(cx, |s, cx| s.focus(window, cx));
                 }
             }
             _ => {}
@@ -284,111 +286,70 @@ impl NewWorktree {
         cx.emit(WorktreeEvent::Done);
     }
 
-    fn ref_icon(kind: RefKind) -> IconName {
+    fn ref_icon(kind: RefKind) -> &'static str {
         match kind {
-            RefKind::Local => IconName::GitBranch,
-            RefKind::Remote => IconName::Cloud,
-            RefKind::Commit => IconName::GitCommitHorizontal,
+            RefKind::Local => "git-branch",
+            RefKind::Remote => "cloud",
+            RefKind::Commit => "git-commit-horizontal",
         }
     }
 
-    fn picker(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let focused = is_focused(&self.search, window, cx);
-        let mut items: Vec<AnyElement> = vec![div().px(px(8.)).pb(px(4.)).child(text_field(&self.search, focused, cx).h(px(28.))).into_any_element()];
-        for (i, r) in self.refs.iter().take(80).enumerate() {
-            let name = r.name.clone();
-            let label = if r.kind == RefKind::Commit { format!("{} \u{b7} {}", r.name, r.detail) } else { r.name.clone() };
-            let is_base = r.name == self.base;
-            items.push(
-                menu_row(
-                    ("from", i),
-                    Some(ico(Self::ref_icon(r.kind), 14., p.fg3).into_any_element()),
-                    label,
-                    Some(div().text_size(px(11.)).text_color(p.fg3).child(if is_base { t("wt.base_ref") } else if r.kind == RefKind::Commit { String::new() } else { r.detail.clone() }).into_any_element()),
-                    r.name == self.from,
-                    cx,
-                )
-                .on_click(cx.listener(move |this, _, _, cx| this.pick(name.clone(), cx)))
-                .into_any_element(),
-            );
+    fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        match msg {
+            Msg::Menu => {
+                self.menu = !self.menu;
+                if self.menu {
+                    self.search.update(cx, |s, cx| s.focus(window, cx));
+                } else {
+                    self.name.update(cx, |s, cx| s.focus(window, cx));
+                }
+            }
+            Msg::MenuClose => {
+                self.menu = false;
+                self.name.update(cx, |s, cx| s.focus(window, cx));
+            }
+            Msg::Pick { name } => {
+                self.pick(name, cx);
+                self.name.update(cx, |s, cx| s.focus(window, cx));
+            }
+            Msg::NoParent => self.parent = None,
+            Msg::Start { v } => {
+                self.start = match v.as_str() {
+                    "session" => Start::Session,
+                    "nothing" => Start::Nothing,
+                    _ => Start::Terminal,
+                }
+            }
+            Msg::Setup => self.run_setup = !self.run_setup,
+            Msg::Sync => {
+                if !self.syncing {
+                    let undo = matches!(self.sync, Some(SyncState::Synced(..)));
+                    self.do_sync(undo, cx);
+                }
+            }
+            Msg::Shortcode { emoji } => {
+                let v = self.name.read(cx).value().to_string();
+                let cut = v.rfind(':').unwrap_or(v.len());
+                let next = format!("{}{}", &v[..cut], emoji);
+                self.name.update(cx, |s, cx| {
+                    s.set_value(next, window, cx);
+                    s.focus(window, cx);
+                });
+            }
+            Msg::Escape => {
+                if std::mem::take(&mut self.menu) {
+                    self.name.update(cx, |s, cx| s.focus(window, cx));
+                } else {
+                    cx.emit(WorktreeEvent::Done);
+                }
+            }
+            Msg::Create => return self.create(cx),
+            Msg::Close => return cx.emit(WorktreeEvent::Done),
         }
-        if self.refs.is_empty() {
-            items.push(menu_label(t("palette.no_results"), cx));
-        }
-        menu_w(
-            items,
-            420.,
-            cx.listener(|this, _, _, cx| {
-                this.menu = false;
-                cx.notify();
-            }),
-            cx,
-        )
-        .into_any_element()
+        cx.notify();
     }
 
-    fn sync_notice(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let p = pal(cx);
-        let s = self.sync.as_ref()?;
-        let (text, action, undo) = match s {
-            SyncState::Offer(d) => (tf("wt.sync_offer", &[("branch", &d.local), ("n", &d.local_only.to_string()), ("remote", &d.remote)]), t("wt.sync"), false),
-            SyncState::Synced(d, b) => (tf("wt.synced", &[("branch", &d.local), ("backup", b)]), t("wt.undo"), true),
-        };
-        Some(
-            row()
-                .gap(px(10.))
-                .px(px(12.))
-                .py(px(8.))
-                .rounded(px(8.))
-                .bg(p.st_wait_soft)
-                .child(ico(IconName::Info, 14., p.st_wait_text))
-                .child(div().flex_1().min_w_0().text_size(px(12.)).line_height(px(17.)).text_color(p.fg2).child(text))
-                .child(btn("wt-sync", if self.syncing { t("wt.syncing") } else { action }, Btn::Ghost, true, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.syncing {
-                        this.do_sync(undo, cx);
-                    }
-                })))
-                .into_any_element(),
-        )
-    }
-
-    /// The name field's `:shortcode` suggestions.
-    fn shortcodes(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let value = self.name.read(cx).value().to_string();
-        let q = wtc::typing_shortcode(&value)?;
-        let found = wtc::shortcode_matches(q, 6);
-        if found.is_empty() {
-            return None;
-        }
-        let items: Vec<AnyElement> = found
-            .into_iter()
-            .enumerate()
-            .map(|(i, (code, emoji))| {
-                let emoji = emoji.to_string();
-                menu_row(("wt-sc", i), Some(div().w(px(18.)).child(emoji.clone()).into_any_element()), format!(":{code}:"), None, false, cx)
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        let v = this.name.read(cx).value().to_string();
-                        let cut = v.rfind(':').unwrap_or(v.len());
-                        let next = format!("{}{}", &v[..cut], emoji);
-                        this.name.update(cx, |s, cx| {
-                            s.set_value(next, window, cx);
-                            s.focus(window, cx);
-                        });
-                        cx.notify();
-                    }))
-                    .into_any_element()
-            })
-            .collect();
-        let p = pal(cx);
-        Some(col().mt(px(4.)).py(px(2.)).rounded(px(8.)).bg(p.raised).shadow(p.pop_shadow()).children(items).into_any_element())
-    }
-}
-
-impl Render for NewWorktree {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let focused = is_focused(&self.name, window, cx);
+    fn props(&self, cx: &App) -> Props {
         let name = self.name.read(cx).value().to_string();
         let pr = self.pr(cx);
         let branch = match pr {
@@ -396,94 +357,114 @@ impl Render for NewWorktree {
             None if name.trim().is_empty() => t("wt.generated_name"),
             None => wtc::branch_from_name(&wtc::expand_shortcodes(name.trim())),
         };
-        let from_label = if self.from.is_empty() { t("wt.head") } else { self.from.clone() };
-        let from = col()
-            .child(select("wt-from", from_label, Some(ico(IconName::GitBranch, 14., p.fg3).into_any_element()), self.menu, cx).on_click(cx.listener(|this, _, window, cx| {
-                this.menu = !this.menu;
-                if this.menu {
-                    this.search.update(cx, |s, cx| s.focus(window, cx));
-                }
-                cx.notify();
-            })))
-            .when(self.menu, |d| d.child(self.picker(window, cx)));
-        let parent = self.parent.as_ref().map(|par| {
-            let label = par.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            row()
-                .gap(px(8.))
-                .child(ico(IconName::ListTree, 14., p.fg3))
-                .child(div().flex_1().text_size(px(13.)).text_color(p.fg).child(label))
-                .child(icon_button_sized("wt-parent-x", IconName::X, t("side.no_parent"), 22., 12., cx).on_click(cx.listener(|this, _, _, cx| {
-                    this.parent = None;
-                    cx.notify();
-                })))
+        let refs = self
+            .refs
+            .iter()
+            .take(80)
+            .map(|r| RefRow {
+                name: r.name.clone(),
+                label: if r.kind == RefKind::Commit { format!("{} \u{b7} {}", r.name, r.detail) } else { r.name.clone() },
+                detail: if r.name == self.base { t("wt.base_ref") } else if r.kind == RefKind::Commit { String::new() } else { r.detail.clone() },
+                icon: Self::ref_icon(r.kind),
+                selected: r.name == self.from,
+            })
+            .collect();
+        let sync = self.sync.as_ref().map(|s| match s {
+            SyncState::Offer(d) => SyncRow { text: tf("wt.sync_offer", &[("branch", &d.local), ("n", &d.local_only.to_string()), ("remote", &d.remote)]), action: if self.syncing { t("wt.syncing") } else { t("wt.sync") } },
+            SyncState::Synced(d, b) => SyncRow { text: tf("wt.synced", &[("branch", &d.local), ("backup", b)]), action: if self.syncing { t("wt.syncing") } else { t("wt.undo") } },
         });
-        let start = segmented(cx)
-            .child(seg("wt-start-term", t("wt.start_terminal"), self.start == Start::Terminal, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.start = Start::Terminal;
-                cx.notify();
-            })))
-            .child(seg("wt-start-session", t("wt.start_session"), self.start == Start::Session, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.start = Start::Session;
-                cx.notify();
-            })))
-            .child(seg("wt-start-none", t("wt.start_nothing"), self.start == Start::Nothing, cx).on_click(cx.listener(|this, _, _, cx| {
-                this.start = Start::Nothing;
-                cx.notify();
-            })));
-        let setup = self.has_setup.then(|| match self.policy {
-            SetupPolicy::Ask => row()
-                .id("wt-run-setup")
-                .gap(px(8.))
-                .cursor_pointer()
-                .child(switch("wt-setup-switch", self.run_setup, cx))
-                .child(div().text_size(px(13.)).text_color(p.fg).child(t("wt.run_setup")))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.run_setup = !this.run_setup;
-                    cx.notify();
-                }))
-                .into_any_element(),
-            SetupPolicy::Run => div().text_size(px(12.)).text_color(p.fg3).child(t("wt.setup_runs")).into_any_element(),
-            SetupPolicy::Skip => div().text_size(px(12.)).text_color(p.fg3).child(t("wt.setup_skipped")).into_any_element(),
-        });
-        let shortcodes = self.shortcodes(cx);
-        let sync = self.sync_notice(cx);
-        modal(cx)
-            .id("new-worktree")
-            .w(px(500.))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    if !std::mem::take(&mut this.menu) {
-                        cx.emit(WorktreeEvent::Done);
-                    }
-                    cx.notify();
-                }
-            }))
-            .child(modal_header(
-                t("sidebar.new_worktree"),
-                Some(ico(IconName::GitBranch, 16., p.accent_text).into_any_element()),
-                None,
-                icon_button_sized("wt-close", IconName::X, t("common.close"), 28., 14., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(WorktreeEvent::Done))),
-                cx,
-            ))
-            .child(
-                col()
-                    .p(px(20.))
-                    .gap(px(16.))
-                    .child(field(t("wt.name"), col().child(text_field(&self.name, focused, cx)).children(shortcodes), cx))
-                    .when(pr.is_none(), |d| d.child(field(t("wt.branch_from"), from, cx)))
-                    .children(sync)
-                    .children(parent.map(|par| field(t("side.parent"), par, cx)))
-                    .child(field(t("wt.start_with"), start, cx))
-                    .children(setup)
-                    .child(row().gap(px(6.)).font_family(crate::fonts::MONO).text_size(px(12.)).text_color(p.fg3).child(ico(if pr.is_some() { IconName::GitPullRequest } else { IconName::GitBranch }, 12., p.fg3)).child(branch)),
-            )
-            .child(modal_footer(
-                div().text_size(px(12.)).text_color(p.fg3).child(t("wt.background_hint")),
-                row()
-                    .gap(px(8.))
-                    .child(btn("wt-cancel", t("common.cancel"), Btn::Ghost, false, cx).on_click(cx.listener(|_, _, _, cx| cx.emit(WorktreeEvent::Done))))
-                    .child(btn("wt-create", t("wt.create"), Btn::Primary, false, cx).on_click(cx.listener(|this, _, _, cx| this.create(cx)))),
-                cx,
-            ))
+        let shortcodes = wtc::typing_shortcode(&name).map(|q| wtc::shortcode_matches(q, 6).into_iter().map(|(code, emoji)| Shortcode { code: format!(":{code}:"), emoji: emoji.to_string() }).collect()).unwrap_or_default();
+        Props {
+            from: if self.from.is_empty() { t("wt.head") } else { self.from.clone() },
+            menu: self.menu,
+            refs,
+            pr: pr.is_some(),
+            branch,
+            parent: self.parent.as_ref().map(|par| par.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()),
+            start: match self.start {
+                Start::Terminal => "terminal",
+                Start::Session => "session",
+                Start::Nothing => "nothing",
+            },
+            setup: self.has_setup.then_some(match self.policy {
+                SetupPolicy::Ask => "ask",
+                SetupPolicy::Run => "run",
+                SetupPolicy::Skip => "skip",
+            }),
+            run_setup: self.run_setup,
+            sync,
+            shortcodes,
+        }
+    }
+}
+
+/// What the dialog's script asks for (`emit("do", { op, ... })`).
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    Menu,
+    MenuClose,
+    Pick { name: String },
+    NoParent,
+    Start { v: String },
+    Setup,
+    Sync,
+    Shortcode { emoji: String },
+    Escape,
+    Create,
+    Close,
+}
+
+#[derive(Serialize)]
+struct RefRow {
+    name: String,
+    label: String,
+    detail: String,
+    icon: &'static str,
+    selected: bool,
+}
+
+#[derive(Serialize)]
+struct SyncRow {
+    text: String,
+    action: String,
+}
+
+#[derive(Serialize)]
+struct Shortcode {
+    code: String,
+    emoji: String,
+}
+
+#[derive(Serialize)]
+struct Props {
+    /// Where it starts from (the picker's label).
+    from: String,
+    menu: bool,
+    refs: Vec<RefRow>,
+    /// The name is a pull request (`#123` or its URL).
+    pr: bool,
+    /// The branch it will get.
+    branch: String,
+    parent: Option<String>,
+    start: &'static str,
+    /// The setup policy when the repository has a setup script.
+    setup: Option<&'static str>,
+    run_setup: bool,
+    sync: Option<SyncRow>,
+    shortcodes: Vec<Shortcode>,
+}
+
+impl Render for NewWorktree {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::overlays::task_natives::put("wt-name", &self.name);
+        crate::overlays::task_natives::put("wt-search", &self.search);
+        let me = cx.entity().downgrade();
+        crate::jsui::surface("worktree", "worktree-surface").props(self.props(cx)).on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
+            Ok(m) => {
+                let _ = me.update(cx, |this, cx| this.handle(m, window, cx));
+            }
+            Err(e) => cosmo_core::store::log_warn(&format!("new worktree: {e}")),
+        })
     }
 }
