@@ -21,7 +21,7 @@ use crate::places::git::GitPlace;
 use crate::places::project::ProjectPlace;
 use crate::places::terminal::TerminalPlace;
 use crate::shell::sidebar::{Sidebar, SidebarEvent};
-use crate::shell::{breadcrumb, inbox_button, logo, window_controls};
+use crate::shell::{StripEvent, StripProps, logo};
 use crate::state::{AppState, GitView, HubTab, LaunchOpts, Place, ProjectView, UiRequest};
 use crate::theme::{self, pal};
 use crate::ui::motion;
@@ -1970,7 +1970,7 @@ impl CosmoApp {
         col()
             .size_full()
             .bg(p.backdrop)
-            .child(row().id("welcome-strip").h(px(40.)).flex_none().child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag)).child(div().pr(px(8.)).child(window_controls(window, cx))))
+            .child(crate::shell::strip(StripProps { welcome: true, ..Default::default() }, window, |_, _, _| {}))
             .child(
                 col()
                     .flex_1()
@@ -2062,35 +2062,27 @@ impl CosmoApp {
         )
     }
 
+    /// The strip over the sheet (`ui/surfaces/strip.js`).
     fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // Open items of every workspace, not only the one on screen.
-        let count = self.state.read(cx).inbox_total();
-        row()
-            .id("strip")
-            .h(px(40.))
-            .flex_none()
-            .gap(px(8.))
-            // Only the empty part drags the window (like the title bar): on Windows a drag area
-            // is the OS caption, which takes the click before any button inside it sees it.
-            .when(self.sidebar_hidden, |d| {
-                // Fades in where the sidebar was.
-                d.child(motion::enter(
-                    row()
-                        .flex_none()
-                        .gap(px(8.))
-                        .child(div().pl(px(8.)).child(logo(24., cx)))
-                        .child(icon_button_sized("show-side", IconName::PanelLeft, t("sidebar.show"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.set_sidebar_hidden(false, cx)))),
-                    "strip-side-in",
-                    -8.,
-                    0.,
-                    motion::BASE,
-                ))
-            })
-            .child(div().id("strip-drag").flex_1().min_w_0().h_full().flex().items_center().window_control_area(WindowControlArea::Drag).child(breadcrumb(self.crumbs(cx), cx)))
-            .child(crate::notices::bell(self.history.read(cx).unread(), self.bell.is_some(), cx).on_click(cx.listener(|this, _, window, cx| this.toggle_notifications(&ToggleNotifications, window, cx))))
-            .child(inbox_button(count, self.inbox, cx).on_click(cx.listener(|this, _, window, cx| this.toggle_inbox(&ToggleInbox, window, cx))))
-            .child(window_controls(window, cx))
-            .into_any_element()
+        let props = StripProps {
+            welcome: false,
+            crumbs: self.crumbs(cx),
+            side_hidden: self.sidebar_hidden,
+            side_toggles: self.side_toggles,
+            unread: self.history.read(cx).unread(),
+            bell_open: self.bell.is_some(),
+            // Open items of every workspace, not only the one on screen.
+            inbox: self.state.read(cx).inbox_total(),
+            inbox_open: self.inbox,
+        };
+        let me = cx.entity().downgrade();
+        crate::shell::strip(props, window, move |ev, window, cx| {
+            let _ = me.update(cx, |this, cx| match ev {
+                StripEvent::ShowSidebar => this.set_sidebar_hidden(false, cx),
+                StripEvent::Bell => this.toggle_notifications(&ToggleNotifications, window, cx),
+                StripEvent::Inbox => this.toggle_inbox(&ToggleInbox, window, cx),
+            });
+        })
     }
 
     /// The toasts over the page (`ui/surfaces/toasts.js`): sessions that
