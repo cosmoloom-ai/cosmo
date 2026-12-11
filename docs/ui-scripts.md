@@ -214,7 +214,8 @@ ellipsis), `shield` (swallows the mouse over its parent, Rust's `occlude`), `flo
 precedes it in a column, just over it with `up`, or at `{ x, y }`; a menu with no room below opens
 over its trigger, `above` px up, never covering it; `priority` orders layers),
 `layer` (its children over the whole window, sized as it: dialogs), `dots` (the working dots, with
-a label), `tip` (a tooltip) and `field` (a text field, `jsui/field.rs`). Every surface's menus,
+a label), `tip` (a tooltip), `field` (a text field, `jsui/field.rs`) and `menu_esc` (an open
+menu that Escape closes, see [The kit](#the-kit)). Every surface's menus,
 pickers, dialogs and busy markers use these through the kit (`float`, `floatMenu`, `layer`,
 `overWindow`, `dialog`, `dots`, `busy`); `tip` and `field` are what the kit's tooltips and `field`
 place (below). Heavy views (terminal, code editor, diff, diagram canvas, web view) are registered by
