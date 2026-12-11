@@ -136,6 +136,7 @@ export default class Skills extends Surface {
         .child(
           row()
             .flex_none()
+            .flex_wrap()
             .px(20)
             .py(10)
             .gap(8)
@@ -204,8 +205,9 @@ export default class Skills extends Surface {
     return row()
       .size_full()
       .items_start()
-      .child(col().w(320).h_full().flex_none().border_r_1().border_color(p.line).child(list))
-      .child(div().flex_1().h_full().min_w_0().child(detail));
+      // A narrow page shrinks the list first (to 180 px).
+      .child(col().w(320).min_w(180).flex_shrink(1).h_full().border_r_1().border_color(p.line).child(list))
+      .child(div().flex_1().h_full().min_w(280).child(detail));
   }
 
   review(r, th, cx) {

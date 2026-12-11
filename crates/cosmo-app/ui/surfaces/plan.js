@@ -36,7 +36,8 @@ export default class Plan extends Surface {
       .gap(8)
       .border_b_1()
       .border_color(p.sheet_line)
-      .child(div().id("plan-stepper").flex_1().min_w_0().overflow_x_scrollbar().child(this.stepper(s, th, cx)))
+      // The steps scroll sideways in a narrow page, centred in the header.
+      .child(div().id("plan-stepper").flex_1().min_w_0().h_full().flex().items_center().overflow_x_scrollbar().child(this.stepper(s, th, cx)))
       .when(!!s.busy, (d) => d.child(div().flex_none().max_w(360).child(busy(s.busy, p))))
       .when(!s.busy && s.view === "flow", (d) => d.child(btnIcon("regen", "sparkles", t("plan.regenerate"), "ghost", true, th).on_click(() => this.emit("regen"))))
       .child(this.more(s, th, cx));

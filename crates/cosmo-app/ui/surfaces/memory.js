@@ -80,14 +80,16 @@ export default class Memory extends Surface {
       .size_full()
       .min_w_0()
       .child(
+        // A narrow page wraps the buttons under the name.
         row()
           .flex_none()
+          .flex_wrap()
           .px(20)
           .py(10)
           .gap(8)
           .border_b_1()
           .border_color(p.line)
-          .child(div().flex_1().min_w(120).max_w(320).child(name))
+          .child(div().flex_1().min_w(160).max_w(320).child(name))
           .child(div().flex_1())
           .when(!!s.selected, (d) => d.child(btn("del-note", t("common.delete"), "danger", false, th).on_click(() => this.emit("delete"))))
           .child(btnIcon("save-note", "check", t("common.save"), "primary", false, th).on_click(() => this.emit("save"))),
@@ -97,8 +99,8 @@ export default class Memory extends Surface {
     const content = row()
       .size_full()
       .items_start()
-      .child(col().w(300).min_w(200).flex_shrink(1).h_full().border_r_1().border_color(p.line).child(list))
-      .child(div().flex_1().h_full().min_w(320).child(editor));
+      .child(col().w(300).min_w(180).flex_shrink(1).h_full().border_r_1().border_color(p.line).child(list))
+      .child(div().flex_1().h_full().min_w(280).child(editor));
     return page("memory", t("nav.memory"), actions, content, p);
   }
 }

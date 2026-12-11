@@ -21,15 +21,17 @@ export default class Screens extends Surface {
     if (!s.devices) return div();
 
     const describeKey = `describe-${s.describe_n}`;
+    // A narrow page wraps the bar: the devices and Generate go under the field.
     const bar = row()
       .flex_none()
+      .flex_wrap()
       .px(20)
       .py(10)
       .gap(8)
       .border_b_1()
       .border_color(p.line)
       .child(ico("palette", 14, p.accent))
-      .child(div().flex_1().min_w(160).child(field(this, describeKey, { placeholder: t("screens.describe_placeholder"), onEnter: (text) => this.emit("generate", { text }) })))
+      .child(div().flex_1().min_w(200).child(field(this, describeKey, { placeholder: t("screens.describe_placeholder"), onEnter: (text) => this.emit("generate", { text }) })))
       .child(segmented(p).children(s.devices.map((d) => seg(`dev-${d.key}`, d.label, d.on, th).on_click(() => this.emit("device", { d: d.key })))))
       .child(btnIcon("scr-gen", "sparkles", t("screens.generate"), "primary", false, th).on_click(() => this.emit("generate", { text: fieldText(this, describeKey) })));
 
