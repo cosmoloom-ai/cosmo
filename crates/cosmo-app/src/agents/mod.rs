@@ -44,6 +44,11 @@ pub struct AgentsView {
     focus: FocusHandle,
     terminals: HashMap<String, Entity<TerminalView>>,
     composer: Entity<TextareaState>,
+    /// An Enter of the message box is being handled: one key press reaches
+    /// the field twice (its action propagates and a second binding of the
+    /// same key takes it again), and the second must not act on the
+    /// emptied box (Ctrl+Enter there steers the first queued message).
+    entering: bool,
     /// The view each session shows now (Chat / Terminal).
     views: HashMap<String, SessionView>,
     changes: Entity<ChangesPanel>,
@@ -243,8 +248,14 @@ impl AgentsView {
             cx.subscribe_in(&composer, window, |this, _, ev: &InputEvent, window, cx| match ev {
                 // Enter sends; Ctrl+Enter steers; Shift+Enter starts a new
                 // line (the field inserts it and the event is ignored here).
-                InputEvent::PressEnter { secondary: true, .. } => this.send(true, window, cx),
-                InputEvent::PressEnter { shift: false, .. } => this.send(false, window, cx),
+                InputEvent::PressEnter { secondary, shift } if *secondary || !*shift => {
+                    if this.entering {
+                        return;
+                    }
+                    this.entering = true;
+                    cx.defer_in(window, |this, _, _| this.entering = false);
+                    this.send(*secondary, window, cx);
+                }
                 InputEvent::Change => this.composer_changed(window, cx),
                 // The card's focus ring follows the field.
                 InputEvent::Focus | InputEvent::Blur => cx.notify(),
@@ -261,6 +272,7 @@ impl AgentsView {
             focus: cx.focus_handle(),
             terminals: HashMap::new(),
             composer,
+            entering: false,
             views: HashMap::new(),
             changes,
             code: None,

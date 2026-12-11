@@ -117,6 +117,13 @@ pub fn stats(cx: &App) -> Stats {
     try_inner(cx).map(|i| i.stats.get()).unwrap_or_default()
 }
 
+/// The props each surface named `name` was last given (the UI tests read
+/// what a surface was told to draw: a find bar's "1 / 2").
+#[cfg(test)]
+pub fn props_of(cx: &App, name: &str) -> Vec<Value> {
+    try_inner(cx).map(|i| i.surfaces.borrow().values().filter(|s| s.name == name).map(|s| s.props.clone()).collect()).unwrap_or_default()
+}
+
 // ---------------------------------------------------------------- Rust API
 
 /// Publish a topic: `produce` builds its snapshot from the app. Replaces a

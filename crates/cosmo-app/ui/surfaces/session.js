@@ -390,8 +390,7 @@ export default class Session extends Surface {
   /** Find in chat: the query, n of m, previous / next, close. */
   findBar(f, th) {
     const p = th.colors;
-    return row()
-      .id("find-bar")
+    return probe(row().id("find-bar"), "find-bar")
       .flex_none()
       .gap(6)
       .px(16)
