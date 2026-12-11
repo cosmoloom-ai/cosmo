@@ -44,7 +44,8 @@ export default class Toasts extends Surface {
           .shadow(th.shadows.pop)
           .cursor_pointer()
           .on_click(() => this.emit("open", { index: i }))
-          .when(n.title.length + n.sub.length > 90, (d) => d.tooltip(n.sub ? `${n.title}\n${n.sub}` : n.title))
+          // Cut short (a title past one line, a reason past two): the whole on hover.
+          .when(n.title.length > 34 || n.sub.length > 90, (d) => d.tooltip(n.sub ? `${n.title}\n${n.sub}` : n.title))
           .child(div().flex_none().pt(3).child(statusDot(n.status, p)))
           .child(
             col()
@@ -88,6 +89,8 @@ export default class Toasts extends Surface {
             .rounded(10)
             .shadow(th.shadows.pop)
             .overflow_hidden()
+            // Clicks on the toast never reach the page under it.
+            .child(shield("toast-shield"))
             .when(long, (d) => d.tooltip(simple.text))
             .child(div().flex_none().pt(5).child(statusDot(simple.error ? "error" : "done", p)))
             .child(probe(div().relative().flex_1().min_w_0(), "toast-text").child(clamp("toast-text-body", simple.text, 5, { size: 13, line_height: 19, color: p.fg }))),
