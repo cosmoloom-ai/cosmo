@@ -37,5 +37,17 @@ ghostty-sys = { path = "crates/ghostty-sys" }
 debug = "line-tables-only"
 strip = "none"
 
+# Debug builds: our crates keep line tables only (a backtrace still names
+# file:line) and dependencies keep no debug info at all. Full debug info made
+# every build folder 20+ GB (mostly .pdb files on Windows) and slowed linking.
+# For a debugger session with full info: `cargo build --profile debugging`.
+[profile.dev]
+debug = "line-tables-only"
+
 [profile.dev.package."*"]
 opt-level = 2
+debug = false
+
+[profile.debugging]
+inherits = "dev"
+debug = true
