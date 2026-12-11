@@ -10,7 +10,8 @@
 //! * `side_input` — the text fields (filter, inline rename, linked work),
 //!   Rust inputs: they take the keyboard when they open;
 //! * `side_chevron`, `side_spin`, `side_logo` — a fold chevron that turns,
-//!   a spinner, a repository's logo file.
+//!   a spinner, a repository's logo file;
+//! * `side_tip` — a hover label around script children.
 
 use super::{DragGhost, SideResize, Sidebar, WsDrag};
 use crate::jsui::bridge;
@@ -197,6 +198,24 @@ pub(super) fn register(me: &WeakEntity<Sidebar>, cx: &mut App) {
         ico(IconName::LoaderCircle, num(p, "size").unwrap_or(14.), pal(cx).accent_text)
             .with_animation(SharedString::from(format!("spin-{key}")), Animation::new(Duration::from_millis(900)).repeat(), |i, v| i.rotate(percentage(v)))
             .into_any_element()
+    });
+
+    // A hover label (the app's tooltip) around script children: script
+    // `tooltip()` needs the runtime's own window root, which Cosmo's window
+    // does not have. `mode`: "grow" (a name filling its row), "shrink" (a
+    // name that gives way), "full" (a line of a column), else its children's
+    // size.
+    bridge::native(cx, "side_tip", |p, children, _, _| {
+        let tip = SharedString::from(text(p, "text"));
+        let d = div().id(SharedString::from(format!("tip-{}", text(p, "key")))).flex();
+        let d = match text(p, "mode").as_str() {
+            "grow" => d.flex_row().items_center().flex_1().min_w_0(),
+            "shrink" => d.flex_row().items_center().flex_shrink_1().min_w(px(24.)),
+            // A whole line of a column (a menu row, a path).
+            "full" => d.flex_col().w_full().min_w_0(),
+            _ => d.flex_row().items_center().flex_none(),
+        };
+        d.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)).children(children).into_any_element()
     });
 
     bridge::native(cx, "side_logo", |p, _, _, _| img(PathBuf::from(text(p, "path"))).size(px(num(p, "size").unwrap_or(16.))).into_any_element());

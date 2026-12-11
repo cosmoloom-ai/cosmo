@@ -18,7 +18,7 @@ import { div, svg } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { BASE, MEDIUM, QUICK, SEMIBOLD, SLOW, btn, clamp, col, dot, fade, hit, ico, iconButton, row, sectionLabel, withAlpha } from "../lib/kit.js";
-import { chip, floatMenu, kbd, mlabel, mono, mrow, msep, pill, sheet, statusMark, subRow } from "../lib/sidebar.js";
+import { chip, floatMenu, kbd, mlabel, mono, mrow, msep, pill, sheet, statusMark, subRow, tip } from "../lib/sidebar.js";
 
 /** One row of the tree, and the 1 px between rows. */
 const ROW = 28;
@@ -242,8 +242,8 @@ export default class Sidebar extends Surface {
       // Only the logo and the empty part drag the window: on Windows a drag area
       // is the OS caption and takes the click before a button inside it.
       .child(row().id("side-drag").flex_1().h_full().gap(8).window_control_area("drag").child(logo(28, p)))
-      .child(iconButton("side-search", "search", `${t("palette.title")} · Ctrl K`, 28, 14, p).on_click(() => this.act("side.cmd", { text: "palette" })))
-      .child(iconButton("side-collapse", "panel-left", t("sidebar.hide"), 28, 14, p).on_click(() => this.act("side.cmd", { text: "collapse" })));
+      .child(tip("side-search", `${t("palette.title")} · Ctrl K`, iconButton("side-search", "search", `${t("palette.title")} · Ctrl K`, 28, 14, p).on_click(() => this.act("side.cmd", { text: "palette" }))))
+      .child(tip("side-collapse", t("sidebar.hide"), iconButton("side-collapse", "panel-left", t("sidebar.hide"), 28, 14, p).on_click(() => this.act("side.cmd", { text: "collapse" }))));
   }
 
   newTask(th) {
@@ -320,18 +320,18 @@ export default class Sidebar extends Surface {
           .gap(2)
           .child(div().flex_1().min_w_0().truncate().child(sectionLabel(t("palette.workspaces"), p)))
           .child(
-            iconButton("side-find", "search", t("side.filter"), 22, 12, p)
+            tip("side-find", t("side.filter"), iconButton("side-find", "search", t("side.filter"), 22, 12, p)
               .when(s.filtering, (d) => d.bg(p.hover))
               .on_click((_e, cx) => {
                 this.menu = null;
                 this.act("side.filter", { on: !s.filtering });
                 cx.notify();
-              }),
+              })),
           )
           .child(
             div()
               .relative()
-              .child(iconButton("side-filter", "list-filter", t("side.filter_menu"), 22, 12, p).when(filterOpen, (d) => d.bg(p.hover)).on_click((_e, cx) => this.toggleMenu({ kind: "filter" }, cx)))
+              .child(tip("side-filter", t("side.filter_menu"), iconButton("side-filter", "list-filter", t("side.filter_menu"), 22, 12, p).when(filterOpen, (d) => d.bg(p.hover)).on_click((_e, cx) => this.toggleMenu({ kind: "filter" }, cx))))
               .when(count > 0, (d) =>
                 d.child(
                   row().absolute().top(-2).right(-2).min_w(12).h(12).px(3).rounded(6).bg(p.count_bg).text_color(p.count_fg).text_size(9).justify_center().child(String(count)),
@@ -340,18 +340,18 @@ export default class Sidebar extends Surface {
           )
           // Workspace Board (kanban of worktrees by status).
           .child(
-            iconButton("side-board", "square-kanban", t("board.title"), 22, 12, p).on_click((_e, cx) => {
+            tip("side-board", t("board.title"), iconButton("side-board", "square-kanban", t("board.title"), 22, 12, p).on_click((_e, cx) => {
               this.menu = null;
               this.act("side.cmd", { text: "board" });
               cx.notify();
-            }),
+            })),
           )
           .child(
-            iconButton("side-fold-all", s.all_folded ? "chevrons-up-down" : "chevrons-down-up", t(s.all_folded ? "side.expand_all" : "side.collapse_all"), 22, 12, p).on_click(() =>
+            tip("side-fold-all", t(s.all_folded ? "side.expand_all" : "side.collapse_all"), iconButton("side-fold-all", s.all_folded ? "chevrons-up-down" : "chevrons-down-up", t(s.all_folded ? "side.expand_all" : "side.collapse_all"), 22, 12, p).on_click(() =>
               this.act("side.fold_all", { on: !s.all_folded }),
-            ),
+            )),
           )
-          .child(iconButton("add-ws", "plus", `${t("ws.add")} · Ctrl O`, 22, 12, p).when(addOpen, (d) => d.bg(p.hover)).on_click((_e, cx) => this.toggleMenu({ kind: "add" }, cx))),
+          .child(tip("add-ws", `${t("ws.add")} · Ctrl O`, iconButton("add-ws", "plus", `${t("ws.add")} · Ctrl O`, 22, 12, p).when(addOpen, (d) => d.bg(p.hover)).on_click((_e, cx) => this.toggleMenu({ kind: "add" }, cx)))),
       );
     if (filterOpen) out = out.child(this.floating(cx, "filter", this.filterMenu(s, th), 240, th));
     if (s.filtering) out = out.child(div().px(4).pb(4).child(Native.new("side-filter-field", { kind: "side_input", field: "filter", h: 28 })));
@@ -390,7 +390,7 @@ export default class Sidebar extends Surface {
     const items = [];
     if (recent.length > 0) items.push(mlabel(t("welcome.recent"), p));
     recent.forEach((r, i) => {
-      items.push(mrow(`ws-recent-${i}`, "folder", r.name, th).tooltip(r.path).on_click(this.pick(() => this.act("side.open_path", { root: r.path }))));
+      items.push(tip(`ws-recent-${i}`, r.path, mrow(`ws-recent-${i}`, "folder", r.name, th).on_click(this.pick(() => this.act("side.open_path", { root: r.path }))), "full"));
     });
     if (items.length > 0) items.push(msep(p));
     items.push(mrow("ws-open", "folder-open", t("ws.open_folder"), th, { trail: kbd("Ctrl O", th) }).on_click(this.pick(() => this.act("side.cmd", { text: "open_folder" }))));
@@ -418,18 +418,18 @@ export default class Sidebar extends Surface {
       .gap(2)
       .when(!menuOpen, (d) => d.invisible().group_hover(group, (h) => h.visible()))
       .child(
-        iconButton(`ws-new-${i}`, "plus", t("ws.new_in"), 22, 12, p).on_click((_e, cx) => {
+        tip(`ws-new-${i}`, t("ws.new_in"), iconButton(`ws-new-${i}`, "plus", t("ws.new_in"), 22, 12, p).on_click((_e, cx) => {
           cx.stop_propagation();
           this.toggleMenu({ kind: "ws", root, full: false }, cx);
-        }),
+        })),
       )
       .child(
-        iconButton(`ws-close-${i}`, "x", t("palette.close_ws"), 22, 12, p).on_click((_e, cx) => {
+        tip(`ws-close-${i}`, t("palette.close_ws"), iconButton(`ws-close-${i}`, "x", t("palette.close_ws"), 22, 12, p).on_click((_e, cx) => {
           cx.stop_propagation();
           this.menu = null;
           this.act("side.close_ws", { root });
           cx.notify();
-        }),
+        })),
       );
     let head;
     if (this.renaming(`ws:${root}`) || this.renaming(`icon:${root}`)) {
@@ -454,17 +454,7 @@ export default class Sidebar extends Surface {
             }),
         )
         .when(!!w.badge, (d) => d.child(this.badge(w, i, p)))
-        .child(
-          div()
-            .id(`ws-name-${i}`)
-            .flex_none()
-            .max_w(150)
-            .truncate()
-            .text_color(nameColor)
-            .font_weight(SEMIBOLD)
-            .when(w.name.length > 18, (d) => d.tooltip(w.name))
-            .child(w.name),
-        )
+        .child(tip(`ws-name-${i}`, w.name.length > 14 ? w.name : "", div().flex_none().max_w(150).truncate().text_color(nameColor).font_weight(SEMIBOLD).child(w.name)))
         // The machine it is on (SSH or WSL; Settings → Machines).
         .when(!!w.machine, (d) => d.child(this.machine(w.machine, p)))
         .when(!!w.branch, (d) => d.child(div().min_w_0().truncate().text_size(12).text_color(p.fg3).child(w.branch)))
@@ -717,19 +707,23 @@ export default class Sidebar extends Surface {
       .when(!multi, (d) => d.hover((h) => h.bg(p.hover)))
       .child(ico(node.depth > 0 && !node.is_main ? "corner-down-right" : "git-branch", 14, p.fg3))
       .child(
-        div()
-          .id(`wt-name-${key}`)
-          .flex_shrink_1()
-          .min_w(24)
-          .truncate()
-          .text_color(p.fg)
-          // A worktree whose agent finished out of sight is bold.
-          .when(node.unread, (d) => d.font_weight(SEMIBOLD))
-          .when(node.name.length > 22, (d) => d.tooltip(node.name))
-          .child(node.name),
+        // The whole name (and the branch) on hover: the row cuts them short.
+        tip(
+          `wt-name-${key}`,
+          node.name.length > 14 || node.branch ? (node.branch ? `${node.name} \u00b7 ${node.branch}` : node.name) : "",
+          div()
+            .flex_shrink_1()
+            .min_w(24)
+            .truncate()
+            .text_color(p.fg)
+            // A worktree whose agent finished out of sight is bold.
+            .when(node.unread, (d) => d.font_weight(SEMIBOLD))
+            .child(node.name),
+          "shrink",
+        ),
       )
       // The branch gives way before the name does.
-      .when(!!node.branch, (d) => d.child(div().flex_shrink(6).min_w_0().truncate().text_size(11).text_color(p.fg3).child(node.branch)))
+      .when(!!node.branch, (d) => d.child(div().flex_shrink(6).min_w_0().max_w(96).truncate().text_size(11).text_color(p.fg3).child(node.branch)))
       .child(div().flex_1())
       .when(node.pinned, (d) => d.child(ico("pin", 11, p.fg3)))
       .when(node.muted, (d) => d.child(ico("bell-off", 11, p.fg3)))
@@ -852,24 +846,19 @@ export default class Sidebar extends Surface {
       .when(lane.pr_only != null, (d) => d.child(div().flex_none().child(`#${lane.pr_only}`)))
       .children(
         lane.links.map(([short, url], i) =>
-          chip(`wlink-${key}-${i}`, p)
-            .tooltip(url)
-            .child(short)
-            .on_click((_e, cx) => {
-              cx.stop_propagation();
-              this.act("side.open_url", { text: url });
-            }),
+          tip(
+            `wlink-${key}-${i}`,
+            url,
+            chip(`wlink-${key}-${i}`, p)
+              .child(short)
+              .on_click((_e, cx) => {
+                cx.stop_propagation();
+                this.act("side.open_url", { text: url });
+              }),
+          ),
         ),
       )
-      .child(
-        div()
-          .id(`wt-comment-${key}`)
-          .flex_1()
-          .min_w_0()
-          .truncate()
-          .when(lane.comment.length > 28, (d) => d.tooltip(lane.comment))
-          .child(lane.comment),
-      );
+      .child(tip(`wt-comment-${key}`, lane.comment.length > 28 ? lane.comment : "", div().flex_1().min_w_0().truncate().child(lane.comment), "grow"));
   }
 
   statusChip(id, label, p) {
@@ -995,16 +984,7 @@ export default class Sidebar extends Surface {
       .when(r.selected, (d) => d.child(this.highlight(id, 6, th, cx)))
       .when(!r.selected, (d) => d.hover((h) => h.bg(p.hover)))
       .child(statusMark(r.status, s.symbols, p))
-      .child(
-        div()
-          .id(`run-name-${r.id}`)
-          .flex_1()
-          .min_w_0()
-          .truncate()
-          .when(r.selected, (d) => d.font_weight(MEDIUM))
-          .when(r.name.length > 26, (d) => d.tooltip(r.name))
-          .child(r.name),
-      )
+      .child(tip(`run-name-${r.id}`, r.name.length > 20 ? r.name : "", div().flex_1().min_w_0().truncate().when(r.selected, (d) => d.font_weight(MEDIUM)).child(r.name), "grow"))
       .when(r.pinned, (d) => d.child(ico("pin", 11, p.fg3)))
       .when(!!r.ago, (d) => d.child(div().flex_none().text_size(12).text_color(p.fg3).child(r.ago)))
       .child(div().flex_none().size(16).flex().items_center().justify_center().child(glyph))
@@ -1054,10 +1034,10 @@ export default class Sidebar extends Surface {
       .child(div().flex_1().min_w_0().truncate().when(sh.selected, (d) => d.font_weight(MEDIUM)).child(sh.name))
       .when(!!sh.agent, (d) => d.child(div().flex_none().text_size(11).text_color(p.fg3).child(sh.agent[0])))
       .child(
-        iconButton(`shell-close-${sh.id}`, "x", t("term.close"), 20, 12, p).on_click((_e, cx) => {
+        tip(`shell-close-${sh.id}`, t("term.close"), iconButton(`shell-close-${sh.id}`, "x", t("term.close"), 20, 12, p).on_click((_e, cx) => {
           cx.stop_propagation();
           this.act("side.close_shell", { root, id: sh.id });
-        }),
+        })),
       )
       .on_click(() => this.act("side.select_shell", { root, id: sh.id }));
   }
@@ -1073,15 +1053,15 @@ export default class Sidebar extends Surface {
             .child(ico("circle-alert", 14, p.st_err))
             .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(t("side.job_failed", { name: job.name })))
             .child(btn(`job-retry-${job.id}`, t("side.retry"), "ghost", true, th).on_click(() => this.act("side.job", { id: job.id, op: "retry" })))
-            .child(iconButton(`job-x-${job.id}`, "x", t("common.close"), 20, 12, p).on_click(() => this.act("side.job", { id: job.id, op: "dismiss" }))),
+            .child(tip(`job-x-${job.id}`, t("common.close"), iconButton(`job-x-${job.id}`, "x", t("common.close"), 20, 12, p).on_click(() => this.act("side.job", { id: job.id, op: "dismiss" })))),
         )
-        .child(div().id(`job-err-${job.id}`).pl(42).pr(8).pb(4).tooltip(job.error).child(clamp(`job-err-text-${job.id}`, job.error, 3, { size: 11, line_height: 16, color: p.st_err })));
+        .child(tip(`job-err-${job.id}`, job.error, div().w_full().pl(42).pr(8).pb(4).child(clamp(`job-err-text-${job.id}`, job.error, 3, { size: 11, line_height: 16, color: p.st_err })), "full"));
     }
     return row0
       .child(Native.new(`job-spin-${job.id}`, { kind: "side_spin", key: String(job.id), size: 14 }))
       .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(job.name))
       .child(div().flex_none().text_size(11).text_color(p.fg3).child(job.step))
-      .child(iconButton(`job-cancel-${job.id}`, "x", t("common.cancel"), 20, 12, p).on_click(() => this.act("side.job", { id: job.id, op: "cancel" })));
+      .child(tip(`job-cancel-${job.id}`, t("common.cancel"), iconButton(`job-cancel-${job.id}`, "x", t("common.cancel"), 20, 12, p).on_click(() => this.act("side.job", { id: job.id, op: "cancel" }))));
   }
 
   // ---- bottom ------------------------------------------------------------
@@ -1109,7 +1089,7 @@ export default class Sidebar extends Surface {
           this.act("side.kept", { on: true });
         }),
       )
-      .child(iconButton("kept-x", "x", t("common.close"), 20, 12, p).on_click(() => this.act("side.kept_dismiss")));
+      .child(tip("kept-x", t("common.close"), iconButton("kept-x", "x", t("common.close"), 20, 12, p).on_click(() => this.act("side.kept_dismiss"))));
   }
 
   /** Setup guide: one segment per first step, filled when done; opens Settings. */
@@ -1139,9 +1119,9 @@ export default class Sidebar extends Surface {
       .flex_none()
       .pt(4)
       .gap(2)
-      .child(iconButton("foot-settings", "settings", `${t("nav.settings")} · Ctrl ,`, 28, 14, p).on_click(() => this.act("side.cmd", { text: "settings" })))
+      .child(tip("foot-settings", `${t("nav.settings")} · Ctrl ,`, iconButton("foot-settings", "settings", `${t("nav.settings")} · Ctrl ,`, 28, 14, p).on_click(() => this.act("side.cmd", { text: "settings" }))))
       .child(div().flex_1())
-      .child(iconButton("foot-theme", th.dark ? "moon" : "sun", t("settings.toggle_theme"), 28, 14, p).on_click(() => this.act("side.cmd", { text: "theme" })));
+      .child(tip("foot-theme", t("settings.toggle_theme"), iconButton("foot-theme", th.dark ? "moon" : "sun", t("settings.toggle_theme"), 28, 14, p).on_click(() => this.act("side.cmd", { text: "theme" }))));
   }
 
   // ---- sheets ------------------------------------------------------------
@@ -1199,7 +1179,7 @@ export default class Sidebar extends Surface {
               .flex_1()
               .min_w_0()
               .child(div().truncate().text_size(13).text_color(p.fg).child(x.label))
-              .child(div().id(`ext-path-${i}`).truncate().text_size(11).text_color(p.fg3).tooltip(x.path).child(x.path)),
+              .child(tip(`ext-path-${i}`, x.path, div().w_full().truncate().text_size(11).text_color(p.fg3).child(x.path), "full")),
           )
           .child(
             btn(`ext-toggle-${i}`, t(x.shown ? "side.hide" : "side.show"), x.shown ? "ghost" : "primary", true, th).on_click(() =>
@@ -1226,19 +1206,23 @@ export default class Sidebar extends Surface {
           .gap(8)
           .child(ico(it.review ? "git-pull-request" : "circle-dot", 14, p.fg3))
           .child(
-            hit(`link-open-${i}`)
-              .flex_1()
-              .min_w_0()
-              .truncate()
-              .cursor_pointer()
-              .text_size(13)
-              .text_color(p.fg)
-              .hover((h) => h.text_color(p.accent_text))
-              .tooltip(it.url)
-              .child(it.key)
-              .on_click(() => this.act("side.open_url", { text: it.url })),
+            tip(
+              `link-open-${i}`,
+              it.url,
+              hit(`link-open-${i}`)
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .cursor_pointer()
+                .text_size(13)
+                .text_color(p.fg)
+                .hover((h) => h.text_color(p.accent_text))
+                .child(it.key)
+                .on_click(() => this.act("side.open_url", { text: it.url })),
+              "grow",
+            ),
           )
-          .child(iconButton(`link-x-${i}`, "x", t("side.link_remove"), 22, 12, p).on_click(() => this.act("side.link_remove", { root: l.root, path: l.path, id: it.url }))),
+          .child(tip(`link-x-${i}`, t("side.link_remove"), iconButton(`link-x-${i}`, "x", t("side.link_remove"), 22, 12, p).on_click(() => this.act("side.link_remove", { root: l.root, path: l.path, id: it.url })))),
       );
     });
     if (l.items.length === 0) body = body.child(div().text_size(13).text_color(p.fg3).child(t("side.links_none")));

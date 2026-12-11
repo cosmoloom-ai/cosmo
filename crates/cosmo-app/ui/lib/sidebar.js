@@ -136,7 +136,7 @@ export function sheet(view, cx, id, title, body, footer, th, focus, onClose) {
         .border_b_1()
         .border_color(p.line)
         .child(div().flex_1().min_w_0().truncate().text_size(15).font_weight(SEMIBOLD).text_color(p.fg).child(title))
-        .child(iconButton(`${id}-x`, "x", t("common.close"), 28, 14, p).on_click(() => onClose())),
+        .child(tip(`${id}-x`, t("common.close"), iconButton(`${id}-x`, "x", t("common.close"), 28, 14, p).on_click(() => onClose()))),
     )
     .child(div().id(`${id}-body`).max_h(360).overflow_y_scrollbar().child(col().px(20).py(12).child(body)))
     .child(row().flex_none().gap(8).px(16).py(12).border_t_1().border_color(p.line).child(div().flex_1()).child(footer));
@@ -158,4 +158,20 @@ export function mono(text, size, color, th) {
 /** The probe-carrying clickable chip of a worktree card (link, PR). */
 export function chip(id, p) {
   return probe(div().id(id), id).flex_none().flex().flex_row().items_center().gap(4).px(4).rounded(4).bg(p.hover).cursor_pointer();
+}
+
+/**
+ * `el` with a hover label (a native: the runtime's own `tooltip()` has no
+ * layer in Cosmo's window). `mode`: "grow" for a name that fills its row,
+ * "shrink" for one that gives way, "full" for a line of a column, else the
+ * element's own size.
+ */
+export function tip(key, text, el, mode = "none") {
+  if (!text) return el;
+  return Native.new(`tip-${key}`, { kind: "side_tip", key, text, mode }).child(el);
+}
+
+/** A square icon button with its hover label. */
+export function tipButton(id, icon, label, size, iconSize, p) {
+  return tip(id, label, iconButton(id, icon, "", size, iconSize, p));
 }
