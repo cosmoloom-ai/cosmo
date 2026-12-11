@@ -13,9 +13,9 @@
 //! * `placeholder`, `masked`, `h` (one line's height), `multiline` with
 //!   `rows`/`max_rows` (it grows between them) and `submit_on_enter`;
 //! * `escape` — the script handles Escape: it goes no further;
-//! * `look` "bare" — text only, in the text style around it (`size`
-//!   "large" / "small"); `prefix` — a leading icon in the framed look
-//!   ("search", "pencil").
+//! * `look` "bare" — text only (`size` "large" / "small", or `text_size`
+//!   and `weight` for a title); `prefix` — a leading icon in the framed
+//!   look ("search", "pencil").
 
 use super::bridge;
 use super::values::{to_host, to_json};
@@ -210,8 +210,8 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
     let focused = edit.focus_handle(cx).is_focused(window);
     let pal = crate::theme::pal(cx);
     let body = match &edit {
-        // Text only (a dialog's title line, the palette's query): it takes
-        // the text style around it; `size` "large" for a dialog's query.
+        // Text only (a dialog's title line, the palette's query): `size`
+        // "large" for a dialog's query; `text_size`, `weight` for a title.
         Edit::Line(s) if text(p, "look") == "bare" => {
             let input = gpui_kit::component::input::Input::new(s).appearance(false);
             let input = match text(p, "size").as_str() {
@@ -219,7 +219,17 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
                 "small" => input.small(),
                 _ => input,
             };
-            div().w_full().min_w_0().child(input)
+            // The text style around a native does not reach into it: say it.
+            let d = div().w_full().min_w_0();
+            let d = match num(p, "text_size") {
+                Some(n) if n > 0. => d.text_size(px(n)),
+                _ => d,
+            };
+            let d = match num(p, "weight") {
+                Some(w) if w > 0. => d.font_weight(FontWeight(w)),
+                _ => d,
+            };
+            d.child(input)
         }
         Edit::Line(s) => {
             let h = px(num(p, "h").unwrap_or(32.));
