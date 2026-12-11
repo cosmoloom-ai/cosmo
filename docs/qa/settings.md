@@ -27,11 +27,11 @@ Settings (Ctrl+,): the sections column, search, and the panes General (with Upda
 - Sections column: a section chosen by search or opened directly (Shortcuts, the last one) stayed below the column's edge in a 1000x680 window. Root cause: a plain scrolling div with no way to show the chosen row. Fixed: `set_nav` native scrolls the chosen section into sight when it or the column's height changes.
 - Appearance › named themes: chips were left-aligned under right-aligned controls and their names lower case. Fixed: right-aligned rows, names start with a capital.
 - Project › Secrets: with "This device" the field's placeholder and the line under it showed the same sentence twice. Root cause: the migrated pane used the source hint as the placeholder too. Fixed: the placeholder is "value" for this device, the other sources' hint is the placeholder and the line is not repeated.
-- Workspace cleanup shows its own title under the pane's title (the `cleanup` script is group 10a's; left for the coordinator, see the report).
+- Workspace cleanup showed its own title under the pane's title. Root cause: the `cleanup` script is drawn in two places (the Settings pane and the Resource Manager's Cleanup rules tab) and always drew its title; only the tab has no header naming it. Fixed (wave 11b): the controller says whether to draw it (`titled`, off in Settings) and the intro then starts where the other panes' intros do.
 
 ## Tests
 
-- `e2e_tests/pages.rs` › `settings_panes_open_their_controls_and_close` (new): every pane in a 1000x680 window, the theme menu does not cover its trigger and picks, Escape cancels a recording, search, close, Ctrl+K afterwards
+- `e2e_tests/pages.rs` › `settings_panes_open_their_controls_and_close` (new): every pane in a 1000x680 window, Workspace cleanup without a second title, the theme menu does not cover its trigger and picks, Escape cancels a recording, search, close, Ctrl+K afterwards
 - `e2e_tests.rs` › `settings_palette_and_theme` (existing): resize corner, Escape, theme switch
 - `jsui::natives::tests::a_menu_without_room_below_opens_over_its_trigger` (new, unit)
 

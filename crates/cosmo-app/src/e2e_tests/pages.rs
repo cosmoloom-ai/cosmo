@@ -48,6 +48,11 @@ fn settings_panes_open_their_controls_and_close() {
         ui.wait(&format!("{section} to show `{shows}`"), 10, |ui| ui.bounds(shows).is_some());
         assert!(ui.bounds("jsui-error").is_none(), "{section} drew without an error");
     }
+    // Workspace cleanup: the pane's header names it; the pane does not
+    // repeat its title under it (the Resource Manager's tab shows it).
+    ui.click("settings.cleanup");
+    ui.wait("the cleanup rules", 10, |ui| ui.bounds("cl-merged-0").is_some());
+    assert!(ui.bounds("cleanup-title").is_none(), "no second title under the pane's header");
 
     // Terminal › Theme: the long menu does not cover its own trigger; a
     // pick sets the theme and closes it.

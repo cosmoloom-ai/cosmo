@@ -26,6 +26,7 @@ fn resource_manager_tabs_and_cleanup_rules() {
     // Cleanup rules: the Settings pane, drawn inside.
     ui.click("res-tab-rules");
     ui.wait("the cleanup rules", 15, |ui| ui.bounds("cl-merged-0").is_some());
+    assert!(ui.bounds("cleanup-title").is_some(), "the pane names itself inside the manager");
     ui.click("cl-preview");
     ui.pump(500);
     assert!(ui.bounds("jsui-error").is_none());

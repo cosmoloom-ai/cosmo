@@ -9,7 +9,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btnIcon, col, hit, ico, iconButton, muted, row, sectionLabel, seg, segmented, toggle, withTip } from "../lib/kit.js";
+import { MEDIUM, SEMIBOLD, btnIcon, col, hit, ico, iconButton, muted, probe, row, sectionLabel, seg, segmented, toggle, withTip } from "../lib/kit.js";
 
 export default class Cleanup extends Surface {
   do(op, args) {
@@ -22,8 +22,10 @@ export default class Cleanup extends Surface {
     const s = this.props();
     if (!s.rules) return div();
 
-    const c = col().gap(4).p(20).pb(28);
-    c.child(div().text_size(15).font_weight(SEMIBOLD).text_color(p.fg).child(t("cleanup.title")));
+    // Inside Settings the pane's header already names it (`titled` off):
+    // the intro starts where the other panes' intros do.
+    const c = s.titled ? col().gap(4).p(20).pb(28) : col().gap(4).px(24).pt(14).pb(28);
+    if (s.titled) c.child(probe(div().text_size(15).font_weight(SEMIBOLD).text_color(p.fg).child(t("cleanup.title")), "cleanup-title"));
     c.child(muted(t("cleanup.intro"), p));
     c.child(div().pt(12).child(sectionLabel(t("cleanup.rules"), p)));
     for (const r of s.rules) c.child(this.rule(r, th));

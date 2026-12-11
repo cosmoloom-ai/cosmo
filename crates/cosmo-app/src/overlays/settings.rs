@@ -339,6 +339,7 @@ impl SettingsModal {
                     let c = cx.new(|cx| {
                         let mut c = super::cleanup::CleanupSettings::new(state, cx);
                         c.query = q;
+                        c.titled = false;
                         c
                     });
                     natives::view(cx, "cleanup", c.clone().into());
