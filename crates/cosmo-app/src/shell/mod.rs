@@ -30,6 +30,9 @@ pub struct StripProps {
     /// (they slide in once per hide, `side_toggles`).
     pub side_hidden: bool,
     pub side_toggles: u32,
+    /// The sidebar is sliding in or out: the mark and "Show sidebar" take
+    /// or give back their room alongside it, so the breadcrumb never jumps.
+    pub side_sliding: bool,
     /// Unread notices (the bell) and whether its panel is open.
     pub unread: usize,
     pub bell_open: bool,
