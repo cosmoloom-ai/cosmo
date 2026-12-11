@@ -35,6 +35,15 @@ export function page(id, title, actions, body, p) {
   return col().size_full().min_h_0().child(panelHeader(title, null, actions, p)).child(div().id(id).flex_1().min_h_0().child(body));
 }
 
+/**
+ * A page's tabs (`seg`s) in the kit's segmented box that scrolls sideways
+ * when the page is narrow; tab `on` is moved into sight when it changes
+ * (the `place_tabs` native). It fills the rest of its row.
+ */
+export function tabStrip(key, on, segs) {
+  return Native.new(key, { kind: "place_tabs", key, to: on }).children(segs);
+}
+
 /** Priority badge: 0 Must (accent soft), 1 Should (neutral), 2 Could (outline). */
 export function badge(text, level, p) {
   const d = row().h(20).px(6).rounded(4).text_size(11).font_weight(SEMIBOLD).flex_none().whitespace_nowrap().child(text);

@@ -45,9 +45,11 @@ export default class Sources extends Surface {
           .min_h_0()
           .items_start()
           .child(
+            // The list and the detail panel shrink to 200 / 220 px in a
+            // narrow page before anything is cut.
             col()
               .flex_1()
-              .min_w(320)
+              .min_w(200)
               .h_full()
               .when(s.connect_hint, (d) =>
                 d.child(
@@ -250,7 +252,7 @@ export default class Sources extends Surface {
 
   panel(pn, s, th, cx) {
     const p = th.colors;
-    const frame = col().w(400).min_w(260).flex_shrink(1).h_full().border_l_1().border_color(p.sheet_line);
+    const frame = col().w(400).min_w(220).flex_shrink(1).h_full().border_l_1().border_color(p.sheet_line);
     if (pn.kind === "loading") return frame.p(20).child(busy(t("git.loading"), p));
     if (pn.kind === "failed") return frame.child(empty("circle-alert", pn.message, "", p));
     let header = col()

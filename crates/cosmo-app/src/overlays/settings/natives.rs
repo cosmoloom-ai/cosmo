@@ -6,7 +6,12 @@
 //!   Escape, and the keyboard while no field has it (a field that goes
 //!   away, a pane that changes, leaves it to the dialog);
 //! * `set_view` — a Rust view inside a pane (the default agent picker,
-//!   Workspace Cleanup).
+//!   Workspace Cleanup);
+//! * `set_nav` — the sections' scrolling column, moved to show the chosen
+//!   section when it or the column's height changes (`to: [n, index]`: a
+//!   new `n` moves it), so a
+//!   section picked by search or opened directly is never out of sight in
+//!   a short window.
 //!
 //! Menus and working dots are the shared `float` and `dots` natives
 //! (`jsui`).
@@ -14,6 +19,7 @@
 use super::{Edge, NoGhost, SettingsModal, SettingsResize, dragged_size, fit_size, DEFAULT_SIZE};
 use crate::jsui::bridge;
 use crate::ui::{hit, modal};
+use gpui_kit::component::scroll::ScrollableElement as _;
 use gpui_kit::*;
 use gpui_shell::HostValue;
 use std::collections::HashMap;
@@ -109,6 +115,22 @@ pub(super) fn register(me: &WeakEntity<SettingsModal>, cx: &mut App) {
             .children(children)
             .children(handles)
             .into_any_element()
+    });
+
+    let nav = ScrollHandle::new();
+    let asked = std::cell::Cell::new((f64::NAN, px(0.)));
+    bridge::native(cx, "set_nav", move |p, children, _, _| {
+        let to = p.get("to").and_then(|v| v.as_array()).and_then(|a| Some((a.first()?.as_number()?, a.get(1)?.as_number()?)));
+        // A new choice, or the column got shorter or taller (the window was
+        // resized): the chosen section is moved into sight.
+        let height = nav.bounds().size.height;
+        if let Some((n, ix)) = to
+            && (n, height) != asked.get()
+        {
+            asked.set((n, height));
+            nav.scroll_to_item(ix.max(0.) as usize);
+        }
+        div().id("settings-nav").debug_selector(|| "settings-nav".into()).flex_1().min_h_0().flex().flex_col().gap(px(2.)).overflow_y_scroll().track_scroll(&nav).children(children).vertical_scrollbar(&nav).into_any_element()
     });
 
     register_common(cx);

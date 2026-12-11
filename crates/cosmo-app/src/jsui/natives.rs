@@ -137,12 +137,15 @@ pub fn register(cx: &mut App) {
         let priority = opt(p, "priority").unwrap_or(2.) as usize;
         let place = anchored().snap_to_window_with_margin(px(8.));
         // Where it is: hover labels outside it wait until it closes.
-        let body = div().relative().children(children).child(canvas(|bounds, _, _| crate::ui::webview::note_menu(bounds), |_, _, _, _| {}).absolute().inset_0());
+        let body = div().relative().children(children).child(canvas(|bounds, _, _| crate::ui::webview::note_menu(bounds), |_, _, _, _| {}).absolute().inset_0()).into_any_element();
         match (opt(p, "x"), opt(p, "y")) {
-            (Some(x), Some(y)) => deferred(place.position(point(px(x), px(y))).child(body)).with_priority(priority).into_any_element(),
+            // At a point (a right-click): under it, or over it when only that fits.
+            (Some(x), Some(y)) => deferred(DropMenu { body, at: Some(point(px(x), px(y))), above: px(0.) }).with_priority(priority).into_any_element(),
             // A zero-height line in the column places it.
             _ if flag(p, "up") => div().w_full().h_0().child(deferred(place.anchor(Anchor::BottomLeft).child(body)).with_priority(priority)).into_any_element(),
-            _ => div().w_full().h_0().child(deferred(place.child(body)).with_priority(priority)).into_any_element(),
+            // Under its trigger, or over it (`above`: the trigger's height)
+            // when it does not fit under it and does over it.
+            _ => div().w_full().h_0().child(deferred(DropMenu { body, at: None, above: px(num(p, "above", 32.)) }).with_priority(priority)).into_any_element(),
         }
     });
     // Its children over the whole window, sized as it (dialogs; kit.js
@@ -159,4 +162,84 @@ pub fn register(cx: &mut App) {
         let label = text(p, "label");
         if label.is_empty() { crate::ui::working_dots(cx).into_any_element() } else { crate::ui::busy(label, cx).into_any_element() }
     });
+}
+
+/// A menu under the line it is drawn at (or under a point), kept inside the
+/// window: when it does not fit below and fits above its trigger (`above`
+/// px over the line, and a 4 px gap), it opens upwards; when it fits on
+/// neither side it takes the side with more room and moves into the window.
+/// (`anchored`'s snapping moved a long menu over its own trigger.)
+struct DropMenu {
+    body: AnyElement,
+    at: Option<Point<Pixels>>,
+    above: Pixels,
+}
+
+impl Element for DropMenu {
+    type RequestLayoutState = LayoutId;
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, window: &mut Window, cx: &mut App) -> (LayoutId, LayoutId) {
+        let child = self.body.request_layout(window, cx);
+        let style = Style { position: Position::Absolute, display: Display::Flex, ..Style::default() };
+        (window.request_layout(style, [child], cx), child)
+    }
+
+    fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, child: &mut LayoutId, window: &mut Window, cx: &mut App) {
+        let size = window.layout_bounds(*child).size;
+        let view = window.viewport_size();
+        let margin = px(8.);
+        let origin = self.at.unwrap_or(bounds.origin);
+        let x = drop_axis(origin.x, size.width, view.width, margin, None);
+        let y = drop_axis(origin.y, size.height, view.height, margin, Some(origin.y - self.above - px(4.)));
+        let offset = point(x - bounds.origin.x, y - bounds.origin.y);
+        window.with_element_offset(point(offset.x.round(), offset.y.round()), |window| self.body.prepaint(window, cx));
+    }
+
+    fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, _: Bounds<Pixels>, _: &mut LayoutId, _: &mut (), window: &mut Window, cx: &mut App) {
+        self.body.paint(window, cx);
+    }
+}
+
+/// Where a box of `len` starts along one axis of a window `room` long: at
+/// `from` when it fits; else ending at `back` (the other side of the
+/// trigger) when given and it fits there; else on the side with more room,
+/// moved inside the window.
+fn drop_axis(from: Pixels, len: Pixels, room: Pixels, margin: Pixels, back: Option<Pixels>) -> Pixels {
+    if from + len <= room - margin {
+        return from;
+    }
+    let Some(back) = back else { return (room - margin - len).max(margin) };
+    if back - len >= margin {
+        return back - len;
+    }
+    if back - margin > room - margin - from { margin } else { (room - margin - len).max(margin) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::drop_axis;
+    use gpui_kit::px;
+
+    #[test]
+    fn a_menu_without_room_below_opens_over_its_trigger() {
+        let m = px(8.);
+        // Fits under the trigger: stays there.
+        assert_eq!(drop_axis(px(100.), px(200.), px(680.), m, Some(px(64.))), px(100.));
+        // No room under it, room over the trigger: ends 4 px over it.
+        assert_eq!(drop_axis(px(600.), px(360.), px(680.), m, Some(px(564.))), px(204.));
+        // Room on neither side: the larger side, inside the window.
+        assert_eq!(drop_axis(px(400.), px(600.), px(680.), m, Some(px(364.))), px(8.));
+        assert_eq!(drop_axis(px(200.), px(600.), px(680.), m, Some(px(164.))), px(72.));
+        // Across: moved inside the window.
+        assert_eq!(drop_axis(px(900.), px(220.), px(1000.), m, None), px(772.));
+    }
 }

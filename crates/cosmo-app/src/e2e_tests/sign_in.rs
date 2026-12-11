@@ -81,6 +81,9 @@ fn agent_signs_in_from_settings_without_a_terminal() {
 
     ui.keys("ctrl-,");
     ui.click("settings.agents");
+    // Read it now: a test before this one may have left an answer for
+    // another script in the process-wide cache.
+    ui.click("auth-check-claude_code");
     ui.wait("Claude's status, read without a session", 30, |ui| {
         ui.frame();
         claude_status() == Some(AuthState::SignedOut)
@@ -115,6 +118,9 @@ fn agent_signs_in_from_settings_without_a_terminal() {
     assert!(ui.bounds("login-panel").is_none(), "Done closes the panel");
     assert!(ui.bounds("settings-resize-corner").is_some(), "Settings stays open");
     assert!(ui.bounds("auth-logout-claude_code").is_some(), "signed in: Sign out is offered");
+    // The keyboard is Settings' again: Escape closes it.
+    ui.keys("escape");
+    assert!(ui.bounds("settings-resize-corner").is_none(), "Escape closes Settings after the panel");
 
     // Only sign-in commands ran: never an agent session.
     let calls = std::fs::read_to_string(tools.join("auth-args.txt")).unwrap_or_default();
@@ -158,5 +164,9 @@ fn chat_offers_sign_in_when_the_agent_asks_for_it() {
     ui.wait("the sign-in panel", 20, |ui| ui.bounds("login-panel").is_some());
     ui.click("login-done");
     assert!(ui.bounds("login-panel").is_none());
+    // The keyboard is the app's again: its shortcuts work.
+    ui.keys("ctrl-k");
+    ui.wait("the palette after the sign-in panel", 15, |ui| ui.bounds("palette").is_some());
+    ui.keys("escape");
     assert!(ui.close());
 }

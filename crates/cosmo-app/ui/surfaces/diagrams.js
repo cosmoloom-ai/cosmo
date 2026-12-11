@@ -123,7 +123,10 @@ export default class Diagrams extends Surface {
       .child(div().w(1).h(18).mx(2).bg(p.line))
       .child(iconButton("z-fit", "scan", t("diagrams.fit"), 28, 14, p).on_click(() => this.emit("zoom", { by: "fit" })));
 
-    let overlays = [div().absolute().top(16).left(16).child(strip), div().absolute().bottom(16).left(16).child(pill), this.askBar(e.ask, th, cx)];
+    // The zoom pill and the ask bar share the bottom edge; in a narrow
+    // canvas the bar goes under the pill instead of over it.
+    const bottom = div().absolute().bottom(16).left(16).right(16).flex().flex_row().flex_wrap().items_end().gap(12).child(div().flex_none().child(pill)).child(this.askBar(e.ask, th, cx));
+    let overlays = [div().absolute().top(16).left(16).child(strip), bottom];
     if (e.empty) overlays.unshift(div().absolute().inset_0().flex().items_center().justify_center().child(muted(t("diagrams.empty_hint"), p)));
     if (e.banner) {
       let content;
@@ -188,7 +191,7 @@ export default class Diagrams extends Surface {
           .child(ico("arrow-up", 15, p.accent_fg))
           .on_click(() => send()),
       );
-    return div().absolute().bottom(16).left(80).right(80).flex().justify_center().child(bar);
+    return div().flex_1().min_w(300).flex().justify_center().child(bar);
   }
 
   inspector(ins, th, cx) {

@@ -251,7 +251,10 @@ impl SettingsModal {
             resize_from: None,
             _subs: vec![],
         };
-        let first = if super::integrations::take_open_next() { Section::Integrations } else { Section::General };
+        // Developer aid for screenshots: `COSMO_START_SECTION=<pane>`
+        // (`terminal`, `mcp`, …) opens that pane first.
+        let dev = std::env::var("COSMO_START_SECTION").ok().and_then(|k| Section::from_key(&format!("settings.{k}")));
+        let first = if super::integrations::take_open_next() { Section::Integrations } else { dev.unwrap_or(Section::General) };
         this.show(first, cx);
         this
     }

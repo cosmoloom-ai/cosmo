@@ -94,8 +94,9 @@ export function render(ctx) {
         .py(8)
         .gap(8)
         .child(textField(view, "secret-name", { value: "", rev: s.secret_rev, placeholder: t("project_env.secret_name"), onEnter: () => addSecret() }, 200))
-        .child(textField(view, "secret-value", { value: "", rev: s.secret_rev, masked: s.source === "value", placeholder: s.hint, onEnter: () => addSecret() }))
+        .child(textField(view, "secret-value", { value: "", rev: s.secret_rev, masked: s.source === "value", placeholder: s.source === "value" ? t("project_env.value_placeholder") : s.hint, onEnter: () => addSecret() }))
         .child(btn("secret-add", t("project_env.add_secret"), "secondary", true, th).on_click(() => addSecret())),
     )
-    .child(div().px(24).pb(16).text_size(11).text_color(p.fg4).child(s.hint));
+    // Where a typed value goes (the other sources' hint is the field's placeholder).
+    .when(s.source === "value", (d) => d.child(div().px(24).pb(16).text_size(11).text_color(p.fg4).child(s.hint)));
 }

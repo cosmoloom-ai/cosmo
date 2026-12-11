@@ -135,15 +135,13 @@ export default class Settings extends Surface {
         div()
           .pb(8)
           .flex()
-          .child(textField(this, "settings-search", { value: q, placeholder: t("settings.search"), onChange: (text) => this.act("set.search", { text }) })),
+          .child(textField(this, "settings-search", { id: "settings-search", value: q, placeholder: t("settings.search"), onChange: (text) => this.act("set.search", { text }) })),
       )
+      // The sections scroll; the chosen one is moved into sight when it changes.
       .child(
-        div()
-          .id("settings-nav")
-          .flex_1()
-          .min_h_0()
-          .overflow_y_scrollbar()
-          .child(col().gap(2).children(visible.map((s) => this.navItem(s, s.key === current.key, th, cx)))),
+        Native.new("settings-nav", { kind: "set_nav", to: [this.gen, Math.max(0, visible.findIndex((s) => s.key === current.key))] }).children(
+          visible.map((s) => this.navItem(s, s.key === current.key, th, cx)),
+        ),
       );
 
     let body;

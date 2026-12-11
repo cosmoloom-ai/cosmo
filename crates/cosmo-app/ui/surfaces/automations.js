@@ -95,7 +95,7 @@ export default class Automations extends Surface {
     });
     return col()
       .w(340)
-      .min_w(260)
+      .min_w(220)
       .flex_shrink(1)
       .h_full()
       .border_r_1()
@@ -163,10 +163,13 @@ export default class Automations extends Surface {
 
   runRow(a, r, th) {
     const p = th.colors;
+    // A narrow detail wraps the run's cells instead of cutting them.
     return row()
       .id(`auto-run-${r.id}`)
       .min_h(36)
+      .flex_wrap()
       .px(8)
+      .py(4)
       .gap(10)
       .rounded(6)
       .hover((d) => d.bg(p.hover))

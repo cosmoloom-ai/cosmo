@@ -13,8 +13,8 @@ import { Native, t } from "cosmo";
 import { div, uniform_list } from "gpui-kit";
 import { Scrollbar } from "gpui-base";
 import { Surface } from "../lib/surface.js";
-import { BASE, MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, chip, col, cutText, empty, enter, field, fieldText, hit, ico, iconButton, menuRow, muted, row, sectionLabel, seg, segmented, statusDot, tag, withTip } from "../lib/kit.js";
-import { count, pick, toggleMenu, view, viewMenu } from "../lib/places.js";
+import { BASE, MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, chip, col, cutText, empty, enter, field, fieldText, hit, ico, iconButton, menuRow, muted, row, sectionLabel, seg, statusDot, tag, withTip } from "../lib/kit.js";
+import { count, pick, tabStrip, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 const ROW_H = 36;
 const LANE_W = 16;
@@ -87,12 +87,24 @@ export default class Git extends Surface {
       .h_full()
       .child(this.toolbar(s, th, cx))
       .child(enter(this, cx, div().flex_1().min_h_0().w_full().flex().flex_col().child(body), `git-tab-${s.view}`, 0, 4, BASE));
-    return row()
+    // While a detail panel is open the branches column steps aside; a page
+    // narrower than the columns' minimums (the list's 320 px and the
+    // panel's) scrolls sideways instead of cutting the panel off.
+    const least = 320 + (detail ? (s.view === "history" ? 240 : 260) : s.view !== "changes" ? 150 : 0);
+    return div()
+      .id("git-page")
       .size_full()
-      .items_start()
-      .when(s.view !== "changes", (d) => d.child(this.side(s.side, th)))
-      .child(main)
-      .when(!!detail, (d) => d.child(detail));
+      .overflow_x_scrollbar()
+      .child(
+        row()
+          .h_full()
+          .w_full()
+          .min_w(least)
+          .items_start()
+          .when(s.view !== "changes" && !detail, (d) => d.child(this.side(s.side, th)))
+          .child(main)
+          .when(!!detail, (d) => d.child(detail)),
+      );
   }
 
   // ---- side and toolbar ---------------------------------------------------
@@ -148,13 +160,15 @@ export default class Git extends Surface {
         short ? label : "",
       ).on_click(() => this.emit("view", { view: v }));
     };
-    const segs = segmented(p)
-      .child(tab("g-changes", "git-compare", t("changes.title"), "changes"))
-      .child(tab("g-hist", "git-commit-horizontal", t("git.history"), "history"))
-      .child(tab("g-prs", "git-pull-request", t("git.pulls"), "pulls", tb.pulls > 0 ? count(tb.pulls, p) : null))
-      .child(tab("g-iss", "circle-dot", t("git.issues"), "issues", tb.issues > 0 ? count(tb.issues, p) : null))
-      .child(tab("g-ci", "play", t("git.ci"), "ci", tb.failing ? ico("x", 12, p.st_err) : null));
-    let r = row().h(48).flex_none().pl(16).pr(12).gap(8).border_b_1().border_color(p.sheet_line).child(div().flex_1().min_w(96).id("git-tabs").overflow_x_scrollbar().child(segs));
+    // The tabs scroll sideways in a narrow page; the chosen one stays in sight.
+    const segs = tabStrip("git-tabs-strip", ["changes", "history", "pulls", "issues", "ci"].indexOf(s.view), [
+      tab("g-changes", "git-compare", t("changes.title"), "changes"),
+      tab("g-hist", "git-commit-horizontal", t("git.history"), "history"),
+      tab("g-prs", "git-pull-request", t("git.pulls"), "pulls", tb.pulls > 0 ? count(tb.pulls, p) : null),
+      tab("g-iss", "circle-dot", t("git.issues"), "issues", tb.issues > 0 ? count(tb.issues, p) : null),
+      tab("g-ci", "play", t("git.ci"), "ci", tb.failing ? ico("x", 12, p.st_err) : null),
+    ]);
+    let r = row().h(48).flex_none().pl(16).pr(12).gap(8).border_b_1().border_color(p.sheet_line).child(segs);
     if (tb.budget && s.view !== "history" && s.view !== "changes") {
       r = r.child(withTip(div().id("gh-budget").flex_none().px(6).text_size(11).font_family(th.fonts.mono).text_color(tb.budget.low ? p.st_err : p.fg3).child(tb.budget.text), tb.budget.tip));
     }
@@ -239,6 +253,7 @@ export default class Git extends Surface {
     else
       actions = row()
         .gap(6)
+        .flex_wrap()
         .child(btn("graph-checkout", t("graph.checkout"), "secondary", true, th).on_click(() => this.emit("ask", { what: "checkout", hash: d.hash })))
         .child(btn("graph-cherry", t("graph.cherry_pick"), "ghost", true, th).on_click(() => this.emit("ask", { what: "cherry_pick", hash: d.hash })))
         .child(btn("graph-revert", t("graph.revert"), "ghost", true, th).on_click(() => this.emit("ask", { what: "revert", hash: d.hash })));

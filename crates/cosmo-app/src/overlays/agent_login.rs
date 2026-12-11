@@ -93,6 +93,9 @@ pub struct AgentLogin {
     /// The status was being read at the last poll (its end redraws).
     was_checking: bool,
     focus_pending: bool,
+    /// What had the keyboard before the panel took it (Settings, the app):
+    /// it gets it back when the panel closes.
+    back: Option<FocusHandle>,
     closed: bool,
     _poll: Task<()>,
 }
@@ -111,6 +114,7 @@ impl AgentLogin {
             copied: None,
             was_checking: false,
             focus_pending: true,
+            back: window.focused(cx),
             closed: false,
             _poll: Task::ready(()),
         };
@@ -361,7 +365,19 @@ impl Render for AgentLogin {
         };
         crate::jsui::surface("login", "login")
             .props(self.props())
-            .on("close", on(|this, cx| this.close(cx)))
+            .on("close", {
+                let me = me.clone();
+                move |_, window, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.close(cx);
+                        // The terminal had the keyboard: what had it before
+                        // takes it back (or no shortcut works until a click).
+                        if let Some(h) = this.back.clone() {
+                            window.focus(&h, cx);
+                        }
+                    });
+                }
+            })
             .on("type", on(|this, _| {
                 let slash = this.launch.as_ref().and_then(|l| l.in_agent.clone());
                 if let (Some(s), Some(slash)) = (&this.session, slash) {

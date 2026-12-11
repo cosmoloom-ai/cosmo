@@ -10,7 +10,11 @@
 //! * `place_person` — someone's initials (`{ name, size }`);
 //! * `place_focus` — a zero-size element tracking a controller's focus
 //!   handle ([`put_focus`]): where the keyboard goes back to when a dialog
-//!   or a field of the page closes (the app's shortcuts keep working).
+//!   or a field of the page closes (the app's shortcuts keep working);
+//! * `place_tabs` — a page's tabs as a segmented strip that scrolls
+//!   sideways when the page is narrow (`{ key, to }`: the chosen tab's
+//!   index, moved into sight when it or the strip's width changes, so it
+//!   is never cut off).
 //!
 //! Menus, dialogs, working dots, text fields and tooltips are the shared
 //! `float`, `layer`, `dots`, `field` and `tip` natives (`jsui`).
@@ -24,7 +28,13 @@ use std::collections::HashMap;
 thread_local! {
     static VIEWS: RefCell<HashMap<String, AnyWeakView>> = RefCell::new(HashMap::new());
     static FOCUS: RefCell<HashMap<String, WeakFocusHandle>> = RefCell::new(HashMap::new());
+    /// `place_tabs` strips by key.
+    static STRIPS: RefCell<HashMap<String, Strip>> = RefCell::new(HashMap::new());
 }
+
+/// A `place_tabs` strip: its scroll, the tab last moved into sight and the
+/// strip's width then.
+type Strip = (ScrollHandle, Option<usize>, Pixels);
 
 struct Registered;
 impl Global for Registered {}
@@ -93,6 +103,45 @@ pub fn ensure(cx: &mut App) {
     });
 
     // Someone's initials in a coloured disc (a commit's or a comment's author).
+    bridge::native(cx, "place_tabs", |p, children, _, cx| {
+        let key = text(p, "key");
+        let to = num(p, "to").map(|n| n.max(0.) as usize);
+        let handle = STRIPS.with(|m| {
+            let mut m = m.borrow_mut();
+            let entry = m.entry(key.clone()).or_insert_with(|| (ScrollHandle::new(), None, px(0.)));
+            // Another tab, or the strip got narrower or wider (the window
+            // was resized): the chosen tab is moved into sight.
+            let width = entry.0.bounds().size.width;
+            if to.is_some() && (to != entry.1 || width != entry.2) {
+                entry.1 = to;
+                entry.2 = width;
+                if let Some(ix) = to {
+                    entry.0.scroll_to_item(ix);
+                }
+            }
+            entry.0.clone()
+        });
+        let pal = crate::theme::pal(cx);
+        // It fills the rest of its row; `segmented` in the kit: the same
+        // box, its tabs scrolling inside it when it is narrower than them.
+        let strip = div()
+            .id(SharedString::from(key))
+            .flex()
+            .flex_row()
+            .items_center()
+            .flex_shrink(1.)
+            .min_w_0()
+            .p(px(2.))
+            .gap(px(2.))
+            .rounded(px(8.))
+            .bg(pal.bg_sunk)
+            .border_1()
+            .border_color(pal.line)
+            .overflow_x_scroll()
+            .track_scroll(&handle)
+            .children(children.into_iter().map(|c| div().flex_none().child(c)));
+        div().flex_1().min_w_0().flex().flex_row().items_center().child(strip).into_any_element()
+    });
     bridge::native(cx, "place_person", |p, _, _, cx| crate::ui::person(&text(p, "name"), num(p, "size").unwrap_or(18.), cx).into_any_element());
 
 }
