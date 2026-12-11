@@ -1,7 +1,8 @@
 //! [`JsSurface`]: a script-drawn piece of UI placed anywhere in the Rust
 //! tree. Each one is a script view (`ui/surfaces/<name>.js`) that lives
 //! while the element is drawn, with the props and callbacks its call site
-//! gives it every frame.
+//! gives it every frame; then it waits in a pool for the next surface of the
+//! same script (a script loads once per surface on screen at a time).
 
 use super::bridge::{self, Handler};
 use super::bundle::{self, Source};
@@ -9,6 +10,7 @@ use gpui_kit::*;
 use gpui_shell::{ScriptView, ShellRuntime};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -128,8 +130,60 @@ fn generation(cx: &App) -> u64 {
     cx.try_global::<JsUi>().map(|u| u.generation).unwrap_or_default()
 }
 
+/// Slots whose surface went off screen, by window and script, for the next
+/// surface of that script to take. Every load of a script is a new module
+/// generation, which the script engine keeps for good, so a surface that
+/// comes again (a dialog opened again, a place switched back to) takes a
+/// slot from here: no load, and only as many slots as were ever on screen
+/// at once.
+#[derive(Default)]
+struct Pool(HashMap<(AnyWindowHandle, &'static str), Vec<Entity<Slot>>>);
+impl Global for Pool {}
+
+/// A placed surface's hold on its slot, alive while the element is drawn
+/// under its id (keyed state). It takes a pooled slot when there is one
+/// (the script then starts afresh, as if loaded: `Surface.renew`) and gives
+/// it back when the element goes.
+struct Claim {
+    slot: Entity<Slot>,
+}
+
+impl Claim {
+    fn new(name: &'static str, window: &mut Window, cx: &mut Context<Self>) -> Claim {
+        let here = window.window_handle();
+        let open = cx.windows();
+        let pool = cx.default_global::<Pool>();
+        pool.0.retain(|(w, _), _| open.contains(w));
+        let pooled = pool.0.get_mut(&(here, name)).and_then(|l| l.pop());
+        let slot = match pooled {
+            Some(slot) => {
+                let sid = slot.read(cx).sid;
+                bridge::renew(cx, sid);
+                slot
+            }
+            None => cx.new(|cx| Slot::new(name, window, cx)),
+        };
+        cx.on_release(move |claim: &mut Claim, cx| {
+            let slot = claim.slot.clone();
+            let (sid, ok) = {
+                let s = slot.read(cx);
+                (s.sid, s.view.is_some() && s.error.is_none())
+            };
+            // A script that failed loads again next time.
+            if ok {
+                bridge::park(cx, sid);
+                cx.default_global::<Pool>().0.entry((here, name)).or_default().push(slot);
+            }
+        })
+        .detach();
+        Claim { slot }
+    }
+}
+
 /// A script-drawn surface. `name` picks `ui/surfaces/<name>.js`; `id`
-/// keeps it (and its script view) alive while it is drawn under that id.
+/// keeps it (and its script view) while it is drawn under that id. When it
+/// goes, its script view waits in a pool for the next surface of the same
+/// script, which starts it afresh without loading it again.
 #[derive(IntoElement)]
 pub struct JsSurface {
     name: &'static str,
@@ -161,7 +215,8 @@ impl JsSurface {
 impl RenderOnce for JsSurface {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let name = self.name;
-        let slot = window.use_keyed_state(self.id.clone(), cx, move |window, cx| Slot::new(name, window, cx));
+        let claim = window.use_keyed_state(self.id.clone(), cx, move |window, cx| Claim::new(name, window, cx));
+        let slot = claim.read(cx).slot.clone();
         bridge::sync_theme(cx);
         // Scripts changed on disk (dev): load again; a broken save keeps the
         // view that worked and says why.

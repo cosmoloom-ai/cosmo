@@ -9,6 +9,10 @@ import { View, div } from "gpui-kit";
 import * as cosmo from "cosmo";
 
 const TIPS = Symbol.for("cosmo.tooltips");
+/** In the props of a fresh instance (`renew`): the surface id it serves. */
+const RENEW = Symbol("cosmo.renew");
+/** On the mounted instance: the instance that draws (itself, or a fresh one). */
+const CURRENT = Symbol("cosmo.current");
 
 /**
  * Script `tooltip(text)` in Cosmo's window. The runtime draws its own
@@ -33,8 +37,9 @@ function installTooltips() {
 
 export class Surface extends View {
   init(props, cx) {
+    const renewing = props?.[RENEW];
     /** This surface's id in the bridge. */
-    this.sid = cosmo.surface_id();
+    this.sid = renewing ?? cosmo.surface_id();
     /** Topic -> handlers (`watch`). */
     this.watchers = new Map();
     /** Keys whose enter animation has started (`enter` in kit.js). */
@@ -43,12 +48,52 @@ export class Surface extends View {
     /** Text fields placed with kit `field`: key -> { handlers, text, ... }. */
     this.fields = new Map();
     const render = this.render;
-    this.render = (cx) => {
-      installTooltips();
-      return render.call(this, cx);
-    };
-    this.listen(cx);
+    if (renewing === undefined) {
+      /**
+       * The instance that draws: this one, until the surface is placed
+       * again after a while off screen; then a fresh one (`renew`).
+       */
+      this[CURRENT] = this;
+      this.render = (cx) => {
+        installTooltips();
+        // Taken again: nothing until the fresh instance exists.
+        if (cosmo.renewing(this.sid)) return div();
+        const c = this[CURRENT];
+        return c === this ? render.call(this, cx) : c.render(cx);
+      };
+      this.listen(cx);
+    } else {
+      this.render = (cx) => render.call(this, cx);
+    }
     this.setup?.(cx);
+  }
+
+  /**
+   * The surface went off screen; its script view waits to be placed again.
+   * The instance that drew lets go of what it holds: timers, retained
+   * fields (`dispose`, optional in a surface).
+   */
+  park(cx) {
+    try {
+      this[CURRENT].dispose?.(cx);
+    } catch (e) {
+      cosmo.log(this.sid, `dispose: ${e}`);
+    }
+  }
+
+  /**
+   * The surface is placed again (a dialog opened again, a place switched
+   * back to): the script view is reused rather than loaded again, so a
+   * fresh instance of this class takes over, exactly as a load would start.
+   */
+  renew(cx) {
+    try {
+      this[CURRENT] = new this.constructor({ [RENEW]: this.sid });
+    } catch (e) {
+      cosmo.log(this.sid, `renew: ${e}`);
+    }
+    cosmo.renewed(this.sid);
+    cx.notify();
   }
 
   /** The call site's props (an object). */
@@ -100,10 +145,22 @@ export class Surface extends View {
       for (;;) {
         const ev = await cosmo.next_event(this.sid);
         if (ev === null || ev === undefined) return;
-        if (typeof ev === "string") {
-          for (const h of this.watchers.get(ev) ?? []) h(cx);
-        } else if (ev.kind === "field") {
-          this.fieldEvent(ev, cx);
+        // Watched topics and fields belong to the instance that draws. A
+        // handler that throws is logged; the loop goes on (a surface taken
+        // from the pool waits for its `renew` here).
+        try {
+          const at = this[CURRENT] ?? this;
+          if (typeof ev === "string") {
+            for (const h of at.watchers.get(ev) ?? []) h(cx);
+          } else if (ev.kind === "field") {
+            at.fieldEvent(ev, cx);
+          } else if (ev.kind === "renew") {
+            this.renew(cx);
+          } else if (ev.kind === "park") {
+            this.park(cx);
+          }
+        } catch (e) {
+          cosmo.log(this.sid, `event: ${e}`);
         }
       }
     });

@@ -168,11 +168,11 @@ fn poke(ui: &mut Ui) {
     ui.cx.update(|_, cx| st.update(cx, |_, cx| cx.notify()));
 }
 
-/// The script surfaces alive now, by name.
+/// The script surfaces on screen now (not those waiting in the pool), by name.
 fn live_surfaces(ui: &mut Ui) -> Vec<String> {
     ui.cx.update(|_, cx| {
         let inner = crate::jsui::bridge::inner(cx);
-        let mut v: Vec<String> = inner.surfaces.borrow().values().map(|s| s.name.to_string()).collect();
+        let mut v: Vec<String> = inner.surfaces.borrow().values().filter(|s| !s.parked).map(|s| s.name.to_string()).collect();
         v.sort();
         v
     })
@@ -249,7 +249,7 @@ fn mounts(ui: &mut Ui) -> usize {
 fn heights(ui: &mut Ui) -> Vec<(String, usize)> {
     ui.cx.update(|_, cx| {
         let inner = crate::jsui::bridge::inner(cx);
-        let list: Vec<_> = inner.surfaces.borrow().values().map(|s| (s.name.to_string(), s.view.clone())).collect();
+        let list: Vec<_> = inner.surfaces.borrow().values().filter(|s| !s.parked).map(|s| (s.name.to_string(), s.view.clone())).collect();
         let mut out: Vec<(String, usize)> = list
             .into_iter()
             .filter_map(|(name, view)| {

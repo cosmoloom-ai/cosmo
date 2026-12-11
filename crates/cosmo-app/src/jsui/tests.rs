@@ -357,3 +357,97 @@ fn hover_labels_wait_while_a_menu_is_open() {
     assert!(has(&mut v, "jsui-tooltip"), "the label shows once the menu is closed");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+const AGAIN: &str = r#"
+import { Surface } from "../lib/surface.js";
+import { hit } from "../lib/kit.js";
+let made = 0;
+let disposed = 0;
+export default class Again extends Surface {
+  setup() {
+    made += 1;
+    this.clicks = 0;
+  }
+  dispose() {
+    disposed += 1;
+  }
+  render() {
+    const c = this.state("count");
+    return hit(`again-${made}-${disposed}-${this.clicks}-${c.n}`).size(50).on_click((_e, cx) => {
+      this.clicks += 1;
+      cx.notify();
+    });
+  }
+}
+"#;
+
+/// A surface that shows and hides (`on`), as a dialog does.
+struct Toggle {
+    on: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl Render for Toggle {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size_full().children(self.on.get().then(|| div().size(px(200.)).relative().child(surface("again", "again"))))
+    }
+}
+
+/// A surface placed again after a while off screen loads no script: its
+/// script view waits in the pool and a fresh instance of the script takes
+/// over (state as new, the old one disposed), reading topics and hearing
+/// clicks as before.
+#[test]
+fn a_surface_placed_again_reuses_its_script_view_afresh() {
+    let dir = scripts(&[("again", AGAIN)]);
+    let mut cx = TestAppContext::single();
+    let counter = cx.update(|cx| {
+        gpui_kit::init(cx);
+        super::init(cx);
+        crate::theme::apply(cosmo_core::config::ThemePref::Light, None, cx);
+        JsUi::start(cx, Source::Dev(dir.to_path_buf()), false).unwrap();
+        let counter = cx.new(|_| Counter { n: 0 });
+        let c = counter.clone();
+        bridge::topic(cx, "count", move |cx| serde_json::json!({ "n": c.read(cx).n }));
+        bridge::watch(cx, "count", &counter);
+        counter
+    });
+    let on = std::rc::Rc::new(std::cell::Cell::new(true));
+    let o = on.clone();
+    let window = cx.add_window(move |window, cx| {
+        let view = cx.new(|_| Toggle { on: o });
+        gpui_kit::base::Root::new(view, window, cx)
+    });
+    let mut v = VisualTestContext::from_window(window.into(), &cx);
+    let loads = |v: &mut VisualTestContext| v.update(|_, cx| cx.global::<JsUi>().loads.len());
+    assert!(has(&mut v, "again-1-0-0-0"), "the first instance");
+    let at = v.debug_bounds("again-1-0-0-0").unwrap().center();
+    v.simulate_click(at, gpui_kit::Modifiers::none());
+    assert!(has(&mut v, "again-1-0-1-0"), "its own state");
+    on.set(false);
+    frame(&mut v);
+    // Off screen it hears nothing.
+    let refreshes = v.update(|_, cx| bridge::stats(cx).refreshes);
+    v.update(|_, cx| {
+        counter.update(cx, |c, cx| {
+            c.n = 1;
+            cx.notify();
+        })
+    });
+    frame(&mut v);
+    assert_eq!(v.update(|_, cx| bridge::stats(cx).refreshes), refreshes, "a parked surface does not render");
+    on.set(true);
+    assert!(has(&mut v, "again-2-1-0-1"), "a fresh instance, the old one disposed, the topic as it is now");
+    assert_eq!(loads(&mut v), 1, "placed again without a load");
+    let at = v.debug_bounds("again-2-1-0-1").unwrap().center();
+    v.simulate_click(at, gpui_kit::Modifiers::none());
+    assert!(has(&mut v, "again-2-1-1-1"), "the fresh instance hears its clicks");
+    v.update(|_, cx| {
+        counter.update(cx, |c, cx| {
+            c.n = 2;
+            cx.notify();
+        })
+    });
+    assert!(has(&mut v, "again-2-1-1-2"), "and follows its topics");
+    assert!(!has(&mut v, "jsui-error"));
+    let _ = std::fs::remove_dir_all(dir);
+}

@@ -32,6 +32,12 @@ export default class Pet extends Surface {
     this.step = 0;
   }
 
+  /** Off screen (`Surface.park`): no timer runs. */
+  dispose() {
+    this.task?.cancel();
+    this.task = null;
+  }
+
   /**
    * One loop is four steps: up, down (the hop), and the shake's two sides.
    * The runtime eases between them natively; the script only flips targets.

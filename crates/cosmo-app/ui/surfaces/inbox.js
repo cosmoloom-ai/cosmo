@@ -26,6 +26,12 @@ export default class Inbox extends Surface {
     }, cx);
   }
 
+  /** Off screen (`Surface.park`): the reply fields go. */
+  dispose() {
+    for (const state of this.replies.values()) state.release();
+    this.replies.clear();
+  }
+
   /**
    * A reply field for every open question and free-text gate; none for the
    * rest. Whether a field came or went.

@@ -64,6 +64,13 @@ pub(crate) struct SurfaceEntry {
     /// object a native posted (a text field's `change`, `enter`, ...).
     events: UnboundedSender<HostValue>,
     receiver: Arc<futures::lock::Mutex<UnboundedReceiver<HostValue>>>,
+    /// Taken from the pool for a new surface ([`renew`]): the script starts
+    /// afresh and draws nothing until it has.
+    renewing: bool,
+    /// Render when next drawn, whatever the props (a renewed surface).
+    stale: bool,
+    /// Off screen, waiting in the pool ([`park`]).
+    pub parked: bool,
 }
 
 /// Counters for the perf notes (`stats()`).
@@ -262,9 +269,38 @@ pub(crate) fn new_surface(cx: &mut App, name: &'static str, window: AnyWindowHan
             watched: HashSet::new(),
             events,
             receiver: Arc::new(futures::lock::Mutex::new(rx)),
+            renewing: false,
+            stale: false,
+            parked: false,
         },
     );
     sid
+}
+
+/// Surface `sid` went off screen and waits in the pool: it reads and hears
+/// nothing until it is taken again, keeps no callbacks, and its script lets
+/// go of what it holds.
+pub(crate) fn park(cx: &mut App, sid: u64) {
+    if let Some(s) = inner(cx).surfaces.borrow_mut().get_mut(&sid) {
+        s.parked = true;
+        s.handlers.clear();
+        s.deps.clear();
+        s.watched.clear();
+        // The script lets go of its timers and retained state (`Surface.park`).
+        let _ = s.events.unbounded_send(HostValue::Object(vec![("kind".into(), HostValue::Str("park".into()))]));
+    }
+}
+
+/// Surface `sid` is taken from the pool for a new surface: its script makes
+/// a fresh instance (`Surface.renew`, from the event sent here) and draws
+/// nothing until then.
+pub(crate) fn renew(cx: &mut App, sid: u64) {
+    if let Some(s) = inner(cx).surfaces.borrow_mut().get_mut(&sid) {
+        s.parked = false;
+        s.renewing = true;
+        s.stale = true;
+        let _ = s.events.unbounded_send(HostValue::Object(vec![("kind".into(), HostValue::Str("renew".into()))]));
+    }
 }
 
 /// Send `event` to surface `sid`'s script (natives use it: a text field
@@ -282,14 +318,18 @@ pub(crate) fn drop_surface(cx: &mut App, sid: u64) {
 }
 
 /// The call site's props and handlers for this frame. Returns whether the
-/// props changed (the surface then re-renders).
+/// script must render: its props changed, or it was renewed.
 pub(crate) fn set_props(inner: &Inner, sid: u64, props: Value, handlers: Vec<(String, Handler)>) -> bool {
     let mut surfaces = inner.surfaces.borrow_mut();
     let Some(s) = surfaces.get_mut(&sid) else { return false };
+    let stale = std::mem::take(&mut s.stale);
+    if stale {
+        cause(inner, || format!("renewed:{}", s.name));
+    }
     s.handlers.clear();
     s.handlers.extend(handlers);
     if s.props == props {
-        return false;
+        return stale;
     }
     cause(inner, || format!("props:{}", s.name));
     s.props_host = to_host(&props);
@@ -376,6 +416,8 @@ export function act(sid: number, name: string, payload?: any): void;
 export function emit(sid: number, event: string, payload?: any): boolean;
 export function query(sid: number, name: string, payload?: any): any;
 export function watch(sid: number, topic: string): void;
+export function renewing(sid: number): boolean;
+export function renewed(sid: number): void;
 export function next_event(sid: number): Promise<string | Record<string, any> | null>;
 export function t(key: string, vars?: Record<string, string | number>): string;
 export function log(sid: number, message: string): void;
@@ -396,6 +438,19 @@ pub(crate) fn host_module() -> HostModule {
             let sid = sid_arg(args)?;
             let name = args.string(1)?.to_string();
             with_app(|cx| read_topic(cx, sid, &name))
+        })
+        .function("renewing", |args| {
+            let sid = sid_arg(args)?;
+            with_app(|cx| Ok(HostValue::Bool(inner(cx).surfaces.borrow().get(&sid).is_some_and(|s| s.renewing))))
+        })
+        .function("renewed", |args| {
+            let sid = sid_arg(args)?;
+            with_app(|cx| {
+                if let Some(s) = inner(cx).surfaces.borrow_mut().get_mut(&sid) {
+                    s.renewing = false;
+                }
+                Ok(HostValue::Null)
+            })
         })
         .function("watch", |args| {
             let sid = sid_arg(args)?;
