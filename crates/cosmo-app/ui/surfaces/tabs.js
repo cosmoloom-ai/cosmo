@@ -16,11 +16,11 @@
 // Props: see `Props` in `places/tabs.rs` (+ `owner`). Callbacks: do({ op, ... }).
 
 import { div } from "gpui-kit";
-import { Scrollbar } from "gpui-base";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { BASE, QUICK, btn, col, empty, enter, fade, field, floatMenu, ico, iconButton, menuLabel, menuRow, menuSep, probe, row, shield, withAlpha, withTip } from "../lib/kit.js";
 import { view } from "../lib/tasks.js";
+import { scrollBox } from "../lib/session.js";
 import { placeHeader, terminal, titleText } from "../lib/work.js";
 
 export default class Tabs extends Surface {
@@ -228,15 +228,13 @@ export default class Tabs extends Surface {
         .when(i === c.sel, (d) => d.bg(p.hover))
         .on_click(() => this.do("pick", { group: g.id, i })),
     );
+    // The rows scroll past 360 px, with a scrollbar; the keyboard's row
+    // stays in view.
+    const sel = typeof c.sel === "number" ? c.sel : null;
     const list = div()
-      .relative()
       .w(420)
       .max_w_full()
-      .max_h(360)
-      .flex()
-      .flex_col()
-      .child(div().id(`tab-landing-list-${g.id}`).max_h(360).overflow_y_scroll().flex().flex_col().children(rows))
-      .child(Scrollbar.vertical(`tab-landing-list-${g.id}`).absolute().inset_0());
+      .child(scrollBox(`tab-landing-list-${g.id}`, { to: sel === null ? null : [sel + 1, sel], max_h: 360 }).children(rows));
     return col()
       .id(`tab-landing-${g.id}`)
       .size_full()
@@ -315,15 +313,8 @@ export default class Tabs extends Surface {
       .overflow_hidden()
       .child(shield("tab-switcher-shield"))
       .child(div().px(12).pb(4).text_size(11).text_color(p.fg3).child(t("tabs.recent")))
-      .child(
-        div()
-          .id("tab-switcher-rows")
-          .min_h_0()
-          .flex()
-          .flex_col()
-          .overflow_y_scroll()
-          .children(sw.rows.map((r, i) => menuRow(`tab-recent-${i}`, r.icon, r.label, p, { trail: null, selected: i === sw.at }).on_click(() => this.do("switch_to", { i })))),
-      );
+      // Many tabs scroll, with a scrollbar, and the picked one stays in view.
+      .child(scrollBox(`tab-switcher-${this.s.owner}`, { to: [sw.at + 1, sw.at], max_h: 380 }).children(sw.rows.map((r, i) => menuRow(`tab-recent-${i}`, r.icon, r.label, p, { trail: null, selected: i === sw.at }).on_click(() => this.do("switch_to", { i })))));
     return div().absolute().inset_0().flex().justify_center().items_start().pt(80).child(enter(this, cx, box, "tab-switcher-in", 0, -6, BASE));
   }
 }
