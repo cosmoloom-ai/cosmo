@@ -136,7 +136,10 @@ composer in `ui/session/composer.js`, the panel's parts in `ui/changes/*`.
 
 A surface that takes the keyboard when it opens (`keymap`, `ports`, `bell_panel`, `crash`)
 makes its focus handle in `setup` and focuses it there; its Rust call site gives the app its focus
-back when it closes.
+back when it closes. The confirmation dialog (`ui/confirm.rs`) takes the keyboard when it comes
+(Escape cancels) and gives it back to where it was when answered. When the element with the
+keyboard leaves the tree without handing it back, `CosmoApp::focus_lost` gives it to the closest
+focusable element around it, else onboarding, else the open dialog, else the app.
 
 ## The window
 
@@ -153,6 +156,9 @@ a dialog, the drawer, the bell panel or a toast is in the way); over them the fl
 terminal, the overlay layer, the confirm dialogs, an agent's sign-in, What's new, onboarding
 and the pet. With
 no workspace open it draws the welcome screen (Open folder with its shortcut, recent folders).
+While onboarding shows, the shortcuts that open a dialog, panel or picker wait (they would open
+under it); the feature tip and the pet wait while anything is drawn over the window, and the tip
+also on the pages whose bottom is where one types (a session, Terminal, Tabs).
 
 - **The open overlay is a topic**, `app.overlay` (`{ kind, top, closable, n }`, watched on
   `CosmoApp`). The script draws its layer: the scrim fades in, the dialog fades in settling 8 px
@@ -282,7 +288,9 @@ clicks (the two hover listeners are on two elements: GPUI takes one per element,
 runtime's tooltip on an element with `on_hover` stopped the app). Kit `iconButton(id, icon, tip,
 …)` shows its `tip`. Containers only: not on an `svg` or a text. While a menu or picker is open
 (the `float` native), the hover labels of what lies outside it wait until it closes: a tab's
-label never covers the tab's own context menu.
+label never covers the tab's own context menu. A label still waiting to show when its element is
+pressed, or when something new is drawn over the window (the dialog the click opened), stays
+hidden.
 
 **Text fields.** Scripts cannot focus a text input of their own, so a field is a Rust input the
 script places with the kit (one line or several):
