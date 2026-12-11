@@ -147,3 +147,16 @@ pub fn action<E: 'static, P: serde::de::DeserializeOwned + 'static>(cx: &mut App
         let _ = me.update(cx, |this, cx| f(this, p, window, cx));
     });
 }
+
+/// How an agent stands, by the kit's `statusDot` names.
+pub fn status_key(s: crate::ui::Status) -> &'static str {
+    use crate::ui::Status;
+    match s {
+        Status::Working => "working",
+        Status::Waiting => "waiting",
+        Status::Done => "done",
+        Status::Unseen => "unseen",
+        Status::Idle => "idle",
+        Status::Error => "error",
+    }
+}

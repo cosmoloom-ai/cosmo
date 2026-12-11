@@ -132,25 +132,6 @@ pub fn tag(text: impl Into<SharedString>, tone: Tone, cx: &App) -> Div {
         .child(text.into())
 }
 
-/// Priority badge: Must (teal soft) · Should (neutral) · Could (outline).
-pub fn badge(text: impl Into<SharedString>, level: u8, cx: &App) -> Div {
-    let p = pal(cx);
-    let d = row()
-        .h(px(20.))
-        .px(px(6.))
-        .rounded(px(4.))
-        .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .flex_none()
-        .whitespace_nowrap()
-        .child(text.into());
-    match level {
-        0 => d.bg(p.accent_soft).text_color(p.accent_text),
-        1 => d.bg(p.bg_sunk).text_color(p.fg2).border_1().border_color(p.line),
-        _ => d.text_color(p.fg3).border_1().border_color(p.line),
-    }
-}
-
 /// Monospace ref chip (branch, tag, hash). `head` = teal soft.
 pub fn ref_chip(text: impl Into<SharedString>, head: bool, cx: &App) -> Div {
     let p = pal(cx);

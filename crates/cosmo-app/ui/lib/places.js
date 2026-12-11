@@ -20,6 +20,16 @@ export function view(key) {
   return Native.new(`view-${key}`, { kind: "place_view", key });
 }
 
+/** An agent's logo (`agent_glyph`). */
+export function agentGlyph(agent, size) {
+  return Native.new(`ag-${agent}-${size}`, { kind: "agent_glyph", agent, size });
+}
+
+/** A crew's badge (`crew_glyph`). */
+export function crewGlyph(crew, size) {
+  return Native.new(`cg-${crew}-${size}`, { kind: "crew_glyph", crew, size });
+}
+
 /** Header of a page or panel: 48 px, title, optional meta, actions right. */
 export function panelHeader(title, meta, actions, p) {
   return row()
@@ -280,8 +290,8 @@ export function select(view, cx, key, label, lead, width, th, items) {
 }
 
 /** A menu row with a check when `selected` (`menu_item`). */
-export function mitem(id, label, selected, th, lead) {
-  return mrow(id, null, label, th, { selected, lead: lead ?? null });
+export function mitem(id, label, selected, th, lead, trail) {
+  return mrow(id, null, label, th, { selected, lead: lead ?? null, trail: trail ?? null });
 }
 
 // -------------------------------------------------------------- dialogs
@@ -310,7 +320,9 @@ export function dialog(view, cx, id, opts, th) {
     // The dialog takes the keyboard once it is on screen (Escape closes it).
     view.dialogFocused = view.dialogFocused ?? new Set();
     const once = `${id}-${opts.n ?? 0}`;
-    if (!view.dialogFocused.has(once)) {
+    // `grab: false`: a field inside takes the keyboard (Escape still
+    // reaches the card from it).
+    if (opts.grab !== false && !view.dialogFocused.has(once)) {
       view.dialogFocused.add(once);
       cx.timer.after(1, () => focus.focus());
     }
@@ -350,9 +362,13 @@ export function dialog(view, cx, id, opts, th) {
 
 // ------------------------------------------------------------ formatting
 
-/** An element with a tooltip of its own full text (a cut title). */
+/**
+ * One line of text cut with an ellipsis; a long one shows itself whole in a
+ * tooltip.
+ */
 export function cut(text, p, size = 13, color) {
-  return withTip(div().min_w_0().truncate().text_size(size).text_color(color ?? p.fg).child(text), text);
+  const el = div().min_w_0().truncate().text_size(size).text_color(color ?? p.fg).child(text);
+  return String(text).length > 28 ? withTip(el, text) : el;
 }
 
 export { withAlpha, sectionLabel };
