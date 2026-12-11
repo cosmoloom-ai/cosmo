@@ -91,8 +91,14 @@ export default class Memory extends Surface {
           .border_color(p.line)
           .child(div().flex_1().min_w(160).max_w(320).child(name))
           .child(div().flex_1())
-          .when(!!s.selected, (d) => d.child(btn("del-note", t("common.delete"), "danger", false, th).on_click(() => this.emit("delete"))))
-          .child(btnIcon("save-note", "check", t("common.save"), "primary", false, th).on_click(() => this.emit("save"))),
+          // Delete and Save wrap together.
+          .child(
+            row()
+              .flex_none()
+              .gap(8)
+              .when(!!s.selected, (d) => d.child(btn("del-note", t("common.delete"), "danger", false, th).on_click(() => this.emit("delete"))))
+              .child(btnIcon("save-note", "check", t("common.save"), "primary", false, th).on_click(() => this.emit("save"))),
+          ),
       )
       .child(hit("note-body").flex_1().min_h_0().overflow_y_scrollbar().child(div().p(20).child(body)));
 
