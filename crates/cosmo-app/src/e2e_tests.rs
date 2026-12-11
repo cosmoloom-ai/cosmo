@@ -1113,10 +1113,18 @@ fn diagrams_import_arrange_undo_export() {
         ui.click_at("paste", 30., 16.);
         ui.type_text(text);
         ui.pump(300);
+        // Where the fields were and what the app said, for a failure.
+        let (paste, button) = (ui.bounds("paste"), ui.bounds("do-import"));
         ui.click("do-import");
-        // The import runs on the shared worker threads: generous while the
-        // whole suite runs at once on a small CI machine.
-        ui.wait("the import", 90, |_| cosmo_core::diagrams::list(&store).len() == n);
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while cosmo_core::diagrams::list(&store).len() != n {
+            ui.pump(200);
+            if Instant::now() > deadline {
+                let toast = ui.read(|s| s.toast.clone());
+                let size = ui.cx.update(|window, _| window.viewport_size());
+                panic!("timed out waiting for the import: {} diagrams, toast {toast:?}, paste {paste:?}, import button {button:?}, window {size:?}", cosmo_core::diagrams::list(&store).len());
+            }
+        }
     };
     import(
         &mut ui,
