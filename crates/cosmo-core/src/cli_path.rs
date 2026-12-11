@@ -46,18 +46,33 @@ fn link_path() -> Option<PathBuf> {
     dirs::home_dir().map(|h| h.join(".local").join("bin").join("cosmo"))
 }
 
+/// The user's `Path` (`HKCU\Environment`, `%VARS%` expanded), read from the
+/// registry: the sidebar's setup guide asks every half minute, and starting
+/// PowerShell for it each time cost a fifth of a second of a core.
 #[cfg(windows)]
 fn user_path() -> String {
-    crate::process::run_limited(
-        "powershell.exe",
-        &["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetEnvironmentVariable('Path','User')"],
-        &std::env::temp_dir(),
-        &[],
-        std::time::Duration::from_secs(10),
-    )
-    .unwrap_or_default()
-    .trim()
-    .to_string()
+    use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (key, name) = (wide("Environment"), wide("Path"));
+    let mut buf: Vec<u16> = vec![0; 4096];
+    // An expanded value can come out longer than the size first asked for.
+    for _ in 0..4 {
+        let mut bytes = (buf.len() * 2) as u32;
+        // SAFETY: the key and value names are NUL-terminated; `bytes` is the
+        // buffer's size in bytes, and the call writes at most that much.
+        let err = unsafe { RegGetValueW(HKEY_CURRENT_USER, key.as_ptr(), name.as_ptr(), RRF_RT_REG_SZ, std::ptr::null_mut(), buf.as_mut_ptr().cast(), &mut bytes) };
+        match err {
+            ERROR_SUCCESS => {
+                let n = (bytes as usize / 2).min(buf.len());
+                let text = String::from_utf16_lossy(&buf[..n]);
+                return text.trim_end_matches('\0').trim().to_string();
+            }
+            ERROR_MORE_DATA => buf = vec![0; bytes as usize / 2 + 512],
+            _ => return String::new(),
+        }
+    }
+    String::new()
 }
 
 /// Where things stand now (blocking: on Windows it reads the user PATH).
@@ -133,5 +148,22 @@ mod tests {
         assert!(!path_has("/usr/bin:/OPT/cosmo/bin", unix, false));
         assert_eq!(path_with("/usr/bin", unix, false), "/usr/bin:/opt/cosmo/bin");
         assert_eq!(path_with("/usr/bin:/opt/cosmo/bin", unix, false), "/usr/bin:/opt/cosmo/bin");
+    }
+
+    /// The registry read gives what PowerShell's `GetEnvironmentVariable`
+    /// gave (the user's `Path`, variables expanded).
+    #[cfg(windows)]
+    #[test]
+    fn the_user_path_reads_as_powershell_reads_it() {
+        let shell = crate::process::run_limited(
+            "powershell.exe",
+            &["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "[Environment]::GetEnvironmentVariable('Path','User')"],
+            &std::env::temp_dir(),
+            &[],
+            std::time::Duration::from_secs(20),
+        );
+        if let Ok(out) = shell {
+            assert_eq!(super::user_path(), out.trim());
+        }
     }
 }
