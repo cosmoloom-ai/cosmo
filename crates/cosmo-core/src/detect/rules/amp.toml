@@ -1,0 +1,46 @@
+# Amp.
+agent = "amp"
+names = ["amp-local"]
+revision = "2026.12.11"
+
+[[rule]]
+id = "title-plugin-confirmation"
+state = "blocked"
+rank = 100
+shows = true
+when = 'title has "plugin confirmation needed"'
+
+[[rule]]
+id = "title-spinner"
+state = "working"
+rank = 95
+shows = true
+when = 'title ~ /^[\x{2800}-\x{28FF}] /'
+
+[[rule]]
+id = "approval"
+state = "blocked"
+rank = 80
+shows = true
+when = 'has "waiting for approval" or has "run this command?" or has "allow editing file:" or has "allow creating file:" or has "confirm tool call" or has "allow all for this session"'
+
+# The status line under the prompt: "╰ ⠋ thinking ─────".
+[[rule]]
+id = "status-line"
+state = "working"
+rank = 60
+shows = true
+in = "tail(5)"
+when = 'line /(?i)^\s*╰\s+\S+\s+(thinking|streaming|running tools|waiting)\s+─/'
+
+[[rule]]
+id = "cancel-hint"
+state = "working"
+rank = 50
+when = 'has "esc to cancel"'
+
+[[rule]]
+id = "title-at-rest"
+state = "idle"
+rank = 20
+when = 'title has " - amp - "'

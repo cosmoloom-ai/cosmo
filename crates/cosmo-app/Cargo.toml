@@ -1,0 +1,54 @@
+[package]
+name = "cosmo-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cosmo desktop app (GPUI)."
+
+[[bin]]
+name = "cosmo-desktop"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+cosmo-core.workspace = true
+gpui-kit.workspace = true
+# The UI scripts runtime (QuickJS + GPUI elements), no web view.
+gpui-shell = { version = "0.13", default-features = false, features = ["gpui-pre", "quickjs", "components"] }
+# Diagram PNG export (the same resvg GPUI already builds).
+resvg = { version = "0.49", default-features = false, features = ["text", "system-fonts", "memmap-fonts", "raster-images"] }
+# Terminal inline images handed to GPUI (`RenderImage` frames; the image
+# crate GPUI already builds). BMP in, PNG out: a screenshot pasted into the
+# chat comes from the Windows clipboard as a bitmap.
+image = { version = "0.25", default-features = false, features = ["bmp", "png"] }
+# PDF text (Flate streams) and notebook images (base64 outputs); both are
+# already in the lock file through GPUI's dependencies.
+flate2 = "1"
+base64 = "0.22"
+# The Markdown slash menu's completion items (the editor's LSP types;
+# already in the lock file through GPUI Component).
+lsp-types = "0.97"
+# Messages from the screens canvas's web view to the app.
+futures = "0.3"
+# The window handle the screens canvas's web view goes into (GPUI's own
+# version, already in the lock file).
+raw-window-handle = "0.6"
+
+# The screens canvas: the platform's own web view inside the window
+# (WebView2 on Windows, WKWebView on macOS). Linux has none that fits a
+# GPUI window (WebKitGTK needs GTK), so the canvas opens in a browser there.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+wry = { version = "0.58", default-features = false }
+
+# Notice sounds from memory (winmm's PlaySound) and own files through MCI.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Media_Audio", "Win32_Media_Multimedia"] }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+# Headless UI tests (TestAppContext, clicks by element id).
+gpui-kit = { workspace = true, features = ["test-support"] }

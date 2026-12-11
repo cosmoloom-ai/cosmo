@@ -1,0 +1,159 @@
+# Build, lint and test on every platform; release.yml does the packaging.
+# One pinned toolchain, Zig in the cache key
+# (ghostty-sys can't tell when Zig changes), the whole target/ cached and
+# saved only from main pushes, so pull requests can't evict the caches
+# everybody restores. The cache is saved once the build succeeds, even when
+# lints or tests then fail: otherwise a red run builds everything from
+# scratch again (15 min on Linux) and so does every run after it.
+name: ci
+
+# Only when something that is built or checked changes: a push or pull request
+# that touches only docs, the README or images starts nothing.
+on:
+  push:
+    branches: [main]
+    paths: &code
+      - "crates/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "vendor/**"
+      - "cosmo-plugins"
+      - "cosmo-plugins/**"
+      - ".gitmodules"
+      - "about.toml"
+      - "packaging/about.hbs"
+      - ".github/workflows/ci.yml"
+  pull_request:
+    paths: *code
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push cancels older runs of the same branch or pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  RUST_TOOLCHAIN: 1.100.1
+  ZIG_VERSION: 0.16.0
+  # File/line backtraces without full debug info: smaller target, faster
+  # links and a smaller cache to save and restore.
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+  # Incremental state only bloats a cache: CI builds each commit once.
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  SAVE_CACHES: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  platform-tests:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Runners; Linux on release.yml's glibc floor (Ubuntu 22.04).
+          # macOS is paused for now (GitHub's hosted macOS runners are
+          # mostly out of capacity): add `{ platform: macos-aarch64,
+          # runner: macos-latest }` here to bring it back.
+          - { platform: windows-x86_64, runner: windows-2022 }
+          - { platform: linux-x86_64, runner: ubuntu-22.04 }
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Ghostty (libghostty-vt) is the vendor/ghostty submodule.
+          submodules: recursive
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+          components: clippy
+      - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
+        with:
+          version: ${{ env.ZIG_VERSION }}
+      - name: Restore build cache
+        id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &cache-paths |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ci-v1-${{ matrix.platform }}-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', '.gitmodules', '.github/workflows/ci.yml') }}
+          restore-keys: ci-v1-${{ matrix.platform }}-${{ env.RUST_TOOLCHAIN }}-zig${{ env.ZIG_VERSION }}-
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        # A stuck package mirror fails here in minutes, not at the job's limit.
+        timeout-minutes: 10
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libxcb1-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev libdbus-1-dev
+      - name: Build
+        id: build
+        run: cargo build --workspace --all-targets --locked
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --locked
+      - name: Save build cache
+        # After lints and tests (their artifacts too), but whenever the build
+        # itself succeeded.
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && env.SAVE_CACHES == 'true' && steps.cache.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *cache-paths
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+
+  # Every crate's licence must be on about.toml's list (cargo-about --fail);
+  # release.yml ships the generated THIRD_PARTY_CRATES.txt.
+  licenses:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Install cargo-about
+        run: cargo install --locked cargo-about@0.9.3 --features cli
+      - name: Crate notices
+        run: |
+          mkdir -p target
+          cargo about generate --locked --fail -c about.toml packaging/about.hbs -o target/THIRD_PARTY_CRATES.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: THIRD_PARTY_CRATES
+          path: target/THIRD_PARTY_CRATES.txt
+          retention-days: 7
+
+  # One required check that needs every platform and the licence check.
+  ci:
+    needs: [platform-tests, licenses]
+    # Always, so the required check never passes by being skipped: a
+    # cancelled or failed platform job fails it.
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every platform passed
+        env:
+          TESTS: ${{ needs.platform-tests.result }}
+          LICENSES: ${{ needs.licenses.result }}
+        run: |
+          if [ "$TESTS" != success ] || [ "$LICENSES" != success ]; then
+            echo "::error::platform tests: $TESTS, licences: $LICENSES"
+            exit 1
+          fi

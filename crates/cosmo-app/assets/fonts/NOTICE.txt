@@ -1,0 +1,18 @@
+Fonts bundled with the Cosmo desktop app (SIL Open Font License 1.1):
+
+- `Inter-400/500/600.ttf`: static instances of Inter (variable). Licence: `Inter-OFL.txt`.
+- `JetBrainsMono-400/500/700.ttf`: static instances of JetBrains Mono (variable). Licence: `JetBrainsMono-OFL.txt`.
+
+The static files were made from the variable fonts with fontTools' instancer; glyphs are unchanged.
+
+Terminal symbols (MIT License):
+
+- `SymbolsNerdFontMono-Regular.ttf`: "Symbols Nerd Font Mono" from Nerd Fonts v3.5.1
+  (https://github.com/ryanoasis/nerd-fonts, release asset `NerdFontsSymbolsOnly.zip`), unchanged.
+  Copyright (c) 2014 Ryan L McIntyre. Licence: `SymbolsNerdFont-LICENSE.txt`.
+  The terminal draws icons from it (prompt themes such as oh-my-posh, Terminal-Icons, file
+  managers), the way Ghostty embeds it. The icon sets it collects keep their own licences, as
+  listed in the release's README: Codicons (CC BY 4.0), Devicons (MIT), Font Awesome (CC BY 4.0),
+  Font Awesome Extension (MIT), Font Logos (no stated licence), Material Design Icons (Apache 2.0), Octicons (MIT),
+  Seti UI (MIT), Pomicons (OFL 1.1), Powerline Symbols and Powerline Extra Symbols (MIT), Power
+  Symbols IEC (MIT), Weather Icons (OFL 1.1), Hack extra glyphs (MIT).

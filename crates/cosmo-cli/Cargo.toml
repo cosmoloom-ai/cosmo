@@ -1,0 +1,16 @@
+[package]
+name = "cosmo-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The `cosmo` command agents use to talk to the user and to each other."
+
+[[bin]]
+name = "cosmo"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+# Without the `terminal` feature: the CLI never links Ghostty or a PTY.
+cosmo-core = { path = "../cosmo-core", default-features = false }

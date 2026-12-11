@@ -1,0 +1,18 @@
+# Gemini CLI.
+agent = "gemini"
+revision = "2026.12.11"
+
+[[rule]]
+id = "confirmation"
+state = "blocked"
+rank = 90
+shows = true
+when = 'has "apply this change" or has "allow execution" or has "waiting for user confirmation" or (has "do you want to proceed" and has "yes") or line /(?i)^[\s│]*[●❯]\s*1\.\s*(yes|allow)/'
+
+# "(esc to cancel, 3s)" next to the spinner.
+[[rule]]
+id = "cancel-hint"
+state = "working"
+rank = 50
+shows = true
+when = 'has "esc to cancel"'

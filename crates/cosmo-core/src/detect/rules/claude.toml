@@ -1,0 +1,109 @@
+# Claude Code: how its terminal screen shows what it is doing.
+agent = "claude"
+names = ["claude-code"]
+revision = "2026.12.11"
+
+# The window title starts with a spinner (braille dots, or a turning
+# half-circle in newer versions) while a turn runs.
+[[rule]]
+id = "title-spinner"
+state = "working"
+rank = 100
+shows = true
+when = 'title ~ /^[\x{2800}-\x{28FF}\x{25D0}-\x{25D3}] /'
+
+# ctrl+o opens the transcript viewer; it says nothing about the turn.
+[[rule]]
+id = "transcript-viewer"
+state = "hold"
+rank = 95
+in = "tail(3)"
+when = 'has "showing detailed transcript"'
+
+# Forms and menus end in "Enter to confirm/select · Esc to cancel".
+[[rule]]
+id = "form-footer"
+state = "blocked"
+rank = 90
+shows = true
+in = "footer"
+when = 'has "esc to cancel" and (has "enter to confirm" or has "enter to select")'
+
+[[rule]]
+id = "proceed-dialog"
+state = "blocked"
+rank = 85
+shows = true
+when = 'has "do you want to proceed?" and line /(?i)^\s*❯?\s*\d\.\s*(yes|no)\b/'
+
+[[rule]]
+id = "folder-trust"
+state = "blocked"
+rank = 85
+shows = true
+when = 'has "do you trust the files in this folder?"'
+
+[[rule]]
+id = "workflow-question"
+state = "blocked"
+rank = 85
+shows = true
+when = 'has "run a dynamic workflow?" and has "esc to cancel"'
+
+[[rule]]
+id = "mcp-input"
+state = "blocked"
+rank = 85
+shows = true
+when = 'line /(?i)^\s*MCP server .+ requests your input\s*$/ and line /^\s*❯?\s*(Accept|Decline)\b/'
+
+# /model: a picker, not a state.
+[[rule]]
+id = "model-picker"
+state = "hold"
+rank = 80
+when = 'has "select model" and has "enter to set as default"'
+
+# During a turn the status line says "esc to interrupt" and an activity
+# line like "✻ Thinking… (12s · ↓ 1.2k tokens)" sits above the prompt.
+[[rule]]
+id = "turn-status"
+state = "working"
+rank = 70
+shows = true
+in = "tail(12)"
+when = 'line /(?i)\besc to interrupt\b/ or line /^\s*[*·✢✳✶✻✽]\s+\S.*…\s*(\(\d+[smh]\b.*)?$/'
+
+[[rule]]
+id = "background-agents"
+state = "working"
+rank = 65
+shows = true
+when = 'last_above_box line /^\s*[*·✢✶✻✽]\s+Waiting for \d+ background agents? to finish\s*$/'
+
+# The prompt box (between two rules) with its ❯ and no dialog in it.
+[[rule]]
+id = "prompt-box"
+state = "idle"
+rank = 50
+shows = true
+in = "box"
+when = 'line /^\s*❯/ and not has "esc to cancel" and not has "to navigate"'
+
+[[rule]]
+id = "older-question"
+state = "blocked"
+rank = 40
+when = '(has "do you want to" or has "would you like to") and line /^\s*❯\s*\S/'
+
+[[rule]]
+id = "title-at-rest"
+state = "idle"
+rank = 20
+when = 'title ~ /^\x{2733} /'
+
+[[rule]]
+id = "progress-cleared"
+state = "idle"
+rank = 20
+when = 'progress ~ /^4;0/'

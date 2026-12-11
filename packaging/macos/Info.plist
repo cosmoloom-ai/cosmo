@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Extra Info.plist keys, merged by cargo-packager into the one it writes
+  (packager.toml, [macos] infoPlistPath). macOS asks for microphone, camera
+  and automation access in the name of the app whose process tree asks, which
+  for a tool run in a Cosmo terminal is Cosmo: these strings are what the
+  permission prompt says.
+-->
+<plist version="1.0">
+<dict>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>LSRequiresCarbon</key>
+	<false/>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>A tool you started in a Cosmo terminal wants to record audio, for example to take voice input.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>A tool you started in a Cosmo terminal wants to use the camera.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>A tool you started in a Cosmo terminal wants to control another app with Apple Events (AppleScript).</string>
+</dict>
+</plist>

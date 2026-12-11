@@ -1,0 +1,64 @@
+# Qwen Code: ◐ in the title while it works, ✳ while it waits for you.
+agent = "qwen"
+names = ["qwen-code", "qwen code"]
+revision = "2026.12.11"
+
+[[rule]]
+id = "title-waiting"
+state = "blocked"
+rank = 100
+shows = true
+when = 'title ~ /^\x{2733}\x{FE0E}? /'
+
+[[rule]]
+id = "title-working"
+state = "working"
+rank = 95
+shows = true
+when = 'title ~ /^\x{25D0}\x{FE0E}? /'
+
+[[rule]]
+id = "tool-confirmation"
+state = "blocked"
+rank = 90
+shows = true
+in = "tail(20)"
+when = 'has "yes, allow once" or has "apply this change?" or has "allow execution of" or has "do you want to proceed?" or has "waiting for user confirmation"'
+
+[[rule]]
+id = "folder-trust"
+state = "blocked"
+rank = 88
+shows = true
+in = "tail(20)"
+when = 'has "do you trust this folder?"'
+
+[[rule]]
+id = "question"
+state = "blocked"
+rank = 85
+shows = true
+in = "tail(20)"
+when = 'line /^\s*[❯›]\s*(\[( |✓)\]\s*)?\d+\.\s+/ and line /^\s*↑\/↓\s*:.*(Enter|Return)\s*:/'
+
+# "(12s · esc to cancel)" beside the spinner.
+[[rule]]
+id = "cancel-hint"
+state = "working"
+rank = 60
+shows = true
+in = "tail(8)"
+when = 'line /\(\d+(m(\s+\d+s)?|s).*·\s*esc to cancel\)\s*$/'
+
+[[rule]]
+id = "tool-progress"
+state = "working"
+rank = 55
+when = 'progress ~ /^4;3(;|$)/'
+
+[[rule]]
+id = "composer"
+state = "idle"
+rank = 10
+in = "tail(30)"
+when = 'has "type your message" or has "@path/to/file"'

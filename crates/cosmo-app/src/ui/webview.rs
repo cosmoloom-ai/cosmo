@@ -1,0 +1,282 @@
+//! A native web view inside a GPUI window: WebView2 on Windows, WKWebView
+//! on macOS (through `wry`), placed as a child of the window over an area a
+//! page lays out. Linux has no web view that fits a GPUI window, so
+//! [`supported`] is false there and callers show something else.
+//!
+//! A native view is always drawn above GPUI's content, so it must not show
+//! while anything is meant to be on top of it: the root decides each frame
+//! whether web views may show at all ([`begin_frame`]); a page shows its
+//! own only while it is laid out ([`WebPane::place`]). Anything drawn over
+//! the window — a dialog, a menu, a floating panel — says so while it
+//! renders ([`note_cover`]), from whichever view draws it, and web views
+//! hide for that frame ([`end_frame`]): no dialog can end up under one.
+//! Small things that float over a page and stay a while — toasts, a
+//! feature tip, the pet — tell where they are ([`note_float`]) and a web
+//! view under them gives up that strip, so they stay visible.
+
+use gpui_kit::*;
+use std::rc::{Rc, Weak};
+
+/// Whether this platform can embed a web view (not in the headless UI
+/// tests, which have no real window to put one in).
+pub const fn supported() -> bool {
+    cfg!(any(windows, target_os = "macos")) && !cfg!(test)
+}
+
+/// What a web view loads: a page from the `cosmo://localhost/` scheme,
+/// whose files `serve` returns (body and content type; `None` is 404).
+pub type Serve = Box<dyn Fn(&str) -> Option<(Vec<u8>, &'static str)> + Send + Sync>;
+
+/// The web views of the app, to hide them when they may not show.
+#[derive(Default)]
+struct Registry {
+    panes: Vec<Weak<WebPane>>,
+    allowed: bool,
+    /// Where floating things (toasts, a tip, the pet) are this frame.
+    floats: Vec<Bounds<Pixels>>,
+}
+
+impl Global for Registry {}
+
+thread_local! {
+    /// Something is drawn over the window this frame.
+    static COVERED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Something is being drawn over the window this frame (a scrim, a modal, a
+/// menu, a floating panel): web views stay hidden. Called while views
+/// render, which in a frame is after [`begin_frame`] and before any page
+/// places its web view or [`end_frame`] runs.
+pub fn note_cover() {
+    COVERED.with(|c| c.set(true));
+}
+
+fn covered() -> bool {
+    COVERED.with(std::cell::Cell::get)
+}
+
+/// Called by the root at the start of every frame: may web views show now
+/// (their page is on screen and nothing covers it)? When not, every one is
+/// hidden.
+pub fn begin_frame(allowed: bool, cx: &mut App) {
+    COVERED.with(|c| c.set(false));
+    let reg = cx.default_global::<Registry>();
+    reg.allowed = allowed;
+    reg.floats.clear();
+    reg.panes.retain(|p| p.strong_count() > 0);
+    if !allowed {
+        for p in reg.panes.iter().filter_map(Weak::upgrade) {
+            p.show(false);
+        }
+    }
+}
+
+/// Called by the root's last element, after every page placed its web
+/// view: when something was drawn over the window this frame, every web
+/// view hides (a page whose view did not lay out again this frame
+/// included).
+pub fn end_frame(cx: &App) {
+    if !covered() {
+        return;
+    }
+    if let Some(reg) = cx.try_global::<Registry>() {
+        for p in reg.panes.iter().filter_map(Weak::upgrade) {
+            p.show(false);
+        }
+    }
+}
+
+/// Something floating over the page (toasts, a tip, the pet) was laid out
+/// at `bounds` this frame: web views under it make room. Use as the
+/// prepaint of a `canvas` filling the floating thing.
+pub fn note_float(bounds: Bounds<Pixels>, cx: &mut App) {
+    let reg = cx.default_global::<Registry>();
+    reg.floats.push(bounds);
+    let floats = reg.floats.clone();
+    for p in reg.panes.iter().filter_map(Weak::upgrade) {
+        p.apply(&floats);
+    }
+}
+
+/// An element filling its parent that reports the parent as floating
+/// ([`note_float`]).
+pub fn float_marker() -> impl IntoElement {
+    canvas(|bounds, _, cx| note_float(bounds, cx), |_, _, _, _| {}).absolute().inset_0()
+}
+
+fn registry(cx: &App) -> (bool, Vec<Bounds<Pixels>>) {
+    cx.try_global::<Registry>().map(|r| (r.allowed, r.floats.clone())).unwrap_or_default()
+}
+
+/// `area` without the strips `floats` cover (above or below each, whichever
+/// keeps more of it).
+fn clear_of(area: Bounds<Pixels>, floats: &[Bounds<Pixels>]) -> Bounds<Pixels> {
+    floats.iter().fold(area, |area, t| clear_of_one(area, *t))
+}
+
+fn clear_of_one(area: Bounds<Pixels>, t: Bounds<Pixels>) -> Bounds<Pixels> {
+    if !t.intersects(&area) {
+        return area;
+    }
+    let gap = px(8.);
+    let above = (t.top() - gap - area.top()).max(px(0.));
+    let below = (area.bottom() - t.bottom() - gap).max(px(0.));
+    if above >= below {
+        Bounds::new(area.origin, size(area.size.width, above))
+    } else {
+        Bounds::new(point(area.left(), t.bottom() + gap), size(area.size.width, below))
+    }
+}
+
+pub struct WebPane {
+    #[cfg(any(windows, target_os = "macos"))]
+    view: wry::WebView,
+    shown: std::cell::Cell<bool>,
+    /// Where the page laid it out, and where it is now (clear of floats).
+    area: std::cell::Cell<Option<Bounds<Pixels>>>,
+    bounds: std::cell::Cell<Option<Bounds<Pixels>>>,
+}
+
+/// The window a web view goes into, taken while the window is at hand
+/// ([`parent_of`]) and used after: making a WebView2 runs the Windows message
+/// loop until it is ready, so it must happen outside any GPUI update (the
+/// app is borrowed there and the loop calls back into it).
+#[derive(Clone, Copy)]
+pub struct Parent(raw_window_handle::RawWindowHandle);
+
+impl raw_window_handle::HasWindowHandle for Parent {
+    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
+        // SAFETY: the handle is the GPUI window's own, and the web view is
+        // made while that window is open (right after it was taken).
+        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(self.0) })
+    }
+}
+
+/// The parent handle of `window`.
+pub fn parent_of(window: &Window) -> Option<Parent> {
+    raw_window_handle::HasWindowHandle::window_handle(window).ok().map(|h| Parent(h.as_raw()))
+}
+
+impl WebPane {
+    /// A web view in `parent` that loads `cosmo://localhost/<page>`;
+    /// messages the page posts (`window.ipc.postMessage`) go to `ipc`.
+    /// Starts hidden. Call outside GPUI updates (see [`Parent`]), then
+    /// [`register`](Self::register) it.
+    #[cfg(any(windows, target_os = "macos"))]
+    pub fn new(parent: Parent, page: &str, serve: Serve, ipc: impl Fn(String) + 'static, background: Hsla) -> anyhow::Result<Rc<Self>> {
+        use std::borrow::Cow;
+        use wry::http::{Response, StatusCode, header::CONTENT_TYPE};
+        let rgba = background.to_rgb();
+        let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+        let view = wry::WebViewBuilder::new()
+            .with_custom_protocol("cosmo".into(), move |_, request| {
+                let found = serve(request.uri().path());
+                let (status, body, kind) = match found {
+                    Some((body, kind)) => (StatusCode::OK, body, kind),
+                    None => (StatusCode::NOT_FOUND, Vec::new(), "text/plain"),
+                };
+                Response::builder().status(status).header(CONTENT_TYPE, kind).body(Cow::Owned(body)).unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
+            })
+            .with_ipc_handler(move |req| ipc(req.into_body()))
+            .with_background_color((byte(rgba.r), byte(rgba.g), byte(rgba.b), 255))
+            .with_visible(false)
+            .with_url(format!("cosmo://localhost/{page}"))
+            .build_as_child(&parent)?;
+        Ok(Rc::new(Self { view, shown: Default::default(), area: Default::default(), bounds: Default::default() }))
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    pub fn new(_: Parent, _: &str, _: Serve, _: impl Fn(String) + 'static, _: Hsla) -> anyhow::Result<Rc<Self>> {
+        anyhow::bail!("no web view on this platform")
+    }
+
+    /// Let the root hide it when it may not show ([`begin_frame`]).
+    pub fn register(self: &Rc<Self>, cx: &mut App) {
+        cx.default_global::<Registry>().panes.push(Rc::downgrade(self));
+    }
+
+    /// The page laid the web view out at `bounds` (window coordinates) this
+    /// frame: move it there and show it, if web views may show now.
+    pub fn place(&self, area: Bounds<Pixels>, cx: &App) {
+        let (allowed, floats) = registry(cx);
+        self.area.set(Some(area));
+        self.apply(&floats);
+        self.show(allowed && !covered());
+    }
+
+    /// Move it to its area, clear of the floating things.
+    fn apply(&self, floats: &[Bounds<Pixels>]) {
+        let Some(area) = self.area.get() else { return };
+        let bounds = clear_of(area, floats);
+        if self.bounds.get() != Some(bounds) {
+            self.bounds.set(Some(bounds));
+            #[cfg(any(windows, target_os = "macos"))]
+            {
+                use wry::dpi::{LogicalPosition, LogicalSize};
+                let rect = wry::Rect {
+                    position: LogicalPosition::new(f64::from(f32::from(bounds.origin.x)), f64::from(f32::from(bounds.origin.y))).into(),
+                    size: LogicalSize::new(f64::from(f32::from(bounds.size.width)), f64::from(f32::from(bounds.size.height))).into(),
+                };
+                let _ = self.view.set_bounds(rect);
+            }
+        }
+    }
+
+    /// Show or hide it (hidden: the page is not on screen, or covered).
+    pub fn show(&self, on: bool) {
+        if self.shown.get() == on {
+            return;
+        }
+        self.shown.set(on);
+        #[cfg(any(windows, target_os = "macos"))]
+        {
+            let _ = self.view.set_visible(on);
+            if !on {
+                // Keys go back to the app once it is gone.
+                let _ = self.view.focus_parent();
+            }
+        }
+    }
+
+    /// Call into the page: only scripts the app writes itself, with any data
+    /// in them serialised as JSON (`serde_json`), never text from elsewhere
+    /// spliced in as code.
+    pub fn run_script(&self, js: &str) {
+        #[cfg(any(windows, target_os = "macos"))]
+        let _ = self.view.evaluate_script(js);
+        #[cfg(not(any(windows, target_os = "macos")))]
+        let _ = js;
+    }
+}
+
+/// A colour as CSS (`hsla(…)`).
+pub fn css(c: Hsla) -> String {
+    format!("hsla({:.1}, {:.1}%, {:.1}%, {:.3})", c.h * 360., c.s * 100., c.l * 100., c.a)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::clear_of;
+    use gpui_kit::{Bounds, point, px, size};
+
+    #[test]
+    fn a_web_view_makes_room_for_toasts() {
+        let area = Bounds::new(point(px(200.), px(100.)), size(px(800.), px(600.)));
+        assert_eq!(clear_of(area, &[]), area);
+        // Toasts at the bottom right: the view ends above them.
+        let bottom = Bounds::new(point(px(700.), px(560.)), size(px(300.), px(120.)));
+        let b = clear_of(area, &[bottom]);
+        assert_eq!((b.top(), b.bottom()), (px(100.), px(552.)));
+        // At the top right: it starts below them.
+        let top = Bounds::new(point(px(700.), px(90.)), size(px(300.), px(80.)));
+        let b = clear_of(area, &[top]);
+        assert_eq!((b.top(), b.bottom()), (px(178.), px(700.)));
+        // Elsewhere: untouched.
+        let away = Bounds::new(point(px(0.), px(0.)), size(px(100.), px(50.)));
+        assert_eq!(clear_of(area, &[away]), area);
+        // A tip and the toasts, both at the bottom: it ends above the higher.
+        let tip = Bounds::new(point(px(400.), px(500.)), size(px(300.), px(100.)));
+        let b = clear_of(area, &[bottom, tip]);
+        assert_eq!((b.top(), b.bottom()), (px(100.), px(492.)));
+    }
+}

@@ -1,0 +1,83 @@
+# cargo-packager configuration for Cosmo's installers (formats: NSIS on
+# Windows, a DMG per architecture on macOS, AppImage and .deb on Linux).
+#
+# A template: `packaging/package` fills in the @…@ values (absolute paths,
+# the version from Cargo.toml, the target) and runs cargo-packager on the
+# result. Run that script, not cargo-packager on this file.
+
+name = "cosmo"
+productName = "Cosmo"
+version = "@VERSION@"
+# Owner decision (see docs/development.md, Releases): the macOS bundle id and Linux app id.
+# Matches the GPUI app_id in crates/cosmo-app/src/main.rs.
+identifier = "dev.cosmo.desktop"
+publisher = "Cosmo"
+description = "Agent orchestration editor: CLI coding agents side by side in real terminals."
+homepage = "@HOMEPAGE@"
+category = "DeveloperTool"
+targetTriple = "@TRIPLE@"
+outDir = '@OUT@'
+binariesDir = '@BIN@'
+@BEFORE_EACH@
+
+# The app and the `cosmo` CLI side by side: the orchestrator finds the CLI
+# next to its own executable (cosmo_cli_path) and puts that folder first on
+# the agents' PATH. macOS: both in Contents/MacOS; Windows: the install
+# folder; Linux: /usr/bin (deb) or usr/bin (AppImage).
+binaries = [
+  { path = "cosmo-desktop", main = true },
+  { path = "cosmo", main = false },
+]
+
+icons = [
+  '@ROOT@/crates/cosmo-app/assets/icon/icon-32.png',
+  '@ROOT@/crates/cosmo-app/assets/icon/icon-128.png',
+  '@ROOT@/crates/cosmo-app/assets/icon/icon-256.png',
+  '@ROOT@/crates/cosmo-app/assets/icon/icon-512.png',
+  '@ROOT@/crates/cosmo-app/assets/icon/icon-1024.png',
+]
+
+# Licences ship with every package (macOS: Contents/Resources; Windows: the
+# install folder; Linux: /usr/lib/Cosmo).
+resources = [
+  { src = '@STAGE@/LICENSE', target = "LICENSE" },
+  { src = '@STAGE@/THIRD_PARTY_NOTICES.md', target = "THIRD_PARTY_NOTICES.md" },
+  { src = '@STAGE@/THIRD_PARTY_CRATES.txt', target = "THIRD_PARTY_CRATES.txt" },
+]
+
+[nsis]
+# Per user, under %LOCALAPPDATA%\Cosmo (no administrator prompt): an in-app updater can replace the files.
+installMode = "currentUser"
+installerIcon = '@ROOT@/crates/cosmo-app/assets/icon/cosmo.ico'
+# The uninstaller offers (unticked) to remove Cosmo's settings too.
+appdataPaths = ["$APPDATA\\cosmo"]
+
+[macos]
+# GPUI's macOS backend needs 10.15.7 (Catalina), as Zed does.
+minimumSystemVersion = "10.15.7"
+# Usage descriptions for programs running in Cosmo's terminals.
+infoPlistPath = '@ROOT@/packaging/macos/Info.plist'
+# Signing (with packaging/macos/entitlements.plist) is packaging/macos/sign-app's
+# job, run before the DMG is made: cargo-packager signs only with a fixed identity.
+
+[deb]
+# `cosmo` is the agents' CLI; the package is named after the app binary.
+packageName = "cosmo-desktop"
+section = "devel"
+desktopTemplate = '@ROOT@/packaging/linux/cosmo.desktop.hbs'
+# GPUI's X11/Wayland/Vulkan backend, fonts, and the Secret Service (keyring).
+depends = [
+  "libxkbcommon0",
+  "libxkbcommon-x11-0",
+  "libxcb1",
+  "libwayland-client0",
+  "libvulkan1",
+  "libfontconfig1",
+  "libfreetype6",
+  "libdbus-1-3",
+]
+
+[dmg]
+windowSize = { width = 660, height = 400 }
+appPosition = { x = 165, y = 190 }
+appFolderPosition = { x = 495, y = 190 }

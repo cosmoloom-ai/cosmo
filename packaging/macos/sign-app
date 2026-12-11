@@ -1,0 +1,73 @@
+#!/bin/bash
+# Code-signs Cosmo.app or a Cosmo DMG on macOS.
+#
+#   bash packaging/macos/sign-app <path/Cosmo.app | path/cosmo.dmg>
+#
+# Developer ID: when APPLE_CERTIFICATE_P12 (base64 of a "Developer ID
+# Application" .p12) and APPLE_CERTIFICATE_PASSWORD are set, the certificate
+# goes into a keychain made for this run only, and the app is signed with the
+# hardened runtime, Cosmo's entitlements and a secure timestamp.
+# Ad hoc: without the certificate an app gets an ad hoc signature (Apple
+# Silicon runs nothing unsigned) and a DMG stays unsigned.
+#
+# Nested code is signed before the bundle around it: the `cosmo` CLI in
+# Contents/MacOS first, then Cosmo.app (whose seal covers cosmo-desktop).
+#
+# cargo-packager calls this before each format (packaging/package sets it as
+# beforeEachPackageCommand); only the DMG step needs the app signed, so other
+# CARGO_PACKAGER_FORMAT values return at once.
+set -euo pipefail
+
+subject=${1:?usage: sign-app <Cosmo.app | cosmo.dmg>}
+case ${CARGO_PACKAGER_FORMAT:-dmg} in dmg) ;; *) exit 0 ;; esac
+entitlements="$(cd "$(dirname "$0")" && pwd)/entitlements.plist"
+
+is_app() { [[ $subject == *.app ]]; }
+
+if [[ -z ${APPLE_CERTIFICATE_P12:-} ]]; then
+  if is_app; then
+    codesign --force --sign - "$subject/Contents/MacOS/cosmo"
+    codesign --force --sign - "$subject"
+    codesign --verify --strict "$subject"
+  fi
+  exit 0
+fi
+[[ -n ${APPLE_CERTIFICATE_PASSWORD:-} ]] || { echo "sign-app: APPLE_CERTIFICATE_PASSWORD is not set" >&2; exit 1; }
+
+# A throwaway keychain, added to the search list for codesign and taken out
+# again (with the user's own list restored) however the script ends.
+umask 077
+scratch=$(mktemp -d)
+keychain="$scratch/cosmo-signing.keychain-db"
+keychain_pass=$(openssl rand -hex 24)
+# (macOS ships bash 3.2: no mapfile.)
+user_keychains=()
+while IFS= read -r line; do
+  user_keychains+=("$line")
+done < <(security list-keychains -d user | tr -d '"' | awk '{ $1 = $1; print }')
+restore() {
+  security list-keychains -d user -s "${user_keychains[@]}" >/dev/null 2>&1 || true
+  security delete-keychain "$keychain" >/dev/null 2>&1 || true
+  rm -rf "$scratch"
+}
+trap restore EXIT
+
+base64 --decode <<<"$APPLE_CERTIFICATE_P12" >"$scratch/developer-id.p12"
+security create-keychain -p "$keychain_pass" "$keychain"
+security set-keychain-settings -lut 3600 "$keychain"
+security unlock-keychain -p "$keychain_pass" "$keychain"
+security import "$scratch/developer-id.p12" -k "$keychain" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_pass" "$keychain" >/dev/null
+security list-keychains -d user -s "$keychain" "${user_keychains[@]}"
+
+identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Developer ID Application:.*/\1/p' | head -1)
+[[ -n $identity ]] || { echo "sign-app: the .p12 holds no Developer ID Application identity" >&2; exit 1; }
+
+developer_id() { codesign --force --timestamp --keychain "$keychain" --sign "$identity" "$@"; }
+if is_app; then
+  developer_id --options runtime "$subject/Contents/MacOS/cosmo"
+  developer_id --options runtime --entitlements "$entitlements" "$subject"
+else
+  developer_id "$subject"
+fi
+codesign --verify --strict --verbose=1 "$subject"

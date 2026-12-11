@@ -1,0 +1,137 @@
+# UI scripts
+
+Cosmo's interface is moving from Rust views to JavaScript **surface scripts** run by the
+[`gpui-shell`](https://crates.io/crates/gpui-shell) runtime (QuickJS on GPUI, Apache-2.0). This page
+describes the architecture; `crates/cosmo-app/src/jsui/` is the code.
+
+- [What runs where](#what-runs-where)
+- [A surface](#a-surface)
+- [The bridge](#the-bridge)
+- [Natives](#natives)
+- [Theme, text, icons](#theme-text-icons)
+- [Tests and selectors](#tests-and-selectors)
+- [Scripts ship inside the binary](#scripts-ship-inside-the-binary)
+- [Working on scripts](#working-on-scripts)
+- [Rules](#rules)
+
+## What runs where
+
+| Layer | Owns | Where |
+| --- | --- | --- |
+| `cosmo-core`, `AppState`, the orchestrator | all logic and state | Rust |
+| the bridge (`jsui::bridge`) | snapshots of that state, actions on it, change events | Rust |
+| surface scripts (`crates/cosmo-app/ui/`) | how a surface looks and what its controls do | JavaScript |
+| the runtime (`gpui-shell`) | turning a script's description into GPUI elements | Rust |
+| natives (terminal, editor, diff, canvas, web view, …) | heavy or platform views placed by scripts | Rust |
+
+There is no web view, DOM or CSS. A script's `render` describes elements once; the runtime replays
+that description into real GPUI elements every frame, so hover, scrolling and animations never enter
+the script. `render` runs again only when something the surface reads changes.
+
+The runtime is built without its web-view feature
+(`default-features = false, features = ["gpui-pre", "quickjs", "components"]`).
+
+## A surface
+
+A surface is one script, `ui/surfaces/<name>.js`, that default-exports a subclass of `Surface`
+(`ui/lib/surface.js`). Rust places it anywhere in its element tree:
+
+```rust
+crate::jsui::surface("confirm", "confirm-surface")
+    .props(Props { title, body, action, danger })      // the call site's data (serde)
+    .on("ok", move |_payload, window, cx| ok(window, cx)) // the call site's callbacks
+```
+
+The element keeps its script view alive while it is drawn under that id and drops it when it is
+not. Props are compared every frame; a change re-renders the surface.
+
+```js
+import { Surface } from "../lib/surface.js";
+import { btn, modal } from "../lib/kit.js";
+import { t } from "cosmo";
+
+export default class Confirm extends Surface {
+  render(cx) {
+    const th = this.theme();               // colours, shadows, fonts
+    const { title, action } = this.props();
+    return modal(th).child(title).child(btn("confirm-ok", action, "primary", false, th).on_click(() => this.emit("ok")));
+  }
+}
+```
+
+The migrated surfaces so far are `toasts`, `confirm` and `inbox`.
+
+## The bridge
+
+`jsui::bridge` is the whole Rust ↔ script contract, through the `cosmo` module scripts import
+(wrapped by `Surface`):
+
+| Script (`Surface`) | Rust | What |
+| --- | --- | --- |
+| `this.state(topic)` | `bridge::topic(cx, name, \|cx\| T)` + `bridge::watch(cx, name, &entity)` / `bridge::changed(cx, name)` | A read-only snapshot (any `Serialize` type). Built once per change and shared by every surface; a surface that read it re-renders only when the new snapshot differs. |
+| `this.act(name, payload)` | `bridge::action(cx, name, \|P, window, cx\| …)` | A named command; the payload deserializes into `P`. Runs after the script's handler returns, with the surface's window. |
+| `this.query(name, payload)` | `bridge::query(cx, name, \|P, cx\| R)` | Answers at once (no window). |
+| `this.emit(event, payload)` | `.on(event, \|payload, window, cx\| …)` on the surface | The call site's own callbacks. |
+| `this.props()` | `.props(T)` on the surface | The call site's data. |
+| `this.watch(topic, handler, cx)` | (topics) | `handler(cx)` runs as a task on every change: the place to create retained state per item (a text field), which `render` may not. |
+| `Native.new(id, { kind, … })` | `bridge::native(cx, kind, \|props, children, window, cx\| AnyElement)` | A Rust element placed by the script; it may wrap script children. |
+
+Topics are incremental: nothing is serialized while no surface reads a topic, a notify that changes
+nothing re-renders nothing, and a change re-renders only the surfaces that read it.
+`bridge::stats` counts snapshots built, unchanged notifies and re-renders.
+
+## Natives
+
+Built in (`jsui/natives.rs`): `agent_glyph`, `crew_glyph`, `clamp` (text cut after N lines with an
+ellipsis), `shield` (swallows the mouse over its parent, Rust's `occlude`), `float_marker` and `cover`
+(web views make room / hide). Heavy views (terminal, code editor, diff, diagram canvas, web view) are
+registered by the code that owns them and placed with `Native.new`.
+
+## Theme, text, icons
+
+- **Colours.** The `theme` topic carries Cosmo's whole palette by name (`colors.fg`, `colors.accent`,
+  `colors.st_wait`, …, the same names as `theme::Pal`), the shadows (`shadows.pop`, `shadows.modal`,
+  …) and the fonts. Named themes, the accent and `[theme.custom]` overrides are already applied; a
+  theme change (and every frame of its fade) re-renders the surfaces. The runtime's own semantic
+  tokens (`cx.theme().colors`) follow the palette too.
+- **Text.** `t(key, vars)` from `cosmo` reads the same locales as Rust (`locales/*.json`, then core).
+- **Icons.** `ico("bell", 14, color)` draws the Lucide icon `icons/bell.svg`; Cosmo's own assets
+  (`ui/ring-arc.svg`, `agents/*.svg`) load by path the same way.
+
+## Tests and selectors
+
+The headless UI tests find elements by debug selector (`ui.click("confirm-ok")`). Every interactive
+piece of the kit (`btn`, `iconButton`, `seg`, `menuRow`, `hit`) carries its id as a selector through
+`probe(el, id)`, a zero-size native covering the element (debug builds only), so a migrated surface
+keeps the selectors the Rust one had and its tests run unchanged.
+
+`jsui/tests.rs` covers the layer itself (broken scripts, hot reload, incremental topics);
+`e2e_tests/perf.rs` (`--ignored perf_`) measures it.
+
+## Scripts ship inside the binary
+
+`build.rs` embeds every `ui/**/*.js`. The runtime loads applications from a folder, so a load
+writes the embedded scripts into a new folder with an unguessable name under the user's own Cosmo
+folder (owner-only on Unix, every file created new), loads them and removes the folder. What runs
+is always what was built in; scripts never use dynamic `import()`. Users change colours only
+(theme and overrides), never layouts or scripts.
+
+## Working on scripts
+
+Debug builds only: `COSMO_UI_DEV=1` loads `crates/cosmo-app/ui/` straight from the source tree
+(or `COSMO_UI_DEV=<folder>`) and reloads every surface when a script is saved. A script that fails
+to load keeps the view that worked, with the error over it; an error in `render` shows on the
+surface; nothing takes the app down. In dev mode the runtime writes `ui/gpui-kit.d.ts`
+(git-ignored) with every element, style method and the `cosmo` module's types for editors.
+
+## Rules
+
+- Logic stays in Rust. A script formats and lays out; anything that decides, persists or talks to
+  the system is an action or a topic.
+- Every colour from the `theme` topic, every string through `t`.
+- Use the kit (`ui/lib/kit.js`) and keep the Rust UI's element ids: they are the tests' selectors.
+- Buttons are clickable divs: a click must not move the keyboard focus.
+- A number passed to `line_height` is a multiple of the font size; write pixels as `"20px"`.
+- An element that must not let clicks through gets a `shield()` (first child of a container; never
+  inside the clickable element itself, wrap it instead).
+- No dynamic `import()`, no storage, network, file or process access: scripts get no capabilities.

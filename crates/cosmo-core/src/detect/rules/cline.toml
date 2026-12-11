@@ -1,0 +1,34 @@
+# Cline CLI.
+agent = "cline"
+revision = "2026.12.11"
+
+[[rule]]
+id = "tool-permission"
+state = "blocked"
+rank = 90
+shows = true
+when = 'has "let cline use this tool" or has "cline needs permission" or has "approve tool call?" or ((has "[act mode]" or has "[plan mode]") and (has "execute command?" or has "use this tool?"))'
+
+[[rule]]
+id = "question"
+state = "blocked"
+rank = 85
+shows = true
+in = "tail(24)"
+when = 'line /^\s*Cline is asking a question\s*$/'
+
+[[rule]]
+id = "thinking"
+state = "working"
+rank = 60
+shows = true
+in = "tail(20)"
+when = 'has "thinking... (esc to cancel)" or line /^\s*[\x{2801}-\x{28FF}]\s+\S/'
+
+[[rule]]
+id = "composer"
+state = "idle"
+rank = 40
+shows = true
+in = "tail(12)"
+when = 'line /^\s*❯(\s.*)?$/ and has "shift+tab"'

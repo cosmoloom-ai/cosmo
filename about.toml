@@ -1,0 +1,29 @@
+# Licences Cosmo accepts in its Rust dependency tree, for cargo-about 0.9.3.
+# `cargo about generate --fail` (CI and packaging/package) stops on any crate
+# whose licence is not listed here, counting every target platform and the
+# build and dev dependencies too. The same run renders packaging/about.hbs into
+# THIRD_PARTY_CRATES.txt, which ships in every package next to
+# THIRD_PARTY_NOTICES.md.
+accepted = [
+    # Permissive licences.
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "BSL-1.0",
+    "0BSD",                 # enum-iterator, through gpui-kit
+    "bzip2-1.0.6",
+    # Public-domain dedications.
+    "CC0-1.0",
+    "Unlicense",
+    # Data and font licences.
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "CDLA-Permissive-2.0",
+    "OFL-1.1",
+    # File-level copyleft.
+    "MPL-2.0",
+]

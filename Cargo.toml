@@ -1,0 +1,41 @@
+[workspace]
+resolver = "3"
+members = ["crates/ghostty-sys", "crates/cosmo-core", "crates/cosmo-cli", "crates/cosmo-app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dirs = "6"
+ureq = { version = "2", features = ["json"] }
+# Linux: the kernel keyring (`linux-native`) forgets everything at logout, so
+# keys are also kept in the Secret Service (GNOME Keyring, KWallet) through
+# D-Bus (`linux-native-sync-persistent`; builds need libdbus-1-dev).
+keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native-sync-persistent", "crypto-rust"] }
+portable-pty = "0.9"
+notify = "9"
+libc = "0.2"
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_Security", "Win32_System_Power"] }
+gpui-kit = "0.13"
+cosmo-core = { path = "crates/cosmo-core" }
+ghostty-sys = { path = "crates/ghostty-sys" }
+
+# Like the Cargo's default release profile (no LTO, parallel codegen units).
+# LTO + codegen-units = 1 made every release rebuild relink and re-optimise all of GPUI.
+# Nothing is stripped and line tables are kept, so a backtrace (RUST_BACKTRACE=1)
+# names functions with file:line. Local builds resolve them as they are. For
+# releases, packaging/package moves the line tables out of the shipped programs
+# (Windows: the .pdb, 150 MB for the app; macOS: .dSYM; Linux: .debug files)
+# into cosmo-<target>-symbols.tar.gz on the release, for symbolicating reports;
+# the macOS and Linux programs keep their symbol tables (function names).
+[profile.release]
+debug = "line-tables-only"
+strip = "none"
+
+[profile.dev.package."*"]
+opt-level = 2

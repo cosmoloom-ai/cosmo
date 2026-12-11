@@ -1,0 +1,29 @@
+# GitHub Copilot CLI.
+agent = "copilot"
+names = ["github-copilot", "ghcs"]
+revision = "2026.12.11"
+
+# Option lists end with a key line such as "↑↓ to navigate · Enter to select · Esc to cancel".
+[[rule]]
+id = "choice"
+state = "blocked"
+rank = 90
+shows = true
+in = "tail(6)"
+when = 'line /(?i)\benter\s+(to\s+)?(select|confirm|submit)\b/ or line /(?i)\benter\s+accept\b/'
+
+[[rule]]
+id = "background-agents"
+state = "working"
+rank = 70
+shows = true
+in = "tail(14)"
+when = 'line /(?i)Waiting for background agents/'
+
+[[rule]]
+id = "interrupt-hint"
+state = "working"
+rank = 60
+shows = true
+in = "tail(14)"
+when = 'line /(?i)\b(esc|ctrl\+c|esc esc)\s+(to\s+)?interrupt\b/ or has "esc to cancel" or has "esc again to cancel"'

@@ -1,0 +1,294 @@
+#!/usr/bin/env bash
+# Cosmo's release packer: builds Cosmo for one Rust target and writes what a
+# release ships for it into dist/. CI runs it once per target
+# (.github/workflows/release.yml); it runs the same way by hand.
+#
+#   bash packaging/package [--dry-run] [<rust-target>]
+#
+#   <rust-target>  x86_64-pc-windows-msvc, aarch64-pc-windows-msvc,
+#                  x86_64-apple-darwin, aarch64-apple-darwin,
+#                  x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu
+#                  (default: this machine's)
+#   --dry-run      check the tools and inputs and print the plan; build nothing
+#
+# Files in dist/ (<os>-<arch> is e.g. linux-x86_64, the in-app updater's key):
+#   cosmo-windows-<x64|arm64>-setup.exe     NSIS installer, per user, no admin prompt
+#   cosmo-macos-<arm64|x64>.dmg             Cosmo.app with the CLI in Contents/MacOS
+#   cosmo-linux-<arch>.AppImage             AppImage
+#   cosmo-desktop_<version>_<arch>.deb      Debian package
+#   cosmo-<os>-<arch>.tar.gz                the bare app for in-app updates:
+#                                           cosmo/ (Windows, Linux) or Cosmo.app (macOS)
+#   cosmo-<os>-<arch>-symbols.tar.gz        split debug info for crash reports
+#
+# Every package carries cosmo-desktop, the `cosmo` CLI, LICENSE,
+# THIRD_PARTY_NOTICES.md and THIRD_PARTY_CRATES.txt (cargo-about).
+#
+# Tools: Rust, Zig 0.16 (docs/development.md, Build), cargo-packager 0.11.8
+# and cargo-about 0.9.3:
+#   cargo install --locked cargo-packager@0.11.8
+#   cargo install --locked cargo-about@0.9.3 --features cli
+# Linux needs the development packages listed in docs/development.md.
+#
+# Signing follows the environment, so a build without secrets is unsigned:
+#   WINDOWS_CERTIFICATE (+ _PASSWORD)          signs both programs and the installer
+#   APPLE_CERTIFICATE_P12 (+ _PASSWORD)        Developer ID signature for Cosmo.app
+#                                              (without it: ad hoc, enough to run)
+#   that, plus APPLE_API_KEY* or APPLE_ID…     notarizes and staples the DMG
+set -euo pipefail
+
+note() { printf 'package: %s\n' "$*"; }
+die() { printf 'package: %s\n' "$*" >&2; exit 1; }
+
+dry_run=0
+want_triple=""
+for arg in "$@"; do
+  case "$arg" in
+    --dry-run) dry_run=1 ;;
+    -h | --help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $arg" ;;
+    *) [[ -z $want_triple ]] || die "one target at a time"; want_triple=$arg ;;
+  esac
+done
+
+repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$repo"
+
+# Paths handed to Windows programs (cargo-packager, PowerShell) from Git Bash.
+if [[ $(uname -s) == MINGW* || $(uname -s) == MSYS* || $(uname -s) == CYGWIN* ]]; then
+  winpath() { cygpath -m "$1"; }
+else
+  winpath() { printf '%s' "$1"; }
+fi
+
+# ---- What to build ----------------------------------------------------------
+
+version=$(awk -F'"' '/^version *= *"/ { print $2; exit }' Cargo.toml)
+[[ -n $version ]] || die "no version in Cargo.toml"
+triple=$want_triple
+if [[ -z $triple ]]; then
+  command -v rustc >/dev/null || die "no rustc on the PATH to name this machine's target"
+  triple=$(rustc -vV | awk '/^host:/ { print $2 }')
+fi
+
+# triple -> os, Rust arch (the updater's key), the arch as installers name it
+case "$triple" in
+  x86_64-pc-windows-msvc)    os=windows arch=x86_64  shown=x64 ;;
+  aarch64-pc-windows-msvc)   os=windows arch=aarch64 shown=arm64 ;;
+  x86_64-apple-darwin)       os=macos   arch=x86_64  shown=x64 ;;
+  aarch64-apple-darwin)      os=macos   arch=aarch64 shown=arm64 ;;
+  x86_64-unknown-linux-gnu)  os=linux   arch=x86_64  shown=x86_64 ;;
+  aarch64-unknown-linux-gnu) os=linux   arch=aarch64 shown=aarch64 ;;
+  *) die "no packaging for $triple" ;;
+esac
+key="$os-$arch"
+ext=""
+[[ $os == windows ]] && ext=.exe
+case $os in
+  windows) formats=nsis ;;
+  macos) formats=app,dmg ;;
+  linux) formats=deb,appimage ;;
+esac
+
+cargo_target=${CARGO_TARGET_DIR:-$repo/target}
+built="$cargo_target/$triple/release"
+work="$cargo_target/$triple/package"
+programs="$work/bin"      # what ships: debug info taken out
+debuginfo="$work/symbols"
+notices="$work/stage"     # LICENSE and both notices files
+
+# ---- Checks ------------------------------------------------------------------
+
+preflight() {
+  local missing=()
+  for f in LICENSE THIRD_PARTY_NOTICES.md about.toml packaging/about.hbs packaging/packager.toml; do
+    [[ -s $f ]] || die "$f is missing or empty"
+  done
+  command -v cargo >/dev/null || missing+=(cargo)
+  command -v zig >/dev/null || missing+=("zig (0.16)")
+  cargo packager --version >/dev/null 2>&1 || missing+=("cargo-packager 0.11.8")
+  if ! command -v cargo-about >/dev/null 2>&1; then
+    if [[ ${CI:-} == true ]]; then missing+=("cargo-about 0.9.3"); else note "no cargo-about, THIRD_PARTY_CRATES.txt will only say how to make it"; fi
+  fi
+  if [[ $os == linux ]]; then
+    command -v "$(objcopy_for)" >/dev/null || missing+=("$(objcopy_for)")
+    command -v curl >/dev/null || missing+=(curl)
+    command -v sha256sum >/dev/null || missing+=(sha256sum)
+  fi
+  if ((${#missing[@]})); then
+    if ((dry_run)); then note "missing: ${missing[*]}"; else die "missing: ${missing[*]}"; fi
+  fi
+}
+
+objcopy_for() {
+  if [[ $os == linux && $(uname -m) != "$arch" ]]; then echo "$arch-linux-gnu-objcopy"; else echo objcopy; fi
+}
+
+# A Linux target of another architecture than this machine's (aarch64 on
+# x86_64) uses the GNU cross toolchain and multiarch libraries that
+# packaging/linux/setup-build-host.sh installs on Ubuntu 22.04.
+cross_compile_env() {
+  [[ $os == linux && $(uname -m) != "$arch" ]] || return 0
+  local gnu="$arch-linux-gnu" var=${triple//-/_}
+  command -v "$gnu-gcc" >/dev/null || die "no $gnu-gcc (run packaging/linux/setup-build-host.sh)"
+  export "CARGO_TARGET_$(tr 'a-z-' 'A-Z_' <<<"$triple")_LINKER=$gnu-gcc"
+  export "CC_$var=$gnu-gcc" "CXX_$var=$gnu-g++" "AR_$var=$gnu-ar"
+  export PKG_CONFIG_ALLOW_CROSS=1 PKG_CONFIG_SYSROOT_DIR=/
+  export PKG_CONFIG_LIBDIR="/usr/lib/$gnu/pkgconfig:/usr/share/pkgconfig"
+  note "cross-compiling with $gnu-gcc"
+}
+
+# ---- Steps -------------------------------------------------------------------
+
+compile() {
+  # macOS keeps debug info in .dSYM bundles; Windows writes .pdb files and
+  # Linux gets it split below (Cargo.toml, [profile.release]).
+  [[ $os == macos ]] && export CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed
+  # COSMO_RELEASE: this build looks for in-app updates (cosmo-core update.rs).
+  COSMO_RELEASE=1 cargo build --release --locked --target "$triple" -p cosmo-app
+  # The CLI alone, so it is built without cosmo-core's `terminal` feature
+  # and links no Ghostty (docs/development.md, Build).
+  cargo build --release --locked --target "$triple" -p cosmo-cli
+  for p in cosmo-desktop cosmo; do
+    [[ -f $built/$p$ext ]] || die "the build left no $built/$p$ext"
+  done
+}
+
+split_debug_info() {
+  rm -rf "$work"
+  mkdir -p "$programs" "$debuginfo" "$notices" dist
+  cp "$built/cosmo-desktop$ext" "$built/cosmo$ext" "$programs/"
+  case $os in
+    windows) cp "$built/cosmo_desktop.pdb" "$built/cosmo.pdb" "$debuginfo/" ;;
+    macos) cp -R "$built/cosmo-desktop.dSYM" "$built/cosmo.dSYM" "$debuginfo/" ;;
+    linux)
+      local oc p
+      oc=$(objcopy_for)
+      for p in cosmo-desktop cosmo; do
+        "$oc" --only-keep-debug "$programs/$p" "$debuginfo/$p.debug"
+        "$oc" --strip-debug --add-gnu-debuglink="$debuginfo/$p.debug" "$programs/$p"
+      done
+      ;;
+  esac
+}
+
+gather_notices() {
+  cp LICENSE THIRD_PARTY_NOTICES.md "$notices/"
+  local crates="$notices/THIRD_PARTY_CRATES.txt"
+  if command -v cargo-about >/dev/null 2>&1; then
+    cargo about generate --locked --fail -c about.toml packaging/about.hbs -o "$crates"
+  else
+    [[ ${CI:-} != true ]] || die "CI needs cargo-about 0.9.3"
+    printf '%s\n' "Make this list with: cargo about generate --locked -c about.toml packaging/about.hbs" >"$crates"
+  fi
+}
+
+sign_windows() {
+  [[ $os == windows && -n ${WINDOWS_CERTIFICATE:-} ]] || return 0
+  local files=()
+  for f in "$@"; do files+=("$(winpath "$f")"); done
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(winpath "$repo/packaging/windows/sign.ps1")" "${files[@]}"
+}
+
+# cargo-packager 0.11.8 downloads AppRun into its tool cache as mode 0764 and
+# copies it into the AppDir unchanged, which recent appimagetool rejects. A
+# copy already in the cache is used as it is, so this puts one there first:
+# executable for everyone and checked against the pinned SHA-256 of the
+# apprun-old release, in a cache folder of this build only.
+prime_apprun() {
+  local digest
+  case $arch in
+    x86_64) digest=f30140a43a0a59e46db21bdefdf749b9e9f2c6946e92afabbacf98b8ae73fb4f ;;
+    aarch64) digest=072f17c0895a85c490282fe5395c5007e5fc75da727e553b3b8fb680feb11578 ;;
+  esac
+  export XDG_CACHE_HOME="$work/cache"
+  local dir="$XDG_CACHE_HOME/.cargo-packager/AppImage"
+  mkdir -p "$dir"
+  curl -fsSL --retry 3 -o "$dir/AppRun-$arch.download" \
+    "https://github.com/tauri-apps/binary-releases/releases/download/apprun-old/AppRun-$arch"
+  sha256sum -c --quiet - <<<"$digest  $dir/AppRun-$arch.download" || die "AppRun-$arch does not match its pinned SHA-256"
+  mv "$dir/AppRun-$arch.download" "$dir/AppRun-$arch"
+  chmod 755 "$dir/AppRun-$arch"
+}
+
+installers() {
+  local hook="" site config="$work/packager.toml"
+  if [[ $os == macos ]]; then
+    # Cosmo.app is signed before the DMG is made from it.
+    hook="beforeEachPackageCommand = \"bash '$repo/packaging/macos/sign-app' '$work/Cosmo.app'\""
+  fi
+  site=${COSMO_HOMEPAGE:-https://github.com/${GITHUB_REPOSITORY:-cosmoloom-ai/cosmo}}
+  sed -e "s|@VERSION@|$version|g" -e "s|@HOMEPAGE@|$site|g" -e "s|@TRIPLE@|$triple|g" \
+      -e "s|@ROOT@|$(winpath "$repo")|g" -e "s|@OUT@|$(winpath "$work")|g" \
+      -e "s|@BIN@|$(winpath "$programs")|g" -e "s|@STAGE@|$(winpath "$notices")|g" \
+      -e "s|@BEFORE_EACH@|$hook|" packaging/packager.toml >"$config"
+  # The AppImage tools are AppImages; without FUSE (containers, CI) they unpack themselves.
+  export APPIMAGE_EXTRACT_AND_RUN=1
+  [[ $os == linux ]] && prime_apprun
+  cargo packager -c "$(winpath "$config")" -f "$formats"
+
+  case $os in
+    windows)
+      mv "$work"/cosmo-desktop_"$version"_*-setup.exe "dist/cosmo-windows-$shown-setup.exe"
+      sign_windows "dist/cosmo-windows-$shown-setup.exe"
+      ;;
+    macos)
+      mv "$work"/Cosmo_"$version"_*.dmg "dist/cosmo-macos-$shown.dmg"
+      if [[ -n ${APPLE_CERTIFICATE_P12:-} && ( -n ${APPLE_API_KEY:-} || -n ${APPLE_ID:-} ) ]]; then
+        bash packaging/macos/notarize "dist/cosmo-macos-$shown.dmg"
+      fi
+      ;;
+    linux)
+      mv "$work"/cosmo-desktop_"$version"_*.AppImage "dist/cosmo-linux-$shown.AppImage"
+      mv "$work"/cosmo-desktop_"$version"_*.deb dist/
+      ;;
+  esac
+}
+
+# The archive the in-app updater unpacks (cosmo-core update.rs): macOS the
+# signed Cosmo.app, elsewhere a cosmo/ folder with both programs and notices.
+update_archive() {
+  local tree="$work/archive" top
+  mkdir -p "$tree"
+  if [[ $os == macos ]]; then
+    top=Cosmo.app
+    ditto "$work/Cosmo.app" "$tree/Cosmo.app"
+  else
+    top=cosmo
+    mkdir -p "$tree/cosmo"
+    cp "$programs/cosmo-desktop$ext" "$programs/cosmo$ext" "$notices"/* "$tree/cosmo/"
+    [[ $os == linux ]] && cp crates/cosmo-app/assets/icon/icon-512.png "$tree/cosmo/cosmo.png"
+  fi
+  tar -czf "dist/cosmo-$key.tar.gz" -C "$tree" "$top"
+  tar -czf "dist/cosmo-$key-symbols.tar.gz" -C "$debuginfo" .
+
+  # The release check: the notices made it into the archive unchanged.
+  local inside=cosmo
+  [[ $os == macos ]] && inside=Cosmo.app/Contents/Resources
+  for f in LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_CRATES.txt; do
+    tar -xOzf "dist/cosmo-$key.tar.gz" "$inside/$f" | cmp -s - "$notices/$f" || die "$f is missing from cosmo-$key.tar.gz"
+  done
+}
+
+# ---- Run ---------------------------------------------------------------------
+
+note "Cosmo $version for $key ($triple), formats $formats"
+preflight
+if ((dry_run)); then
+  note "dry run: would build cosmo-app (COSMO_RELEASE=1) and cosmo-cli into $built"
+  note "dry run: would write packager config $work/packager.toml and run cargo packager -f $formats"
+  case $os in
+    windows) note "dry run: dist/cosmo-windows-$shown-setup.exe" ;;
+    macos) note "dry run: dist/cosmo-macos-$shown.dmg" ;;
+    linux) note "dry run: dist/cosmo-linux-$shown.AppImage, dist/cosmo-desktop_${version}_*.deb" ;;
+  esac
+  note "dry run: dist/cosmo-$key.tar.gz, dist/cosmo-$key-symbols.tar.gz"
+  exit 0
+fi
+cross_compile_env
+compile
+split_debug_info
+gather_notices
+sign_windows "$programs/cosmo-desktop.exe" "$programs/cosmo.exe"
+installers
+update_archive
+ls -l dist

@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Cosmo · Screens</title>
+<style>
+  :root { --bg: #111315; --dot: #2a2e33; --fg: #eceef1; --muted: #8b939c; --accent: #2bb5a5; --chrome: #1b1e22; --line: #2d3238; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg);
+    font: 13px/1.3 Inter, "Segoe UI", system-ui, -apple-system, sans-serif; user-select: none; }
+  #stage { position: absolute; inset: 0; cursor: default;
+    background-image: radial-gradient(var(--dot) 1px, transparent 1px); background-size: 22px 22px; }
+  #stage.panning, #stage.panning * { cursor: grabbing !important; }
+  #world { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .frame { position: absolute; }
+  /* The selected screen (the one being moved) is on top of the others. */
+  .frame.selected { z-index: 2; }
+  .head { position: absolute; left: 0; bottom: 100%; padding-bottom: 8px; display: flex; gap: 8px; align-items: baseline;
+    white-space: nowrap; overflow: hidden; cursor: grab; transform-origin: 0 100%; }
+  .title { font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .device { flex: none; color: var(--accent); font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .head.narrow .device { display: none; }
+  .body { position: relative; border-radius: 14px; overflow: hidden; background: #fff;
+    box-shadow: 0 0 0 1px var(--line), 0 18px 50px rgba(0,0,0,.45); }
+  .frame.mobile .body { border-radius: 28px; }
+  .frame.selected .body { box-shadow: 0 0 0 3px var(--accent), 0 18px 50px rgba(0,0,0,.45); }
+  .frame.selected .title { color: var(--accent); }
+  iframe { display: block; border: 0; background: #fff; }
+  /* While the canvas pans or a frame moves, the pages must not take the pointer. */
+  #stage.busy iframe { pointer-events: none; }
+  #bar { position: absolute; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 2px; padding: 4px;
+    background: var(--chrome); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+  #bar button { all: unset; min-width: 30px; height: 28px; padding: 0 6px; display: grid; place-items: center;
+    border-radius: 7px; color: var(--fg); cursor: pointer; font-size: 14px; }
+  #bar button:hover { background: var(--line); }
+  #zoom { min-width: 48px; text-align: center; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+  #hint { position: absolute; right: 16px; bottom: 20px; color: var(--muted); font-size: 12px; }
+  @media (max-width: 860px) { #hint { display: none; } }
+  #empty { position: absolute; inset: 0; display: none; place-items: center; color: var(--muted); }
+</style>
+</head>
+<body>
+<div id="stage"><div id="world"></div></div>
+<div id="bar">
+  <button id="out" title="Zoom out">−</button><span id="zoom">100%</span><button id="in" title="Zoom in">+</button>
+  <button id="fit" title="Fit to view">⤢</button>
+</div>
+<div id="hint"></div>
+<div id="empty"></div>
+<script>
+"use strict";
+// Screens on an infinite canvas, each a live page at its device's size.
+// Data comes inline (`DATA`) and, inside Cosmo, from `cosmo.update(data)`;
+// Cosmo hears selections and moves through `window.ipc`.
+const DATA = /*COSMO_DATA*/null;
+const GAP = 120, MIN_Z = 0.05, MAX_Z = 2;
+const stage = document.getElementById("stage"), world = document.getElementById("world");
+const zoomLabel = document.getElementById("zoom");
+let data = { screens: [] }, view = { x: 40, y: 80, z: 0.5 }, selected = null;
+// Fitted to the screens until the user pans or zooms (a resize refits then).
+let auto = true;
+const frames = new Map();
+
+const send = (msg) => { if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(JSON.stringify(msg)); };
+const clampZ = (z) => Math.min(MAX_Z, Math.max(MIN_Z, z));
+
+function apply() {
+  world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
+  // Titles keep their size on screen at any zoom, no wider than their screen.
+  for (const f of frames.values()) {
+    if (!f.s) continue;
+    const width = f.s.w * view.z;
+    f.head.style.transform = `scale(${1 / view.z})`;
+    f.head.style.maxWidth = width + "px";
+    f.head.classList.toggle("narrow", width < 160);
+  }
+  zoomLabel.textContent = Math.round(view.z * 100) + "%";
+  stage.style.backgroundSize = `${22 * view.z}px ${22 * view.z}px`;
+  stage.style.backgroundPosition = `${view.x}px ${view.y}px`;
+}
+
+/** Screens without a place go to the right of the placed ones, in a row;
+ *  the places given are returned, for Cosmo to keep (so they stay put). */
+function place(screens) {
+  let x = 0;
+  const given = [];
+  for (const s of screens) if (s.x != null) x = Math.max(x, s.x + s.w + GAP);
+  for (const s of screens) if (s.x == null) { s.x = x; s.y = 0; x += s.w + GAP; given.push({ name: s.name, x: s.x, y: s.y }); }
+  return given;
+}
+
+function build(s) {
+  const el = document.createElement("div");
+  el.className = "frame" + (s.device === "mobile" ? " mobile" : "");
+  const head = document.createElement("div");
+  head.className = "head";
+  head.innerHTML = `<span class="title"></span><span class="device"></span>`;
+  const body = document.createElement("div");
+  body.className = "body";
+  const frame = document.createElement("iframe");
+  body.appendChild(frame);
+  el.append(head, body);
+  world.appendChild(el);
+  const f = { el, head, body, frame, s: null };
+  head.addEventListener("pointerdown", (e) => startMove(e, f));
+  head.addEventListener("dblclick", () => focusOn(f.s));
+  return f;
+}
+
+function render() {
+  const seen = new Set();
+  const given = place(data.screens);
+  if (given.length) send({ type: "layout", places: given });
+  for (const s of data.screens) {
+    seen.add(s.name);
+    const f = frames.get(s.name) || build(s);
+    frames.set(s.name, f);
+    const src = `${encodeURIComponent(s.name)}.html?v=${s.v}`;
+    if (f.frame.getAttribute("src") !== src) f.frame.setAttribute("src", src);
+    f.s = s;
+    f.head.querySelector(".title").textContent = s.title;
+    f.head.querySelector(".device").textContent = s.deviceLabel;
+    f.el.style.left = s.x + "px";
+    f.el.style.top = s.y + "px";
+    f.frame.style.width = s.w + "px";
+    f.frame.style.height = s.h + "px";
+    f.el.classList.toggle("selected", s.name === selected);
+  }
+  for (const [name, f] of frames) if (!seen.has(name)) { f.el.remove(); frames.delete(name); }
+  const empty = document.getElementById("empty");
+  empty.style.display = data.screens.length ? "none" : "grid";
+  empty.textContent = (data.labels && data.labels.empty) || "";
+  document.getElementById("hint").textContent = (data.labels && data.labels.hint) || "";
+  if (auto) fit();
+  apply();
+}
+
+function bounds(list) {
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const s of list) { x0 = Math.min(x0, s.x); y0 = Math.min(y0, s.y - 40); x1 = Math.max(x1, s.x + s.w); y1 = Math.max(y1, s.y + s.h); }
+  return { x0, y0, x1, y1 };
+}
+
+function frameTo(list, maxZ) {
+  // Not laid out yet (the view is hidden or has no size): fit once it is.
+  if (!list.length || stage.clientWidth < 50 || stage.clientHeight < 50) return;
+  const b = bounds(list), pad = 60;
+  const w = stage.clientWidth - 2 * pad, h = stage.clientHeight - 2 * pad - 40;
+  view.z = clampZ(Math.min(maxZ, w / (b.x1 - b.x0), h / (b.y1 - b.y0)));
+  view.x = pad + (w - (b.x1 - b.x0) * view.z) / 2 - b.x0 * view.z;
+  view.y = pad + (h - (b.y1 - b.y0) * view.z) / 2 - b.y0 * view.z;
+  apply();
+}
+const fit = () => frameTo(data.screens, 1);
+const focusOn = (s) => { if (s) { auto = false; frameTo([s], 1); } };
+
+function zoomAt(z, cx, cy) {
+  auto = false;
+  z = clampZ(z);
+  view.x = cx - (cx - view.x) * (z / view.z);
+  view.y = cy - (cy - view.y) * (z / view.z);
+  view.z = z;
+  apply();
+}
+
+function select(name, notify) {
+  selected = name;
+  for (const f of frames.values()) f.el.classList.toggle("selected", f.s && f.s.name === name);
+  if (notify) send({ type: "select", name });
+}
+
+// Moving a frame by its title.
+function startMove(e, f) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  select(f.s.name, true);
+  const start = { x: e.clientX, y: e.clientY, sx: f.s.x, sy: f.s.y };
+  let moved = false;
+  stage.classList.add("busy");
+  const move = (ev) => {
+    const dx = (ev.clientX - start.x) / view.z, dy = (ev.clientY - start.y) / view.z;
+    if (Math.abs(dx) + Math.abs(dy) > 2) moved = true;
+    f.s.x = Math.round(start.sx + dx);
+    f.s.y = Math.round(start.sy + dy);
+    f.el.style.left = f.s.x + "px";
+    f.el.style.top = f.s.y + "px";
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    stage.classList.remove("busy");
+    if (moved) send({ type: "move", name: f.s.name, x: f.s.x, y: f.s.y });
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+}
+
+// Panning: drag the empty canvas (or hold Space, or use the middle button).
+let space = false;
+window.addEventListener("keydown", (e) => {
+  if (e.code === "Space" && e.target === document.body) { space = true; e.preventDefault(); }
+  if ((e.ctrlKey || e.metaKey) && (e.key === "=" || e.key === "+")) { e.preventDefault(); zoomAt(view.z * 1.2, stage.clientWidth / 2, stage.clientHeight / 2); }
+  if ((e.ctrlKey || e.metaKey) && e.key === "-") { e.preventDefault(); zoomAt(view.z / 1.2, stage.clientWidth / 2, stage.clientHeight / 2); }
+  if ((e.ctrlKey || e.metaKey) && e.key === "0") { e.preventDefault(); auto = true; fit(); }
+});
+window.addEventListener("keyup", (e) => { if (e.code === "Space") space = false; });
+stage.addEventListener("pointerdown", (e) => {
+  const onEmpty = e.target === stage || e.target === world;
+  if (!(onEmpty || space || e.button === 1)) return;
+  if (onEmpty && e.button === 0 && !space) select(null, true);
+  e.preventDefault();
+  const start = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
+  stage.classList.add("panning", "busy");
+  const move = (ev) => { auto = false; view.x = start.vx + ev.clientX - start.x; view.y = start.vy + ev.clientY - start.y; apply(); };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    window.removeEventListener("pointerup", up);
+    stage.classList.remove("panning", "busy");
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up);
+});
+// Wheel pans; Ctrl/Cmd + wheel (and a trackpad pinch) zooms at the pointer.
+stage.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) zoomAt(view.z * Math.exp(-e.deltaY * 0.0025), e.clientX, e.clientY);
+  else { auto = false; view.x -= e.deltaX; view.y -= e.deltaY; apply(); }
+}, { passive: false });
+window.addEventListener("resize", () => (auto ? fit() : apply()));
+
+document.getElementById("in").onclick = () => zoomAt(view.z * 1.25, stage.clientWidth / 2, stage.clientHeight / 2);
+document.getElementById("out").onclick = () => zoomAt(view.z / 1.25, stage.clientWidth / 2, stage.clientHeight / 2);
+document.getElementById("fit").onclick = () => { auto = true; fit(); };
+
+function setTheme(t) {
+  if (!t) return;
+  for (const [k, v] of Object.entries(t)) document.documentElement.style.setProperty("--" + k, v);
+}
+
+window.cosmo = {
+  update(next) {
+    data = next;
+    setTheme(next.theme);
+    if (next.selected !== undefined) selected = next.selected;
+    render();
+  },
+  select(name) { select(name, false); },
+  focus(name) { focusOn(data.screens.find((s) => s.name === name)); },
+  fit,
+};
+if (DATA) window.cosmo.update(DATA);
+send({ type: "ready" });
+</script>
+</body>
+</html>

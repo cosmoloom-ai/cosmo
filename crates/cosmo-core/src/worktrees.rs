@@ -1,0 +1,640 @@
+//! Worktrees,: one folder per branch, outside the repository
+//! (`~/.cosmo/worktrees/<repo>-<hash>/<branch>` by default, configurable in
+//! `AppConfig::worktree_dir`). Cosmo only creates, lists, opens and removes
+//! them; agents commit, push and open pull requests themselves.
+//!
+//! The list comes from `git worktree list`, so worktrees made by hand or by
+//! another tool show up too. Ahead/behind and dirty counts are computed off
+//! the UI thread and cached ([`WorktreeCache`]).
+//!
+//! `.cosmo/worktree.json` setup scripts run in every new worktree once the
+//! user trusted the workspace (see [`crate::git::worktree_config`]).
+//!
+//! Deleting follows the user confirms first, seeing what goes (agents
+//! and terminals there, uncommitted changes, git-ignored files such as a
+//! copied `.env`; [`inspect_removal`]); the branch is deleted only when
+//! merged and kept otherwise; nothing is committed or merged on the way.
+
+use crate::git::{self, WorktreeConfig};
+use anyhow::{Result, bail};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// `~/.cosmo/worktrees`.
+pub fn default_base() -> PathBuf {
+    dirs::home_dir().unwrap_or_else(std::env::temp_dir).join(".cosmo").join("worktrees")
+}
+
+/// FNV-1a: a stable short hash without a crypto dependency.
+fn fnv1a(text: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in text.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// The repository's folder under `base`: `<repo name>-<8 hex>`, so two
+/// checkouts with the same name never share one.
+pub fn repo_dir(base: &Path, repo_root: &Path) -> PathBuf {
+    let canon = repo_root.canonicalize().unwrap_or_else(|_| repo_root.to_path_buf());
+    let mut key = canon.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/");
+    if cfg!(windows) {
+        key = key.to_lowercase();
+    }
+    let name = repo_root.file_name().map(|n| crate::model::slug(&n.to_string_lossy())).unwrap_or_else(|| "repo".into());
+    base.join(format!("{name}-{:08x}", fnv1a(&key) as u32))
+}
+
+/// Where the worktree for `branch` goes. Slashes in the branch become `-`,
+/// so every worktree is one folder deep.
+pub fn path_for(base: &Path, repo_root: &Path, branch: &str) -> PathBuf {
+    let leaf: String = branch
+        .split('/')
+        .filter(|p| !p.is_empty())
+        .map(|p| p.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') { c } else { '-' }).collect::<String>())
+        .collect::<Vec<_>>()
+        .join("-");
+    repo_dir(base, repo_root).join(if leaf.is_empty() { "worktree".into() } else { leaf })
+}
+
+/// One worktree as git reports it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct WorktreeInfo {
+    pub path: PathBuf,
+    /// `None` when detached.
+    pub branch: Option<String>,
+    pub head: String,
+    /// The repository's main checkout.
+    pub is_main: bool,
+    pub locked: bool,
+    /// Its folder is gone; `git worktree prune` would drop it.
+    pub prunable: bool,
+    /// Filled by [`WorktreeCache`] (or [`with_status`]); `None` until computed.
+    pub status: Option<Status>,
+}
+
+/// Commits ahead of / behind the base, and uncommitted files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Status {
+    pub ahead: u32,
+    pub behind: u32,
+    pub dirty: u32,
+    /// What ahead/behind is measured against: the upstream, else the main
+    /// checkout's branch.
+    pub base: String,
+}
+
+/// Parse `git worktree list --porcelain`.
+pub fn parse_list(text: &str) -> Vec<WorktreeInfo> {
+    let mut out = Vec::new();
+    let mut cur: Option<WorktreeInfo> = None;
+    for line in text.lines().chain(std::iter::once("")) {
+        if line.is_empty() {
+            if let Some(w) = cur.take() {
+                out.push(w);
+            }
+            continue;
+        }
+        if let Some(p) = line.strip_prefix("worktree ") {
+            if let Some(w) = cur.take() {
+                out.push(w);
+            }
+            cur = Some(WorktreeInfo { path: PathBuf::from(p), is_main: out.is_empty(), ..Default::default() });
+            continue;
+        }
+        let Some(w) = cur.as_mut() else { continue };
+        if let Some(h) = line.strip_prefix("HEAD ") {
+            w.head = h.to_string();
+        } else if let Some(b) = line.strip_prefix("branch ") {
+            w.branch = Some(b.trim_start_matches("refs/heads/").to_string());
+        } else if line == "locked" || line.starts_with("locked ") {
+            w.locked = true;
+        } else if line == "prunable" || line.starts_with("prunable ") {
+            w.prunable = true;
+        } else if line == "bare" {
+            w.is_main = true;
+        }
+    }
+    out
+}
+
+/// Every worktree of the repository at `root`, main checkout first.
+///
+/// The answer is remembered until the repository's worktree files change
+/// ([`list_stamp`]): starting `git` costs ~0.1 s on Windows, and views
+/// ask this on clicks. Blocking the first time (one `git` call); use
+/// [`WorktreeCache`] from the UI. Deciding what to delete uses
+/// [`list_fresh`].
+pub fn list(root: &Path) -> Vec<WorktreeInfo> {
+    use std::sync::{Mutex, OnceLock};
+    type Cached = HashMap<PathBuf, (u64, Instant, Vec<WorktreeInfo>)>;
+    static CACHE: OnceLock<Mutex<Cached>> = OnceLock::new();
+    // A safety net for changes the stamp cannot see (a ref moved by a
+    // command outside any worktree).
+    const KEEP: Duration = Duration::from_secs(30);
+    let Some(stamp) = list_stamp(root) else { return list_fresh(root) };
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some(v) = cache.lock().ok().and_then(|c| c.get(root).filter(|(s, at, _)| *s == stamp && at.elapsed() < KEEP).map(|(_, _, v)| v.clone())) {
+        return v;
+    }
+    let v = list_fresh(root);
+    // Read again after git ran: what it wrote (a pruned entry) is in the stamp.
+    if let (Some(stamp), Ok(mut c)) = (list_stamp(root), cache.lock()) {
+        c.insert(root.to_path_buf(), (stamp, Instant::now(), v.clone()));
+    }
+    v
+}
+
+/// [`list`] from `git` itself, never remembered. Blocking.
+pub fn list_fresh(root: &Path) -> Vec<WorktreeInfo> {
+    crate::process::run("git", &["worktree", "list", "--porcelain"], root).map(|t| parse_list(&t)).unwrap_or_default()
+}
+
+/// What `git worktree list` reads, as one number: the modification times
+/// of the main checkout's `HEAD` and reflog, the `worktrees` folder, and
+/// each linked worktree's entry, `HEAD`, reflog, lock and checkout
+/// (gone: prunable). `None` when `root` is not a repository's top folder.
+fn list_stamp(root: &Path) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let git = root.join(".git");
+    if !git.is_dir() {
+        return None;
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let stamp = |p: &Path, h: &mut std::collections::hash_map::DefaultHasher| std::fs::metadata(p).and_then(|m| m.modified()).ok().hash(h);
+    for f in ["HEAD", "logs/HEAD", "packed-refs", "worktrees"] {
+        stamp(&git.join(f), &mut h);
+    }
+    if let Ok(rd) = std::fs::read_dir(git.join("worktrees")) {
+        let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
+        entries.sort();
+        for d in entries {
+            d.hash(&mut h);
+            for f in ["", "HEAD", "logs/HEAD", "locked"] {
+                stamp(&if f.is_empty() { d.clone() } else { d.join(f) }, &mut h);
+            }
+            let target = std::fs::read_to_string(d.join("gitdir")).ok().map(|t| PathBuf::from(t.trim()));
+            target.hash(&mut h);
+            if let Some(t) = target {
+                stamp(&t, &mut h);
+            }
+        }
+    }
+    Some(h.finish())
+}
+
+/// Ahead/behind and dirty count of one worktree. Blocking.
+pub fn status(path: &Path, fallback_base: &str) -> Status {
+    let upstream = crate::process::run("git", &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], path)
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let base = upstream.unwrap_or_else(|| fallback_base.to_string());
+    let s = git::worktree_status(path, &base);
+    Status { ahead: s.ahead, behind: s.behind, dirty: s.dirty, base }
+}
+
+/// `list` with every worktree's status filled in. Blocking.
+pub fn with_status(root: &Path) -> Vec<WorktreeInfo> {
+    // A multi-repo project's workspaces are its task folders.
+    if !root.join(".git").exists() && crate::task_folders::is_multi_repo(root) {
+        return crate::task_folders::as_worktrees(root);
+    }
+    let mut items = list(root);
+    let main_branch = items.first().and_then(|w| w.branch.clone()).unwrap_or_else(|| "main".into());
+    for w in items.iter_mut().filter(|w| !w.prunable) {
+        w.status = Some(status(&w.path, &main_branch));
+    }
+    items
+}
+
+/// The worktree that has `branch` checked out, if any.
+pub fn find_branch(root: &Path, branch: &str) -> Option<WorktreeInfo> {
+    list(root).into_iter().find(|w| w.branch.as_deref() == Some(branch) && !w.prunable)
+}
+
+/// Longest slug a task branch gets from its title.
+const MAX_SLUG: usize = 48;
+
+/// `cosmo/<slug of the title>`, made unique among `taken` (local branch
+/// names) with `-2`, `-3`… A title without letters or digits gives
+/// `cosmo/task`.
+pub fn task_branch_name(title: &str, taken: &[String]) -> String {
+    let mut slug = crate::model::slug(title);
+    if slug == "untitled" {
+        slug = "task".into();
+    }
+    if slug.len() > MAX_SLUG {
+        slug.truncate(MAX_SLUG);
+        slug = slug.trim_end_matches('-').to_string();
+    }
+    let free = |b: &str| !taken.iter().any(|t| t.eq_ignore_ascii_case(b));
+    let first = format!("cosmo/{slug}");
+    if free(&first) {
+        return first;
+    }
+    (2..).map(|n| format!("cosmo/{slug}-{n}")).find(|b| free(b)).unwrap_or(first)
+}
+
+/// A new branch name for a task run in `root` (see [`task_branch_name`]).
+/// Blocking (one `git` call).
+pub fn task_branch(root: &Path, title: &str) -> String {
+    task_branch_name(title, &git::branches(root))
+}
+
+/// Create a worktree for `branch` (new from `start_point`, or the existing
+/// branch) at its place under `base`, copy the configured
+/// git-ignored files and run the setup scripts (`cfg` from
+/// [`git::worktree_config`]: none unless the workspace is trusted). If the
+/// branch already has a worktree, that one is returned. `line` gets setup
+/// output. Blocking: run it with [`crate::bg`] or [`create_in_background`].
+pub fn create(
+    root: &Path,
+    base: &Path,
+    branch: &str,
+    start_point: Option<&str>,
+    cfg: &WorktreeConfig,
+    mut line: impl FnMut(String),
+) -> Result<PathBuf> {
+    if let Some(existing) = find_branch(root, branch) {
+        return Ok(existing.path);
+    }
+    let path = path_for(base, root, branch);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let created = git::create_worktree(root, &path, branch, start_point)?;
+    if created && !git::prepare_worktree(root, &path, cfg, &mut line) {
+        bail!("worktree setup failed (.cosmo/worktree.json)");
+    }
+    if created {
+        fire_worktree(root, crate::plugins::Event::WorktreeCreated, &path, Some(branch));
+    }
+    Ok(path)
+}
+
+/// `worktree.created` / `worktree.removed` plugin hooks.
+pub(crate) fn fire_worktree(root: &Path, event: crate::plugins::Event, path: &Path, branch: Option<&str>) {
+    let path = path.display().to_string();
+    crate::plugins::fire(&crate::store::Store::new(root), root, event, &[("worktree_path", &path), ("branch", branch.unwrap_or_default())]);
+}
+
+/// [`create`] on a background thread; `done` gets the result there.
+pub fn create_in_background(
+    root: PathBuf,
+    base: PathBuf,
+    branch: String,
+    start_point: Option<String>,
+    cfg: WorktreeConfig,
+    done: impl FnOnce(Result<PathBuf>, Vec<String>) + Send + 'static,
+) {
+    std::thread::spawn(move || {
+        let mut lines = Vec::new();
+        let res = create(&root, &base, &branch, start_point.as_deref(), &cfg, |l| lines.push(l));
+        done(res, lines);
+    });
+}
+
+/// What deleting a worktree would lose (shown before the user confirms).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Removal {
+    /// Uncommitted changes: modified, staged and untracked paths.
+    pub dirty: Vec<String>,
+    /// Git-ignored files and folders (a copied `.env`, `node_modules/`…),
+    /// which `git worktree remove` deletes without a word. Cosmo's own
+    /// `.cosmo/` state is left out.
+    pub ignored: Vec<String>,
+}
+
+/// Look at a worktree before deleting it. Blocking (one `git` call).
+pub fn inspect_removal(path: &Path) -> Removal {
+    if let Some(tf) = crate::task_folders::read(path) {
+        return crate::task_folders::inspect_removal(&tf);
+    }
+    let out = crate::process::run("git", &["-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "--ignored"], path).unwrap_or_default();
+    let mut r = Removal::default();
+    for c in git::parse_status_z(&out) {
+        if c.path.starts_with(".cosmo/") || c.path == ".cosmo" {
+            continue;
+        }
+        if c.code == "!!" { r.ignored.push(c.path) } else { r.dirty.push(c.path) }
+    }
+    r
+}
+
+/// The result of [`remove`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Removed {
+    /// The branch had commits merged nowhere, so git kept it.
+    pub branch_kept: Option<String>,
+}
+
+/// Remove a worktree the user confirmed deleting: `git worktree remove`
+/// (`force` also drops uncommitted changes, which the user was shown), then
+/// prune. Refusals are checked first, so the archive scripts (only in a
+/// trusted workspace: `cfg` from [`git::worktree_config`]) run only when
+/// the folder will go. The branch is kept; with `delete_branch` it is
+/// deleted only if fully merged (`git branch -d`), never forced.
+pub fn remove(root: &Path, path: &Path, cfg: &WorktreeConfig, force: bool, delete_branch: bool) -> Result<Removed> {
+    // A task folder goes with every member worktree in it.
+    if crate::task_folders::is_task_folder(path) {
+        let r = crate::task_folders::remove(path, force)?;
+        return Ok(Removed { branch_kept: (!r.branches_kept.is_empty()).then(|| r.branches_kept.join(", ")) });
+    }
+    let real = |p: &Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
+    let entry = list_fresh(root).into_iter().find(|w| git::same_path(&w.path, path) || git::same_path(&real(&w.path), &real(path)));
+    if entry.as_ref().is_some_and(|w| w.is_main) {
+        bail!("the main checkout cannot be removed");
+    }
+    if entry.as_ref().is_some_and(|w| w.locked) {
+        bail!("this worktree is locked (git worktree unlock)");
+    }
+    if path.exists() && !force && !inspect_removal(path).dirty.is_empty() {
+        bail!("it has uncommitted changes");
+    }
+    let registered = entry.is_some();
+    let branch = entry.and_then(|w| w.branch);
+    if path.exists() && !cfg.archive.is_empty() {
+        let mut out = Vec::new();
+        if !git::run_scripts(root, path, &cfg.archive, |l| out.push(l)) {
+            crate::store::log_warn(&format!("archive script failed in {}:\n{}", path.display(), out.join("\n")));
+        }
+    }
+    let p = path.to_string_lossy().to_string();
+    let mut args = vec!["worktree", "remove", p.as_str()];
+    if force {
+        args.push("--force");
+    }
+    if path.exists() {
+        // Agents and terminals stopped just before may hold files a moment
+        // longer (Windows refuses to delete open files): retry, waiting a
+        // little longer each time (about 8 s in all).
+        let mut tries = 0u64;
+        loop {
+            match crate::process::run("git", &args, root) {
+                Ok(_) => break,
+                // Gone after all (the last try removed it).
+                Err(_) if !path.exists() => break,
+                // An earlier try got part way: git deleted the checkout's
+                // `.git` file, so it no longer sees a worktree there. What is
+                // left is the rest of the folder the user chose to delete.
+                Err(_) if registered && !path.join(".git").exists() => {
+                    remove_leftover(path)?;
+                    break;
+                }
+                Err(_) if registered && tries < 8 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(200 * tries));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+    let _ = crate::process::run("git", &["worktree", "prune"], root);
+    fire_worktree(root, crate::plugins::Event::WorktreeRemoved, path, branch.as_deref());
+    let mut removed = Removed::default();
+    if let (true, Some(b)) = (delete_branch, branch)
+        && crate::process::run("git", &["branch", "-d", &b], root).is_err()
+        && git::branches(root).contains(&b)
+    {
+        removed.branch_kept = Some(b);
+    }
+    Ok(removed)
+}
+
+/// Delete what is left of a worktree folder git already let go of,
+/// retrying while files are still held open (Windows).
+fn remove_leftover(path: &Path) -> Result<()> {
+    let mut tries = 0u64;
+    loop {
+        match std::fs::remove_dir_all(path) {
+            Ok(()) => return Ok(()),
+            Err(_) if !path.exists() => return Ok(()),
+            Err(_) if tries < 8 => {
+                tries += 1;
+                std::thread::sleep(std::time::Duration::from_millis(200 * tries));
+            }
+            Err(e) => return Err(anyhow::anyhow!("could not delete {}: {e}", path.display())),
+        }
+    }
+}
+
+/// Worktrees with their status, refreshed off the UI thread. `get` never
+/// blocks; `generation` moves when a refresh lands.
+#[derive(Clone, Default)]
+pub struct WorktreeCache {
+    state: Arc<Mutex<CacheState>>,
+    generation: Arc<AtomicU64>,
+}
+
+#[derive(Default)]
+struct CacheState {
+    items: Vec<WorktreeInfo>,
+    running: bool,
+    again: bool,
+}
+
+impl WorktreeCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The last list (empty before the first refresh lands).
+    pub fn get(&self) -> Vec<WorktreeInfo> {
+        self.state.lock().map(|s| s.items.clone()).unwrap_or_default()
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    /// Recompute in the background. A refresh asked for while one runs is
+    /// done once more right after it.
+    pub fn refresh(&self, root: &Path) {
+        {
+            let Ok(mut s) = self.state.lock() else { return };
+            if s.running {
+                s.again = true;
+                return;
+            }
+            s.running = true;
+        }
+        let (state, generation, root) = (self.state.clone(), self.generation.clone(), root.to_path_buf());
+        std::thread::spawn(move || {
+            loop {
+                let items = with_status(&root);
+                let again = {
+                    let Ok(mut s) = state.lock() else { return };
+                    s.items = items;
+                    let again = std::mem::take(&mut s.again);
+                    s.running = again;
+                    again
+                };
+                generation.fetch_add(1, Ordering::Relaxed);
+                if !again {
+                    break;
+                }
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_are_outside_the_repo_and_flat() {
+        let base = Path::new("/home/u/.cosmo/worktrees");
+        let p = path_for(base, Path::new("/src/My App"), "cosmo/team-x/lead");
+        assert!(p.starts_with(base));
+        let rel: Vec<String> = p.strip_prefix(base).unwrap().components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect();
+        assert_eq!(rel.len(), 2);
+        assert!(rel[0].starts_with("my-app-"));
+        assert_eq!(rel[1], "cosmo-team-x-lead");
+        // Same name, other folder: other bucket.
+        assert_ne!(repo_dir(base, Path::new("/a/app")), repo_dir(base, Path::new("/b/app")));
+    }
+
+    #[test]
+    fn task_branches_come_from_the_title_and_never_clash() {
+        let taken = vec!["main".to_string(), "cosmo/fix-login-bug".to_string(), "cosmo/fix-login-bug-2".to_string()];
+        assert_eq!(task_branch_name("Fix login bug!", &taken), "cosmo/fix-login-bug-3");
+        assert_eq!(task_branch_name("Add dark theme", &taken), "cosmo/add-dark-theme");
+        assert_eq!(task_branch_name("  ***  ", &[]), "cosmo/task");
+        let long = task_branch_name(&"word ".repeat(30), &[]);
+        assert!(long.len() <= "cosmo/".len() + MAX_SLUG && !long.ends_with('-'), "{long}");
+    }
+
+    fn git_ok(dir: &Path, args: &[&str]) {
+        crate::process::run("git", args, dir).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+    }
+
+    /// The remembered list follows what git does: a worktree added, a
+    /// branch switched in one, a commit, a lock, a checkout deleted.
+    #[test]
+    fn remembered_list_follows_the_repository() {
+        let root = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-cache"));
+        std::fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "-q", "-b", "main"]);
+        git_ok(&root, &["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "one"]);
+        let same = |a: &[WorktreeInfo], b: &[WorktreeInfo]| {
+            let k = |v: &[WorktreeInfo]| v.iter().map(|w| (w.path.clone(), w.branch.clone(), w.head.clone(), w.locked, w.prunable)).collect::<Vec<_>>();
+            k(a) == k(b)
+        };
+        assert!(same(&list(&root), &list_fresh(&root)));
+        let wt = root.with_extension("wt");
+        git_ok(&root, &["worktree", "add", "-q", "-b", "side", &wt.display().to_string()]);
+        assert_eq!(list(&root).len(), 2, "added");
+        git_ok(&wt, &["checkout", "-q", "-b", "other"]);
+        assert_eq!(list(&root)[1].branch.as_deref(), Some("other"), "switched");
+        git_ok(&wt, &["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "two"]);
+        assert!(same(&list(&root), &list_fresh(&root)), "committed");
+        git_ok(&root, &["worktree", "lock", &wt.display().to_string()]);
+        assert!(list(&root)[1].locked, "locked");
+        git_ok(&root, &["worktree", "unlock", &wt.display().to_string()]);
+        std::fs::remove_dir_all(&wt).unwrap();
+        assert!(list(&root)[1].prunable, "its folder is gone");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A delete that git only got part way through (the checkout's `.git`
+    /// file already gone) finishes: the rest of the folder goes, and git
+    /// forgets the worktree.
+    #[test]
+    fn a_half_removed_worktree_is_finished() {
+        let base = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-half"));
+        let root = base.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "-q", "-b", "main"]);
+        git_ok(&root, &["config", "user.email", "t@example.com"]);
+        git_ok(&root, &["config", "user.name", "t"]);
+        std::fs::write(root.join("a.txt"), "a\n").unwrap();
+        git_ok(&root, &["add", "-A"]);
+        git_ok(&root, &["commit", "-qm", "init"]);
+        let wt = base.join("wt");
+        git_ok(&root, &["worktree", "add", "-q", "-b", "cosmo/half", &wt.to_string_lossy()]);
+        std::fs::remove_file(wt.join(".git")).unwrap();
+        std::fs::create_dir_all(wt.join("left/over")).unwrap();
+        std::fs::write(wt.join("left/over/notes.txt"), "x").unwrap();
+
+        let r = remove(&root, &wt, &WorktreeConfig::default(), true, true).unwrap();
+        assert!(!wt.exists(), "the rest of the folder went");
+        assert!(list(&root).iter().all(|w| w.is_main), "git forgot it");
+        assert_eq!(r.branch_kept, None, "the merged branch went too");
+
+        // A folder git never knew is not deleted this way.
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(remove(&root, &other, &WorktreeConfig::default(), true, true).is_err());
+        assert!(other.exists());
+        std::fs::remove_dir_all(base).ok();
+    }
+
+    /// Delete shows what goes, refuses before any archive script runs, and
+    /// keeps an unmerged branch; scripts from the repository run only in a
+    /// trusted workspace.
+    #[test]
+    fn removal_is_inspected_refused_early_and_keeps_unmerged_branches() {
+        let _turn = crate::config::workspace_trust::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let base = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-remove"));
+        let root = base.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "-q", "-b", "main"]);
+        git_ok(&root, &["config", "user.email", "t@example.com"]);
+        git_ok(&root, &["config", "user.name", "t"]);
+        std::fs::write(root.join(".gitignore"), ".env\n").unwrap();
+        std::fs::write(root.join("a.txt"), "a\n").unwrap();
+        git_ok(&root, &["add", "-A"]);
+        git_ok(&root, &["commit", "-qm", "init"]);
+        let marker = base.join("archived");
+        let script = if cfg!(windows) { format!("echo x> \"{}\"", marker.display()) } else { format!("echo x > '{}'", marker.display()) };
+        let cfg = WorktreeConfig { archive: vec![script.clone()], ..Default::default() };
+
+        // The repository's own scripts are dropped until it is trusted.
+        let store = crate::store::Store::new(&root);
+        store.ensure().unwrap();
+        store.write_json("worktree.json", &WorktreeConfig { setup: vec!["echo hi".into()], archive: vec![script], include: vec![".env".into()], ..Default::default() }).unwrap();
+        let untrusted = git::worktree_config(&store);
+        assert!(untrusted.setup.is_empty() && untrusted.archive.is_empty() && untrusted.include == vec![".env".to_string()]);
+        crate::config::workspace_trust::set_trusted(&root, true).unwrap();
+        assert_eq!(git::worktree_config(&store).setup, vec!["echo hi".to_string()]);
+        crate::config::workspace_trust::set_trusted(&root, false).unwrap();
+
+        let wt = base.join("wt");
+        git::create_worktree(&root, &wt, "cosmo/t-1", Some("main")).unwrap();
+        std::fs::write(wt.join(".env"), "SECRET=1\n").unwrap();
+        std::fs::write(wt.join("new.txt"), "n\n").unwrap();
+        let r = inspect_removal(&wt);
+        assert_eq!(r.dirty, vec!["new.txt".to_string()]);
+        assert_eq!(r.ignored, vec![".env".to_string()]);
+
+        // Uncommitted work: refused before the archive script runs.
+        assert!(remove(&root, &wt, &cfg, false, true).is_err());
+        assert!(wt.exists() && !marker.exists());
+
+        // Committed on its branch: deleted with --force, branch kept.
+        git_ok(&wt, &["add", "new.txt"]);
+        git_ok(&wt, &["commit", "-qm", "work"]);
+        let done = remove(&root, &wt, &cfg, true, true).unwrap();
+        assert!(!wt.exists() && marker.exists(), "archive ran, then the folder went");
+        assert_eq!(done.branch_kept.as_deref(), Some("cosmo/t-1"));
+        assert!(git::branches(&root).contains(&"cosmo/t-1".to_string()));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn porcelain_list_parses() {
+        let text = "worktree /r\nHEAD aaa\nbranch refs/heads/main\n\nworktree /w/x\nHEAD bbb\ndetached\nlocked reason\n\nworktree /w/y\nHEAD ccc\nbranch refs/heads/cosmo/t-1\nprunable gitdir file points to non-existent location\n";
+        let v = parse_list(text);
+        assert_eq!(v.len(), 3);
+        assert!(v[0].is_main && v[0].branch.as_deref() == Some("main"));
+        assert!(v[1].branch.is_none() && v[1].locked && !v[1].is_main);
+        assert!(v[2].prunable && v[2].branch.as_deref() == Some("cosmo/t-1"));
+    }
+}

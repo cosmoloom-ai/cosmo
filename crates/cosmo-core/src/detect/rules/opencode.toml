@@ -1,0 +1,25 @@
+# OpenCode.
+agent = "opencode"
+names = ["open-code"]
+revision = "2026.12.11"
+
+[[rule]]
+id = "permission"
+state = "blocked"
+rank = 90
+shows = true
+when = 'has "△ permission required" or (has "esc dismiss" and (has "enter confirm" or has "enter submit" or has "enter toggle" or has "↑↓ select"))'
+
+[[rule]]
+id = "interrupt-hint"
+state = "working"
+rank = 55
+shows = true
+when = 'has "esc to interrupt" or has "ctrl+c to interrupt" or has "esc interrupt" or has "esc again to interrupt"'
+
+# The bar of squares that runs along the prompt while it works.
+[[rule]]
+id = "progress-bar"
+state = "working"
+rank = 50
+when = '~ /(■|⬝){4,}/'

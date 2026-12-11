@@ -1,0 +1,557 @@
+//! The app's own updates (`cosmo_core::update`): updater with
+//! Settings. A release build checks a little after it opens and
+//! every hour (Settings → General → Updates: Off / Check / Automatic, the
+//! channel and the update delay). In Automatic a newer version is
+//! downloaded, checked and installed when Cosmo quits; in Check, Cosmo
+//! says so and downloads when asked. Once one is ready the status bar shows
+//! Pill, "Restart to update". After an update, its release notes
+//! show once (What's new, [`WhatsNew`]).
+//!
+//! A manual check never downloads or installs by itself, and nothing here
+//! runs in tests or in a build from source.
+
+use crate::i18n::{t, tf};
+use crate::state::AppState;
+use crate::theme::pal;
+use crate::ui::*;
+use cosmo_core::config::AppConfig;
+use cosmo_core::update::{self as up, Channel, Install, Outcome, UpdateMode};
+use gpui_kit::assets::IconName;
+use gpui_kit::component::text::{TextView, TextViewState};
+use gpui_kit::*;
+use std::time::Duration;
+
+/// Clock: every hour; after a failure, again in half an hour.
+const EVERY: i64 = 60 * 60;
+const RETRY: i64 = 30 * 60;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Phase {
+    Idle,
+    /// A build from source (or `COSMO_NO_UPDATE`): no updates.
+    Unavailable,
+    Checking,
+    UpToDate,
+    /// A newer version this install can apply.
+    Available,
+    /// A newer version only the package manager can install (a `.deb`).
+    Manual,
+    /// Newer, but within the update delay until this time.
+    Held(i64),
+    Downloading,
+    Ready,
+    Failed(String),
+}
+
+pub struct Updater {
+    state: Entity<AppState>,
+    pub phase: Phase,
+    pub offer: Option<up::Offer>,
+    pub ready: Option<up::Ready>,
+    /// When the last check ended (seconds since 1970) and whether it failed.
+    pub checked: Option<i64>,
+    failed: bool,
+    install: Install,
+    /// "Restart to update": open the app again after installing.
+    relaunch: bool,
+    /// The version a "available" notice was shown for (once each).
+    told: Option<String>,
+    _clock: Option<Task<()>>,
+}
+
+struct Handle(Entity<Updater>);
+
+impl Global for Handle {}
+
+/// The app's updater (none before the window opens).
+pub fn get(cx: &App) -> Option<Entity<Updater>> {
+    cx.try_global::<Handle>().map(|h| h.0.clone())
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Make the updater and start its clock (release builds only).
+pub fn install(state: Entity<AppState>, cx: &mut App) -> Entity<Updater> {
+    let u = cx.new(|cx| Updater::new(state, cx));
+    cx.set_global(Handle(u.clone()));
+    u
+}
+
+impl Updater {
+    fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        let live = up::enabled() && !cfg!(test);
+        let install = up::detect_install(&up::Surroundings::here(), up::os());
+        let dir = AppConfig::dir();
+        let ready = if live { up::ready(&dir, up::CURRENT) } else { None };
+        if live && ready.is_none() {
+            // Installed (or given up): what was downloaded for it goes.
+            up::forget_ready(&dir);
+            let _ = std::fs::remove_dir_all(up::updates_dir(&dir));
+            if let Install::Folder { dir: root } | Install::MacBundle { app: root } = &install {
+                let _ = std::fs::remove_dir_all(up::beside(root, ".old"));
+            }
+        }
+        let clock = live.then(|| {
+            cx.spawn(async move |this, cx| {
+                // A little after it opens, then on the hour.
+                cx.background_executor().timer(Duration::from_secs(10)).await;
+                loop {
+                    if this.update(cx, |u, cx| u.tick(cx)).is_err() {
+                        break;
+                    }
+                    cx.background_executor().timer(Duration::from_secs(60)).await;
+                }
+            })
+        });
+        Self {
+            state,
+            phase: if !live { Phase::Unavailable } else if ready.is_some() { Phase::Ready } else { Phase::Idle },
+            offer: None,
+            ready,
+            checked: None,
+            failed: false,
+            install,
+            relaunch: false,
+            told: None,
+            _clock: clock,
+        }
+    }
+
+    fn prefs(&self, cx: &App) -> up::UpdatePrefs {
+        self.state.read(cx).prefs.updates.clone()
+    }
+
+    /// A background check when one is due (not in Off).
+    fn tick(&mut self, cx: &mut Context<Self>) {
+        if self.prefs(cx).mode == UpdateMode::Off || matches!(self.phase, Phase::Checking | Phase::Downloading) {
+            return;
+        }
+        let due = match self.checked {
+            None => true,
+            Some(at) => now() - at >= if self.failed { RETRY } else { EVERY },
+        };
+        if due {
+            self.check(false, cx);
+        }
+    }
+
+    /// Look for a newer version. A manual check ("Check now") only tells;
+    /// a background one in Automatic also downloads it.
+    pub fn check(&mut self, manual: bool, cx: &mut Context<Self>) {
+        if self.phase == Phase::Unavailable {
+            if manual {
+                self.toast(t("update.unavailable"), false, cx);
+            }
+            return;
+        }
+        if matches!(self.phase, Phase::Checking | Phase::Downloading) {
+            return;
+        }
+        let prefs = self.prefs(cx);
+        let before = std::mem::replace(&mut self.phase, Phase::Checking);
+        cx.notify();
+        let job = crate::ui::blocking(cx, move || up::check(&up::Http, up::CURRENT, &prefs, now()));
+        cx.spawn(async move |this, cx| {
+            let res = job.await;
+            let _ = this.update(cx, |u, cx| u.checked(res, manual, before, cx));
+        })
+        .detach();
+    }
+
+    fn checked(&mut self, res: Option<anyhow::Result<Outcome>>, manual: bool, before: Phase, cx: &mut Context<Self>) {
+        self.checked = Some(now());
+        let res = res.unwrap_or_else(|| Err(anyhow::anyhow!("update check stopped")));
+        self.failed = res.is_err();
+        match res {
+            Ok(Outcome::UpToDate) => {
+                self.offer = None;
+                self.phase = if self.ready.is_some() { Phase::Ready } else { Phase::UpToDate };
+                if manual {
+                    self.toast(t("update.up_to_date"), false, cx);
+                }
+            }
+            Ok(Outcome::Held { offer, until }) => {
+                self.offer = Some(offer);
+                self.phase = if self.ready.is_some() { Phase::Ready } else { Phase::Held(until) };
+            }
+            Ok(Outcome::Available(offer)) => {
+                let version = offer.version.clone();
+                let applies = up::choose(&offer.manifest, &up::target_key(), &self.install) != up::Download::Manual;
+                self.offer = Some(offer);
+                if self.ready.as_ref().is_some_and(|r| r.version == version) {
+                    self.phase = Phase::Ready;
+                } else if !applies {
+                    self.phase = Phase::Manual;
+                    self.tell(&version, manual, cx);
+                } else {
+                    self.phase = Phase::Available;
+                    if !manual && self.prefs(cx).mode == UpdateMode::Auto {
+                        self.download(cx);
+                    } else {
+                        self.tell(&version, manual, cx);
+                    }
+                }
+            }
+            Err(e) => {
+                cosmo_core::store::log_warn(&format!("update check: {e:#}"));
+                self.phase = if self.ready.is_some() { Phase::Ready } else if manual { Phase::Failed(format!("{e:#}")) } else { before };
+                if manual {
+                    self.toast(tf("update.check_failed", &[("error", &format!("{e:#}"))]), true, cx);
+                }
+            }
+        }
+        cx.notify();
+        cx.refresh_windows();
+    }
+
+    /// Notice: once per version (always after "Check now").
+    fn tell(&mut self, version: &str, manual: bool, cx: &mut Context<Self>) {
+        if manual || self.told.as_deref() != Some(version) {
+            self.told = Some(version.to_string());
+            self.toast(tf("update.available_toast", &[("version", version)]), false, cx);
+        }
+    }
+
+    fn toast(&self, text: String, error: bool, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            s.toast(text, error);
+            cx.notify();
+        });
+    }
+
+    /// Download, check and stage the offered version.
+    pub fn download(&mut self, cx: &mut Context<Self>) {
+        let Some(offer) = self.offer.clone() else { return };
+        if matches!(self.phase, Phase::Downloading | Phase::Unavailable) {
+            return;
+        }
+        self.phase = Phase::Downloading;
+        cx.notify();
+        let install = self.install.clone();
+        let job = crate::ui::blocking(cx, move || {
+            let dir = AppConfig::dir();
+            let staged = up::stage(&up::Http, &offer, &install, &up::target_key(), &dir);
+            if let Ok(Some(_)) = &staged {
+                // Release notes: shown on the first start of the new version.
+                up::save_notes(&dir, &offer.version, &offer.notes);
+            }
+            staged
+        });
+        cx.spawn(async move |this, cx| {
+            let res = job.await;
+            let _ = this.update(cx, |u, cx| {
+                match res {
+                    Some(Ok(Some(ready))) => {
+                        let v = ready.version.clone();
+                        u.ready = Some(ready);
+                        u.phase = Phase::Ready;
+                        u.toast(tf("update.ready_toast", &[("version", &v)]), false, cx);
+                    }
+                    Some(Ok(None)) => u.phase = Phase::Manual,
+                    Some(Err(e)) => {
+                        cosmo_core::store::log_warn(&format!("update download: {e:#}"));
+                        u.phase = Phase::Failed(format!("{e:#}"));
+                        u.toast(tf("update.download_failed", &[("error", &format!("{e:#}"))]), true, cx);
+                    }
+                    None => u.phase = Phase::Failed(String::new()),
+                }
+                cx.notify();
+                cx.refresh_windows();
+            });
+        })
+        .detach();
+    }
+
+    /// "Skip Delay Once" for the held version.
+    pub fn skip_delay(&mut self, cx: &mut Context<Self>) {
+        let Some(v) = self.offer.as_ref().map(|o| o.version.clone()) else { return };
+        self.state.update(cx, |s, _| {
+            s.prefs.updates.skip_delay_for = Some(v);
+            s.save_prefs();
+        });
+        self.check(true, cx);
+    }
+
+    /// The release page of the offered version (or of this one).
+    pub fn page(&self) -> String {
+        self.offer.as_ref().map(|o| o.page.clone()).unwrap_or_else(|| format!("{}/tag/v{}", up::releases_url(), up::CURRENT))
+    }
+
+    /// The status bar's pill: its text and what a click does.
+    pub fn pill(&self) -> Option<(String, PillAction)> {
+        let v = self.offer.as_ref().map(|o| o.version.clone()).or_else(|| self.ready.as_ref().map(|r| r.version.clone())).unwrap_or_default();
+        match self.phase {
+            Phase::Ready => Some((t("update.pill_restart"), PillAction::Restart)),
+            Phase::Available => Some((tf("update.pill_available", &[("version", &v)]), PillAction::Download)),
+            Phase::Manual => Some((tf("update.pill_manual", &[("version", &v)]), PillAction::OpenPage)),
+            Phase::Downloading => Some((t("update.pill_downloading"), PillAction::None)),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PillAction {
+    Restart,
+    Download,
+    OpenPage,
+    None,
+}
+
+/// The pill was clicked.
+pub fn pill_click(action: PillAction, window: &mut Window, cx: &mut App) {
+    let Some(u) = get(cx) else { return };
+    match action {
+        PillAction::Restart => window.dispatch_action(Box::new(crate::RestartToUpdate), cx),
+        PillAction::Download => u.update(cx, |u, cx| u.download(cx)),
+        PillAction::OpenPage => {
+            let page = u.read(cx).page();
+            cx.open_url(&page);
+        }
+        PillAction::None => {}
+    }
+}
+
+/// "Restart to update": the app quits (asking first while agents run) and
+/// opens again on the new version. `false`: nothing is ready.
+pub fn want_restart(cx: &mut App) -> bool {
+    let Some(u) = get(cx) else { return false };
+    u.update(cx, |u, _| {
+        u.relaunch = u.ready.is_some();
+        u.relaunch
+    })
+}
+
+/// The app is quitting: put a ready update in place once it has exited
+/// (Automatic, or after "Restart to update"): it swaps on quit.
+pub fn on_quit(cx: &mut App) {
+    if cfg!(test) || !up::enabled() {
+        return;
+    }
+    let Some(u) = get(cx) else { return };
+    let (ready, relaunch, install, auto) = {
+        let u = u.read(cx);
+        (u.ready.clone(), u.relaunch, u.install.clone(), u.prefs(cx).mode == UpdateMode::Auto)
+    };
+    let Some(ready) = ready else { return };
+    if !relaunch && !auto {
+        return;
+    }
+    let exe = up::Surroundings::here().exe;
+    let again = relaunch.then(|| up::relaunch_target(&install, &exe));
+    if let Err(e) = up::spawn_apply(&ready, again.as_deref()) {
+        cosmo_core::store::log_warn(&format!("update: {e:#}"));
+    }
+}
+
+// ---- Settings → General → Updates ---------------------------------------------------
+
+/// Updates block in Settings → General (Settings › Updates).
+pub struct UpdatesSettings {
+    state: Entity<AppState>,
+    pub query: String,
+    _subs: Vec<Subscription>,
+}
+
+impl UpdatesSettings {
+    pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        let mut subs = vec![cx.observe(&state, |_, _, cx| cx.notify())];
+        if let Some(u) = get(cx) {
+            subs.push(cx.observe(&u, |_, _, cx| cx.notify()));
+        }
+        Self { state, query: String::new(), _subs: subs }
+    }
+
+    fn set(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut up::UpdatePrefs)) {
+        self.state.update(cx, |s, cx| {
+            f(&mut s.prefs.updates);
+            s.save_prefs();
+            cx.notify();
+        });
+    }
+
+    fn status(&self, cx: &App) -> String {
+        let Some(u) = get(cx) else { return t("update.unavailable") };
+        let u = u.read(cx);
+        let v = u.offer.as_ref().map(|o| o.version.clone()).or_else(|| u.ready.as_ref().map(|r| r.version.clone())).unwrap_or_default();
+        match &u.phase {
+            Phase::Unavailable => t("update.unavailable"),
+            Phase::Idle => t("update.not_checked"),
+            Phase::Checking => t("update.checking"),
+            Phase::UpToDate => t("update.up_to_date"),
+            Phase::Available => tf("update.available", &[("version", &v)]),
+            Phase::Manual => tf("update.manual", &[("version", &v)]),
+            Phase::Held(until) => tf("update.held", &[("version", &v), ("date", &day(*until))]),
+            Phase::Downloading => tf("update.downloading", &[("version", &v)]),
+            Phase::Ready => tf("update.ready", &[("version", &v)]),
+            Phase::Failed(e) if e.is_empty() => t("update.failed"),
+            Phase::Failed(e) => tf("update.check_failed", &[("error", e)]),
+        }
+    }
+}
+
+fn day(secs: i64) -> String {
+    up::day(secs)
+}
+
+impl Render for UpdatesSettings {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = pal(cx);
+        let q = self.query.clone();
+        let prefs = self.state.read(cx).prefs.updates.clone();
+        let mode = segmented(cx).children([(UpdateMode::Off, "update.mode_off"), (UpdateMode::Check, "update.mode_check"), (UpdateMode::Auto, "update.mode_auto")].into_iter().map(|(m, key)| {
+            seg(SharedString::from(key), t(key), prefs.mode == m, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, |p| p.mode = m)))
+        }));
+        let channel = segmented(cx).children([(Channel::Stable, "update.channel_stable"), (Channel::Preview, "update.channel_preview")].into_iter().map(|(c, key)| {
+            seg(SharedString::from(key), t(key), prefs.channel == c, cx).on_click(cx.listener(move |this, _, _, cx| {
+                this.set(cx, |p| p.channel = c);
+                if let Some(u) = get(cx) {
+                    u.update(cx, |u, cx| {
+                        u.offer = None;
+                        if u.phase != Phase::Unavailable {
+                            u.checked = None;
+                        }
+                        cx.notify();
+                    });
+                }
+            }))
+        }));
+        let delay = segmented(cx).children(up::DELAY_DAYS.iter().map(|&d| {
+            let label = match d {
+                0 => t("update.delay_none"),
+                1 => t("update.delay_day"),
+                _ => tf("update.delay_days", &[("n", &d.to_string())]),
+            };
+            seg(SharedString::from(format!("upd-delay-{d}")), label, prefs.delay_days == d, cx).on_click(cx.listener(move |this, _, _, cx| this.set(cx, |p| p.delay_days = d)))
+        }));
+        let u = get(cx);
+        let phase = u.as_ref().map(|u| u.read(cx).phase.clone()).unwrap_or(Phase::Unavailable);
+        let busy = matches!(phase, Phase::Checking | Phase::Downloading);
+        let mut actions = row().gap(px(6.));
+        actions = actions.child(btn("upd-check", if phase == Phase::Checking { t("update.checking") } else { t("update.check_now") }, Btn::Secondary, true, cx).when(busy, |b| b.opacity(0.6)).on_click(cx.listener(|_, _, _, cx| {
+            if let Some(u) = get(cx) {
+                u.update(cx, |u, cx| u.check(true, cx));
+            }
+        })));
+        match phase {
+            Phase::Available => {
+                actions = actions.child(btn("upd-download", t("update.download"), Btn::Primary, true, cx).on_click(cx.listener(|_, _, _, cx| {
+                    if let Some(u) = get(cx) {
+                        u.update(cx, |u, cx| u.download(cx));
+                    }
+                })));
+            }
+            Phase::Ready => {
+                actions = actions.child(btn("upd-restart", t("update.pill_restart"), Btn::Primary, true, cx).on_click(|_, window, cx| window.dispatch_action(Box::new(crate::RestartToUpdate), cx)));
+            }
+            Phase::Held(_) => {
+                actions = actions.child(btn("upd-skip", t("update.skip_delay"), Btn::Secondary, true, cx).on_click(cx.listener(|_, _, _, cx| {
+                    if let Some(u) = get(cx) {
+                        u.update(cx, |u, cx| u.skip_delay(cx));
+                    }
+                })));
+            }
+            Phase::Manual => {
+                actions = actions.child(btn("upd-page", t("update.open_page"), Btn::Primary, true, cx).on_click(cx.listener(|_, _, _, cx| {
+                    if let Some(u) = get(cx) {
+                        let page = u.read(cx).page();
+                        cx.open_url(&page);
+                    }
+                })));
+            }
+            _ => {}
+        }
+        actions = actions.child(btn("upd-notes", t("whats_new.open"), Btn::Ghost, true, cx).on_click(|_, window, cx| window.dispatch_action(Box::new(crate::ShowWhatsNew), cx)));
+        let status = col()
+            .px(px(24.))
+            .py(px(12.))
+            .gap(px(8.))
+            .border_b_1()
+            .border_color(p.line)
+            .child(
+                row()
+                    .gap(px(10.))
+                    .child(ico(IconName::Download, 14., p.fg3))
+                    .child(div().text_size(px(13.)).text_color(p.fg).child(tf("update.version", &[("version", up::CURRENT)])))
+                    .child(div().flex_1().min_w_0().truncate().text_size(px(12.)).text_color(p.fg3).child(self.status(cx))),
+            )
+            .child(actions);
+        let shown = |label: &str| q.trim().is_empty() || crate::overlays::settings_extra::matches(label, &q) || crate::overlays::settings_extra::matches(&t("update.title"), &q);
+        col()
+            .when(shown(&t("update.title")), |d| d.child(div().px(px(24.)).pt(px(18.)).pb(px(4.)).child(section_label(t("update.title"), cx))).child(status))
+            .children(crate::overlays::settings_extra::srow(t("update.mode"), mode, &q, cx))
+            .children(crate::overlays::settings_extra::srow(t("update.channel"), channel, &q, cx))
+            .children(crate::overlays::settings_extra::srow(t("update.delay"), delay, &q, cx))
+    }
+}
+
+// ---- What's new (release notes) ------------------------------------------
+
+pub enum WhatsNewEvent {
+    Close,
+}
+
+impl EventEmitter<WhatsNewEvent> for WhatsNew {}
+
+/// A version's release notes, shown once after an update (and from the
+/// palette or Settings).
+pub struct WhatsNew {
+    pub version: String,
+    notes: Entity<TextViewState>,
+    focus: FocusHandle,
+}
+
+impl WhatsNew {
+    pub fn new(version: String, notes: &str, cx: &mut Context<Self>) -> Self {
+        let notes = cx.new(|cx| TextViewState::markdown(notes, cx));
+        Self { version, notes, focus: cx.focus_handle() }
+    }
+
+    pub fn focus_target(&self) -> FocusHandle {
+        self.focus.clone()
+    }
+}
+
+/// The notes to show at start: an update to this version brought them.
+pub fn startup_notes() -> Option<up::ReleaseNotes> {
+    if cfg!(test) {
+        return None;
+    }
+    up::notes_on_startup(&AppConfig::dir(), up::CURRENT)
+}
+
+/// The notes of this version, if an update stored them.
+pub fn current_notes() -> Option<up::ReleaseNotes> {
+    up::load_notes(&AppConfig::dir()).filter(|n| up::compare(&n.version, up::CURRENT) == std::cmp::Ordering::Equal && !n.notes.trim().is_empty())
+}
+
+impl Render for WhatsNew {
+    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = pal(cx);
+        let page = format!("{}/tag/v{}", up::releases_url(), self.version.trim_start_matches('v'));
+        modal(cx)
+            .id("whats-new")
+            .w(px(600.))
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    cx.emit(WhatsNewEvent::Close);
+                }
+            }))
+            .child(modal_header(
+                tf("whats_new.title", &[("version", &self.version)]),
+                Some(ico(IconName::Sparkles, 16., p.accent_text).into_any_element()),
+                None,
+                icon_button_sized("whats-new-close", IconName::X, t("common.close"), 28., 14., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(WhatsNewEvent::Close))),
+                cx,
+            ))
+            .child(div().id("whats-new-body").h(px(380.)).child(TextView::new(&self.notes).scrollable(true).selectable(true).size_full().px(px(20.)).py(px(14.))))
+            .child(modal_footer(
+                btn("whats-new-page", t("whats_new.release_page"), Btn::Ghost, false, cx).on_click(move |_, _, cx| cx.open_url(&page)),
+                btn("whats-new-ok", t("whats_new.got_it"), Btn::Primary, false, cx).on_click(cx.listener(|_, _, _, cx| cx.emit(WhatsNewEvent::Close))),
+                cx,
+            ))
+    }
+}

@@ -1,0 +1,56 @@
+# Kiro CLI.
+agent = "kiro"
+names = ["kiro-cli"]
+revision = "2026.12.11"
+
+[[rule]]
+id = "prompt"
+state = "idle"
+rank = 100
+shows = true
+in = "tail(4)"
+when = 'line /(?i)^\s*[>›]\s*ask a question or describe a task/'
+
+[[rule]]
+id = "tool-approval"
+state = "blocked"
+rank = 95
+shows = true
+in = "tail(10)"
+when = 'has "requires approval" or (has "esc to close" and (has "to navigate" or has "enter to see more options"))'
+
+[[rule]]
+id = "crew-approval"
+state = "blocked"
+rank = 94
+shows = true
+in = "tail(8)"
+when = 'has "tool approval" and has "approve all pending"'
+
+[[rule]]
+id = "question"
+state = "blocked"
+rank = 93
+shows = true
+in = "tail(8)"
+when = 'has "to navigate" and has "to submit" and has "esc to cancel"'
+
+[[rule]]
+id = "working-footer"
+state = "working"
+rank = 80
+shows = true
+in = "tail(4)"
+when = 'has "kiro is working" or (has "type to steer" and has "ctrl+s to queue")'
+
+[[rule]]
+id = "title-spinner"
+state = "working"
+rank = 70
+when = 'title ~ /(?i)^[◐◓◑◒\/|\\-]\s+kiro:/'
+
+[[rule]]
+id = "progress-busy"
+state = "working"
+rank = 65
+when = 'progress ~ /^4;3;?$/'

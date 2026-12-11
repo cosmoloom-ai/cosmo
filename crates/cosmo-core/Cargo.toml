@@ -1,0 +1,93 @@
+[package]
+name = "cosmo-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Cosmo domain layer: workspace store, agents, orchestration, git. No UI."
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json = { workspace = true, features = ["preserve_order"] }
+dirs.workspace = true
+ureq.workspace = true
+keyring.workspace = true
+notify.workspace = true
+# Diagram importers and icon packs (ZIP entries are inflated with a size limit).
+regex = "1"
+miniz_oxide = "0.8"
+# Workspace trust for agents (see `trust.rs`): Codex's config.toml is edited in
+# place, keeping its formatting; Kimi keys its trust files by a SHA-256.
+toml_edit = "0.22"
+# Agent state detection manifests (`detect.rs`).
+toml = "0.8"
+sha2 = "0.10"
+# Usage-limit reset times ("resets 3pm (Europe/Istanbul)") and per-day stats
+# in the user's own time zone (already in the build through GPUI).
+jiff = "1"
+# The UI language "System" follows the OS locale (already built through GPUI).
+sys-locale = "0.3"
+# Files of the Code place (gitignore-aware listing and search, as ripgrep).
+ignore = "0.4"
+# CPU and memory per session (Resource Manager, `resources.rs`).
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+portable-pty = { workspace = true, optional = true }
+ghostty-sys = { workspace = true, optional = true }
+# Inline images in terminals (`inline_images.rs`): PNG for Kitty graphics,
+# Sixel / iTerm2 files (PNG, JPEG, GIF); the same crates GPUI builds.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"], optional = true }
+base64 = { version = "0.22", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+# Delete to the Recycle Bin (`files::trash`).
+windows-sys = { workspace = true, features = [
+    "Win32_UI_Shell",
+    # The background core's named pipe (`ptyd::ipc`).
+    "Win32_System_Pipes",
+    "Win32_System_IO",
+    "Win32_Storage_FileSystem",
+    "Win32_Security_Authorization",
+    # `cosmo app shot`: a picture of the window (PrintWindow).
+    "Win32_Graphics_Gdi",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Storage_Xps",
+    "Win32_UI_HiDpi",
+    # Agents started by hand in a terminal (`foreground`): the shell's child processes.
+    "Win32_System_Diagnostics_ToolHelp",
+] }
+# `cosmo computer`: UI Automation (computer use on Windows).
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_System_Com",
+    "Win32_System_Ole",
+    "Win32_System_Variant",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+] }
+# Skill folders link to the shared copy with a junction (no admin rights or
+# developer mode needed) on Windows.
+junction = "1"
+
+[features]
+default = ["terminal"]
+# Agent terminals (PTY + Ghostty's emulator) and the orchestrator that runs
+# agents in them. The `cosmo` CLI builds without it, so it never links Ghostty.
+terminal = ["dep:portable-pty", "dep:ghostty-sys", "dep:image", "dep:base64"]
+
+[[test]]
+name = "bus_e2e"
+# Runs agents in terminals.
+required-features = ["terminal"]
+
+[[test]]
+name = "background_core"
+# Runs shells and a fake agent in the background core.
+required-features = ["terminal"]

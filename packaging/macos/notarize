@@ -1,0 +1,55 @@
+#!/bin/bash
+# Notarizes a Cosmo DMG with Apple and staples the ticket to it.
+#
+#   bash packaging/macos/notarize <cosmo.dmg>
+#
+# The app inside already carries its Developer ID signature (sign-app, run by
+# cargo-packager); this signs the DMG itself, submits it with notarytool,
+# waits for the verdict, prints Apple's log when it is not "Accepted", and
+# staples and checks the ticket.
+#
+# Credentials, one of:
+#   App Store Connect API key  APPLE_API_KEY (the .p8 text), APPLE_API_KEY_ID, APPLE_API_ISSUER
+#   Apple ID                   APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID
+# plus sign-app's APPLE_CERTIFICATE_P12 and APPLE_CERTIFICATE_PASSWORD.
+set -euo pipefail
+
+dmg=${1:?usage: notarize <cosmo.dmg>}
+[[ -f $dmg ]] || { echo "notarize: no file $dmg" >&2; exit 1; }
+macos_dir=$(cd "$(dirname "$0")" && pwd)
+
+umask 077
+scratch=$(mktemp -d)
+trap 'rm -rf "$scratch"' EXIT
+
+need() { [[ -n ${!1:-} ]] || { echo "notarize: $1 is not set" >&2; exit 1; }; }
+if [[ -n ${APPLE_API_KEY:-} ]]; then
+  need APPLE_API_KEY_ID
+  need APPLE_API_ISSUER
+  printf '%s\n' "$APPLE_API_KEY" >"$scratch/AuthKey.p8"
+  credentials=(--key "$scratch/AuthKey.p8" --key-id "$APPLE_API_KEY_ID" --issuer "$APPLE_API_ISSUER")
+elif [[ -n ${APPLE_ID:-} ]]; then
+  need APPLE_PASSWORD
+  need APPLE_TEAM_ID
+  credentials=(--apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID")
+else
+  echo "notarize: set APPLE_API_KEY (+ _ID, _ISSUER) or APPLE_ID (+ APPLE_PASSWORD, APPLE_TEAM_ID)" >&2
+  exit 1
+fi
+
+CARGO_PACKAGER_FORMAT=dmg bash "$macos_dir/sign-app" "$dmg"
+
+verdict="$scratch/verdict.json"
+xcrun notarytool submit "$dmg" "${credentials[@]}" --wait --timeout 45m --output-format json >"$verdict" || true
+cat "$verdict"
+state=$(plutil -extract status raw -o - "$verdict" 2>/dev/null || true)
+if [[ $state != Accepted ]]; then
+  submission=$(plutil -extract id raw -o - "$verdict" 2>/dev/null || true)
+  [[ -z $submission ]] || xcrun notarytool log "$submission" "${credentials[@]}" || true
+  echo "notarize: Apple did not accept $dmg (${state:-no answer})" >&2
+  exit 1
+fi
+
+xcrun stapler staple "$dmg"
+xcrun stapler validate "$dmg"
+spctl --assess --type open --context context:primary-signature --verbose=2 "$dmg"

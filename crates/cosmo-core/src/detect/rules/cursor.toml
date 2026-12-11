@@ -1,0 +1,42 @@
+# Cursor agent CLI.
+agent = "cursor"
+names = ["cursor-agent"]
+revision = "2026.12.11"
+
+[[rule]]
+id = "write-approval"
+state = "blocked"
+rank = 92
+shows = true
+in = "tail(8)"
+when = 'has "write to this file?" or has "reject & propose changes"'
+
+[[rule]]
+id = "command-approval"
+state = "blocked"
+rank = 90
+shows = true
+when = 'has "run this command?" or has "waiting for approval" or has "skip (esc or n)" or line /(?i)^\s*(→\s*)?(run|allow) .*\(y\)/'
+
+[[rule]]
+id = "stop-hint"
+state = "working"
+rank = 60
+shows = true
+in = "tail(6)"
+when = 'has "ctrl+c to stop"'
+
+[[rule]]
+id = "background-tasks"
+state = "working"
+rank = 55
+in = "tail(5)"
+when = 'line /(?i)\b[1-9]\d*\s+background\s+tasks?\b/'
+
+# A hexagon (or braille) spinner next to an "-ing" word.
+[[rule]]
+id = "spinner"
+state = "working"
+rank = 50
+in = "tail(8)"
+when = 'line /^\s*(⬡|⬢|[\x{2800}-\x{28FF}]+)\s+\p{Alphabetic}+ing\b/'

@@ -1,0 +1,24 @@
+# Qoder CLI.
+agent = "qodercli"
+names = ["qoderclicn", "qoder", "qodercn"]
+revision = "2026.12.11"
+
+[[rule]]
+id = "confirmation"
+state = "blocked"
+rank = 90
+shows = true
+when = 'has "allow once or always?" or has "permission required" or has "asking user" or has "enter your response" or has "review your answers:" or has "shell awaiting input" or ((has "waiting for user confirmation" or has "awaiting approval") and (has "allow" or has "yes"))'
+
+[[rule]]
+id = "cancel-hint"
+state = "working"
+rank = 50
+shows = true
+when = 'has "(esc to cancel,"'
+
+[[rule]]
+id = "spinner"
+state = "working"
+rank = 40
+when = 'line /^\s*[\x{2800}-\x{28FF}]\s+.*\p{Alphabetic}/'

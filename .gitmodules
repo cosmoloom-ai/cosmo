@@ -1,0 +1,6 @@
+[submodule "vendor/ghostty"]
+	path = vendor/ghostty
+	url = https://github.com/ghostty-org/ghostty
+[submodule "cosmo-plugins"]
+	path = cosmo-plugins
+	url = https://github.com/cosmoloom-ai/cosmo-plugins.git

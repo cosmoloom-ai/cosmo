@@ -1,0 +1,36 @@
+# Devin CLI.
+agent = "devin"
+names = ["devin-cli", "devin cli"]
+revision = "2026.12.11"
+
+[[rule]]
+id = "directory-trust"
+state = "blocked"
+rank = 90
+shows = true
+in = "tail(8)"
+when = 'has "do you trust the authors of this directory?"'
+
+[[rule]]
+id = "permission"
+state = "blocked"
+rank = 85
+shows = true
+in = "tail(8)"
+when = 'has "approve once" and has "esc cancel"'
+
+[[rule]]
+id = "running-tools"
+state = "working"
+rank = 60
+shows = true
+in = "tail(8)"
+when = '(has "running tools" and has "esc to interrupt") or has "guide devin while it works"'
+
+[[rule]]
+id = "prompt"
+state = "idle"
+rank = 40
+shows = true
+in = "tail(8)"
+when = 'line /^\s*❭/ and not has "esc to interrupt"'
