@@ -17,7 +17,9 @@ struct Host {
 }
 
 impl Render for Host {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // As the app's root does every frame.
+        crate::ui::webview::begin_frame(false, cx);
         div().size_full().flex().children(self.names.iter().map(|n| div().size(px(200.)).relative().child(surface(n, *n))))
     }
 }
@@ -302,5 +304,56 @@ fn a_dark_scrim_is_painted() {
     let quads = v.update(|window, _| window.painted_quads());
     let scrim = quads.iter().filter_map(|q| q.background.as_solid()).find(|c| c.l == 0. && (c.a - colour.a).abs() < 0.01);
     assert!(scrim.is_some(), "the scrim is in the frame: {:?}", quads.iter().map(|q| q.background).collect::<Vec<_>>());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const MENU_TIP: &str = r#"
+import { div } from "gpui-kit";
+import { Surface } from "../lib/surface.js";
+import { float, hit } from "../lib/kit.js";
+export default class M extends Surface {
+  render() {
+    const c = this.state("count");
+    const p = this.theme().colors;
+    return div()
+      .size_full()
+      .child(hit("tab").size(40).tooltip("A tab"))
+      .when(c.n > 0, (d) => d.child(float("ctx", hit("ctx-menu").w(80).h(60).bg(p.raised), { x: 100, y: 100 })));
+  }
+}
+"#;
+
+/// While a menu is open, the hover label of something outside it waits
+/// (a tab's label must not cover the tab's own context menu); with the
+/// menu closed it shows.
+#[test]
+fn hover_labels_wait_while_a_menu_is_open() {
+    let dir = scripts(&[("menu_tip", MENU_TIP)]);
+    let (mut v, counter) = open(&dir, vec!["menu_tip"]);
+    assert!(has(&mut v, "tab"));
+    v.update(|_, cx| {
+        counter.update(cx, |c, cx| {
+            c.n = 1;
+            cx.notify();
+        })
+    });
+    assert!(has(&mut v, "ctx-menu"), "the menu is open");
+    let at = v.debug_bounds("tab").unwrap().center();
+    v.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+    v.executor().advance_clock(std::time::Duration::from_millis(800));
+    assert!(!has(&mut v, "jsui-tooltip"), "no label over the open menu");
+    // Closed: the label shows.
+    v.update(|_, cx| {
+        counter.update(cx, |c, cx| {
+            c.n = 0;
+            cx.notify();
+        })
+    });
+    assert!(!has(&mut v, "ctx-menu"));
+    v.simulate_mouse_move(gpui_kit::point(px(300.), px(300.)), None, gpui_kit::Modifiers::none());
+    frame(&mut v);
+    v.simulate_mouse_move(at, None, gpui_kit::Modifiers::none());
+    v.executor().advance_clock(std::time::Duration::from_millis(800));
+    assert!(has(&mut v, "jsui-tooltip"), "the label shows once the menu is closed");
     let _ = std::fs::remove_dir_all(dir);
 }

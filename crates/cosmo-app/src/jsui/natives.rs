@@ -34,6 +34,15 @@ fn color(p: &HostValue, key: &str) -> Option<Hsla> {
     })
 }
 
+/// A hover label that shows nothing (one that would cover an open menu).
+struct NoTip;
+
+impl Render for NoTip {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
+
 pub fn register(cx: &mut App) {
     // An agent's logo: `{ agent: "<agent id>", size }`.
     bridge::native(cx, "agent_glyph", |p, _, _, cx| match cosmo_core::providers::AgentKind::from_id(&text(p, "agent")) {
@@ -74,6 +83,11 @@ pub fn register(cx: &mut App) {
             .inset_0()
             .when(!tip.is_empty(), |d| {
                 d.tooltip(move |window, cx| {
+                    // A menu is open elsewhere (this element's own context
+                    // menu, say): the label would cover it.
+                    if crate::ui::webview::outside_menu(window.mouse_position()) {
+                        return cx.new(|_| NoTip).into();
+                    }
                     let tip = tip.clone();
                     gpui_kit::component::tooltip::Tooltip::element(move |_, _| div().debug_selector(|| "jsui-tooltip".into()).child(tip.clone())).build(window, cx)
                 })
@@ -100,7 +114,8 @@ pub fn register(cx: &mut App) {
         crate::ui::webview::note_cover();
         let priority = opt(p, "priority").unwrap_or(2.) as usize;
         let place = anchored().snap_to_window_with_margin(px(8.));
-        let body = div().children(children);
+        // Where it is: hover labels outside it wait until it closes.
+        let body = div().relative().children(children).child(canvas(|bounds, _, _| crate::ui::webview::note_menu(bounds), |_, _, _, _| {}).absolute().inset_0());
         match (opt(p, "x"), opt(p, "y")) {
             (Some(x), Some(y)) => deferred(place.position(point(px(x), px(y))).child(body)).with_priority(priority).into_any_element(),
             // A zero-height line in the column places it.
