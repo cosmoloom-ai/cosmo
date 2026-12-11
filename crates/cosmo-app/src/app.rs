@@ -1195,10 +1195,9 @@ impl CosmoApp {
             self.close_overlay(window, cx);
             return;
         }
+        // The script takes the keyboard when it opens.
         let v = cx.new(KeymapHelp::new);
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &KeymapEvent, window, cx| this.close_overlay(window, cx)));
-        let h = v.read(cx).focus_target();
-        window.focus(&h, cx);
         self.overlay = Some(Overlay::Keymap(v));
         cx.notify();
     }
