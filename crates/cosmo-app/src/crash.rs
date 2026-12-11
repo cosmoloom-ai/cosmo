@@ -3,9 +3,12 @@
 //! system, thread, message, backtrace and the end of the log) to
 //! `crash-report.txt` in the config folder. On the next start the app
 //! offers it: copy it for a GitHub issue or open its folder. Nothing is
-//! uploaded.
+//! uploaded. The dialog is drawn by the UI script `ui/surfaces/crash.js`.
 
+use crate::i18n::t;
+use crate::state::AppState;
 use cosmo_core::config::AppConfig;
+use gpui_kit::*;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -57,9 +60,32 @@ pub fn dismiss() {
     }
 }
 
+/// The crash report dialog, over the whole window: copy the report, show
+/// its file, or dismiss it (`done` runs once it is dismissed).
+pub fn dialog(path: PathBuf, text: String, state: Entity<AppState>, done: impl Fn(&mut Window, &mut App) + 'static, window: &Window) -> AnyElement {
+    let panic = text.lines().find(|l| l.starts_with("panic:")).unwrap_or_default().to_string();
+    let size = window.viewport_size();
+    let surface = crate::jsui::surface("crash", "crash-surface")
+        .props(serde_json::json!({ "panic": panic }))
+        .on("dismiss", move |_, window, cx| {
+            dismiss();
+            done(window, cx);
+        })
+        .on("folder", move |_, _, cx| crate::ui::system::reveal(&path, cx))
+        .on("copy", move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            state.update(cx, |s, cx| {
+                s.toast(t("crash.copied"), false);
+                cx.notify();
+            });
+        });
+    deferred(anchored().position(point(px(0.), px(0.))).child(div().w(size.width).h(size.height).child(surface))).with_priority(3).into_any_element()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
+    // Not `super::*`: GPUI's `test` macro would shadow Rust's `#[test]`.
+    use super::report;
 
     #[test]
     fn the_report_names_the_panic_and_ends_with_the_log() {

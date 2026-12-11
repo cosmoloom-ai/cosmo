@@ -21,7 +21,7 @@ use crate::places::git::GitPlace;
 use crate::places::project::ProjectPlace;
 use crate::places::terminal::TerminalPlace;
 use crate::shell::sidebar::{Sidebar, SidebarEvent};
-use crate::shell::{breadcrumb, inbox_button, logo, window_controls};
+use crate::shell::{StripEvent, StripProps, logo};
 use crate::state::{AppState, GitView, HubTab, LaunchOpts, Place, ProjectView, UiRequest};
 use crate::theme::{self, pal};
 use crate::ui::motion;
@@ -424,6 +424,19 @@ impl CosmoApp {
     #[cfg(test)]
     pub fn state(&self) -> Entity<AppState> {
         self.state.clone()
+    }
+
+    /// The notification history (headless UI tests).
+    #[cfg(test)]
+    pub fn history(&self) -> Entity<History> {
+        self.history.clone()
+    }
+
+    /// Offer a crash report as a start after a crash does (headless UI tests).
+    #[cfg(test)]
+    pub fn offer_crash(&mut self, path: PathBuf, text: String, cx: &mut Context<Self>) {
+        self.crash = Some((path, text));
+        cx.notify();
     }
 
     /// Developer aid for screenshots: `COSMO_START_PAGE=plan|diagrams|git|…`,
@@ -1195,10 +1208,9 @@ impl CosmoApp {
             self.close_overlay(window, cx);
             return;
         }
+        // The script takes the keyboard when it opens.
         let v = cx.new(KeymapHelp::new);
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &KeymapEvent, window, cx| this.close_overlay(window, cx)));
-        let h = v.read(cx).focus_target();
-        window.focus(&h, cx);
         self.overlay = Some(Overlay::Keymap(v));
         cx.notify();
     }
@@ -1480,8 +1492,7 @@ impl CosmoApp {
             window.focus(&this.focus_handle, cx);
             cx.notify();
         }));
-        let h = v.read(cx).focus_target();
-        window.focus(&h, cx);
+        // The script takes the keyboard when it opens.
         self.bell = Some(v);
         cx.notify();
     }
@@ -1597,10 +1608,9 @@ impl CosmoApp {
         if !self.has_ws(cx) {
             return;
         }
+        // The script takes the keyboard when it opens.
         let v = cx.new(|cx| PortsPanel::new(self.status.clone(), self.state.clone(), cx));
         self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &PortsEvent, window, cx| this.close_overlay(window, cx)));
-        let h = v.read(cx).focus_target();
-        window.focus(&h, cx);
         self.overlay = Some(Overlay::Ports(v));
         cx.notify();
     }
@@ -1829,53 +1839,6 @@ impl CosmoApp {
         }
     }
 
-    /// Crash report dialog: the last run crashed; copy the local
-    /// report for a GitHub issue, or open its folder. Nothing is uploaded.
-    fn crash_dialog(&self, path: PathBuf, text: String, cx: &Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let first = text.lines().find(|l| l.starts_with("panic:")).unwrap_or_default().to_string();
-        overlay(cx)
-            .child(div().id("crash-scrim").absolute().inset_0())
-            .child(
-                div().pt(px(140.)).child(
-                    modal(cx)
-                        .id("crash")
-                        .w(px(520.))
-                        .child(modal_header(
-                            t("crash.title"),
-                            Some(ico(IconName::TriangleAlert, 16., p.st_err).into_any_element()),
-                            None,
-                            icon_button_sized("crash-close", IconName::X, t("common.close"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| {
-                                crate::crash::dismiss();
-                                this.crash = None;
-                                cx.notify();
-                            })),
-                            cx,
-                        ))
-                        .child(col().px(px(20.)).py(px(14.)).gap(px(10.)).child(div().text_size(px(13.)).text_color(p.fg2).child(t("crash.body"))).child(code(first, cx)))
-                        .child(modal_footer(
-                            btn("crash-folder", t("crash.show_file"), Btn::Ghost, false, cx).on_click(move |_, _, cx| crate::ui::system::reveal(&path, cx)),
-                            row()
-                                .gap(px(8.))
-                                .child(btn("crash-dismiss", t("crash.dismiss"), Btn::Secondary, false, cx).on_click(cx.listener(|this, _, _, cx| {
-                                    crate::crash::dismiss();
-                                    this.crash = None;
-                                    cx.notify();
-                                })))
-                                .child(btn("crash-copy", t("crash.copy"), Btn::Primary, false, cx).on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                                    this.state.update(cx, |s, cx| {
-                                        s.toast(t("crash.copied"), false);
-                                        cx.notify();
-                                    });
-                                }))),
-                            cx,
-                        )),
-                ),
-            )
-            .into_any_element()
-    }
-
     // ---- places ------------------------------------------------------------
 
     /// A file a terminal link named: in the code viewer at its line when it
@@ -1970,7 +1933,7 @@ impl CosmoApp {
         col()
             .size_full()
             .bg(p.backdrop)
-            .child(row().id("welcome-strip").h(px(40.)).flex_none().child(div().flex_1().h_full().window_control_area(WindowControlArea::Drag)).child(div().pr(px(8.)).child(window_controls(window, cx))))
+            .child(crate::shell::strip(StripProps { welcome: true, ..Default::default() }, window, |_, _, _| {}))
             .child(
                 col()
                     .flex_1()
@@ -2062,35 +2025,27 @@ impl CosmoApp {
         )
     }
 
+    /// The strip over the sheet (`ui/surfaces/strip.js`).
     fn strip(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        // Open items of every workspace, not only the one on screen.
-        let count = self.state.read(cx).inbox_total();
-        row()
-            .id("strip")
-            .h(px(40.))
-            .flex_none()
-            .gap(px(8.))
-            // Only the empty part drags the window (like the title bar): on Windows a drag area
-            // is the OS caption, which takes the click before any button inside it sees it.
-            .when(self.sidebar_hidden, |d| {
-                // Fades in where the sidebar was.
-                d.child(motion::enter(
-                    row()
-                        .flex_none()
-                        .gap(px(8.))
-                        .child(div().pl(px(8.)).child(logo(24., cx)))
-                        .child(icon_button_sized("show-side", IconName::PanelLeft, t("sidebar.show"), 28., 14., cx).on_click(cx.listener(|this, _, _, cx| this.set_sidebar_hidden(false, cx)))),
-                    "strip-side-in",
-                    -8.,
-                    0.,
-                    motion::BASE,
-                ))
-            })
-            .child(div().id("strip-drag").flex_1().min_w_0().h_full().flex().items_center().window_control_area(WindowControlArea::Drag).child(breadcrumb(self.crumbs(cx), cx)))
-            .child(crate::notices::bell(self.history.read(cx).unread(), self.bell.is_some(), cx).on_click(cx.listener(|this, _, window, cx| this.toggle_notifications(&ToggleNotifications, window, cx))))
-            .child(inbox_button(count, self.inbox, cx).on_click(cx.listener(|this, _, window, cx| this.toggle_inbox(&ToggleInbox, window, cx))))
-            .child(window_controls(window, cx))
-            .into_any_element()
+        let props = StripProps {
+            welcome: false,
+            crumbs: self.crumbs(cx),
+            side_hidden: self.sidebar_hidden,
+            side_toggles: self.side_toggles,
+            unread: self.history.read(cx).unread(),
+            bell_open: self.bell.is_some(),
+            // Open items of every workspace, not only the one on screen.
+            inbox: self.state.read(cx).inbox_total(),
+            inbox_open: self.inbox,
+        };
+        let me = cx.entity().downgrade();
+        crate::shell::strip(props, window, move |ev, window, cx| {
+            let _ = me.update(cx, |this, cx| match ev {
+                StripEvent::ShowSidebar => this.set_sidebar_hidden(false, cx),
+                StripEvent::Bell => this.toggle_notifications(&ToggleNotifications, window, cx),
+                StripEvent::Inbox => this.toggle_inbox(&ToggleInbox, window, cx),
+            });
+        })
     }
 
     /// The toasts over the page (`ui/surfaces/toasts.js`): sessions that
@@ -2186,7 +2141,7 @@ impl Render for CosmoApp {
                 .children(toasts);
             // The Inbox slides in from the right edge.
             let show_status = self.state.read(cx).prefs.status_bar;
-            let bell_panel = self.bell.clone().map(|b| div().absolute().top(px(44.)).right(px(56.)).child(motion::enter(div().child(b), "bell-in", 0., -6., motion::BASE)));
+            let bell_panel = self.bell.clone().map(|b| div().absolute().top(px(44.)).right(px(56.)).child(b));
             let me = cx.entity().downgrade();
             let drawer = self.inbox.then(|| {
                 div().absolute().top(px(40.)).right(px(8.)).bottom(px(8.)).child(crate::jsui::surface("inbox", "inbox").on("close", move |_, window, cx| {
@@ -2291,7 +2246,22 @@ impl Render for CosmoApp {
         let trust_ask = self.trust_queue.first().cloned().and_then(|(root, code, n)| self.trust_dialog(root, code, n, window, cx));
         let quit_ask = self.quit_ask.map(|quit| self.quit_dialog(quit, window, cx));
         let quit_all_ask = self.quit_all_ask.then(|| self.quit_all_dialog(window, cx));
-        let crash_ask = self.crash.clone().map(|(path, text)| self.crash_dialog(path, text, cx));
+        let me = cx.entity().downgrade();
+        let crash_ask = self.crash.clone().map(|(path, text)| {
+            crate::crash::dialog(
+                path,
+                text,
+                self.state.clone(),
+                move |window, cx| {
+                    let _ = me.update(cx, |this, cx| {
+                        this.crash = None;
+                        window.focus(&this.focus_handle, cx);
+                        cx.notify();
+                    });
+                },
+                window,
+            )
+        });
         div()
             .id("cosmo-root")
             .track_focus(&self.focus_handle)

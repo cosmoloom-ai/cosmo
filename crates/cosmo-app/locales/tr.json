@@ -2065,5 +2065,6 @@
   "shortcut.save_file": "Dosyayı kaydet",
   "shortcut.word_wrap": "Satır kaydırmayı aç/kapat",
   "shortcut.copy_relative_path": "Göreli yolu kopyala",
-  "shortcut.markdown_preview": "Markdown önizleme / kaynak"
+  "shortcut.markdown_preview": "Markdown önizleme / kaynak",
+  "status.port_one": "1 port"
 }

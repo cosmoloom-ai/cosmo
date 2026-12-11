@@ -1,17 +1,20 @@
-//! The status bar under the sheet (``): the selected
-//! session's context use and usage-limit reset (from the chat), the
-//! workspace's listening ports (Ports panel, opened from here), the
-//! keep-awake toggle (coffee segment) and a slot for an update pill.
-//! Settings › Appearance › Status bar hides it.
+//! The status bar under the sheet: the selected session's context use and
+//! usage-limit reset (from the chat), the workspace's listening ports
+//! (Ports panel, opened from here), the keep-awake toggle (coffee segment)
+//! and a slot for an update pill. Settings › Appearance › Status bar hides
+//! it.
+//!
+//! Drawn by the UI scripts `ui/surfaces/status_bar.js` and
+//! `ui/surfaces/ports.js`. Rust keeps the logic: the port scan, the `ports`
+//! topic and the `ports.*` actions.
 
 use crate::i18n::{t, tf};
+use crate::jsui::bridge;
 use crate::state::AppState;
-use crate::theme::pal;
-use crate::ui::*;
 use cosmo_core::awake::KeepAwake;
 use cosmo_core::ports::WorkspacePort;
-use gpui_kit::assets::IconName;
 use gpui_kit::*;
+use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -68,6 +71,10 @@ impl StatusBar {
             return;
         };
         self.scanning = true;
+        if now {
+            // The Ports panel shows that a look is under way.
+            cx.notify();
+        }
         let r2 = root.clone();
         let job = crate::ui::blocking(cx, move || cosmo_core::ports::attribute(cosmo_core::ports::listeners(), &workspace_folders(&r2)));
         cx.spawn(async move |this, cx| {
@@ -81,31 +88,33 @@ impl StatusBar {
         })
         .detach();
     }
+}
 
-    fn segment(id: &'static str, icon: IconName, text: String, on: bool, cx: &App) -> Stateful<Div> {
-        let p = pal(cx);
-        div()
-            .id(id)
-            .h(px(22.))
-            .px(px(8.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(5.))
-            .rounded(px(5.))
-            .cursor_pointer()
-            .text_size(px(11.))
-            .text_color(if on { p.accent_text } else { p.fg3 })
-            .hover(|s| s.bg(p.hover))
-            .child(ico(icon, 12., if on { p.accent_text } else { p.fg3 }))
-            .child(text)
-    }
+/// What the status bar shows (`ui/surfaces/status_bar.js`).
+#[derive(Serialize)]
+struct BarProps {
+    /// The selected session's context use, in percent.
+    usage: Option<u32>,
+    /// When its usage limit resets (clock time).
+    limit: Option<String>,
+    pill: Option<String>,
+    /// The updater's pill text.
+    update: Option<String>,
+    /// "12% · 340 MB": Cosmo and its sessions.
+    resources: Option<String>,
+    ports: usize,
+    awake: Awake,
+}
+
+#[derive(Serialize)]
+struct Awake {
+    text: String,
+    on: bool,
 }
 
 impl Render for StatusBar {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_ports(false, cx);
-        let p = pal(cx);
         let (awake_pref, usage, limit) = {
             let s = self.state.read(cx);
             let run = s.current_run().map(|r| r.id.clone());
@@ -120,58 +129,36 @@ impl Render for StatusBar {
             KeepAwake::Agent => t("status.awake_agent"),
             KeepAwake::Off => t("status.awake_off"),
         };
-        let awake = Self::segment("sb-awake", IconName::Coffee, awake_text, held, cx).on_click(cx.listener(|this, _, _, cx| {
-            this.state.update(cx, |s, cx| {
-                s.prefs.keep_awake = if s.prefs.keep_awake == KeepAwake::Off { KeepAwake::On } else { KeepAwake::Off };
-                s.save_prefs();
-                cx.notify();
-            });
-        }));
-        let n = self.ports.len();
-        let ports_text = if n == 0 { t("status.no_ports") } else { tf("status.ports", &[("n", &n.to_string())]) };
-        let ports = Self::segment("sb-ports", IconName::Plug, ports_text, n > 0, cx).on_click(cx.listener(|_, _, _, cx| cx.emit(StatusEvent::OpenPorts)));
-        // Resource Manager segment: a click opens it.
-        let resources = crate::overlays::resources::last_reading().map(|(cpu, mem)| {
-            Self::segment("sb-resources", IconName::Cpu, format!("{cpu:.0}% \u{b7} {}", cosmo_core::resources::human_memory(mem)), false, cx)
-                .on_click(|_, window, cx| window.dispatch_action(Box::new(crate::overlays::resources::ShowResources), cx))
-        });
-        row()
-            .id("status-bar")
-            .h(px(26.))
-            .flex_none()
-            .px(px(6.))
-            .gap(px(2.))
-            .text_color(p.fg3)
-            .when_some(usage, |d, u| {
-                let pct = (u.fraction() * 100.0).round() as u32;
-                d.child(Self::segment("sb-usage", IconName::Gauge, tf("status.context", &[("pct", &pct.to_string())]), false, cx))
+        let update = crate::updater::get(cx).and_then(|u| u.read(cx).pill());
+        let action = update.as_ref().map(|(_, a)| *a);
+        let props = BarProps {
+            usage: usage.map(|u| (u.fraction() * 100.0).round() as u32),
+            limit: limit.map(cosmo_core::session::limits::clock),
+            pill: self.pill.as_ref().map(|p| p.to_string()),
+            update: update.map(|(text, _)| text),
+            resources: crate::overlays::resources::last_reading().map(|(cpu, mem)| format!("{cpu:.0}% \u{b7} {}", cosmo_core::resources::human_memory(mem))),
+            ports: self.ports.len(),
+            awake: Awake { text: awake_text, on: held },
+        };
+        let (st, me) = (self.state.clone(), cx.entity().downgrade());
+        crate::jsui::surface("status_bar", "status-bar")
+            .props(props)
+            .on("awake", move |_, _, cx| {
+                st.update(cx, |s, cx| {
+                    s.prefs.keep_awake = if s.prefs.keep_awake == KeepAwake::Off { KeepAwake::On } else { KeepAwake::Off };
+                    s.save_prefs();
+                    cx.notify();
+                });
             })
-            .when_some(limit, |d, at| d.child(Self::segment("sb-limit", IconName::Clock, tf("status.limit_resets", &[("time", &cosmo_core::session::limits::clock(at))]), false, cx)))
-            .child(div().flex_1())
-            .when_some(self.pill.clone(), |d, pill| d.child(div().px(px(8.)).h(px(20.)).rounded_full().bg(p.accent_soft).text_color(p.accent_text).text_size(px(11.)).flex().items_center().child(pill)))
-            // Update pill: "Restart to update" once one is ready (`updater`).
-            .when_some(crate::updater::get(cx).and_then(|u| u.read(cx).pill()), |d, (text, action)| {
-                d.child(
-                    div()
-                        .id("sb-update")
-                        .px(px(8.))
-                        .h(px(20.))
-                        .rounded_full()
-                        .bg(p.accent_soft)
-                        .text_color(p.accent_text)
-                        .text_size(px(11.))
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .cursor_pointer()
-                        .child(ico(IconName::Download, 11., p.accent_text))
-                        .child(text)
-                        .on_click(move |_, window, cx| crate::updater::pill_click(action, window, cx)),
-                )
+            .on("ports", move |_, _, cx| {
+                let _ = me.update(cx, |_, cx| cx.emit(StatusEvent::OpenPorts));
             })
-            .children(resources)
-            .child(ports)
-            .child(awake)
+            .on("resources", |_, window, cx| window.dispatch_action(Box::new(crate::overlays::resources::ShowResources), cx))
+            .on("update", move |_, window, cx| {
+                if let Some(a) = action {
+                    crate::updater::pill_click(a, window, cx);
+                }
+            })
     }
 }
 
@@ -181,101 +168,94 @@ pub enum PortsEvent {
 
 impl EventEmitter<PortsEvent> for PortsPanel {}
 
-/// Ports panel: the workspace's listening ports with Open (in the
-/// browser) and Stop (the process).
+/// Ports panel (`ui/surfaces/ports.js`): the workspace's listening ports
+/// with Open (in the browser) and Stop (the process).
 pub struct PortsPanel {
-    bar: Entity<StatusBar>,
-    state: Entity<AppState>,
-    focus: FocusHandle,
-    _sub: Subscription,
+    _bar: Entity<StatusBar>,
+}
+
+/// One port, ready to show (the `ports` topic).
+#[derive(Serialize, PartialEq)]
+struct PortRow {
+    port: u16,
+    process: String,
+    /// "main checkout" or the worktree's folder name.
+    owner: String,
+    /// The folder the process was matched by.
+    matched: String,
+    pid: Option<u32>,
+    url: String,
+}
+
+#[derive(Serialize, PartialEq)]
+struct PortsSnapshot {
+    rows: Vec<PortRow>,
+    /// A look is under way.
+    scanning: bool,
+}
+
+fn ports_snapshot(bar: &StatusBar, s: &AppState) -> PortsSnapshot {
+    let root = s.ws.as_ref().map(|w| w.root.clone());
+    let rows = bar
+        .ports
+        .iter()
+        .map(|wp| {
+            let l = &wp.listener;
+            let owner = match &root {
+                Some(r) if cosmo_core::git::same_path(r, &wp.owner) => t("ports.main"),
+                _ => wp.owner.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
+            };
+            PortRow { port: l.port, process: l.process.clone(), owner, matched: wp.matched.to_string(), pid: l.pid, url: l.url() }
+        })
+        .collect();
+    PortsSnapshot { rows, scanning: bar.scanning }
+}
+
+#[derive(Deserialize)]
+struct OpenUrl {
+    url: String,
+}
+
+#[derive(Deserialize)]
+struct Stop {
+    pid: u32,
+}
+
+/// Publish the `ports` topic and the `ports.*` actions.
+fn register(bar: &Entity<StatusBar>, state: &Entity<AppState>, cx: &mut App) {
+    let (b, st) = (bar.clone(), state.clone());
+    bridge::topic(cx, "ports", move |cx| ports_snapshot(b.read(cx), st.read(cx)));
+    bridge::watch(cx, "ports", bar);
+    bridge::action(cx, "ports.open", |o: OpenUrl, _, cx| cx.open_url(&o.url));
+    let (b, st) = (bar.clone(), state.clone());
+    bridge::action(cx, "ports.stop", move |o: Stop, _, cx| {
+        let res = cosmo_core::ports::stop(o.pid);
+        st.update(cx, |s, cx| {
+            match res {
+                Ok(()) => s.toast(tf("ports.stopped", &[("pid", &o.pid.to_string())]), false),
+                Err(e) => s.toast(format!("{e:#}"), true),
+            }
+            cx.notify();
+        });
+        b.update(cx, |b, cx| b.refresh_ports(true, cx));
+    });
+    let b = bar.clone();
+    bridge::action(cx, "ports.refresh", move |(): (), _, cx| b.update(cx, |b, cx| b.refresh_ports(true, cx)));
 }
 
 impl PortsPanel {
     pub fn new(bar: Entity<StatusBar>, state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        let sub = cx.observe(&bar, |_, _, cx| cx.notify());
+        register(&bar, &state, cx);
         bar.update(cx, |b, cx| b.refresh_ports(true, cx));
-        Self { bar, state, focus: cx.focus_handle(), _sub: sub }
-    }
-
-    pub fn focus_target(&self) -> FocusHandle {
-        self.focus.clone()
+        Self { _bar: bar }
     }
 }
 
 impl Render for PortsPanel {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = pal(cx);
-        let root = self.state.read(cx).ws.as_ref().map(|w| w.root.clone());
-        let ports = self.bar.read(cx).ports.clone();
-        let rows: Vec<AnyElement> = ports
-            .iter()
-            .enumerate()
-            .map(|(i, wp)| {
-                let l = &wp.listener;
-                let url = l.url();
-                let pid = l.pid;
-                let owner = match &root {
-                    Some(r) if cosmo_core::git::same_path(r, &wp.owner) => t("ports.main"),
-                    _ => wp.owner.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(),
-                };
-                let state = self.state.clone();
-                let bar = self.bar.clone();
-                row()
-                    .h(px(40.))
-                    .px(px(14.))
-                    .gap(px(10.))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(div().w(px(54.)).font_family(crate::fonts::MONO).text_size(px(13.)).text_color(p.fg).child(l.port.to_string()))
-                    .child(
-                        col()
-                            .flex_1()
-                            .min_w_0()
-                            .child(div().text_size(px(12.)).text_color(p.fg).truncate().child(if l.process.is_empty() { t("ports.unknown_process") } else { l.process.clone() }))
-                            .child(div().text_size(px(11.)).text_color(p.fg3).truncate().child(format!("{owner} \u{b7} {} \u{b7} pid {}", wp.matched, pid.map(|p| p.to_string()).unwrap_or_else(|| "-".into())))),
-                    )
-                    .child(icon_button_sized(("port-open", i), IconName::ExternalLink, t("ports.open"), 26., 13., cx).on_click(move |_, _, cx| cx.open_url(&url)))
-                    .when_some(pid, |d, pid| {
-                        d.child(icon_button_sized(("port-stop", i), IconName::SquareStop, t("ports.stop"), 26., 13., cx).on_click(move |_, _, cx| {
-                            let res = cosmo_core::ports::stop(pid);
-                            state.update(cx, |s, cx| {
-                                match res {
-                                    Ok(()) => s.toast(tf("ports.stopped", &[("pid", &pid.to_string())]), false),
-                                    Err(e) => s.toast(format!("{e:#}"), true),
-                                }
-                                cx.notify();
-                            });
-                            bar.update(cx, |b, cx| b.refresh_ports(true, cx));
-                        }))
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        let empty = rows.is_empty();
-        let bar = self.bar.clone();
-        modal(cx)
-            .id("ports")
-            .w(px(560.))
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|_, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    cx.emit(PortsEvent::Close);
-                }
-            }))
-            .child(modal_header(
-                t("ports.title"),
-                Some(ico(IconName::Plug, 16., p.accent_text).into_any_element()),
-                Some(icon_button_sized("ports-refresh", IconName::RefreshCw, t("ports.refresh"), 28., 14., cx).on_click(move |_, _, cx| bar.update(cx, |b, cx| b.refresh_ports(true, cx))).into_any_element()),
-                icon_button_sized("ports-close", IconName::X, t("common.close"), 28., 14., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(PortsEvent::Close))),
-                cx,
-            ))
-            .child(
-                div()
-                    .id("ports-list")
-                    .max_h(px(420.))
-                    .overflow_y_scroll()
-                    .when(empty, |d| d.child(div().p(px(20.)).text_size(px(13.)).text_color(p.fg3).child(t("ports.none"))))
-                    .children(rows),
-            )
+        let me = cx.entity().downgrade();
+        crate::jsui::surface("ports", "ports").on("close", move |_, _, cx| {
+            let _ = me.update(cx, |_, cx| cx.emit(PortsEvent::Close));
+        })
     }
 }
