@@ -60,49 +60,56 @@ export default class Notebook extends Surface {
   toolbar(s, th, cx) {
     const p = th.colors;
     const pyMenu = s.py_menu && s.py_menu.length ? floatMenu(this, cx, "nb-py-menu", s.py_menu.map((py, i) => menuRow(`nb-py-${i}`, null, py.label, p, { trail: null, selected: py.on }).on_click(() => this.do("py", { i }))), 260, th, () => this.do("py_close"), { priority: 3 }) : null;
-    return row()
-      .h(36)
-      .flex_none()
-      .px(12)
+    // The actions wrap onto a second line in a narrow pane (a 1000 px
+    // window with the sidebar open) instead of being squeezed or cut; the
+    // kernel's status and the Python picker keep their place on the right.
+    const actions = row()
+      .flex_1()
+      .min_w_0()
+      .flex_wrap()
       .gap(4)
-      .border_b_1()
-      .border_color(p.sheet_line)
-      .overflow_hidden()
       .child(btnIcon("nb-run-all", "play", t("nb.run_all"), "ghost", true, th).on_click(() => this.do("run_all")))
       .child(iconButton("nb-interrupt", "square", t("nb.interrupt"), 28, 13, p, () => this.do("interrupt")))
       .child(iconButton("nb-restart", "refresh-cw", t("nb.restart"), 28, 14, p, () => this.do("restart")))
       .child(btn("nb-clear", t("nb.clear_outputs"), "ghost", true, th).on_click(() => this.do("clear")))
       .child(vsep(p))
       .child(btnIcon("nb-add-code", "plus", t("nb.code"), "ghost", true, th).on_click(() => this.do("add", { code: true })))
-      .child(btnIcon("nb-add-md", "plus", t("nb.markdown"), "ghost", true, th).on_click(() => this.do("add", { code: false })))
-      .child(div().flex_1())
-      .child(row().gap(6).min_w(0).flex_shrink(1).text_size(12).text_color(p.fg3).whitespace_nowrap().child(dot(p[s.tone] ?? p.fg4, 7)).child(div().min_w_0().truncate().child(s.status)).tooltip(s.status))
+      .child(btnIcon("nb-add-md", "plus", t("nb.markdown"), "ghost", true, th).on_click(() => this.do("add", { code: false })));
+    const status = row().gap(6).min_w_0().max_w(200).text_size(12).text_color(p.fg3).whitespace_nowrap().child(dot(p[s.tone] ?? p.fg4, 7)).child(div().min_w_0().truncate().child(s.status)).tooltip(s.status);
+    const python = col()
+      .flex_none()
       .child(
-        col()
-          .flex_shrink(1)
+        probe(div().id("nb-python"), "nb-python")
+          .h(28)
           .min_w(90)
-          .child(
-            probe(div().id("nb-python"), "nb-python")
-              .h(28)
-              .max_w(220)
-              .px(10)
-              .flex()
-              .flex_row()
-              .items_center()
-              .gap(6)
-              .rounded(6)
-              .cursor_pointer()
-              .text_size(12)
-              .text_color(p.fg)
-              .shadow([{ x: 0, y: 0, blur: 0, spread: 1, color: p.line_strong }])
-              .hover((d) => d.bg(p.hover))
-              .child(div().min_w_0().truncate().child(s.py_label))
-              .child(ico("chevron-down", 12, p.fg4))
-              .tooltip(s.py_label)
-              .on_click(() => this.do("py_menu")),
-          )
-          .when(!!pyMenu, (d) => d.child(pyMenu)),
-      );
+          .max_w(220)
+          .px(10)
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(6)
+          .rounded(6)
+          .cursor_pointer()
+          .text_size(12)
+          .text_color(p.fg)
+          .shadow([{ x: 0, y: 0, blur: 0, spread: 1, color: p.line_strong }])
+          .hover((d) => d.bg(p.hover))
+          .child(div().flex_1().min_w_0().truncate().child(s.py_label))
+          .child(ico("chevron-down", 12, p.fg4))
+          .tooltip(s.py_label)
+          .on_click(() => this.do("py_menu")),
+      )
+      .when(!!pyMenu, (d) => d.child(pyMenu));
+    return row()
+      .min_h(36)
+      .flex_none()
+      .px(12)
+      .py(4)
+      .gap(12)
+      .border_b_1()
+      .border_color(p.sheet_line)
+      .child(actions)
+      .child(row().flex_none().max_w("45%").gap(10).child(status).child(python));
   }
 
   banners(s, th) {
