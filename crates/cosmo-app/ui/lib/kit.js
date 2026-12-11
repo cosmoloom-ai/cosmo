@@ -88,6 +88,9 @@ export function withTip(el, text) {
  *   `setField`);
  * - `placeholder`, `masked`, `h` (height of one line, 32), `id` (selector
  *   on the field's box, for the UI tests);
+ * - `look: "bare"`: text only, in the text style around it (`size`
+ *   "large" | "small"), for a dialog's title or query line; `prefix`: a
+ *   leading icon in the framed look ("search", "pencil");
  * - `multiline` with `rows` (3) and `max_rows` (it grows between them),
  *   `submit_on_enter`;
  * - `autofocus`, `select_all` (when it appears), `focus` (any value: it
@@ -123,6 +126,9 @@ export function field(view, key, opts = {}) {
     autofocus: !!opts.autofocus,
     select_all: !!opts.select_all,
     escape: !!opts.onEscape,
+    look: opts.look ?? "",
+    size: opts.size ?? "",
+    prefix: opts.prefix ?? "",
   });
   return opts.id ? probe(div().w_full().relative(), opts.id).child(el) : el;
 }

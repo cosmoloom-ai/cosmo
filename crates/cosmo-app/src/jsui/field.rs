@@ -12,10 +12,14 @@
 //! * `focus` — any value: the field takes the keyboard whenever it changes;
 //! * `placeholder`, `masked`, `h` (one line's height), `multiline` with
 //!   `rows`/`max_rows` (it grows between them) and `submit_on_enter`;
-//! * `escape` — the script handles Escape: it goes no further.
+//! * `escape` — the script handles Escape: it goes no further;
+//! * `look` "bare" — text only, in the text style around it (`size`
+//!   "large" / "small"); `prefix` — a leading icon in the framed look
+//!   ("search", "pencil").
 
 use super::bridge;
 use super::values::{to_host, to_json};
+use gpui_kit::component::Sizable as _;
 use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::*;
 use gpui_shell::HostValue;
@@ -166,6 +170,16 @@ impl Field {
     }
 }
 
+/// The icons a field may lead with (`prefix`).
+fn icon_named(name: &str) -> Option<gpui_kit::assets::IconName> {
+    use gpui_kit::assets::IconName as I;
+    Some(match name {
+        "search" => I::Search,
+        "pencil" => I::Pencil,
+        _ => return None,
+    })
+}
+
 /// `{ kind: "field", sid, key, ... }` (see the module docs).
 pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElement {
     let sid = num(p, "sid").unwrap_or(0.) as u64;
@@ -196,7 +210,36 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
     let focused = edit.focus_handle(cx).is_focused(window);
     let pal = crate::theme::pal(cx);
     let body = match &edit {
-        Edit::Line(s) => crate::ui::text_field(s, focused, cx).h(px(num(p, "h").unwrap_or(32.))),
+        // Text only (a dialog's title line, the palette's query): it takes
+        // the text style around it; `size` "large" for a dialog's query.
+        Edit::Line(s) if text(p, "look") == "bare" => {
+            let input = gpui_kit::component::input::Input::new(s).appearance(false);
+            let input = match text(p, "size").as_str() {
+                "large" => input.large(),
+                "small" => input.small(),
+                _ => input,
+            };
+            div().w_full().min_w_0().child(input)
+        }
+        Edit::Line(s) => {
+            let h = px(num(p, "h").unwrap_or(32.));
+            match icon_named(&text(p, "prefix")) {
+                // A leading icon (a search field), brighter with the keyboard.
+                Some(n) => div()
+                    .h(h)
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .rounded(px(6.))
+                    .bg(if pal.dark { pal.bg_sunk } else { pal.sheet })
+                    .shadow(if focused { pal.focus_ring() } else { pal.ring(pal.line_strong) })
+                    .child(crate::ui::ico(n, 13., if focused { pal.fg2 } else { pal.fg3 }))
+                    .child(div().flex_1().min_w_0().child(gpui_kit::component::input::Input::new(s).appearance(false).small())),
+                None => crate::ui::text_field(s, focused, cx).h(h),
+            }
+        }
         Edit::Area(s) => div()
             .flex()
             .flex_col()
