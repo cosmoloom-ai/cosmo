@@ -14,8 +14,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, agentGlyph, btnIcon, col, crewGlyph, cutText, empty, enter, field, fieldText, hit, ico, menuRow, probe, row, sectionLabel, seg, segmented, statusDot, toggle, withTip } from "../lib/kit.js";
-import { count, pick, toggleMenu, view, viewMenu } from "../lib/places.js";
+import { BASE, agentGlyph, btnIcon, col, crewGlyph, cutText, empty, enter, field, fieldText, hit, ico, menuRow, probe, row, sectionLabel, seg, statusDot, toggle, withTip } from "../lib/kit.js";
+import { count, pick, tabStrip, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 const TABS = [
   ["sessions", "hub-t-sessions", "hub.sessions"],
@@ -45,12 +45,14 @@ export default class Agents extends Surface {
     const s = this.props();
     if (!s.tab) return div();
 
-    let tabs = segmented(p);
+    const segs = [];
     for (const [tab, id, key] of TABS) {
       if (s.fixed && tab !== s.tab) continue;
       const n = tab === "sessions" ? s.n_runs : tab === "crews" ? s.crews.length : 0;
-      tabs = tabs.child(seg(id, t(key), s.tab === tab, th).when(n > 0, (d) => d.child(count(n, p))).on_click(() => this.emit("tab", { tab })));
+      segs.push(seg(id, t(key), s.tab === tab, th).when(n > 0, (d) => d.child(count(n, p))).on_click(() => this.emit("tab", { tab })));
     }
+    const on = TABS.filter(([tab]) => !s.fixed || tab === s.tab).findIndex(([tab]) => tab === s.tab);
+    const tabs = tabStrip("hub-tabs-strip", on, segs);
     let action;
     if (s.tab === "crews") action = btnIcon("hub-new-crew", "users", t("crew.new"), "secondary", true, th).on_click(() => this.emit("new_crew"));
     else if (s.tab === "automations") action = btnIcon("hub-new-automation", "plus", t("automations.new"), "primary", true, th).on_click(() => this.emit("new_automation"));
@@ -65,7 +67,8 @@ export default class Agents extends Surface {
       .gap(8)
       .border_b_1()
       .border_color(p.sheet_line)
-      .child(div().flex_1().min_w_0().overflow_x_scrollbar().id("hub-tabs").child(tabs))
+      // The tabs scroll sideways in a narrow window; the chosen one stays in sight.
+      .child(tabs)
       .child(row().flex_none().gap(8).child(action));
 
     let body;
