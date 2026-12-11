@@ -21,6 +21,7 @@ pub enum QuickOpenEvent {
 impl EventEmitter<QuickOpenEvent> for QuickOpenView {}
 
 pub struct QuickOpenView {
+    root: PathBuf,
     /// The query as typed (the script's field reports it).
     query: String,
     /// What the app focuses when it opens (the field takes over).
@@ -37,9 +38,26 @@ pub struct QuickOpenView {
 impl QuickOpenView {
     pub fn new(root: PathBuf, files: Arc<Vec<String>>, history: Vec<String>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         crate::overlays::task_natives::register(cx);
-        let mut this = Self { query: String::new(), focus: cx.focus_handle(), files: files.clone(), ignored: Arc::new(vec![]), history, results: vec![], selected: 0, query_gen: 0 };
+        let mut this = Self { root, query: String::new(), focus: cx.focus_handle(), files, ignored: Arc::new(vec![]), history, results: vec![], selected: 0, query_gen: 0 };
         this.refresh(cx);
-        // The ignored files, listed in the background for the second pass.
+        this.list_ignored(cx);
+        this
+    }
+
+    /// The checkout's files arrived (Quick Open was opened before the Code
+    /// place had listed them): the list follows.
+    pub fn set_files(&mut self, files: Arc<Vec<String>>, cx: &mut Context<Self>) {
+        if Arc::ptr_eq(&files, &self.files) {
+            return;
+        }
+        self.files = files;
+        self.refresh(cx);
+        self.list_ignored(cx);
+    }
+
+    /// The ignored files, listed in the background for the second pass.
+    fn list_ignored(&mut self, cx: &mut Context<Self>) {
+        let (root, files) = (self.root.clone(), self.files.clone());
         let job = blocking(cx, move || {
             let shown: std::collections::HashSet<String> = files.iter().cloned().collect();
             files::list_ignored(&root, &shown, files::LIST_LIMIT)
@@ -53,7 +71,6 @@ impl QuickOpenView {
             }
         })
         .detach();
-        this
     }
 
     pub fn input_focus(&self, cx: &App) -> FocusHandle {
