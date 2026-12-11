@@ -104,8 +104,9 @@ The places and Project pages are surfaces too: `agents` (with the tabs `tasks`, 
 headers and frames, priority badges, counts, grids, and the menu state a page keeps on its view:
 `toggleMenu`, `pick`, `select`, `viewMenu`), their natives in `places/natives.rs`: `place_view` (a
 Rust view inside a page: Project's open view, Git's Changes, a tab of the Agents page),
-`place_text` (selectable text), `place_image`, `place_person` and `place_focus` (where the keyboard
-goes back to when a dialog closes). Heavy views stay native: `diagram_canvas` (paints and
+`place_text` (selectable text), `place_image`, `place_person`, `place_focus` (where the keyboard
+goes back to when a dialog closes) and `place_tabs` (a page's tabs, `tabStrip` in `places.js`: the
+kit's segmented box scrolling sideways in a narrow page, the chosen tab always in sight). Heavy views stay native: `diagram_canvas` (paints and
 edits a diagram; the script lays its tool strip, zoom pill and ask bar over it), `screens_canvas` (the
 web view's area) and `git_diff`. Long lists are virtual (`uniform_list`: Activity, Git history) and
 come from topics (`activity`, `history`, `git`) so they are built once per change, not per frame.
@@ -204,7 +205,8 @@ nothing re-renders nothing, and a change re-renders only the surfaces that read 
 Built in (`jsui/natives.rs`): `agent_glyph`, `crew_glyph`, `clamp` (text cut after N lines with an
 ellipsis), `shield` (swallows the mouse over its parent, Rust's `occlude`), `float_marker` and `cover`
 (web views make room / hide), `float` (its children in a layer over the window: just under what
-precedes it in a column, just over it with `up`, or at `{ x, y }`; `priority` orders layers),
+precedes it in a column, just over it with `up`, or at `{ x, y }`; a menu with no room below opens
+over its trigger, `above` px up, never covering it; `priority` orders layers),
 `layer` (its children over the whole window, sized as it: dialogs), `dots` (the working dots, with
 a label), `tip` (a tooltip) and `field` (a text field, `jsui/field.rs`). Every surface's menus,
 pickers, dialogs and busy markers use these through the kit (`float`, `floatMenu`, `layer`,
@@ -216,8 +218,9 @@ A native may wrap script children. The sidebar's (`shell/sidebar/natives.rs`) sh
 gpui-shell has no script API for: `side_frame` (a box whose width follows a drag of its edge
 without re-rendering the script) and `side_drag` (drag source and drop target around a row).
 Settings' (`overlays/settings/natives.rs`): `set_frame` (the dialog's box: its size, the resize
-edges and corner, Escape, and the keyboard when the field that had it goes away) and `set_view` (a
-Rust view inside a pane).
+edges and corner, Escape, and the keyboard when the field that had it goes away), `set_nav` (the
+sections' column, scrolled to the chosen section when it or the column's height changes) and
+`set_view` (a Rust view inside a pane).
 
 The task overlays (`overlays/task_natives.rs`) add `task_focus` (a dialog's focus handle: what the
 app focuses when it opens, before its text field is drawn, and where the keyboard goes when a field
