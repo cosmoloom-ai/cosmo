@@ -15,7 +15,7 @@ import { Scrollbar, v_virtual_list } from "gpui-base";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { SEMIBOLD, col, field, ico, probe, row, withAlpha } from "../lib/kit.js";
-import { iconBtn } from "../lib/places.js";
+import { iconBtn } from "../lib/work.js";
 
 const FILE_H = 26;
 const MATCH_H = 24;

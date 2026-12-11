@@ -18,7 +18,7 @@ import { Scrollbar } from "gpui-base";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { btn, btnIcon, col, dot, empty, ico, probe, row, withAlpha } from "../lib/kit.js";
-import { iconBtn, menuRow, placeMenu, vsep } from "../lib/places.js";
+import { iconBtn, menuRow, placeMenu, vsep } from "../lib/work.js";
 
 export default class Notebook extends Surface {
   do(op, args) {

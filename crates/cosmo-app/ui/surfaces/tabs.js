@@ -21,7 +21,7 @@ import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { BASE, QUICK, btn, col, empty, enter, fade, field, ico, probe, row, shield, withAlpha } from "../lib/kit.js";
 import { view } from "../lib/tasks.js";
-import { detailLine, iconBtn, menuLabel, menuRow, menuSep, placeHeader, placeMenu, terminal, titleText } from "../lib/places.js";
+import { detailLine, iconBtn, menuLabel, menuRow, menuSep, placeHeader, placeMenu, terminal, titleText } from "../lib/work.js";
 
 export default class Tabs extends Surface {
   do(op, args) {

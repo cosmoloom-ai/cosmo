@@ -11,7 +11,7 @@ import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { BASE, SEMIBOLD, col, enter, ico, probe, row, shield } from "../lib/kit.js";
-import { iconBtn, terminal } from "../lib/places.js";
+import { iconBtn, terminal } from "../lib/work.js";
 
 export default class FloatingTerminal extends Surface {
   do(op, args) {

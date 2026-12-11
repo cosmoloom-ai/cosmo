@@ -22,7 +22,7 @@ import { Surface } from "../lib/surface.js";
 import { BASE, MEDIUM, QUICK, SEMIBOLD, btn, btnIcon, col, empty, enter, fade, field, fieldText, ico, modal, probe, row, sectionLabel, seg, segmented, shield, statusDot, withAlpha } from "../lib/kit.js";
 import { agentGlyph, crewGlyph, labeled, view } from "../lib/tasks.js";
 import { kbd } from "../lib/shell.js";
-import { iconBtn, menuLabel, menuRow, menuSep, placeMenu, strong, vsep } from "../lib/places.js";
+import { iconBtn, menuLabel, menuRow, menuSep, placeMenu, strong, vsep } from "../lib/work.js";
 
 const ROW = 29;
 
