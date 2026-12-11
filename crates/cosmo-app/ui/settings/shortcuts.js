@@ -9,9 +9,7 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { btn, col, hit, row, sectionLabel, tag } from "../lib/kit.js";
-import { kbd } from "../lib/shell.js";
-import { tipButton } from "../lib/forms.js";
+import { btn, col, hit, iconButton, kbd, row, sectionLabel, tag } from "../lib/kit.js";
 
 export function render(ctx) {
   const { view, th, p, show } = ctx;
@@ -24,7 +22,7 @@ export function render(ctx) {
     .gap(8)
     .border_b_1()
     .border_color(p.line)
-    .child(div().flex_1().min_w_0().text_size(12).line_height("17px").text_color(p.fg3).whitespace_normal().child(t("keys.intro")))
+    .child(div().flex_1().min_w_0().text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(t("keys.intro")))
     .child(btn("keys-reveal", t("keys.show_file"), "ghost", true, th).on_click(() => act("reveal")))
     .child(btn("keys-reset-all", t("keys.reset_all"), "secondary", true, th).on_click(() => act("reset_all")));
   const problems = s.problems.map((d) =>
@@ -34,7 +32,7 @@ export function render(ctx) {
       .gap(8)
       .items_start()
       .child(tag(t(d.error ? "keys.error" : "keys.warning"), d.error ? "err" : "info", p))
-      .child(div().flex_1().min_w_0().text_size(12).line_height("17px").text_color(p.fg2).whitespace_normal().child(d.message)),
+      .child(div().flex_1().min_w_0().text_size(12).line_height("18px").text_color(p.fg2).whitespace_normal().child(d.message)),
   );
   const rows = [];
   for (const g of s.groups) {
@@ -68,8 +66,8 @@ export function render(ctx) {
               .gap(4)
               .flex_none()
               .child(keys)
-              .when(r.custom, (d) => d.child(tipButton(`reset-${r.id}`, "rotate-ccw", t("keys.reset"), 24, 12, p, () => act("reset", { id: r.id }))))
-              .child(tipButton(`unbind-${r.id}`, "x", t("keys.remove"), 24, 12, p, () => act("unbind", { id: r.id }))),
+              .when(r.custom, (d) => d.child(iconButton(`reset-${r.id}`, "rotate-ccw", t("keys.reset"), 24, 12, p, () => act("reset", { id: r.id }))))
+              .child(iconButton(`unbind-${r.id}`, "x", t("keys.remove"), 24, 12, p, () => act("unbind", { id: r.id }))),
           ),
       );
     }
@@ -91,6 +89,6 @@ export function render(ctx) {
   return col()
     .child(head)
     .children(problems)
-    .when(!!s.note, (d) => d.child(div().px(24).py(6).text_size(12).line_height("17px").text_color(s.note.bad ? p.st_err : p.st_done).whitespace_normal().child(s.note.text)))
+    .when(!!s.note, (d) => d.child(div().px(24).py(6).text_size(12).line_height("18px").text_color(s.note.bad ? p.st_err : p.st_done).whitespace_normal().child(s.note.text)))
     .children(rows);
 }

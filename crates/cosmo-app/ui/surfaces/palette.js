@@ -9,9 +9,8 @@ import { div } from "gpui-kit";
 import { Scrollbar, VirtualListScrollHandle, v_virtual_list } from "gpui-base";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { col, field, ico, modal, probe, row, sectionLabel, statusDot } from "../lib/kit.js";
-import { agentGlyph, focusPoint } from "../lib/tasks.js";
-import { kbd } from "../lib/shell.js";
+import { agentGlyph, col, field, ico, kbd, modal, probe, row, sectionLabel, statusDot } from "../lib/kit.js";
+import { focusPoint } from "../lib/tasks.js";
 
 const HEAD = 32;
 const ROW = 36;
@@ -180,7 +179,7 @@ export default class Palette extends Surface {
           .child(div().flex_shrink(0).max_w(380).truncate().text_size(13).text_color(p.fg).child(r.label))
           .child(div().flex_1().min_w_0().truncate().text_size(12).text_color(p.fg3).child(r.detail)),
       )
-      .when(!!r.glyph, (d) => d.child(agentGlyph(r.key, r.glyph ?? "", 16)))
+      .when(!!r.glyph, (d) => d.child(agentGlyph(r.glyph ?? "", 16, r.key)))
       .when(!!r.hint, (d) => d.child(r.kbd ? kbd(r.hint, th) : div().flex_none().text_size(12).text_color(p.fg3).child(r.hint)))
       .on_click(() => this.do("pick", { ix: r.ix }));
   }

@@ -11,8 +11,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { btnIcon, col, field, hit, iconButton, row, seg, segmented } from "../lib/kit.js";
-import { agentGlyph, busy, cut, selectable, toggleRow } from "../lib/places.js";
+import { agentGlyph, btnIcon, busy, col, cutText, field, hit, iconButton, row, seg, segmented, toggleRow } from "../lib/kit.js";
+import { selectable } from "../lib/places.js";
 
 export default class History extends Surface {
   render(_cx) {
@@ -82,7 +82,7 @@ export default class History extends Surface {
       .hover((d) => d.bg(p.hover))
       .when(r.open, (d) => d.bg(p.active))
       .child(div().size(20).flex_none().flex().items_center().justify_center().child(agentGlyph(r.agent, 16)))
-      .child(col().flex_1().min_w_0().child(cut(r.title, p)).child(div().truncate().text_size(12).text_color(p.fg3).child(r.sub)))
+      .child(col().flex_1().min_w_0().child(cutText(r.title, p)).child(div().truncate().text_size(12).text_color(p.fg3).child(r.sub)))
       .child(div().w(52).flex_none().text_right().text_size(12).text_color(p.fg3).child(r.ago))
       .on_click(() => this.emit("toggle", { path: r.path }));
     if (!r.open) return head;

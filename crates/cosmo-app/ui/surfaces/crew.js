@@ -8,8 +8,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, field, hit, ico, modal, modalFooter, probe, row } from "../lib/kit.js";
-import { Menus, agentGlyph, badgeTile, float, focusPoint, iconBtn, iconTip, menuItem, menuLabel, popMenu, selectBox, tip, withAlpha } from "../lib/tasks.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, col, field, float, hit, ico, iconButton, menuLabel, menuRow, Menus, modal, modalFooter, popMenu, probe, row, selectBox, withAlpha } from "../lib/kit.js";
+import { badgeTile, focusPoint } from "../lib/tasks.js";
 
 /** Column widths: role, then the selects (agent, model, effort, access, workspace). */
 const W = [120, 160, 112, 100, 140, 156];
@@ -57,7 +57,7 @@ export default class Crew extends Surface {
               cx,
               `crew-tpl-${this.menus.seq}`,
               s.templates.map((tpl) =>
-                menuItem(`tpl-${tpl.id}`, tpl.label, false, p).on_click((_e, cx) => {
+                menuRow(`tpl-${tpl.id}`, null, tpl.label, p).on_click((_e, cx) => {
                   this.menus.close(cx);
                   this.do("template", { id: tpl.id });
                 }),
@@ -102,7 +102,7 @@ export default class Crew extends Surface {
       )
       .child(div().flex_1())
       .child(templates)
-      .child(iconTip("crew-close", "x", t("common.close"), 28, 14, p, () => this.do("close")));
+      .child(iconButton("crew-close", "x", t("common.close"), 28, 14, p, () => this.do("close")));
 
     const seats = col().children(s.seats.map((seat, ix) => this.seat(seat, ix, th, cx)));
     seats.child(row().px(20).py(8).child(btnIcon("crew-add", "plus", t("crew.add_member"), "ghost", true, th).on_click(() => this.do("add"))));
@@ -141,17 +141,14 @@ export default class Crew extends Surface {
   badge(s, th, cx) {
     const p = th.colors;
     const tone = s.tones[s.tone];
-    const button = tip(
-      "crew-badge",
-      t("crew.badge"),
-      hit("crew-badge")
-        .rounded(8)
-        .p(2)
-        .cursor_pointer()
-        .hover((d) => d.bg(p.hover))
-        .child(badgeTile(s.icons[s.icon], tone, 24, th))
-        .on_click((_e, cx) => this.menus.toggle("badge", cx)),
-    );
+    const button = hit("crew-badge")
+      .rounded(8)
+      .p(2)
+      .cursor_pointer()
+      .hover((d) => d.bg(p.hover))
+      .child(badgeTile(s.icons[s.icon], tone, 24, th))
+      .on_click((_e, cx) => this.menus.toggle("badge", cx))
+      .tooltip(t("crew.badge"));
     const icons = row()
       .flex_wrap()
       .gap(4)
@@ -212,7 +209,7 @@ export default class Crew extends Surface {
     const width = W[c + 1];
     const menu = () => {
       const items = options.map((o, i) =>
-        menuItem(idOf(o, i), o.label, o.selected, p, o.lead ? o.lead() : null).on_click((_e, cx) => {
+        menuRow(idOf(o, i), null, o.label, p, { selected: o.selected, lead: o.lead ? o.lead() : null }).on_click((_e, cx) => {
           this.menus.close(cx);
           pick(o, i);
         }),
@@ -237,7 +234,7 @@ export default class Crew extends Surface {
           .font_weight(SEMIBOLD)
           .text_color(p.fg)
           .child(field(this, `crew-role-${this.props().generation}-${ix}`, { look: "bare", size: "small", weight: SEMIBOLD, value: seat.role, placeholder: t("crew.role_placeholder"), onChange: (text) => this.do("role", { ix, text }) }));
-    const agents = seat.agents.map((a) => ({ ...a, lead: () => agentGlyph(`sa-${ix}-${a.id}`, a.id, 14) }));
+    const agents = seat.agents.map((a) => ({ ...a, lead: () => agentGlyph(a.id, 14, `sa-${ix}-${a.id}`) }));
     const wsIcon = seat.worktree ? "git-branch" : "folder";
     const wsLabel = t(seat.worktree ? "crew.own_worktree" : "crew.shared");
     const workspace = seat.lead
@@ -256,22 +253,19 @@ export default class Crew extends Surface {
           cx,
         )
       : row().w(W[5]).flex_none().h(32).px(10).gap(8).text_size(13).text_color(p.fg3).child(ico(wsIcon, 14, p.fg4)).child(div().min_w_0().truncate().child(wsLabel));
-    const note = tip(
-      `note-${ix}`,
-      t("crew.instructions"),
-      hit(`note-${ix}`)
-        .size(28)
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(6)
-        .cursor_pointer()
-        .when(seat.show_note, (d) => d.bg(p.accent_soft))
-        .when(!seat.show_note, (d) => d.hover((h) => h.bg(p.hover)))
-        .child(ico("file-text", 14, seat.show_note ? p.accent_text : p.fg3))
-        .on_click(() => this.do("note", { ix })),
-    );
+    const note = hit(`note-${ix}`)
+      .size(28)
+      .flex_none()
+      .flex()
+      .items_center()
+      .justify_center()
+      .rounded(6)
+      .cursor_pointer()
+      .when(seat.show_note, (d) => d.bg(p.accent_soft))
+      .when(!seat.show_note, (d) => d.hover((h) => h.bg(p.hover)))
+      .child(ico("file-text", 14, seat.show_note ? p.accent_text : p.fg3))
+      .on_click(() => this.do("note", { ix }))
+      .tooltip(t("crew.instructions"));
     return col()
       .px(20)
       .py(8)
@@ -282,13 +276,13 @@ export default class Crew extends Surface {
         row()
           .gap(8)
           .child(role)
-          .child(this.cell(ix, 0, seat.agent_label, agentGlyph(`cell-${ix}-agent`, seat.agent, 14), agents, (o) => `sa-${ix}-${o.id}`, (o) => this.do("agent", { ix, id: o.id }), th, cx))
+          .child(this.cell(ix, 0, seat.agent_label, agentGlyph(seat.agent, 14, `cell-${ix}-agent`), agents, (o) => `sa-${ix}-${o.id}`, (o) => this.do("agent", { ix, id: o.id }), th, cx))
           .child(this.cell(ix, 1, seat.model_label, null, seat.models, (o) => `sm-${ix}-${o.id}`, (o) => this.do("model", { ix, id: o.id }), th, cx))
           .child(this.cell(ix, 2, seat.effort_label, null, seat.efforts, (o) => `se-${ix}-${o.id}`, (_o, i) => this.do("effort", { ix, e: i }), th, cx))
           .child(this.cell(ix, 3, seat.access_label, ico("shield", 14, p.fg3), seat.access, (o) => `sp-${ix}-${o.id}`, (_o, i) => this.do("access", { ix, p: i }), th, cx))
           .child(workspace)
           .child(note)
-          .when(!seat.lead, (d) => d.child(iconTip(`rm-${ix}`, "x", t("common.remove"), 28, 14, p, () => this.do("remove", { ix })))),
+          .when(!seat.lead, (d) => d.child(iconButton(`rm-${ix}`, "x", t("common.remove"), 28, 14, p, () => this.do("remove", { ix })))),
       )
       .when(seat.show_note, (d) =>
         d.child(
@@ -330,7 +324,7 @@ export default class Crew extends Surface {
           .child(ico(icon, 12, p.fg2))
           .child(label),
       )
-      .child(iconBtn(`${id}-m`, "minus", "", 22, 12, p).on_click(() => this.do(op, { d: -1 })))
-      .child(iconBtn(`${id}-p`, "plus", "", 22, 12, p).on_click(() => this.do(op, { d: 1 })));
+      .child(iconButton(`${id}-m`, "minus", "", 22, 12, p).on_click(() => this.do(op, { d: -1 })))
+      .child(iconButton(`${id}-p`, "plus", "", 22, 12, p).on_click(() => this.do(op, { d: 1 })));
   }
 }

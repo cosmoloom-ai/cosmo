@@ -8,8 +8,8 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { MEDIUM, col, hit, row } from "../lib/kit.js";
-import { intro, matches, segs, srow, swatch, toggle } from "../lib/forms.js";
+import { MEDIUM, col, hit, row, segs, toggle } from "../lib/kit.js";
+import { intro, matches, srow, swatch } from "../lib/forms.js";
 
 /** "language" is also found by the word in other languages. */
 const LANGUAGE_WORDS = "language langue idioma sprache dil";

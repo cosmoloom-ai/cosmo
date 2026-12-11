@@ -9,8 +9,8 @@
 
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
-import { MEDIUM, QUICK, btn, btnIcon, col, enter, fade, hit, ico, iconButton, row, shield, withAlpha, withTip } from "../lib/kit.js";
-import { card, chip, floatMenu, kbd, mitem, mlabel, scrollBox, selText } from "../lib/session.js";
+import { MEDIUM, QUICK, btn, btnIcon, card, chip, col, enter, fade, floatMenu, hit, ico, iconButton, kbd, menuLabel, menuRow, row, shield, withAlpha, withTip } from "../lib/kit.js";
+import { scrollBox, selText } from "../lib/session.js";
 import { checklist } from "./chat.js";
 
 /** The composer block for model `c` (the session surface is `view`). */
@@ -21,10 +21,10 @@ export function composer(view, cx, c, th) {
   const op = (name, payload) => view.op(name, payload);
   const menus = view.menus;
   const chipMenu = (key, m, label, icon, items) => {
-    const trigger = chip(`c-${key}`, label, icon, false, th).text_size(fs - 1).h(chipH).on_click((_e, cx) => menus.toggle(key, cx));
+    const trigger = chip(`c-${key}`, label, icon, false, th.colors).text_size(fs - 1).h(chipH).on_click((_e, cx) => menus.toggle(key, cx));
     // Its menu opens upwards, over the chip (at the window's bottom).
     return col()
-      .when(menus.is(key), (d) => d.child(floatMenu(view, cx, `c-${key}`, [mlabel(m.hint, p), ...items], 220, th, (cx) => menus.close(cx), { up: true })))
+      .when(menus.is(key), (d) => d.child(floatMenu(view, cx, `c-${key}`, [menuLabel(m.hint, p), ...items], 220, th, (cx) => menus.dismiss(cx), { up: true })))
       .child(trigger);
   };
   const pick = (f) => (_e, cx) => {
@@ -37,7 +37,7 @@ export function composer(view, cx, c, th) {
         c.models,
         c.models.label,
         null,
-        c.models.items.map((m, i) => mitem(`cm-model-${i}`, m.label, m.on, th, pick(() => op("model", { id: m.id })))),
+        c.models.items.map((m, i) => menuRow(`cm-model-${i}`, null, m.label, th.colors, { selected: m.on }).on_click(pick(() => op("model", { id: m.id })))),
       )
     : null;
   const accessChip = chipMenu(
@@ -45,7 +45,7 @@ export function composer(view, cx, c, th) {
     c.access,
     c.access.label,
     "shield",
-    c.access.items.map((a, i) => mitem(`cm-access-${i}`, a.label, a.on, th, pick(() => op("access", { i })))),
+    c.access.items.map((a, i) => menuRow(`cm-access-${i}`, null, a.label, th.colors, { selected: a.on }).on_click(pick(() => op("access", { i })))),
   );
   const ring = c.ring
     ? withTip(row().id("ctx-ring").gap(4).px(6).h(24).rounded(6).text_size(11).text_color(p.fg3).hover((s) => s.bg(p.hover)), c.ring.tip)

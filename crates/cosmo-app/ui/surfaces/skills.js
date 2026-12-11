@@ -10,8 +10,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { SEMIBOLD, btn, btnIcon, clamp, col, empty, field, fieldText, hit, ico, row, seg, segmented, tag, withTip } from "../lib/kit.js";
-import { card, code, cut, dialog, focusAnchor, labeled, muted, page, toggle } from "../lib/places.js";
+import { SEMIBOLD, btn, btnIcon, card, clamp, code, col, cutText, dialog, empty, field, fieldText, hit, ico, labeled, muted, row, seg, segmented, tag, toggle, withTip } from "../lib/kit.js";
+import { focusAnchor, page } from "../lib/places.js";
 
 export default class Skills extends Surface {
   setup(cx) {
@@ -52,7 +52,7 @@ export default class Skills extends Surface {
           row()
             .gap(10)
             .child(ico("puzzle", 16, pl.enabled ? p.accent : p.fg4))
-            .child(div().min_w_0().child(cut(pl.name, p, 14, p.fg).font_weight(SEMIBOLD)))
+            .child(div().min_w_0().child(cutText(pl.name, p, 14, p.fg).font_weight(SEMIBOLD)))
             .child(code(`v${pl.version}`, th))
             .child(pl.built_in ? tag(t("plugins.built_in"), "accent", p) : tag(t("plugins.this_project"), "info", p))
             .child(div().flex_1())
@@ -76,14 +76,14 @@ export default class Skills extends Surface {
     const elsewhere = card(th)
       .p(16)
       .gap(10)
-      .child(div().text_size(13.5).font_weight(SEMIBOLD).text_color(p.fg).child(t("plugins.add")))
+      .child(div().text_size(14).font_weight(SEMIBOLD).text_color(p.fg).child(t("plugins.add")))
       .child(muted(t("plugins.in_settings"), p))
       .child(row().child(btnIcon("open-plugin-settings", "settings", t("plugins.open_settings"), "secondary", false, th).on_click(() => this.emit("settings"))));
     const nameKey = `plugin-name-${s.plugin_n}`;
     const create = card(th)
       .p(16)
       .gap(10)
-      .child(div().text_size(13.5).font_weight(SEMIBOLD).text_color(p.fg).child(t("plugins.create")))
+      .child(div().text_size(14).font_weight(SEMIBOLD).text_color(p.fg).child(t("plugins.create")))
       .child(muted(t("plugins.create_hint"), p))
       .child(
         row()
@@ -118,7 +118,7 @@ export default class Skills extends Surface {
                 .child(
                   col()
                     .gap(4)
-                    .child(row().gap(8).child(ico("scroll-text", 14, p.fg3)).child(div().flex_1().min_w_0().child(cut(k.name, p))).child(tag(k.src, k.tone, p)))
+                    .child(row().gap(8).child(ico("scroll-text", 14, p.fg3)).child(div().flex_1().min_w_0().child(cutText(k.name, p))).child(tag(k.src, k.tone, p)))
                     .when(!!k.description, (d) => d.child(div().pl(22).child(clamp(`sk-d-${k.name}`, k.description, 2, { size: 11.5, line_height: 16, color: p.fg4 })))),
                 )
                 .on_click(() => this.emit("select", { name: k.name }));
@@ -141,7 +141,7 @@ export default class Skills extends Surface {
             .gap(8)
             .border_b_1()
             .border_color(p.line)
-            .child(div().text_size(13.5).font_weight(SEMIBOLD).text_color(p.fg).child(t("skills.edit")))
+            .child(div().text_size(14).font_weight(SEMIBOLD).text_color(p.fg).child(t("skills.edit")))
             .child(div().flex_1())
             .child(btn("cancel-skill", t("common.cancel"), "secondary", false, th).on_click(() => this.emit("cancel")))
             .child(btnIcon("save-skill", "check", t("common.save"), "primary", false, th).on_click(save)),
@@ -172,7 +172,7 @@ export default class Skills extends Surface {
             .gap(8)
             .border_b_1()
             .border_color(p.line)
-            .child(col().flex_1().min_w_0().child(cut(k.name, p, 14).font_weight(SEMIBOLD)).when(!!k.description, (d) => d.child(muted(k.description, p))))
+            .child(col().flex_1().min_w_0().child(cutText(k.name, p, 14).font_weight(SEMIBOLD)).when(!!k.description, (d) => d.child(muted(k.description, p))))
             .when(k.editable, (d) =>
               d
                 .child(btn("del-skill", t("common.delete"), "danger", false, th).on_click(() => this.emit("delete", { name: k.name })))
@@ -196,7 +196,7 @@ export default class Skills extends Surface {
             .flex_1()
             .min_h_0()
             .overflow_y_scrollbar()
-            .child(div().p(20).font_family(th.fonts.mono).text_size(12).line_height("19px").text_color(p.fg).whitespace_normal().child(k.body)),
+            .child(div().p(20).font_family(th.fonts.mono).text_size(12).line_height("20px").text_color(p.fg).whitespace_normal().child(k.body)),
         );
     } else {
       detail = empty("scroll-text", t("skills.pick"), t("skills.pick_hint"), p);

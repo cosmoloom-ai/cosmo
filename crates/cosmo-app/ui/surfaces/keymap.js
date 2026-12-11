@@ -8,8 +8,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { col, ico, modal, probe, row, sectionLabel } from "../lib/kit.js";
-import { closeButton, kbd, modalHeader } from "../lib/shell.js";
+import { closeButton, col, ico, kbd, modal, modalHeader, probe, row, sectionLabel } from "../lib/kit.js";
 
 export default class Keymap extends Surface {
   setup(cx) {

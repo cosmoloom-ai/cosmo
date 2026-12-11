@@ -10,16 +10,16 @@
 // Review branches.
 //
 // Rust draws the natives: the sidebar's box and resize edge
-// (`side_frame`), workspace drag and drop (`side_drag`), the floating
-// layers (`side_float`, `side_layer`), the fold chevron, the spinner and
-// repository logos. The text fields are the kit's `field` (Rust inputs the
+// (`side_frame`), workspace drag and drop (`side_drag`), the fold
+// chevron, the spinner and repository logos; menus and dialogs float in
+// the kit's layers. The text fields are the kit's `field` (Rust inputs the
 // script places); what is typed goes to Rust with `side.*_text` actions.
 
 import { div, svg } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, MEDIUM, QUICK, SEMIBOLD, SLOW, btn, clamp, col, dot, fade, field, hit, ico, iconButton, row, sectionLabel, withAlpha, withTip } from "../lib/kit.js";
-import { chip, floatMenu, kbd, mlabel, mono, mrow, msep, pill, sheet, statusMark, subRow } from "../lib/sidebar.js";
+import { BASE, MEDIUM, QUICK, SEMIBOLD, SLOW, agentGlyph, btn, clamp, col, crewGlyph, dialog, dot, fade, field, floatMenu, hit, ico, iconButton, kbd, menuLabel, menuRow, menuSep, mono, row, sectionLabel, subRow, withAlpha, withTip } from "../lib/kit.js";
+import { linkChip, pill, statusMark } from "../lib/sidebar.js";
 
 /** One row of the tree, and the 1 px between rows. */
 const ROW = 28;
@@ -335,7 +335,7 @@ export default class Sidebar extends Surface {
               .child(iconButton("side-filter", "list-filter", t("side.filter_menu"), 22, 12, p).when(filterOpen, (d) => d.bg(p.hover)).on_click((_e, cx) => this.toggleMenu({ kind: "filter" }, cx)))
               .when(count > 0, (d) =>
                 d.child(
-                  row().absolute().top(-2).right(-2).min_w(12).h(12).px(3).rounded(6).bg(p.count_bg).text_color(p.count_fg).text_size(9).justify_center().child(String(count)),
+                  row().absolute().top(-2).right(-2).min_w(12).h(12).px(3).rounded(6).bg(p.count_bg).text_color(p.count_fg).text_size(10).justify_center().child(String(count)),
                 ),
               ),
           )
@@ -371,25 +371,25 @@ export default class Sidebar extends Surface {
   }
 
   floating(cx, key, items, width, th, at) {
-    return floatMenu(this, cx, `${key}-${this.menu?.n ?? 0}`, items, width, th, (cx) => this.closeMenu(cx), at);
+    return floatMenu(this, cx, `${key}-${this.menu?.n ?? 0}`, items, width, th, (cx) => this.closeMenu(cx), { at });
   }
 
   filterMenu(s, th) {
     const p = th.colors;
-    const items = [mlabel(t("side.filter_hide"), p)];
+    const items = [menuLabel(t("side.filter_hide"), p)];
     s.hide_all.forEach((id, i) => {
-      items.push(mrow(`hide-${i}`, null, t(`side.hide_${id}`), th, { selected: s.hide.includes(id) }).on_click(() => this.act("side.hide", { key: id })));
+      items.push(menuRow(`hide-${i}`, null, t(`side.hide_${id}`), th.colors, { selected: s.hide.includes(id) }).on_click(() => this.act("side.hide", { key: id })));
     });
-    if (s.hide.length > 0) items.push(mrow("hide-clear", null, t("side.filter_clear"), th).on_click(() => this.act("side.hide_clear")));
-    items.push(msep(p), mlabel(t("side.agent_sort"), p));
+    if (s.hide.length > 0) items.push(menuRow("hide-clear", null, t("side.filter_clear"), th.colors).on_click(() => this.act("side.hide_clear")));
+    items.push(menuSep(p), menuLabel(t("side.agent_sort"), p));
     [["spaces", "side.sort_spaces"], ["priority", "side.sort_priority"]].forEach(([key, label], i) => {
-      items.push(mrow(`sort-${i}`, null, t(label), th, { selected: s.agent_sort === key }).on_click(() => this.act("side.sort", { key })));
+      items.push(menuRow(`sort-${i}`, null, t(label), th.colors, { selected: s.agent_sort === key }).on_click(() => this.act("side.sort", { key })));
     });
-    items.push(msep(p), mrow("symbols", null, t("side.status_symbols"), th, { selected: s.symbols }).on_click(() => this.act("side.symbols")));
+    items.push(menuSep(p), menuRow("symbols", null, t("side.status_symbols"), th.colors, { selected: s.symbols }).on_click(() => this.act("side.symbols")));
     // Card style: PR focused or Minimal worktree cards.
-    items.push(msep(p), mlabel(t("side.card_style"), p));
+    items.push(menuSep(p), menuLabel(t("side.card_style"), p));
     [["pr_focused", "side.card_pr_focused"], ["minimal", "side.card_minimal"]].forEach(([key, label], i) => {
-      items.push(mrow(`card-style-${i}`, null, t(label), th, { selected: s.card_style === key }).on_click(() => this.act("side.card_style", { key })));
+      items.push(menuRow(`card-style-${i}`, null, t(label), th.colors, { selected: s.card_style === key }).on_click(() => this.act("side.card_style", { key })));
     });
     return items;
   }
@@ -399,12 +399,12 @@ export default class Sidebar extends Surface {
     const p = th.colors;
     const recent = this.menu?.recent ?? [];
     const items = [];
-    if (recent.length > 0) items.push(mlabel(t("welcome.recent"), p));
+    if (recent.length > 0) items.push(menuLabel(t("welcome.recent"), p));
     recent.forEach((r, i) => {
-      items.push(withTip(mrow(`ws-recent-${i}`, "folder", r.name, th).on_click(this.pick(() => this.act("side.open_path", { root: r.path }))), r.path));
+      items.push(withTip(menuRow(`ws-recent-${i}`, "folder", r.name, th.colors).on_click(this.pick(() => this.act("side.open_path", { root: r.path }))), r.path));
     });
-    if (items.length > 0) items.push(msep(p));
-    items.push(mrow("ws-open", "folder-open", t("ws.open_folder"), th, { trail: kbd("Ctrl O", th) }).on_click(this.pick(() => this.act("side.cmd", { text: "open_folder" }))));
+    if (items.length > 0) items.push(menuSep(p));
+    items.push(menuRow("ws-open", "folder-open", t("ws.open_folder"), th.colors, { trail: kbd("Ctrl O", th) }).on_click(this.pick(() => this.act("side.cmd", { text: "open_folder" }))));
     return items;
   }
 
@@ -560,7 +560,7 @@ export default class Sidebar extends Surface {
       .rounded(4)
       .bg(p.bg_sunk)
       .child(ico(label.startsWith("WSL") ? "monitor" : "server", 10, p.fg3))
-      .child(div().min_w_0().truncate().text_size(10.5).text_color(p.fg3).child(label));
+      .child(div().min_w_0().truncate().text_size(11).text_color(p.fg3).child(label));
   }
 
   /** New session / terminal / worktree, own commands; right-click: the rest too. */
@@ -568,7 +568,7 @@ export default class Sidebar extends Surface {
     const p = th.colors;
     const m = this.menu;
     const root = w.root;
-    const back = (label) => mrow("wt-m-back", "chevron-left", label, th).on_click(this.sub(null));
+    const back = (label) => menuRow("wt-m-back", "chevron-left", label, th.colors).on_click(this.sub(null));
     if (m.full && m.sub === "color") {
       const swatches = row()
         .px(12)
@@ -588,57 +588,57 @@ export default class Sidebar extends Surface {
               .on_click(() => this.act("side.ws_color", { root, id: c })),
           ),
         );
-      return [back(t("side.badge_color")), msep(p), swatches];
+      return [back(t("side.badge_color")), menuSep(p), swatches];
     }
     if (m.full && m.sub === "setup") {
-      const items = [back(t("side.setup_policy")), msep(p)];
+      const items = [back(t("side.setup_policy")), menuSep(p)];
       this.snap.setup_policies.forEach((id, i) => {
-        items.push(mrow(`ws-m-setup-${i}`, null, t(`side.setup_${id}`), th, { selected: w.setup === id }).on_click(this.pick(() => this.act("side.setup_policy", { root, id }))));
+        items.push(menuRow(`ws-m-setup-${i}`, null, t(`side.setup_${id}`), th.colors, { selected: w.setup === id }).on_click(this.pick(() => this.act("side.setup_policy", { root, id }))));
       });
       return items;
     }
     const items = [
-      mrow("ws-m-session", "message-square", t("session.new"), th, { trail: kbd("Ctrl Shift T", th) }).on_click(this.pick(() => this.act("side.launch", { root, session: true }))),
-      mrow("ws-m-terminal", "square-terminal", t("term.new"), th, { trail: kbd("Ctrl Shift `", th) }).on_click(this.pick(() => this.act("side.open_shell", { root }))),
+      menuRow("ws-m-session", "message-square", t("session.new"), th.colors, { trail: kbd("Ctrl Shift T", th) }).on_click(this.pick(() => this.act("side.launch", { root, session: true }))),
+      menuRow("ws-m-terminal", "square-terminal", t("term.new"), th.colors, { trail: kbd("Ctrl Shift `", th) }).on_click(this.pick(() => this.act("side.open_shell", { root }))),
     ];
     // Worktrees need Git: a repository, or a folder inside one (which then
     // offers to open the repository).
     if (w.can_worktree) {
-      items.push(mrow("ws-m-worktree", "git-branch", t("sidebar.new_worktree"), th, { trail: kbd("Ctrl Shift N", th) }).on_click(this.pick(() => this.act("side.new_worktree", { root }))));
+      items.push(menuRow("ws-m-worktree", "git-branch", t("sidebar.new_worktree"), th.colors, { trail: kbd("Ctrl Shift N", th) }).on_click(this.pick(() => this.act("side.new_worktree", { root }))));
     }
     // programs.json entries with `run`, each in a new terminal here.
     const programs = m.programs ?? [];
     if (programs.length > 0) {
-      items.push(msep(p));
-      programs.forEach((label, i) => items.push(mrow(`ws-m-prog-${i}`, "square-terminal", label, th).on_click(this.pick(() => this.act("side.program", { root, id: String(i) })))));
+      items.push(menuSep(p));
+      programs.forEach((label, i) => items.push(menuRow(`ws-m-prog-${i}`, "square-terminal", label, th.colors).on_click(this.pick(() => this.act("side.program", { root, id: String(i) })))));
     }
     if (m.full) {
       // What the workspace is called and looks like, its folder and
       // worktrees, then put it away.
       items.push(
-        msep(p),
-        mrow("ws-m-rename", "pencil", t("side.rename"), th).on_click((_e, cx) => {
+        menuSep(p),
+        menuRow("ws-m-rename", "pencil", t("side.rename"), th.colors).on_click((_e, cx) => {
           this.rename("ws", { root }, w.name);
           cx.notify();
         }),
-        mrow("ws-m-icon", "sticker", t("side.repo_icon"), th).on_click((_e, cx) => {
+        menuRow("ws-m-icon", "sticker", t("side.repo_icon"), th.colors).on_click((_e, cx) => {
           this.rename("icon", { root }, w.icon);
           cx.notify();
         }),
-        subRow("ws-m-color", "palette", t("side.badge_color"), th).on_click(this.sub("color")),
-        msep(p),
-        mrow("ws-m-copy", "copy", t("side.copy_path"), th).on_click(this.pick(() => this.act("side.copy", { text: root }))),
+        subRow("ws-m-color", "palette", t("side.badge_color"), th.colors).on_click(this.sub("color")),
+        menuSep(p),
+        menuRow("ws-m-copy", "copy", t("side.copy_path"), th.colors).on_click(this.pick(() => this.act("side.copy", { text: root }))),
       );
       if (w.git) {
         items.push(
-          mrow("ws-m-externals", "eye", t("side.externals_title"), th).on_click(this.pick((cx) => this.openExternals(root, cx))),
-          subRow("ws-m-setup", "wrench", t("side.setup_policy"), th).on_click(this.sub("setup")),
+          menuRow("ws-m-externals", "eye", t("side.externals_title"), th.colors).on_click(this.pick((cx) => this.openExternals(root, cx))),
+          subRow("ws-m-setup", "wrench", t("side.setup_policy"), th.colors).on_click(this.sub("setup")),
         );
       }
       items.push(
-        msep(p),
-        mrow("ws-m-sleep", "moon", t("side.sleep"), th).on_click(this.pick(() => this.act("side.sleep", { root }))),
-        mrow("ws-m-close", "x", t("palette.close_ws"), th).on_click(this.pick(() => this.act("side.close_ws", { root }))),
+        menuSep(p),
+        menuRow("ws-m-sleep", "moon", t("side.sleep"), th.colors).on_click(this.pick(() => this.act("side.sleep", { root }))),
+        menuRow("ws-m-close", "x", t("palette.close_ws"), th.colors).on_click(this.pick(() => this.act("side.close_ws", { root }))),
       );
     }
     return items;
@@ -703,7 +703,7 @@ export default class Sidebar extends Surface {
           .shadow(th.shadows.pop)
           .children(
             r.suggestions.map(([code, emoji], i) =>
-              mrow(`sc-${i}`, null, `:${code}:`, th, { lead: div().w(18).flex_none().child(emoji) })
+              menuRow(`sc-${i}`, null, `:${code}:`, th.colors, { lead: div().w(18).flex_none().child(emoji) })
                 .h(26)
                 // The field gets the keyboard back after the pick.
                 .on_mouse_down("left", () => this.act("side.shortcode_press"))
@@ -867,7 +867,7 @@ export default class Sidebar extends Surface {
       .when(lane.pr_only != null, (d) => d.child(div().flex_none().child(`#${lane.pr_only}`)))
       .children(
         lane.links.map(([short, url], i) =>
-          withTip(chip(`wlink-${key}-${i}`, p)
+          withTip(linkChip(`wlink-${key}-${i}`, p)
               .child(short)
               .on_click((_e, cx) => {
                 cx.stop_propagation();
@@ -885,7 +885,7 @@ export default class Sidebar extends Surface {
 
   /** The pull request: number, draft or open, review state, checks (a click opens it). */
   prChip(c, p) {
-    return chip(`prchip-${c.number}-${c.url}`, p)
+    return linkChip(`prchip-${c.number}-${c.url}`, p)
       .child(ico("git-pull-request", 10, c.draft ? p.fg4 : p.st_done))
       .child(`#${c.number}`)
       .when(c.draft, (d) => d.child(div().text_color(p.fg4).child(t("side.pr_draft"))))
@@ -907,60 +907,60 @@ export default class Sidebar extends Surface {
     const root = w.root;
     const path = node.path;
     const paths = [path];
-    const back = (label) => mrow("wt-m-back", "chevron-left", label, th).on_click(this.sub(null));
+    const back = (label) => menuRow("wt-m-back", "chevron-left", label, th.colors).on_click(this.sub(null));
     const meta = (change) => this.pick(() => this.act("side.meta", { root, paths, change }));
     if (m.sub === "open_in") {
       const items = [back(t("side.open_in"))];
       const editors = m.data ?? [];
-      editors.forEach((e, i) => items.push(mrow(`open-in-${i}`, "app-window", e.label, th).on_click(this.pick(() => this.act("side.open_in", { root: path, id: e.id })))));
-      if (editors.length === 0) items.push(mlabel(t("side.no_editors"), p));
-      items.push(msep(p), mrow("wt-reveal", "folder-open", t("side.reveal"), th).on_click(this.pick(() => this.act("side.reveal", { root: path }))));
+      editors.forEach((e, i) => items.push(menuRow(`open-in-${i}`, "app-window", e.label, th.colors).on_click(this.pick(() => this.act("side.open_in", { root: path, id: e.id })))));
+      if (editors.length === 0) items.push(menuLabel(t("side.no_editors"), p));
+      items.push(menuSep(p), menuRow("wt-reveal", "folder-open", t("side.reveal"), th.colors).on_click(this.pick(() => this.act("side.reveal", { root: path }))));
       return items;
     }
     if (m.sub === "status") {
       const items = [back(t("side.status"))];
       STATUSES.forEach((id, i) => {
-        items.push(mrow(`wt-status-${i}`, null, statusLabel(id), th, { lead: this.statusChip(id, "", p), selected: node.status === id }).on_click(meta({ op: "status", id })));
+        items.push(menuRow(`wt-status-${i}`, null, statusLabel(id), th.colors, { lead: this.statusChip(id, "", p), selected: node.status === id }).on_click(meta({ op: "status", id })));
       });
-      items.push(msep(p), mrow("wt-status-clear", null, t("side.status_clear"), th).on_click(meta({ op: "status_clear" })));
+      items.push(menuSep(p), menuRow("wt-status-clear", null, t("side.status_clear"), th.colors).on_click(meta({ op: "status_clear" })));
       return items;
     }
     if (m.sub === "parent") {
       const items = [back(t("side.set_parent"))];
-      (m.data ?? []).forEach((o, i) => items.push(mrow(`wt-parent-${i}`, "git-branch", o.label, th, { selected: o.on }).on_click(meta({ op: "parent", key: o.key }))));
-      items.push(msep(p), mrow("wt-parent-none", null, t("side.no_parent"), th, { selected: !node.has_parent }).on_click(meta({ op: "parent", key: null })));
+      (m.data ?? []).forEach((o, i) => items.push(menuRow(`wt-parent-${i}`, "git-branch", o.label, th.colors, { selected: o.on }).on_click(meta({ op: "parent", key: o.key }))));
+      items.push(menuSep(p), menuRow("wt-parent-none", null, t("side.no_parent"), th.colors, { selected: !node.has_parent }).on_click(meta({ op: "parent", key: null })));
       return items;
     }
     const items = [
-      subRow("wt-open-in", "square-arrow-out-up-right", t("side.open_in"), th).on_click((e, cx) => this.sub("open_in", this.query("side.editors") ?? [])(e, cx)),
-      mrow("wt-copy-name", "copy", t("side.copy_name"), th).on_click(this.pick(() => this.act("side.copy", { text: node.name }))),
-      mrow("wt-copy-path", "copy", t("side.copy_path"), th).on_click(this.pick(() => this.act("side.copy", { text: path }))),
-      msep(p),
-      mrow("wt-session", "message-square", t("sidebar.new_session_here"), th).on_click(this.pick(() => this.act("side.launch", { root, session: true, cwd: path }))),
-      mrow("wt-terminal", "square-terminal", t("term.new"), th).on_click(this.pick(() => this.act("side.open_shell", { root, path }))),
+      subRow("wt-open-in", "square-arrow-out-up-right", t("side.open_in"), th.colors).on_click((e, cx) => this.sub("open_in", this.query("side.editors") ?? [])(e, cx)),
+      menuRow("wt-copy-name", "copy", t("side.copy_name"), th.colors).on_click(this.pick(() => this.act("side.copy", { text: node.name }))),
+      menuRow("wt-copy-path", "copy", t("side.copy_path"), th.colors).on_click(this.pick(() => this.act("side.copy", { text: path }))),
+      menuSep(p),
+      menuRow("wt-session", "message-square", t("sidebar.new_session_here"), th.colors).on_click(this.pick(() => this.act("side.launch", { root, session: true, cwd: path }))),
+      menuRow("wt-terminal", "square-terminal", t("term.new"), th.colors).on_click(this.pick(() => this.act("side.open_shell", { root, path }))),
       // "Here": in this worktree, not a new one.
-      mrow("wt-task", "plus", t("sidebar.new_task_here"), th).on_click(this.pick(() => this.act("side.launch", { root, session: false, cwd: path }))),
-      mrow("wt-child", "git-fork", t("side.new_child"), th).on_click(this.pick(() => this.act("side.new_worktree", { root, path }))),
-      msep(p),
-      mrow("wt-sleep", "moon", t("side.sleep"), th).on_click(this.pick(() => this.act("side.sleep", { root, path }))),
-      mrow("wt-links", "link", t("side.links_title"), th).on_click(this.pick(() => this.act("side.links", { root, path }))),
-      mrow("wt-rename", "pencil", t("side.rename"), th).on_click((_e, cx) => {
+      menuRow("wt-task", "plus", t("sidebar.new_task_here"), th.colors).on_click(this.pick(() => this.act("side.launch", { root, session: false, cwd: path }))),
+      menuRow("wt-child", "git-fork", t("side.new_child"), th.colors).on_click(this.pick(() => this.act("side.new_worktree", { root, path }))),
+      menuSep(p),
+      menuRow("wt-sleep", "moon", t("side.sleep"), th.colors).on_click(this.pick(() => this.act("side.sleep", { root, path }))),
+      menuRow("wt-links", "link", t("side.links_title"), th.colors).on_click(this.pick(() => this.act("side.links", { root, path }))),
+      menuRow("wt-rename", "pencil", t("side.rename"), th.colors).on_click((_e, cx) => {
         this.rename("wt", { root, path }, node.name);
         cx.notify();
       }),
-      mrow("wt-pin", node.pinned ? "pin-off" : "pin", t(node.pinned ? "side.unpin" : "side.pin"), th).on_click(meta({ op: "pinned", on: !node.pinned })),
-      mrow("wt-mute", node.muted ? "bell" : "bell-off", t(node.muted ? "side.unmute" : "side.mute"), th).on_click(meta({ op: "muted", on: !node.muted })),
-      subRow("wt-status", "circle-dot", t("side.status"), th).on_click(this.sub("status")),
+      menuRow("wt-pin", node.pinned ? "pin-off" : "pin", t(node.pinned ? "side.unpin" : "side.pin"), th.colors).on_click(meta({ op: "pinned", on: !node.pinned })),
+      menuRow("wt-mute", node.muted ? "bell" : "bell-off", t(node.muted ? "side.unmute" : "side.mute"), th.colors).on_click(meta({ op: "muted", on: !node.muted })),
+      subRow("wt-status", "circle-dot", t("side.status"), th.colors).on_click(this.sub("status")),
     ];
     if (!node.is_main) {
-      items.push(subRow("wt-parent", "list-tree", t("side.set_parent"), th).on_click((e, cx) => this.sub("parent", this.query("side.parents", { root, path }) ?? [])(e, cx)));
-      if (node.external) items.push(mrow("wt-hide", "eye-off", t("side.hide_worktree"), th).on_click(meta({ op: "shown", on: false })));
+      items.push(subRow("wt-parent", "list-tree", t("side.set_parent"), th.colors).on_click((e, cx) => this.sub("parent", this.query("side.parents", { root, path }) ?? [])(e, cx)));
+      if (node.external) items.push(menuRow("wt-hide", "eye-off", t("side.hide_worktree"), th.colors).on_click(meta({ op: "shown", on: false })));
       items.push(
-        msep(p),
-        mrow("wt-remove", "trash", t("wt.remove"), th, { danger: true, trail: kbd(s.del_keys, th) }).on_click(this.pick(() => this.act("side.delete", { root, paths }))),
+        menuSep(p),
+        menuRow("wt-remove", "trash", t("wt.remove"), th.colors, { danger: true, trail: kbd(s.del_keys, th) }).on_click(this.pick(() => this.act("side.delete", { root, paths }))),
       );
       if (node.kids > 0) {
-        items.push(mrow("wt-remove-tree", "trash", t("side.delete_with_children", { n: node.desc }), th, { danger: true }).on_click(this.pick(() => this.act("side.delete", { root, paths, with_children: true }))));
+        items.push(menuRow("wt-remove-tree", "trash", t("side.delete_with_children", { n: node.desc }), th.colors, { danger: true }).on_click(this.pick(() => this.act("side.delete", { root, paths, with_children: true }))));
       }
     }
     return items;
@@ -974,13 +974,13 @@ export default class Sidebar extends Surface {
     const deletable = paths.filter((x) => !w.nodes.find((n) => n.path === x)?.is_main);
     const meta = (change) => this.pick(() => this.act("side.meta", { root, paths, change }));
     return [
-      mlabel(t("side.selected_n", { n: paths.length }), p),
-      mrow("bulk-pin", "pin", t("side.pin"), th).on_click(meta({ op: "pinned", on: true })),
-      mrow("bulk-unpin", "pin-off", t("side.unpin"), th).on_click(meta({ op: "pinned", on: false })),
-      mrow("bulk-mute", "bell-off", t("side.mute"), th).on_click(meta({ op: "muted", on: true })),
-      mrow("bulk-unmute", "bell", t("side.unmute"), th).on_click(meta({ op: "muted", on: false })),
-      msep(p),
-      mrow("bulk-delete", "trash", t("side.delete_n", { n: deletable.length }), th, { danger: true }).on_click(
+      menuLabel(t("side.selected_n", { n: paths.length }), p),
+      menuRow("bulk-pin", "pin", t("side.pin"), th.colors).on_click(meta({ op: "pinned", on: true })),
+      menuRow("bulk-unpin", "pin-off", t("side.unpin"), th.colors).on_click(meta({ op: "pinned", on: false })),
+      menuRow("bulk-mute", "bell-off", t("side.mute"), th.colors).on_click(meta({ op: "muted", on: true })),
+      menuRow("bulk-unmute", "bell", t("side.unmute"), th.colors).on_click(meta({ op: "muted", on: false })),
+      menuSep(p),
+      menuRow("bulk-delete", "trash", t("side.delete_n", { n: deletable.length }), th.colors, { danger: true }).on_click(
         this.pick(() => {
           this.sel = [];
           this.act("side.delete", { root, paths: deletable });
@@ -994,7 +994,7 @@ export default class Sidebar extends Surface {
     const p = th.colors;
     if (this.renaming(`run:${r.id}`)) return this.renameField(r.member ? indent + 14 : indent, th);
     const id = `run-${r.id}`;
-    const glyph = r.crew ? Native.new(`rglyph-${r.id}`, { kind: "crew_glyph", crew: r.crew, size: 16 }) : Native.new(`rglyph-${r.id}`, { kind: "agent_glyph", agent: r.agent, size: 16 });
+    const glyph = r.crew ? crewGlyph(r.crew, 16, `row-${r.id}`) : agentGlyph(r.agent, 16, `row-${r.id}`);
     const menuOpen = this.menu?.kind === "run" && this.menu.id === r.id;
     const line = this.baseRow(id, r.member ? indent + 14 : indent, p)
       .text_color(r.selected ? p.fg : p.fg2)
@@ -1020,21 +1020,21 @@ export default class Sidebar extends Surface {
     const p = th.colors;
     const id = r.id;
     const items = [
-      mrow("run-m-open", "message-square", t("sidebar.open_session"), th).on_click(this.pick(() => this.act("side.select_run", { root, id }))),
-      mrow("run-m-rename", "pencil", t("side.rename"), th).on_click((_e, cx) => {
+      menuRow("run-m-open", "message-square", t("sidebar.open_session"), th.colors).on_click(this.pick(() => this.act("side.select_run", { root, id }))),
+      menuRow("run-m-rename", "pencil", t("side.rename"), th.colors).on_click((_e, cx) => {
         this.rename("run", { id }, r.name);
         cx.notify();
       }),
-      mrow("run-m-pin", r.pinned ? "pin-off" : "pin", t(r.pinned ? "side.unpin" : "side.pin"), th).on_click(this.pick(() => this.act("side.pin_run", { id }))),
+      menuRow("run-m-pin", r.pinned ? "pin-off" : "pin", t(r.pinned ? "side.unpin" : "side.pin"), th.colors).on_click(this.pick(() => this.act("side.pin_run", { id }))),
     ];
-    if (r.live) items.push(mrow("run-m-stop", "square", t("agents.stop"), th).on_click(this.pick(() => this.act("side.stop_run", { root, id }))));
+    if (r.live) items.push(menuRow("run-m-stop", "square", t("agents.stop"), th.colors).on_click(this.pick(() => this.act("side.stop_run", { root, id }))));
     const plugins = this.menu?.plugins ?? [];
     if (plugins.length > 0) {
-      items.push(msep(p));
-      plugins.forEach((a, i) => items.push(mrow(`run-m-plugin-${i}`, "puzzle", a.title, th).on_click(this.pick(() => this.act("side.run_plugin", { root, id: `${id}\n${a.action}` })))));
+      items.push(menuSep(p));
+      plugins.forEach((a, i) => items.push(menuRow(`run-m-plugin-${i}`, "puzzle", a.title, th.colors).on_click(this.pick(() => this.act("side.run_plugin", { root, id: `${id}\n${a.action}` })))));
     }
     // Remove agent asks first, in the app's own dialog.
-    items.push(msep(p), mrow("run-m-remove", "trash", t("remove.action"), th, { danger: true }).on_click(this.pick(() => this.act("side.remove_run", { root, id }))));
+    items.push(menuSep(p), menuRow("run-m-remove", "trash", t("remove.action"), th.colors, { danger: true }).on_click(this.pick(() => this.act("side.remove_run", { root, id }))));
     return items;
   }
 
@@ -1176,7 +1176,7 @@ export default class Sidebar extends Surface {
       .gap(8)
       .child(btn("kept-keep", t("side.kept_keep"), "ghost", false, th).on_click(() => this.act("side.kept_dismiss")))
       .child(btn("kept-delete", t("side.kept_delete", { n: this.chosen.size }), "danger", false, th).on_click(() => this.act("side.kept_delete", [...this.chosen])));
-    return sheet(this, cx, "kept-review", t("side.kept_title", { n: branches.length }), body, footer, th, this.sheetFocus, () => this.act("side.kept", { on: false }));
+    return dialog(this, cx, "kept-review", { title: t("side.kept_title", { n: branches.length }), body: col().px(20).py(12).child(body), footer: footer, width: 480, top: 120, bodyMaxH: 360, focus: this.sheetFocus, grab: false, onClose: () => this.act("side.kept", { on: false }), closeId: `${"kept-review"}-x` }, th);
   }
 
   /** Other worktrees: this repository's worktrees Cosmo did not create, shown or hidden. */
@@ -1207,7 +1207,7 @@ export default class Sidebar extends Surface {
     });
     if (ext.items.length === 0) body = body.child(div().py(8).text_size(13).text_color(p.fg3).child(t("side.externals_none")));
     const footer = btn("ext-done", t("common.close"), "primary", false, th).on_click(close);
-    return sheet(this, cx, "externals", t("side.externals_title"), body, footer, th, this.sheetFocus, close);
+    return dialog(this, cx, "externals", { title: t("side.externals_title"), body: col().px(20).py(12).child(body), footer: footer, width: 480, top: 120, bodyMaxH: 360, focus: this.sheetFocus, grab: false, onClose: close, closeId: `${"externals"}-x` }, th);
   }
 
   /** Linked work: the worktree's links with Remove, and a field for another URL. */
@@ -1223,16 +1223,17 @@ export default class Sidebar extends Surface {
           .gap(8)
           .child(ico(it.review ? "git-pull-request" : "circle-dot", 14, p.fg3))
           .child(
-            withTip(hit(`link-open-${i}`)
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .cursor_pointer()
-                .text_size(13)
-                .text_color(p.fg)
-                .hover((h) => h.text_color(p.accent_text))
-                .child(it.key)
-                .on_click(() => this.act("side.open_url", { text: it.url })), it.url),
+            hit(`link-open-${i}`)
+              .flex_1()
+              .min_w_0()
+              .truncate()
+              .cursor_pointer()
+              .text_size(13)
+              .text_color(p.fg)
+              .hover((h) => h.text_color(p.accent_text))
+              .child(it.key)
+              .on_click(() => this.act("side.open_url", { text: it.url }))
+              .tooltip(it.url),
           )
           .child(iconButton(`link-x-${i}`, "x", t("side.link_remove"), 22, 12, p).on_click(() => this.act("side.link_remove", { root: l.root, path: l.path, id: it.url }))),
       );
@@ -1254,6 +1255,6 @@ export default class Sidebar extends Surface {
       .gap(8)
       .child(btn("links-done", t("common.close"), "ghost", false, th).on_click(close))
       .child(btn("links-add", t("side.link_add"), "primary", false, th).on_click(() => this.act("side.link_add")));
-    return sheet(this, cx, "links", t("side.links_title"), body, footer, th, this.sheetFocus, close);
+    return dialog(this, cx, "links", { title: t("side.links_title"), body: col().px(20).py(12).child(body), footer: footer, width: 480, top: 120, bodyMaxH: 360, focus: this.sheetFocus, grab: false, onClose: close, closeId: `${"links"}-x` }, th);
   }
 }

@@ -12,8 +12,8 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { SEMIBOLD, btn, btnIcon, col, fieldText, ico, row, sectionLabel, tag, withTip } from "../lib/kit.js";
-import { busy, card, code, cut, muted, note, textField, toggle } from "../lib/forms.js";
+import { SEMIBOLD, btn, btnIcon, busy, card, code, col, cut, fieldText, ico, muted, row, sectionLabel, tag, textField, toggle, withTip } from "../lib/kit.js";
+import { note } from "../lib/forms.js";
 
 // ---- Skills -------------------------------------------------------------------
 
@@ -29,12 +29,12 @@ export function skills(ctx) {
   return col()
     .p(24)
     .gap(16)
-    .child(div().text_size(13).line_height("19px").text_color(p.fg2).whitespace_normal().child(t("skills.settings_intro")))
+    .child(div().text_size(13).line_height("20px").text_color(p.fg2).whitespace_normal().child(t("skills.settings_intro")))
     .child(
       row()
         .gap(10)
         .child(div().flex_1().min_w_0().text_size(13).text_color(s.updates > 0 ? p.st_wait_text : p.fg).whitespace_normal().child(s.status))
-        .when(s.busy, (d) => d.child(busy("skills", t("skills.planning"))))
+        .when(s.busy, (d) => d.child(busy(t("skills.planning"), p, "skills")))
         .when(s.installed, (d) => d.child(btn("skills-uninstall", t("skills.global_uninstall"), "secondary", false, th).on_click(() => act("uninstall"))))
         .child(primary.on_click(() => act("review"))),
     )
@@ -52,7 +52,7 @@ export function skills(ctx) {
                   .child(ico(d.shared ? "folder" : "link", 13, p.fg3))
                   .child(cut(d.label, div().font_family(th.fonts.mono).text_size(12).text_color(p.fg))),
               )
-              .child(div().pl(21).text_size(12).line_height("17px").text_color(p.fg3).whitespace_normal().child(d.agents)),
+              .child(div().pl(21).text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(d.agents)),
           ),
         ),
     );
@@ -65,7 +65,7 @@ function review(r, th, act) {
     col()
       .gap(2)
       .child(div().font_family(th.fonts.mono).text_size(12).font_weight(SEMIBOLD).text_color(p.fg).child(sec.root))
-      .when(!!sec.agents, (d) => d.child(div().text_size(12).line_height("17px").text_color(p.fg3).whitespace_normal().child(sec.agents)))
+      .when(!!sec.agents, (d) => d.child(div().text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(sec.agents)))
       .child(
         col()
           .pt(6)
@@ -93,7 +93,7 @@ function review(r, th, act) {
   return col()
     .p(24)
     .gap(16)
-    .child(div().text_size(13).line_height("19px").text_color(p.fg2).whitespace_normal().child(t("skills.review_intro")))
+    .child(div().text_size(13).line_height("20px").text_color(p.fg2).whitespace_normal().child(t("skills.review_intro")))
     .children(sections)
     .child(
       row()
@@ -127,11 +127,11 @@ export function plugins(ctx) {
       row()
         .gap(8)
         .child(ico("package", 15, p.accent))
-        .child(div().flex_shrink(1).min_w_0().truncate().text_size(13.5).font_weight(SEMIBOLD).text_color(p.fg).child(t("plugins.catalog_title")))
+        .child(div().flex_shrink(1).min_w_0().truncate().text_size(14).font_weight(SEMIBOLD).text_color(p.fg).child(t("plugins.catalog_title")))
         .child(code(c.version, th))
         .child(div().flex_1())
         .when(c.updated && !c.busy, (d) => d.child(btn("catalog-reset", t("plugins.catalog_reset"), "ghost", true, th).on_click(() => act("catalog_reset"))))
-        .child(c.busy ? busy("catalog", t("plugins.catalog_checking")) : btn("catalog-update", t("plugins.catalog_check"), "secondary", true, th).on_click(() => act("catalog_check"))),
+        .child(c.busy ? busy(t("plugins.catalog_checking"), p, "catalog") : btn("catalog-update", t("plugins.catalog_check"), "secondary", true, th).on_click(() => act("catalog_check"))),
     )
     .child(div().text_size(12).text_color(p.fg3).child(c.from))
     .child(row().gap(6).flex_wrap().children(c.plugins.map((n) => tag(n, "neutral", p))));
@@ -143,7 +143,7 @@ export function plugins(ctx) {
         row()
           .gap(8)
           .child(ico("puzzle", 15, pl.enabled ? p.accent : p.faint))
-          .child(div().flex_shrink(1).min_w_0().truncate().text_size(13.5).font_weight(SEMIBOLD).text_color(p.fg).child(pl.name))
+          .child(div().flex_shrink(1).min_w_0().truncate().text_size(14).font_weight(SEMIBOLD).text_color(p.fg).child(pl.name))
           .child(code(pl.version, th))
           .child(div().flex_1())
           .when(pl.github, (d) => d.child(btn(`pl-update-${i}`, t("plugins.update"), "ghost", true, th).on_click(() => act("update", { id: pl.id }))))
@@ -161,18 +161,18 @@ export function plugins(ctx) {
           .when(pl.actions > 0, (d) => d.child(count("play", p.fg3, t("plugins.actions_n", { n: pl.actions }), p)))
           .when(pl.panes > 0, (d) => d.child(count("square-terminal", p.fg3, t("plugins.panes_n", { n: pl.panes }), p))),
       )
-      .children(pl.warnings.map((w) => div().text_size(12).line_height("17px").text_color(p.warn).whitespace_normal().child(w))),
+      .children(pl.warnings.map((w) => div().text_size(12).line_height("18px").text_color(p.warn).whitespace_normal().child(w))),
   );
   return col()
     .p(24)
     .gap(12)
     .child(catalog)
-    .child(div().text_size(13).line_height("19px").text_color(p.fg2).whitespace_normal().child(t("plugins.settings_intro")))
+    .child(div().text_size(13).line_height("20px").text_color(p.fg2).whitespace_normal().child(t("plugins.settings_intro")))
     .child(
       row()
         .gap(8)
         .child(textField(view, "plugins-source", { value: "", rev: s.source_rev, placeholder: t("plugins.add_placeholder"), onEnter: (source) => act("add", { source }) }))
-        .child(s.busy ? busy("plugins", t("plugins.fetching")) : btnIcon("add-plugin", "plus", t("plugins.add_button"), "primary", false, th).on_click(() => act("add", { source: fieldText(view, "plugins-source") }))),
+        .child(s.busy ? busy(t("plugins.fetching"), p, "plugins") : btnIcon("add-plugin", "plus", t("plugins.add_button"), "primary", false, th).on_click(() => act("add", { source: fieldText(view, "plugins-source") }))),
     )
     .child(muted(t("plugins.add_hint"), p))
     .when(cards.length === 0, (d) => d.child(div().py(12).text_size(13).text_color(p.fg3).child(t("plugins.none_installed"))))
@@ -195,14 +195,14 @@ function preview(pr, th, act) {
         col()
           .gap(2)
           .child(div().text_size(12).text_color(p.fg3).whitespace_normal().child(c.label))
-          .child(div().font_family(th.fonts.mono).text_size(12).line_height("17px").text_color(p.fg).whitespace_normal().child(c.command)),
+          .child(div().font_family(th.fonts.mono).text_size(12).line_height("18px").text_color(p.fg).whitespace_normal().child(c.command)),
       )
     : [muted(t("plugins.no_commands"), p)];
   return col()
     .p(24)
     .gap(16)
     .child(div().text_size(14).font_weight(SEMIBOLD).text_color(p.fg).whitespace_normal().child(pr.title))
-    .when(!!pr.description, (d) => d.child(div().text_size(13).line_height("19px").text_color(p.fg2).whitespace_normal().child(pr.description)))
+    .when(!!pr.description, (d) => d.child(div().text_size(13).line_height("20px").text_color(p.fg2).whitespace_normal().child(pr.description)))
     .child(
       col()
         .gap(4)
@@ -212,13 +212,13 @@ function preview(pr, th, act) {
               .gap(10)
               .items_start()
               .child(div().w(100).flex_none().text_size(12).text_color(p.fg3).child(f.label))
-              .child(div().flex_1().min_w_0().text_size(12.5).text_color(p.fg).whitespace_normal().child(f.value)),
+              .child(div().flex_1().min_w_0().text_size(12).text_color(p.fg).whitespace_normal().child(f.value)),
           ),
         ),
     )
     .child(group(t("plugins.skills_added"), skills))
     .child(group(t("plugins.commands"), commands))
-    .children(pr.warnings.map((w) => div().text_size(12).line_height("17px").text_color(p.warn).whitespace_normal().child(w)))
+    .children(pr.warnings.map((w) => div().text_size(12).line_height("18px").text_color(p.warn).whitespace_normal().child(w)))
     .child(note(t("plugins.trust_warning"), p.st_wait_text, p.st_wait_soft))
     .child(
       row()

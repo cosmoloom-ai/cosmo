@@ -2558,13 +2558,6 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
         div().id("pdf-pages").size_full().min_h_0().overflow_y_scrollbar().bg(pl.bg_sunk).child(list).into_any_element()
     });
 
-    // A layer over the whole window (the formatter dialog).
-    crate::jsui::bridge::native(cx, "code_layer", |_, children, window, _| {
-        crate::ui::webview::note_cover();
-        let size = window.viewport_size();
-        deferred(anchored().position(point(px(0.), px(0.))).child(div().w(size.width).h(size.height).children(children))).with_priority(2).into_any_element()
-    });
-
     crate::jsui::bridge::native(cx, "code_confirm", |p, _, window, cx| {
         let Some(this) = owner(p) else { return Empty.into_any_element() };
         let Some(path) = this.read(cx).confirm_delete.clone() else { return Empty.into_any_element() };

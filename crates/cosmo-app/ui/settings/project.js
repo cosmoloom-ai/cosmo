@@ -8,8 +8,8 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { SEMIBOLD, btn, col, fieldText, row, tag } from "../lib/kit.js";
-import { code, cut, intro, section, segs, textField, tipButton } from "../lib/forms.js";
+import { SEMIBOLD, btn, code, col, cut, fieldText, iconButton, row, segs, tag, textField } from "../lib/kit.js";
+import { intro, section } from "../lib/forms.js";
 
 export function render(ctx) {
   const { view, th, p } = ctx;
@@ -26,7 +26,7 @@ export function render(ctx) {
     line()
       .child(div().w(200).flex_none().flex().child(mono(v.key, p.fg)))
       .child(mono(v.value, p.fg2))
-      .child(tipButton(`var-del-${i}`, "trash", t("common.remove"), 24, 12, p, () => act("del_var", { key: v.key }))),
+      .child(iconButton(`var-del-${i}`, "trash", t("common.remove"), 24, 12, p, () => act("del_var", { key: v.key }))),
   );
   const secrets = s.secrets.map((x, i) => {
     const st = x.status;
@@ -45,7 +45,7 @@ export function render(ctx) {
       .child(div().w(200).flex_none().flex().child(mono(x.name, p.fg)))
       .child(cut(x.where, div().text_size(12).text_color(p.fg3)))
       .when(!!status, (d) => d.child(status))
-      .child(tipButton(`secret-del-${i}`, "trash", t("common.remove"), 24, 12, p, () => act("del_secret", { name: x.name })));
+      .child(iconButton(`secret-del-${i}`, "trash", t("common.remove"), 24, 12, p, () => act("del_secret", { name: x.name })));
   });
   const conductor = s.conductor
     ? col()
@@ -56,7 +56,7 @@ export function render(ctx) {
         .rounded(10)
         .bg(p.accent_soft)
         .child(div().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(t("conductor.title")))
-        .child(div().text_size(12).line_height("17px").text_color(p.fg2).whitespace_normal().child(t("conductor.body")))
+        .child(div().text_size(12).line_height("18px").text_color(p.fg2).whitespace_normal().child(t("conductor.body")))
         .child(div().flex().child(code(s.conductor, th).max_w("100%").overflow_hidden()))
         .child(row().child(btn("conductor-save", t("conductor.save"), "primary", true, th).on_click(() => act("conductor"))))
     : null;

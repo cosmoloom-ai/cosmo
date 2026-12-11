@@ -19,9 +19,9 @@ import { div } from "gpui-kit";
 import { Scrollbar } from "gpui-base";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, QUICK, btn, col, empty, enter, fade, field, ico, probe, row, shield, withAlpha } from "../lib/kit.js";
+import { BASE, QUICK, btn, col, empty, enter, fade, field, floatMenu, ico, iconButton, menuLabel, menuRow, menuSep, probe, row, shield, withAlpha } from "../lib/kit.js";
 import { view } from "../lib/tasks.js";
-import { detailLine, iconBtn, menuLabel, menuRow, menuSep, placeHeader, placeMenu, terminal, titleText } from "../lib/work.js";
+import { placeHeader, terminal, titleText } from "../lib/work.js";
 
 export default class Tabs extends Surface {
   do(op, args) {
@@ -73,12 +73,12 @@ export default class Tabs extends Surface {
       .flex_none()
       .child(
         col()
-          .child(iconBtn("tabs-new", "plus", t("tabs.new_tab"), 28, 14, p, () => this.do("new_menu", { group: "header" })))
+          .child(iconButton("tabs-new", "plus", t("tabs.new_tab"), 28, 14, p, () => this.do("new_menu", { group: "header" })))
           .when(!!newMenu, (d) => d.child(newMenu)),
       )
-      .child(iconBtn("tabs-split-right", "square-split-horizontal", t("tabs.split_right"), 28, 14, p, () => this.do("split", { down: false })))
-      .child(iconBtn("tabs-split-down", "square-split-vertical", t("tabs.split_down"), 28, 14, p, () => this.do("split", { down: true })))
-      .when(!s.popout, (d) => d.child(iconBtn("tabs-popout", "square-arrow-out-up-right", t("tabs.pop_out"), 28, 14, p, () => this.do("pop_out"))));
+      .child(iconButton("tabs-split-right", "square-split-horizontal", t("tabs.split_right"), 28, 14, p, () => this.do("split", { down: false })))
+      .child(iconButton("tabs-split-down", "square-split-vertical", t("tabs.split_down"), 28, 14, p, () => this.do("split", { down: true })))
+      .when(!s.popout, (d) => d.child(iconButton("tabs-popout", "square-arrow-out-up-right", t("tabs.pop_out"), 28, 14, p, () => this.do("pop_out"))));
     return placeHeader("tabs-header", "panels-top-left", titleText(s.title, p), [folder.when(!!folderMenu, (d) => d.child(folderMenu))], [right], p);
   }
 
@@ -118,7 +118,7 @@ export default class Tabs extends Surface {
         col()
           .px(4)
           .flex_none()
-          .child(iconBtn(`tab-new-${g.id}`, "plus", t("tabs.new_tab"), 24, 13, p, () => this.do("new_menu", { group: g.id })))
+          .child(iconButton(`tab-new-${g.id}`, "plus", t("tabs.new_tab"), 24, 13, p, () => this.do("new_menu", { group: g.id })))
           .when(!!newMenu, (d) => d.child(newMenu)),
       )
       .child(Native.new(`tab-end-${g.id}`, { kind: "tab_end", owner, group: g.id, end: g.tabs.length }));
@@ -185,7 +185,7 @@ export default class Tabs extends Surface {
       .child(div().min_w_0().truncate().child(tab.title))
       .tooltip(tab.title)
       .child(
-        iconBtn(`tab-close-${tab.id}`, "x", t("tabs.close"), 18, 11, p, (_e, cx) => {
+        iconButton(`tab-close-${tab.id}`, "x", t("tabs.close"), 18, 11, p, (_e, cx) => {
           cx.stop_propagation();
           this.do("close", { tab: tab.id });
         }),
@@ -224,7 +224,7 @@ export default class Tabs extends Surface {
   landing(g, c, th, cx) {
     const p = th.colors;
     const rows = c.rows.map((r, i) =>
-      menuRow(`tab-landing-${i}`, r.icon, r.label, p, r.hint ? div().max_w(260).truncate().text_size(11).text_color(p.fg4).child(r.hint) : null)
+      menuRow(`tab-landing-${i}`, r.icon, r.label, p, { trail: r.hint ? div().max_w(260).truncate().text_size(11).text_color(p.fg4).child(r.hint) : null })
         .when(i === c.sel, (d) => d.bg(p.hover))
         .on_click(() => this.do("pick", { group: g.id, i })),
     );
@@ -277,7 +277,7 @@ export default class Tabs extends Surface {
       menuRow("tm-agent", "bot", t("tabs.new_agent"), p).on_click(() => this.do("new_agent", { group })),
       menuRow("tm-file", "search", t("tabs.open_file"), p).on_click(() => this.do("open_file", { group })),
     ];
-    return placeMenu(this, cx, key, items, 220, th, () => this.do("menu_close"));
+    return floatMenu(this, cx, key, items, 220, th, () => this.do("menu_close"), { priority: 3 });
   }
 
   tabMenu(m, th, cx) {
@@ -292,14 +292,14 @@ export default class Tabs extends Surface {
       menuRow("tab-m-close-others", "x", t("tabs.close_others"), p).on_click(() => this.do("close_others", { tab })),
       menuRow("tab-m-close", "x", t("tabs.close"), p).on_click(() => this.do("close", { tab })),
     ];
-    return placeMenu(this, cx, "tab-menu", items, 220, th, () => this.do("menu_close"), { x: m.x, y: m.y });
+    return floatMenu(this, cx, "tab-menu", items, 220, th, () => this.do("menu_close"), { at: { x: m.x, y: m.y }, priority: 3 });
   }
 
   folderMenu(m, th, cx) {
     const p = th.colors;
     const items = [menuLabel(t("tabs.worktrees"), p)];
-    m.folders.forEach((f, i) => items.push(menuRow(`tab-folder-${i}`, f.main ? "folder" : "git-branch", f.name, p, null, f.on).on_click(() => this.do("folder", { i }))));
-    return placeMenu(this, cx, "tab-folder-menu", items, 260, th, () => this.do("menu_close"));
+    m.folders.forEach((f, i) => items.push(menuRow(`tab-folder-${i}`, f.main ? "folder" : "git-branch", f.name, p, { trail: null, selected: f.on }).on_click(() => this.do("folder", { i }))));
+    return floatMenu(this, cx, "tab-folder-menu", items, 260, th, () => this.do("menu_close"), { priority: 3 });
   }
 
   /** Ctrl+Tab: the tabs most recently used first; releasing Ctrl switches. */
@@ -322,7 +322,7 @@ export default class Tabs extends Surface {
           .flex()
           .flex_col()
           .overflow_y_scroll()
-          .children(sw.rows.map((r, i) => menuRow(`tab-recent-${i}`, r.icon, r.label, p, null, i === sw.at).on_click(() => this.do("switch_to", { i })))),
+          .children(sw.rows.map((r, i) => menuRow(`tab-recent-${i}`, r.icon, r.label, p, { trail: null, selected: i === sw.at }).on_click(() => this.do("switch_to", { i })))),
       );
     return div().absolute().inset_0().flex().justify_center().items_start().pt(80).child(enter(this, cx, box, "tab-switcher-in", 0, -6, BASE));
   }

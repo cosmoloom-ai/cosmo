@@ -10,8 +10,8 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { SEMIBOLD, btn, col, ico, row, tag } from "../lib/kit.js";
-import { busy, cut, intro, matches, muted, segs, status, textField } from "../lib/forms.js";
+import { SEMIBOLD, btn, busy, col, cut, ico, muted, row, segs, tag, textField } from "../lib/kit.js";
+import { intro, matches, status } from "../lib/forms.js";
 
 export function render(ctx) {
   const { view, th, p, q } = ctx;
@@ -106,7 +106,7 @@ function form(view, id, f, th, act) {
   }
   c = c.child(muted(f.hint, p));
   const o = f.outcome;
-  const result = !o ? null : o.kind === "busy" ? busy(`int-${id}`, o.text) : o.kind === "ok" ? status("circle-check", o.text, p.st_done, p) : status("circle-alert", o.text, p.st_err, p);
+  const result = !o ? null : o.kind === "busy" ? busy(o.text, p, `int-${id}`) : o.kind === "ok" ? status("circle-check", o.text, p.st_done, p) : status("circle-alert", o.text, p.st_err, p);
   const off = !f.ready || f.busy;
   return c.child(
     row()

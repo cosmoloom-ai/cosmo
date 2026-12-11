@@ -11,8 +11,8 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, col, dot, empty, field, hit, ico, modal, probe, row, statusDot } from "../lib/kit.js";
-import { Menus, focusPoint, iconTip, menuItem, menuLabel, menuSep, popMenu, tip, withAlpha } from "../lib/tasks.js";
+import { MEDIUM, SEMIBOLD, col, dot, empty, field, hit, ico, iconButton, menuLabel, menuRow, Menus, menuSep, modal, popMenu, probe, row, statusDot, withAlpha, withTip } from "../lib/kit.js";
+import { focusPoint } from "../lib/tasks.js";
 
 export default class Board extends Surface {
   setup() {
@@ -41,7 +41,7 @@ export default class Board extends Surface {
       .rounded(6)
       .when(s.settings, (d) => d.bg(p.hover))
       .child(
-        iconTip("board-settings", "settings", t("board.settings"), 28, 14, p, () => {
+        iconButton("board-settings", "settings", t("board.settings"), 28, 14, p, () => {
           if (this.menus.clickOk("settings")) this.do("settings");
         }),
       );
@@ -69,7 +69,7 @@ export default class Board extends Surface {
       .when(s.filtering, (d) => d.child(div().flex_none().text_size(12).text_color(p.fg3).child(s.matches)))
       .child(div().flex_1())
       .child(settings)
-      .child(iconTip("board-close", "x", t("common.close"), 28, 14, p, () => this.do("close")));
+      .child(iconButton("board-close", "x", t("common.close"), 28, 14, p, () => this.do("close")));
 
     return probe(modal(th).id("workspace-board"), "workspace-board")
       .relative()
@@ -103,10 +103,10 @@ export default class Board extends Surface {
       .border_b_1()
       .border_color(p.line)
       .child(ico(l.icon, 14, color))
-      .child(tip(`lane-${li}`, l.label, div().min_w_0().truncate().text_size(12).font_weight(SEMIBOLD).text_color(p.fg).child(l.label), "shrink"))
+      .child(withTip(div().min_w_0().truncate().text_size(12).font_weight(SEMIBOLD).text_color(p.fg).child(l.label), l.label))
       .child(div().flex_none().px(6).rounded(8).bg(p.bg_sunk).text_size(10).line_height("16px").text_color(p.fg3).child(l.count))
       .child(div().flex_1())
-      .child(iconTip(`board-new-${li}`, "plus", l.new_tip, 24, 13, p, () => this.do("new")));
+      .child(iconButton(`board-new-${li}`, "plus", l.new_tip, 24, 13, p, () => this.do("new")));
     return Native.new(`board-lane-${li}`, { kind: "board_lane", status: l.id, color: l.color })
       .child(head)
       .child(div().id(`board-lane-scroll-${li}`).flex_1().min_h_0().overflow_y_scrollbar().p(6).child(cards))
@@ -151,7 +151,7 @@ export default class Board extends Surface {
       .child(div().text_size(11).text_color(p.fg3).truncate().child(c.sub))
       .when(!!c.comment, (d) => d.child(div().text_size(12).text_color(p.fg2).truncate().child(c.comment)))
       .when(!!prRow, (d) => d.child(prRow));
-    return Native.new(`card-${key}`, { kind: "board_card", root: c.root, path: c.path, name: c.name }).child(tip(`card-${key}`, `${c.name}\n${c.sub}${c.comment ? `\n${c.comment}` : ""}`, face, "full"));
+    return Native.new(`card-${key}`, { kind: "board_card", root: c.root, path: c.path, name: c.name }).child(withTip(face, `${c.name}\n${c.sub}${c.comment ? `\n${c.comment}` : ""}`));
   }
 
   /** The statuses (rename, recolour, re-icon, reorder, remove), Add, Reset. */
@@ -197,22 +197,18 @@ export default class Board extends Surface {
           .px(6)
           .gap(4)
           .child(
-            tip(
-              `bs-icon-${i}`,
-              t("board.change_icon"),
-              probe(div().id(`bs-icon-${i}`), `bs-icon-${i}`).size(24).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer().hover((d) => d.bg(p.hover)).child(ico(st.icon, 13, color)).on_click(() => this.do("icon", { id: st.id })),
-            ),
+            withTip(probe(div().id(`bs-icon-${i}`), `bs-icon-${i}`).size(24).flex_none().flex().items_center().justify_center().rounded(6).cursor_pointer().hover((d) => d.bg(p.hover)).child(ico(st.icon, 13, color)).on_click(() => this.do("icon", { id: st.id })), t("board.change_icon")),
           )
           .child(hit(`bs-color-${i}`).size(14).flex_none().rounded_full().bg(color).cursor_pointer().hover((d) => d.border_2().border_color(withAlpha(p.fg, 0.4))).on_click(() => this.do("color", { id: st.id })))
           .child(name)
-          .child(iconTip(`bs-left-${i}`, "arrow-left", t("board.move_left"), 22, 12, p, () => this.do("shift", { id: st.id, by: -1 }), i === 0))
-          .child(iconTip(`bs-right-${i}`, "arrow-right", t("board.move_right"), 22, 12, p, () => this.do("shift", { id: st.id, by: 1 }), i + 1 === n))
-          .child(iconTip(`bs-remove-${i}`, "trash", t("board.remove_status"), 22, 12, p, () => this.do("remove", { id: st.id }), n <= 1)),
+          .child(iconButton(`bs-left-${i}`, "arrow-left", t("board.move_left"), 22, 12, p, () => this.do("shift", { id: st.id, by: -1 }), { dim: i === 0 }))
+          .child(iconButton(`bs-right-${i}`, "arrow-right", t("board.move_right"), 22, 12, p, () => this.do("shift", { id: st.id, by: 1 }), { dim: i + 1 === n }))
+          .child(iconButton(`bs-remove-${i}`, "trash", t("board.remove_status"), 22, 12, p, () => this.do("remove", { id: st.id }), { dim: n <= 1 })),
       );
     });
     items.push(menuSep(p));
-    items.push(menuItem("bs-add", t("board.add_status"), false, p, ico("plus", 14, p.fg3)).on_click(() => this.do("add")));
-    items.push(menuItem("bs-reset", t("board.reset_statuses"), false, p, ico("rotate-ccw", 14, p.fg3)).on_click(() => this.do("reset")));
+    items.push(menuRow("bs-add", null, t("board.add_status"), p, { lead: ico("plus", 14, p.fg3) }).on_click(() => this.do("add")));
+    items.push(menuRow("bs-reset", null, t("board.reset_statuses"), p, { lead: ico("rotate-ccw", 14, p.fg3) }).on_click(() => this.do("reset")));
     return popMenu(this, cx, `board-settings-${this.menus.seq}`, items, 320, th, () => {
       this.menus.closed = "settings";
       this.menus.closedAt = Date.now();

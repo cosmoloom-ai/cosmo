@@ -4,9 +4,6 @@
 //!   dragged), the resize edge, and the zero-size element the keyboard goes
 //!   back to when a field closes;
 //! * `side_drag` — a workspace row that drags (reorder) and takes drops;
-//! * `side_float` — a menu in a layer over the window: at a point (a
-//!   right-click) or just under what precedes it;
-//! * `side_layer` — a full-window layer (the sheets);
 //! * `side_chevron`, `side_spin`, `side_logo` — a fold chevron that turns,
 //!   a spinner, a repository's logo file.
 //!
@@ -114,24 +111,6 @@ pub(super) fn register(me: &WeakEntity<Sidebar>, cx: &mut App) {
             })
             .children(children)
             .into_any_element()
-    });
-
-    bridge::native(cx, "side_float", |p, children, _, _| {
-        // Web views under a menu make room for it.
-        crate::ui::webview::note_cover();
-        let place = anchored().snap_to_window_with_margin(px(8.));
-        let body = div().children(children);
-        match (num(p, "x"), num(p, "y")) {
-            (Some(x), Some(y)) => deferred(place.position(point(px(x), px(y))).child(body)).with_priority(2).into_any_element(),
-            // Under what precedes it in a column (a zero-height line there).
-            _ => div().w_full().h_0().child(deferred(place.child(body)).with_priority(2)).into_any_element(),
-        }
-    });
-
-    bridge::native(cx, "side_layer", |_, children, window, _| {
-        crate::ui::webview::note_cover();
-        let size = window.viewport_size();
-        deferred(anchored().position(point(px(0.), px(0.))).child(div().w(size.width).h(size.height).children(children))).with_priority(3).into_any_element()
     });
 
     bridge::native(cx, "side_chevron", |p, _, window, cx| {

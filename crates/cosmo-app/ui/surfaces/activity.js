@@ -10,8 +10,8 @@ import { div, uniform_list } from "gpui-kit";
 import { Scrollbar } from "gpui-base";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { col, empty, hit, ico, row, statusDot, withTip } from "../lib/kit.js";
-import { agentGlyph, floatMenu, mitem, mlabel, pick, select } from "../lib/places.js";
+import { agentGlyph, col, empty, hit, ico, menuLabel, menuRow, row, statusDot, withTip } from "../lib/kit.js";
+import { pick, select } from "../lib/places.js";
 
 export default class Activity extends Surface {
   setup() {
@@ -25,13 +25,13 @@ export default class Activity extends Surface {
     if (!s || s.empty) return col().id("activity").size_full().child(empty("activity", t("activity.empty"), "", p));
 
     const items = () => {
-      const out = [mitem("act-f-all", t("activity.all"), s.filter.kind === "all", th).on_click(pick(this, () => this.emit("filter", { kind: "all", id: "" })))];
+      const out = [menuRow("act-f-all", null, t("activity.all"), th.colors, { selected: s.filter.kind === "all" }).on_click(pick(this, () => this.emit("filter", { kind: "all", id: "" })))];
       if (s.agents.length > 1) {
-        out.push(mlabel(t("activity.agents"), p));
-        for (const a of s.agents) out.push(mitem(`act-f-agent-${a.id}`, a.label, s.filter.kind === "agent" && s.filter.id === a.id, th, agentGlyph(a.id, 14)).on_click(pick(this, () => this.emit("filter", { kind: "agent", id: a.id }))));
+        out.push(menuLabel(t("activity.agents"), p));
+        for (const a of s.agents) out.push(menuRow(`act-f-agent-${a.id}`, null, a.label, th.colors, { selected: s.filter.kind === "agent" && s.filter.id === a.id, lead: agentGlyph(a.id, 14) }).on_click(pick(this, () => this.emit("filter", { kind: "agent", id: a.id }))));
       }
-      out.push(mlabel(t("hub.sessions"), p));
-      for (const r of s.runs) out.push(mitem(`act-f-run-${r.id}`, r.title, s.filter.kind === "run" && s.filter.id === r.id, th, statusDot(r.status, p)).on_click(pick(this, () => this.emit("filter", { kind: "run", id: r.id }))));
+      out.push(menuLabel(t("hub.sessions"), p));
+      for (const r of s.runs) out.push(menuRow(`act-f-run-${r.id}`, null, r.title, th.colors, { selected: s.filter.kind === "run" && s.filter.id === r.id, lead: statusDot(r.status, p) }).on_click(pick(this, () => this.emit("filter", { kind: "run", id: r.id }))));
       return out;
     };
     const bar = row()

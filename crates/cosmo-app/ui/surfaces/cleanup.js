@@ -9,8 +9,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btnIcon, col, hit, ico, row, sectionLabel, seg, segmented } from "../lib/kit.js";
-import { iconTip, muted, tip, toggle } from "../lib/tasks.js";
+import { MEDIUM, SEMIBOLD, btnIcon, col, hit, ico, iconButton, muted, row, sectionLabel, seg, segmented, toggle, withTip } from "../lib/kit.js";
 
 export default class Cleanup extends Surface {
   do(op, args) {
@@ -82,9 +81,9 @@ export default class Cleanup extends Surface {
       ? row()
           .gap(4)
           .flex_none()
-          .child(iconTip(`${r.id}-1`, "minus", t("cleanup.fewer_days"), 24, 12, p, () => this.do("days", { rule: r.id, d: -1 })))
+          .child(iconButton(`${r.id}-1`, "minus", t("cleanup.fewer_days"), 24, 12, p, () => this.do("days", { rule: r.id, d: -1 })))
           .child(div().min_w(56).text_center().text_size(12).text_color(p.fg2).child(r.days))
-          .child(iconTip(`${r.id}-2`, "plus", t("cleanup.more_days"), 24, 12, p, () => this.do("days", { rule: r.id, d: 1 })))
+          .child(iconButton(`${r.id}-2`, "plus", t("cleanup.more_days"), 24, 12, p, () => this.do("days", { rule: r.id, d: 1 })))
       : null;
     return row()
       .py(8)
@@ -107,9 +106,9 @@ export default class Cleanup extends Surface {
             .gap(8)
             .text_size(12)
             .child(ico(r.del ? "trash" : "shield", 13, r.del ? p.st_err : p.fg3))
-            .child(tip(`cl-pv-${i}`, r.name, div().min_w_0().truncate().text_color(p.fg).child(r.name), "grow"))
+            .child(withTip(div().min_w_0().truncate().text_color(p.fg).child(r.name), r.name))
             .child(div().flex_none().text_color(p.fg3).child(r.size))
-            .child(tip(`cl-pw-${i}`, r.why, div().w(220).truncate().text_color(r.del ? p.st_err : p.fg3).child(r.why))),
+            .child(withTip(div().w(220).truncate().text_color(r.del ? p.st_err : p.fg3).child(r.why), r.why)),
         ),
       );
   }
@@ -147,7 +146,7 @@ export default class Cleanup extends Surface {
             .text_size(11)
             .child(ico(x.icon, 12, x.err ? p.st_err : p.fg3))
             .child(div().flex_1().min_w_0().truncate().text_color(p.fg).child(x.name))
-            .child(tip(`cl-rw-${i}-${j}`, x.why, div().max_w(320).truncate().text_color(p.fg3).child(x.why), "shrink")),
+            .child(withTip(div().max_w(320).truncate().text_color(p.fg3).child(x.why), x.why)),
         ),
       );
     });

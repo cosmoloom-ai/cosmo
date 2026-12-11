@@ -11,8 +11,8 @@
 
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
-import { SEMIBOLD, btn, btnIcon, col, fieldText, hit, ico, row, tag } from "../lib/kit.js";
-import { cut, glyph, labeled, matches, segs, srow, textField, tipButton, toggle } from "../lib/forms.js";
+import { SEMIBOLD, agentGlyph, btn, btnIcon, col, cut, fieldText, hit, ico, iconButton, labeled, row, segs, tag, textField, toggle } from "../lib/kit.js";
+import { matches, srow } from "../lib/forms.js";
 
 /** Words a provider's block is also found by. */
 const BLOCK_WORDS = ["settings.api_key", "settings.subscription", "settings.command", "settings.extra_models", "settings.agent_env", "login.row", "login.sign_in", "login.sign_out"];
@@ -46,7 +46,7 @@ function provider(view, pr, th, act) {
   const status = { yes: tag(t("settings.cli_found"), "ok", p), no: tag(t("settings.cli_missing"), "neutral", p) }[pr.installed] ?? tag(t("settings.cli_checking"), "neutral", p);
   const head = row()
     .gap(10)
-    .child(glyph(`prov-${id}`, id, 18))
+    .child(agentGlyph(id, 18, `prov-${id}`))
     .child(div().flex_none().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(pr.label))
     .child(status)
     .child(div().flex_1())
@@ -64,7 +64,7 @@ function provider(view, pr, th, act) {
     );
   let box = col().px(24).py(16).gap(12).border_b_1().border_color(p.line).child(head);
   if (pr.install_tip) {
-    box = box.child(row().gap(8).items_start().child(div().pt(2).child(ico("download", 12, p.fg3))).child(div().flex_1().min_w_0().text_size(12).line_height("17px").text_color(p.fg3).whitespace_normal().child(pr.install_tip)));
+    box = box.child(row().gap(8).items_start().child(div().pt(2).child(ico("download", 12, p.fg3))).child(div().flex_1().min_w_0().text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(pr.install_tip)));
   }
   if (pr.sign_in) box = box.child(signIn(id, pr.sign_in, th, act));
   if (pr.integration) box = box.child(integration(id, pr.integration, th, act));
@@ -73,7 +73,7 @@ function provider(view, pr, th, act) {
       row()
         .gap(8)
         .child(textField(view, `prov-${id}-key`, { value: "", rev: pr.rev, masked: true, placeholder: t("settings.key_placeholder"), onEnter: () => save() }))
-        .when(pr.has_key, (d) => d.child(tag(t("settings.key_stored"), "ok", p)).child(tipButton(`forget-${id}`, "trash", t("settings.forget_key"), 28, 14, p, () => act("forget", { agent: id })))),
+        .when(pr.has_key, (d) => d.child(tag(t("settings.key_stored"), "ok", p)).child(iconButton(`forget-${id}`, "trash", t("settings.forget_key"), 28, 14, p, () => act("forget", { agent: id })))),
     );
     if (pr.key_hint) box = box.child(div().text_size(11).line_height("16px").text_color(p.fg3).whitespace_normal().child(pr.key_hint));
   }
@@ -96,7 +96,7 @@ function provider(view, pr, th, act) {
         .text_size(12)
         .child(div().flex_none().text_color(p.fg3).child(l.text))
         .child(cut(l.names, div().text_color(p.fg4)))
-        .when(l.refresh, (d) => d.child(div().when(l.busy, (b) => b.opacity(0.5)).child(tipButton(`models-${id}`, "refresh-cw", t("models.refresh"), 24, 13, p, () => act("models", { agent: id }))))),
+        .when(l.refresh, (d) => d.child(div().when(l.busy, (b) => b.opacity(0.5)).child(iconButton(`models-${id}`, "refresh-cw", t("models.refresh"), 24, 13, p, () => act("models", { agent: id }))))),
     );
   }
   return box;
@@ -112,7 +112,7 @@ function signIn(id, s, th, act) {
     .child(div().flex_none().text_color(p.fg2).child(t("login.row")))
     .child(hit(`auth-status-${id}`).flex_shrink(1).min_w_0().child(tag(s.text, s.tone, p).max_w("100%").overflow_hidden()))
     .child(div().flex_1())
-    .child(div().when(s.checking, (d) => d.opacity(0.5)).child(tipButton(`auth-check-${id}`, "refresh-cw", t("login.check_again"), 24, 13, p, () => act("check", { agent: id }))))
+    .child(div().when(s.checking, (d) => d.opacity(0.5)).child(iconButton(`auth-check-${id}`, "refresh-cw", t("login.check_again"), 24, 13, p, () => act("check", { agent: id }))))
     .when(s.login, (d) => d.child(btnIcon(`auth-login-${id}`, "log-in", t("login.sign_in"), s.login_primary ? "primary" : "secondary", true, th).on_click(() => act("login", { agent: id, action: "login" }))))
     .when(s.device, (d) => d.child(btn(`auth-device-${id}`, t("login.device"), "ghost", true, th).on_click(() => act("login", { agent: id, action: "device" }))))
     .when(s.logout, (d) => d.child(btnIcon(`auth-logout-${id}`, "log-out", t("login.sign_out"), "ghost", true, th).on_click(() => act("login", { agent: id, action: "logout" }))));
@@ -147,7 +147,7 @@ function accounts(ctx, a) {
       .border_b_1()
       .border_color(p.line)
       .child(div().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(t("accounts.section")))
-      .child(div().text_size(12).line_height("17px").text_color(p.fg3).whitespace_normal().child(t("accounts.section_detail"))),
+      .child(div().text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(t("accounts.section_detail"))),
   ];
   for (const pr of a.providers) {
     out.push(
@@ -161,7 +161,7 @@ function accounts(ctx, a) {
           row()
             .gap(10)
             .pb(4)
-            .child(glyph(`acct-${pr.key}`, pr.agent, 18))
+            .child(agentGlyph(pr.agent, 18, `acct-${pr.key}`))
             .child(div().flex_1().min_w_0().truncate().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(pr.title))
             .child(btnIcon(`acct-add-${pr.key}`, "plus", t("accounts.add"), "secondary", true, th).on_click(() => act("add", { provider: pr.key }))),
         )
@@ -195,12 +195,12 @@ function lane(key, l, th, act) {
   if (l.cooling) r = r.child(tag(l.cooling, "err", p));
   r = r.child(l.active ? tag(t("accounts.active"), "accent", p) : btn(`acct-use-${key}-${ix}`, t("accounts.use"), "secondary", true, th).on_click(() => act("use", { provider: key, id: l.id })));
   if (l.account) {
-    r = r.child(tipButton(`acct-login-${ix}`, "log-in", t("accounts.sign_in"), 26, 13, p, () => act("sign_in", { id: l.id })));
-    if (l.signed_in) r = r.child(tipButton(`acct-logout-${ix}`, "log-out", t("login.sign_out"), 26, 13, p, () => act("sign_out", { id: l.id })));
+    r = r.child(iconButton(`acct-login-${ix}`, "log-in", t("accounts.sign_in"), 26, 13, p, () => act("sign_in", { id: l.id })));
+    if (l.signed_in) r = r.child(iconButton(`acct-logout-${ix}`, "log-out", t("login.sign_out"), 26, 13, p, () => act("sign_out", { id: l.id })));
     r = r.child(
       l.removing
         ? btn(`acct-rm-yes-${ix}`, t("accounts.remove_confirm"), "danger", true, th).on_click(() => act("remove", { id: l.id }))
-        : tipButton(`acct-rm-${ix}`, "trash", t("accounts.remove"), 26, 13, p, () => act("ask_remove", { id: l.id })),
+        : iconButton(`acct-rm-${ix}`, "trash", t("accounts.remove"), 26, 13, p, () => act("ask_remove", { id: l.id })),
     );
   }
   return r;

@@ -13,12 +13,13 @@
 //!   selection), with find matches and `code` spans tinted;
 //! * `ses_scroll` — a scrolling box with a scrollbar the app can move to a
 //!   child (the picker's chosen row, a conflict);
-//! * `ses_float` (a menu over the window: under or over what precedes it,
-//!   or at a point), `ses_layer` (a full-window layer);
-//! * `ses_dots` (working dots), `ses_ring` (the context ring), `ses_img` (a
+//! * `ses_ring` (the context ring), `ses_img` (a
 //!   picture from a file), `ses_diagram` (a drawn Mermaid block), `ses_diff`
 //!   (a chat diff card's lines), `annotate_canvas` (the picture being
 //!   annotated, its pins and boxes, and the mouse that places them).
+//!
+//! Menus, layers and working dots are the shared `float`, `layer` and
+//! `dots` natives (`jsui`).
 
 use super::AgentsView;
 use super::chat::{ComposerDown, ComposerEnter, ComposerEscape, ComposerTab, ComposerUp, CycleAccess, FindInChat};
@@ -119,10 +120,6 @@ fn selectable_text(id: SharedString, text: &str, needle: &str, code: bool, cx: &
 }
 
 /// Three accent dots that loop (the working row, busy labels).
-fn dots(p: &HostValue, cx: &App) -> AnyElement {
-    let label = text(p, "label");
-    if label.is_empty() { working_dots(cx).into_any_element() } else { busy(label, cx).into_any_element() }
-}
 
 /// The context ring: how much of the window the conversation uses.
 fn ring(f: f32, cx: &App) -> AnyElement {
@@ -359,27 +356,6 @@ pub(super) fn register(cx: &mut App) {
         }
         d.children(children).vertical_scrollbar(&handle).into_any_element()
     });
-
-    bridge::native(cx, "ses_float", |p, children, _, _| {
-        crate::ui::webview::note_cover();
-        let mut place = anchored().snap_to_window_with_margin(px(8.));
-        if flag(p, "up") {
-            place = place.anchor(Anchor::BottomLeft);
-        }
-        let body = div().children(children);
-        match (num(p, "x"), num(p, "y")) {
-            (Some(x), Some(y)) => deferred(place.position(point(px(x), px(y))).child(body)).with_priority(2).into_any_element(),
-            _ => div().w_full().h_0().child(deferred(place.child(body)).with_priority(2)).into_any_element(),
-        }
-    });
-
-    bridge::native(cx, "ses_layer", |_, children, window, _| {
-        crate::ui::webview::note_cover();
-        let size = window.viewport_size();
-        deferred(anchored().position(point(px(0.), px(0.))).child(div().w(size.width).h(size.height).children(children))).with_priority(3).into_any_element()
-    });
-
-    bridge::native(cx, "ses_dots", |p, _, _, cx| dots(p, cx));
 
     // A chat row that just arrived fades in, rising 8 px (once per key).
     bridge::native(cx, "ses_arrive", |p, children, _, _| {

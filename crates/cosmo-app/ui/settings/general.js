@@ -9,8 +9,8 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { SEMIBOLD, btn, col, fieldText, ico, row, sectionLabel, tag } from "../lib/kit.js";
-import { cut, segs, srow, textField, tipButton, toggle } from "../lib/forms.js";
+import { SEMIBOLD, btn, col, cut, fieldText, ico, iconButton, row, sectionLabel, segs, tag, textField, toggle } from "../lib/kit.js";
+import { srow } from "../lib/forms.js";
 
 export function render(ctx) {
   const { view, th, p, show } = ctx;
@@ -56,7 +56,7 @@ export function render(ctx) {
     .bg(th.dark ? p.bg_sunk : p.sheet)
     .shadow([{ x: 0, y: 0, blur: 0, spread: 1, color: p.line_strong }])
     .child(cut(g.folder, div().font_family(th.fonts.mono).text_size(12).text_color(p.fg2)))
-    .child(tipButton("wt-folder", "folder", t("settings.choose_folder"), 24, 14, p, () => act("choose_folder")));
+    .child(iconButton("wt-folder", "folder", t("settings.choose_folder"), 24, 14, p, () => act("choose_folder")));
   add("settings.worktree_folder", folder);
   add("settings.open_last", toggle("sw-open-last", g.open_last, th, () => act("open_last")));
   add("onboarding.reopen", btn("ob-reopen", t("onboarding.reopen_button"), "secondary", true, th).on_click(() => act("onboarding")));
@@ -205,7 +205,7 @@ function extras(ctx, e) {
               .flex_1()
               .min_w_0()
               .gap(2)
-              .child(div().text_size(12).line_height("17px").text_color(p.fg).whitespace_normal().child(c.message))
+              .child(div().text_size(12).line_height("18px").text_color(p.fg).whitespace_normal().child(c.message))
               .when(!!c.fix, (d) => d.child(div().text_size(11).line_height("16px").text_color(p.fg3).whitespace_normal().child(c.fix))),
           ),
       );
@@ -224,7 +224,7 @@ function cli(c, th, act) {
         .child(tag(t("cli.registered"), "ok", p))
         .child(div().max_w(220).flex().child(cut(c.path, div().text_size(11).text_color(p.fg3))));
     case "blocked":
-      return div().max_w(300).text_size(12).line_height("17px").text_color(p.st_err).whitespace_normal().child(c.text);
+      return div().max_w(300).text_size(12).line_height("18px").text_color(p.st_err).whitespace_normal().child(c.text);
     case "not_registered":
       return btn("cli-register", t("cli.register"), "secondary", true, th).on_click(() => act("register_cli"));
     case "none":

@@ -6,8 +6,8 @@
 
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
-import { MEDIUM, SEMIBOLD, hit, ico, iconButton, row, sectionLabel, segmented, seg, col, withTip } from "../lib/kit.js";
-import { chip, floatMenu, guarded, mitem, mrow, msep, nums, pathLabel } from "../lib/session.js";
+import { MEDIUM, SEMIBOLD, chip, col, floatMenu, hit, ico, iconButton, menuRow, menuSep, row, sectionLabel, seg, segmented, withTip } from "../lib/kit.js";
+import { guarded, nums, pathLabel } from "../lib/session.js";
 import { noteBox, rustMenu } from "./scm.js";
 
 /** The sections and their rows. */
@@ -91,10 +91,10 @@ export function ctxMenu(view, cx, at, th) {
   const p = th.colors;
   const lead = (icon) => ico(icon, 14, p.fg3);
   const items = [
-    mrow("sc-copy-path", null, t("sc.copy_path"), th, { lead: lead("copy") }).on_click(() => view.op("copy_path", { relative: false })),
-    mrow("sc-copy-rel", null, t("sc.copy_rel_path"), th, { lead: lead("copy") }).on_click(() => view.op("copy_path", { relative: true })),
-    msep(p),
-    mrow("sc-open-file", null, t("sc.open_file"), th, { lead: lead("file-text") }).on_click(() => view.op("open_file", { path: at.path })),
+    menuRow("sc-copy-path", null, t("sc.copy_path"), th.colors, { lead: lead("copy") }).on_click(() => view.op("copy_path", { relative: false })),
+    menuRow("sc-copy-rel", null, t("sc.copy_rel_path"), th.colors, { lead: lead("copy") }).on_click(() => view.op("copy_path", { relative: true })),
+    menuSep(p),
+    menuRow("sc-open-file", null, t("sc.open_file"), th.colors, { lead: lead("file-text") }).on_click(() => view.op("open_file", { path: at.path })),
   ];
   return floatMenu(view, cx, `ctx-${at.x}-${at.y}`, items, 200, th, () => view.op("ctx_close"), { at: { x: at.x, y: at.y } });
 }
@@ -104,23 +104,23 @@ export function diffColumn(view, cx, m, th) {
   const p = th.colors;
   const d = m.diff;
   const o = d.opts;
-  const opt = (id, label, on, name) => mitem(id, label, on, th, () => view.op("diff_opt", { name }));
+  const opt = (id, label, on, name) => menuRow(id, null, label, th.colors, { selected: on }).on_click(() => view.op("diff_opt", { name }));
   const optItems = [
     opt("dv-split", t("diff.split"), o.split, "split"),
     opt("dv-nums", t("diff.line_numbers"), o.nums, "nums"),
     opt("dv-ws", t("diff.whitespace"), o.ws, "ws"),
     opt("dv-wrap", t("diff.wrap"), o.wrap, "wrap"),
     opt("dv-collapse", t("diff.collapse"), o.collapse, "collapse"),
-    msep(p),
-    mrow("dv-export-ai", "sparkles", t("diff.export_ai"), th).on_click(() => view.op("export_ai")),
+    menuSep(p),
+    menuRow("dv-export-ai", "sparkles", t("diff.export_ai"), th.colors).on_click(() => view.op("export_ai")),
   ];
   const options = col()
     .child(iconButton("dv-more", "ellipsis", t("diff.options"), 24, 13, p).on_click(() => guarded(view, "dv-menu", () => view.op("diff_menu"))))
     .when(d.menu, (x) => x.child(rustMenu(view, cx, "dv-menu", true, optItems, 220, th, "diff_menu_close")));
-  const refs = [mitem("dv-cmp-default", t("diff.compare_default"), d.compare_default, th, () => view.op("compare", { r: null })), ...d.refs.map((r, i) => mitem(`dv-cmp-${i}`, r.name, r.on, th, () => view.op("compare", { r: r.name })))];
+  const refs = [menuRow("dv-cmp-default", null, t("diff.compare_default"), th.colors, { selected: d.compare_default }).on_click(() => view.op("compare", { r: null })), ...d.refs.map((r, i) => menuRow(`dv-cmp-${i}`, null, r.name, th.colors, { selected: r.on }).on_click(() => view.op("compare", { r: r.name })))];
   const compare = col()
     .min_w_0()
-    .child(withTip(chip("dv-compare", "", "git-compare", false, th).child(div().min_w_0().max_w(160).truncate().child(d.compare)).child(ico("chevron-down", 12, p.fg4)), d.compare).on_click(() => guarded(view, "dv-cmp", () => view.op("compare_menu"))))
+    .child(withTip(chip("dv-compare", "", "git-compare", false, th.colors).child(div().min_w_0().max_w(160).truncate().child(d.compare)).child(ico("chevron-down", 12, p.fg4)), d.compare).on_click(() => guarded(view, "dv-cmp", () => view.op("compare_menu"))))
     .when(d.compare_menu, (x) => x.child(rustMenu(view, cx, "dv-cmp", true, refs, 240, th, "compare_menu_close")));
   const toolbar = row()
     .h(34)

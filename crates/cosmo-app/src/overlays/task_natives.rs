@@ -8,8 +8,8 @@
 //!   (Escape still closes the dialog).
 //! * `task_view` — a view a controller registered (a pane another dialog
 //!   shows too: Settings' Workspace Cleanup in the Resource Manager).
-//! * `task_float` — a layer over the window for menus and pickers: just under
-//!   what precedes it in a column (`up`: just over it), or at a point.
+//!
+//! Menus and pickers float in the shared `float` native (`jsui`).
 //!
 //! Controllers register their handles and views with [`put_focus`] /
 //! [`put_view`] under a key unique to the dialog (`"launcher"`, ...).
@@ -82,9 +82,6 @@ pub(crate) fn text(p: &HostValue, key: &str) -> String {
     p.get(key).and_then(|v| v.as_str()).unwrap_or_default().to_string()
 }
 
-pub(crate) fn flag(p: &HostValue, key: &str) -> bool {
-    p.get(key).and_then(|v| v.as_bool()).unwrap_or(false)
-}
 
 struct Registered;
 impl Global for Registered {}
@@ -104,21 +101,6 @@ pub fn register(cx: &mut App) {
     bridge::native(cx, "task_view", |p, _, _, _| match view(&text(p, "field")) {
         Some(v) => div().size_full().min_h_0().child(v).into_any_element(),
         None => Empty.into_any_element(),
-    });
-
-    bridge::native(cx, "task_float", |p, children, _, _| {
-        // Web views under the layer make room for it.
-        crate::ui::webview::note_cover();
-        let priority = num(p, "priority").unwrap_or(3.) as usize;
-        let place = anchored().snap_to_window_with_margin(px(8.));
-        let body = div().children(children);
-        match (num(p, "x"), num(p, "y")) {
-            (Some(x), Some(y)) => deferred(place.position(point(px(x), px(y))).child(body)).with_priority(priority).into_any_element(),
-            // Just over what precedes it in a column (a zero-height line there).
-            _ if flag(p, "up") => div().w_full().h_0().child(deferred(place.anchor(Anchor::BottomLeft).child(body)).with_priority(priority)).into_any_element(),
-            // Just under it.
-            _ => div().w_full().h_0().child(deferred(place.child(body)).with_priority(priority)).into_any_element(),
-        }
     });
 
 }

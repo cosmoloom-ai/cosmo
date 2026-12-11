@@ -10,8 +10,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, empty, field, hit, ico, iconButton, row, sectionLabel, seg, segmented, tag } from "../lib/kit.js";
-import { agentGlyph, card, cut, dialog, focusAnchor, labeled, mitem, muted, pick, select, selectable, toggle, toggleRow } from "../lib/places.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, card, col, cutText, dialog, empty, field, hit, ico, iconButton, labeled, menuRow, muted, row, sectionLabel, seg, segmented, tag, toggle, toggleRow } from "../lib/kit.js";
+import { focusAnchor, pick, select, selectable } from "../lib/places.js";
 
 export default class Automations extends Surface {
   setup(cx) {
@@ -89,7 +89,7 @@ export default class Automations extends Surface {
         .when(sel, (d) => d.bg(p.sel))
         .when(!sel, (d) => d.hover((x) => x.bg(p.hover)))
         .child(agentGlyph(a.agent, 16))
-        .child(col().flex_1().min_w_0().child(cut(a.name, p, 13, a.enabled ? p.fg : p.fg3)).child(div().truncate().text_size(12).text_color(p.fg3).child(a.sub)))
+        .child(col().flex_1().min_w_0().child(cutText(a.name, p, 13, a.enabled ? p.fg : p.fg3)).child(div().truncate().text_size(12).text_color(p.fg3).child(a.sub)))
         .when(a.enabled, (d) => d.child(div().flex_none().text_size(11).text_color(p.fg3).child(a.next)))
         .on_click(() => this.emit("select", { id: a.id }));
     });
@@ -152,10 +152,10 @@ export default class Automations extends Surface {
           .max_w(880)
           .p(20)
           .gap(16)
-          .child(row().gap(10).flex_wrap().child(agentGlyph(a.agent, 20)).child(div().flex_1().min_w(160).child(cut(a.name, p, 16).font_weight(SEMIBOLD))).child(actions))
+          .child(row().gap(10).flex_wrap().child(agentGlyph(a.agent, 20)).child(div().flex_1().min_w(160).child(cutText(a.name, p, 16).font_weight(SEMIBOLD))).child(actions))
           .child(info)
           .child(sectionLabel(t("automations.prompt"), p))
-          .child(div().p(10).rounded(6).bg(p.bg_sunk).text_size(12.5).text_color(p.fg2).child(selectable("auto-prompt", a.prompt)))
+          .child(div().p(10).rounded(6).bg(p.bg_sunk).text_size(12).text_color(p.fg2).child(selectable("auto-prompt", a.prompt)))
           .child(sectionLabel(t("automations.runs"), p))
           .child(runs),
       );
@@ -173,7 +173,7 @@ export default class Automations extends Surface {
       .child(div().w(150).flex_none().child(tag(r.status, r.tone, p)))
       .child(div().w(120).flex_none().text_size(12).text_color(p.fg2).child(r.when))
       .child(div().w(80).flex_none().text_size(12).text_color(p.fg3).child(r.trigger))
-      .child(div().flex_1().min_w_0().child(cut(r.detail, p, 12, p.fg3)))
+      .child(div().flex_1().min_w_0().child(cutText(r.detail, p, 12, p.fg3)))
       .when(r.session, (d) => d.child(btn("auto-open-session", t("automations.open_session"), "ghost", true, th).on_click(() => this.emit("open_session", { id: a.id, run: r.id }))))
       .when(r.rerun, (d) => d.child(btnIcon("auto-rerun", "rotate-ccw", t("automations.rerun"), "ghost", true, th).on_click(() => this.emit("rerun", { id: a.id, run: r.id }))));
   }
@@ -200,10 +200,10 @@ export default class Automations extends Surface {
     }
     when = when.child(labeled(t("automations.timezone"), div().w(200).child(this.input(e, "timezone", { placeholder: t("automations.timezone_placeholder") })), p));
 
-    const agentDd = select(this, cx, "auto-agent", e.agent_label, agentGlyph(e.agent, 14), 220, th, () => e.agents.map((a) => mitem(`auto-agent-${a.id}`, a.label, a.id === e.agent, th, agentGlyph(a.id, 14)).on_click(pick(this, () => this.emit("agent", { id: a.id })))));
-    const modelDd = select(this, cx, "auto-model", e.model_label, null, 220, th, () => e.models.map((m) => mitem(m.id ? `auto-model-${m.id}` : "auto-model-default", m.label, m.on, th).on_click(pick(this, () => this.emit("model", { id: m.id })))));
-    const targetDd = select(this, cx, "auto-target", e.target_label, ico("git-branch", 14, p.fg3), 260, th, () => e.targets.map((g, i) => mitem(`auto-target-${i}`, g.label, g.on, th).on_click(pick(this, () => this.emit("target", { i })))));
-    const tplDd = select(this, cx, "auto-template", t("automations.templates"), null, 240, th, () => e.templates.map((tp, i) => mitem(`auto-tplm-${tp.id}`, tp.label, false, th).on_click(pick(this, () => this.emit("template_pick", { i })))));
+    const agentDd = select(this, cx, "auto-agent", e.agent_label, agentGlyph(e.agent, 14), 220, th, () => e.agents.map((a) => menuRow(`auto-agent-${a.id}`, null, a.label, th.colors, { selected: a.id === e.agent, lead: agentGlyph(a.id, 14) }).on_click(pick(this, () => this.emit("agent", { id: a.id })))));
+    const modelDd = select(this, cx, "auto-model", e.model_label, null, 220, th, () => e.models.map((m) => menuRow(m.id ? `auto-model-${m.id}` : "auto-model-default", null, m.label, th.colors, { selected: m.on }).on_click(pick(this, () => this.emit("model", { id: m.id })))));
+    const targetDd = select(this, cx, "auto-target", e.target_label, ico("git-branch", 14, p.fg3), 260, th, () => e.targets.map((g, i) => menuRow(`auto-target-${i}`, null, g.label, th.colors, { selected: g.on }).on_click(pick(this, () => this.emit("target", { i })))));
+    const tplDd = select(this, cx, "auto-template", t("automations.templates"), null, 240, th, () => e.templates.map((tp, i) => menuRow(`auto-tplm-${tp.id}`, null, tp.label, th.colors).on_click(pick(this, () => this.emit("template_pick", { i })))));
 
     const body = col()
       .gap(14)

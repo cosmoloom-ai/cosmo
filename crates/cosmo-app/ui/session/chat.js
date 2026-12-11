@@ -9,8 +9,8 @@
 
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, hit, ico, probe, row, statusDot } from "../lib/kit.js";
-import { askCard, card, dots, kbd, nums, selText } from "../lib/session.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, card, col, dots, hit, ico, kbd, probe, row, statusDot } from "../lib/kit.js";
+import { askCard, nums, selText } from "../lib/session.js";
 
 /** The ✓ / doing / to-do steps of a plan at text size `size`. */
 export function checklist(steps, size, p) {
@@ -81,7 +81,7 @@ function quoteCard(q, th) {
         .bg(p.term_bg)
         .font_family(th.fonts.mono)
         .text_size(12)
-        .line_height("19px")
+        .line_height("20px")
         .overflow_hidden()
         .children(
           q.lines.map((l, i) =>
@@ -126,7 +126,7 @@ export class Rows {
     const m = this.m;
     let body = this.body(r);
     if (r.agentside) {
-      const glyph = r.glyph ? Native.new(`glyph-${r.k}`, { kind: "agent_glyph", agent: m.agent, size: 16 }) : null;
+      const glyph = r.glyph ? agentGlyph(m.agent, 16, `chat-${r.k}`) : null;
       body = row()
         .items_start()
         .gap(12)
@@ -565,7 +565,7 @@ export class Rows {
             .py(10)
             .font_family(th.fonts.mono)
             .text_size(12)
-            .line_height("19px")
+            .line_height("20px")
             .text_color(p.fg2)
             .whitespace_normal()
             .child(selText(`to${r.ix}`, r.output)),

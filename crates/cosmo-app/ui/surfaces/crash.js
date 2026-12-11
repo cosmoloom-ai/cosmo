@@ -7,9 +7,8 @@
 
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
-import { QUICK, SLOW, btn, col, enter, fade, ico, modal, modalFooter, probe, row, shield } from "../lib/kit.js";
+import { QUICK, SLOW, btn, closeButton, col, enter, fade, ico, modal, modalFooter, modalHeader, probe, row, shield } from "../lib/kit.js";
 import { Surface } from "../lib/surface.js";
-import { closeButton, modalHeader } from "../lib/shell.js";
 
 export default class Crash extends Surface {
   setup(cx) {

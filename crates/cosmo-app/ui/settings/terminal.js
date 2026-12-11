@@ -10,8 +10,8 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { btn, col, fieldText, ico, row, tag } from "../lib/kit.js";
-import { cut, floatMenu, menuItem, segs, select, srow, stepper, textField, tipButton, toggle } from "../lib/forms.js";
+import { btn, col, cut, fieldText, floatMenu, ico, iconButton, menuRow, row, segs, selectBox, tag, textField, toggle } from "../lib/kit.js";
+import { srow, stepper } from "../lib/forms.js";
 
 const SWITCHES = [
   ["tset-copy-select", "tset.copy_on_select", "copy_on_select"],
@@ -49,7 +49,7 @@ export function render(ctx) {
   // The colour theme: a select and its menu.
   const open = view.menu === "tset-theme";
   const themes = s.themes.map((th2, i) =>
-    menuItem(`tset-theme-${i}`, th2.label, th2.on, p, (_e, cx) => {
+    menuRow(`tset-theme-${i}`, null, th2.label, p, { selected: th2.on }).on_click((_e, cx) => {
       view.menu = null;
       act("theme", { name: th2.name });
       cx.notify();
@@ -59,8 +59,8 @@ export function render(ctx) {
     "tset.theme",
     col()
       .w(220)
-      .child(select("tset-theme", s.theme, "palette", open, th).on_click((_e, cx) => view.toggleMenu("tset-theme", cx)))
-      .when(open, (d) => d.child(floatMenu(view, cx, "tset-theme", themes, 220, th, (cx) => view.closeMenu(cx)))),
+      .child(selectBox("tset-theme", s.theme, ico("palette", 14, th.colors.fg3), open, th).on_click((_e, cx) => view.toggleMenu("tset-theme", cx)))
+      .when(open, (d) => d.child(floatMenu(view, cx, "tset-theme", themes, 220, th, (cx) => view.closeMenu(cx), { maxH: 360 }))),
   );
   add(
     "tset.import",
@@ -121,8 +121,8 @@ export function render(ctx) {
           .child(cut(q.command, div().font_family(th.fonts.mono).text_size(12).text_color(p.fg2)))
           .child(div().flex_none().text_size(12).text_color(p.fg3).child(t("tset.qc_enter")))
           .child(toggle(`tset-qc-enter-${i}`, q.enter, th, () => act("qc_enter", { i })))
-          .child(tipButton(`tset-qc-copy-${i}`, "copy", t("term.copy"), 24, 13, p, () => act("qc_copy", { i })))
-          .child(tipButton(`tset-qc-del-${i}`, "trash", t("common.remove"), 24, 13, p, () => act("qc_del", { i }))),
+          .child(iconButton(`tset-qc-copy-${i}`, "copy", t("term.copy"), 24, 13, p, () => act("qc_copy", { i })))
+          .child(iconButton(`tset-qc-del-${i}`, "trash", t("common.remove"), 24, 13, p, () => act("qc_del", { i }))),
       );
     });
     rows.push(

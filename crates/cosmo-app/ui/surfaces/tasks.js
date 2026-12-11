@@ -8,8 +8,8 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { btnIcon, col, empty, hit, ico, row, sectionLabel, statusDot, withTip } from "../lib/kit.js";
-import { agentGlyph, count, crewGlyph, cut } from "../lib/places.js";
+import { agentGlyph, btnIcon, col, crewGlyph, cutText, empty, hit, ico, row, sectionLabel, statusDot, withTip } from "../lib/kit.js";
+import { count } from "../lib/places.js";
 
 export default class Tasks extends Surface {
   render(_cx) {
@@ -44,7 +44,7 @@ export default class Tasks extends Surface {
         col()
           .flex_1()
           .min_w_0()
-          .child(cut(r.title, p, 13, r.done ? p.fg2 : p.fg))
+          .child(cutText(r.title, p, 13, r.done ? p.fg2 : p.fg))
           .child(div().truncate().text_size(12).text_color(p[r.tone] ?? p.fg3).child(`${r.label} · ${r.who}`)),
       )
       .when(!!r.branch, (d) =>

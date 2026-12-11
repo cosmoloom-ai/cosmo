@@ -13,8 +13,8 @@ import { Native, t } from "cosmo";
 import { div, uniform_list } from "gpui-kit";
 import { Scrollbar } from "gpui-base";
 import { Surface } from "../lib/surface.js";
-import { BASE, MEDIUM, SEMIBOLD, btn, btnIcon, col, empty, enter, field, fieldText, hit, ico, iconButton, row, sectionLabel, seg, segmented, statusDot, tag, withTip } from "../lib/kit.js";
-import { agentGlyph, busy, chip, count, cut, floatMenu, mitem, muted, pick, toggleMenu, view } from "../lib/places.js";
+import { BASE, MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, chip, col, cutText, empty, enter, field, fieldText, hit, ico, iconButton, menuRow, muted, row, sectionLabel, seg, segmented, statusDot, tag, withTip } from "../lib/kit.js";
+import { count, pick, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 const ROW_H = 36;
 const LANE_W = 16;
@@ -161,10 +161,10 @@ export default class Git extends Surface {
     if (s.view === "history") {
       let br = col().flex_none().child(chip("g-branch", tb.branch_label, "git-branch", false, p).child(ico("chevron-down", 12, p.fg4)).on_click((_e, cx) => toggleMenu(this, "branch", cx)));
       if (this.menu === "branch") {
-        const items = [mitem("gb-all", t("git.all_branches"), !tb.only_branch, th).on_click(pick(this, () => this.emit("branch", { name: null })))].concat(
-          tb.branches.map((b) => mitem(`gb-${b}`, b, tb.only_branch === b, th).on_click(pick(this, () => this.emit("branch", { name: b })))),
+        const items = [menuRow("gb-all", null, t("git.all_branches"), th.colors, { selected: !tb.only_branch }).on_click(pick(this, () => this.emit("branch", { name: null })))].concat(
+          tb.branches.map((b) => menuRow(`gb-${b}`, null, b, th.colors, { selected: tb.only_branch === b }).on_click(pick(this, () => this.emit("branch", { name: b })))),
         );
-        br = br.child(floatMenu(this, cx, "branch", items, 220, th));
+        br = br.child(viewMenu(this, cx, "branch", items, 220, th));
       }
       r = r.child(br);
       if (tb.searching) {
@@ -219,7 +219,7 @@ export default class Git extends Surface {
         .when(!c.sel, (d) => d.hover((x) => x.bg(p.hover)))
         .child(this.graph(c.g, h.gw, p))
         .children(c.refs.map((r) => refChip(r.name, r.head, th)))
-        .child(div().flex_1().min_w_0().child(cut(c.subject, p)))
+        .child(div().flex_1().min_w_0().child(cutText(c.subject, p)))
         .child(div().size(20).flex_none().flex().items_center().justify_center().child(c.agent ? agentGlyph(c.agent, 16) : person(c.author, 20)))
         .child(div().w(32).flex_none().text_right().text_size(12).text_color(p.fg3).child(c.ago))
         .on_click(() => this.emit("select", { hash: c.hash }));
@@ -332,7 +332,7 @@ export default class Git extends Surface {
       .when(sel, (d) => d.bg(p.sel))
       .when(!sel, (d) => d.hover((x) => x.bg(p.hover)))
       .child(lead)
-      .child(col().flex_1().min_w_0().gap(2).child(cut(title, p)).child(row().gap(6).min_w_0().overflow_hidden().text_size(12).text_color(p.fg3).children(meta)))
+      .child(col().flex_1().min_w_0().gap(2).child(cutText(title, p)).child(row().gap(6).min_w_0().overflow_hidden().text_size(12).text_color(p.fg3).children(meta)))
       .children(trailing);
   }
 
@@ -473,7 +473,7 @@ export default class Git extends Surface {
             .child(btnIcon("gp-merge", "git-merge", a.merge.label, "primary", true, th).on_click(() => this.emit("merge", { n: d.number, i: 0 })))
             .when(a.merge.methods.length > 1, (x) => x.child(iconButton("gp-merge-more", "chevron-down", t("pr.merge_method"), 26, 12, p).on_click((_e, cx) => toggleMenu(this, "merge", cx)))),
         );
-        if (this.menu === "merge") m = m.child(floatMenu(this, cx, "merge", a.merge.methods.map((label, i) => mitem(`gp-method-${i}`, label, false, th).on_click(pick(this, () => this.emit("merge", { n: d.number, i })))), 220, th));
+        if (this.menu === "merge") m = m.child(viewMenu(this, cx, "merge", a.merge.methods.map((label, i) => menuRow(`gp-method-${i}`, null, label, th.colors).on_click(pick(this, () => this.emit("merge", { n: d.number, i })))), 220, th));
         actions = actions.child(m);
       }
       if (a.auto) actions = actions.child(btn(a.auto.id, a.auto.label, "secondary", true, th).on_click(() => this.emit("auto", { n: d.number })));
@@ -596,7 +596,7 @@ export default class Git extends Surface {
       log = col()
         .gap(8)
         .child(sectionLabel(t("git.failed_log"), p))
-        .child(div().rounded(8).bg(p.term_bg).border_1().border_color(p.card_line).px(12).py(10).font_family(th.fonts.mono).text_size(11).line_height("17px").text_color(p.fg2).child(d.log.text));
+        .child(div().rounded(8).bg(p.term_bg).border_1().border_color(p.card_line).px(12).py(10).font_family(th.fonts.mono).text_size(11).line_height("16px").text_color(p.fg2).child(d.log.text));
     return this.sidePanel("run-detail", header, [log], p);
   }
 }

@@ -8,8 +8,7 @@
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
-import { MEDIUM, btn, btnIcon, col, fieldText, hit, ico, row, sectionLabel, tag } from "../lib/kit.js";
-import { busy, card, cut, muted, textField, tipButton, toggle } from "../lib/forms.js";
+import { MEDIUM, btn, btnIcon, busy, card, col, cut, fieldText, hit, ico, iconButton, muted, row, sectionLabel, tag, textField, toggle } from "../lib/kit.js";
 
 export function render(ctx) {
   const { view, th, p } = ctx;
@@ -34,7 +33,7 @@ export function render(ctx) {
   );
   let distros = null;
   if (s.windows) {
-    if (!s.distros) distros = busy("wsl", t("machines.listing"));
+    if (!s.distros) distros = busy(t("machines.listing"), p, "wsl");
     else if (s.distros.length === 0) distros = muted(t("machines.no_wsl"), p);
     else
       distros = card(th)
@@ -54,8 +53,8 @@ export function render(ctx) {
   return col()
     .p(24)
     .gap(16)
-    .child(div().text_size(13).line_height("19px").text_color(p.fg2).whitespace_normal().child(t("machines.intro")))
-    .child(group(t("machines.saved"), null, rows.length ? card(th).px(12).py(4).children(rows) : muted(t("machines.none"), p), tipButton("m-reload", "refresh-cw", t("machines.refresh"), 28, 16, p, () => act("reload"))))
+    .child(div().text_size(13).line_height("20px").text_color(p.fg2).whitespace_normal().child(t("machines.intro")))
+    .child(group(t("machines.saved"), null, rows.length ? card(th).px(12).py(4).children(rows) : muted(t("machines.none"), p), iconButton("m-reload", "refresh-cw", t("machines.refresh"), 28, 16, p, () => act("reload"))))
     .child(
       group(
         t("machines.add_title"),
@@ -77,7 +76,7 @@ function two(name, line, p) {
     .flex_1()
     .min_w_0()
     .child(div().truncate().text_size(13).text_color(p.fg).child(name))
-    .child(row().child(cut(line, div().text_size(11.5).text_color(p.fg3))));
+    .child(row().child(cut(line, div().text_size(11).text_color(p.fg3))));
 }
 
 function machine(view, m, th, act) {
@@ -101,15 +100,15 @@ function machine(view, m, th, act) {
         .child(row().child(cut(m.describe, div().text_size(12).text_color(p.fg3)))),
     )
     .child(toggle(`m-on-${ix}`, m.enabled, th, () => act("toggle", { id })))
-    .child(tipButton(`m-check-${ix}`, "refresh-cw", t("machines.check"), 28, 16, p, () => act("check", { id })))
-    .child(tipButton(`m-term-${ix}`, "square-terminal", t("machines.terminal"), 28, 16, p, () => act("terminal", { id })))
-    .when(!m.wsl, (d) => d.child(tipButton(`m-ports-${ix}`, "arrow-right-left", t("machines.ports"), 28, 16, p, () => act("ports", { id }))))
-    .child(tipButton(`m-rm-${ix}`, "trash", t("common.remove"), 28, 16, p, () => act("remove", { id })));
+    .child(iconButton(`m-check-${ix}`, "refresh-cw", t("machines.check"), 28, 16, p, () => act("check", { id })))
+    .child(iconButton(`m-term-${ix}`, "square-terminal", t("machines.terminal"), 28, 16, p, () => act("terminal", { id })))
+    .when(!m.wsl, (d) => d.child(iconButton(`m-ports-${ix}`, "arrow-right-left", t("machines.ports"), 28, 16, p, () => act("ports", { id }))))
+    .child(iconButton(`m-rm-${ix}`, "trash", t("common.remove"), 28, 16, p, () => act("remove", { id })));
   return col()
     .gap(6)
     .py(8)
     .child(head)
-    .when(!!m.detail, (d) => d.child(div().pl(25).text_size(11.5).line_height("16px").text_color(p.st_err).whitespace_normal().child(m.detail)))
+    .when(!!m.detail, (d) => d.child(div().pl(25).text_size(11).line_height("16px").text_color(p.st_err).whitespace_normal().child(m.detail)))
     .when(m.enabled, (d) =>
       d.child(
         row()
@@ -137,13 +136,13 @@ function ports(view, m, th, act) {
       .child(div().flex_none().font_family(th.fonts.mono).text_size(12).text_color(p.fg).child(f.text))
       .child(div().flex_shrink(1).min_w_0().overflow_hidden().child(tag(f.state, f.tone, p)))
       .child(div().flex_1())
-      .when(f.on, (d) => d.child(tipButton(`fwd-open-${k}`, "globe", t("machines.fwd_open"), 28, 16, p, () => act("fwd_open", { local: f.local }))))
+      .when(f.on, (d) => d.child(iconButton(`fwd-open-${k}`, "globe", t("machines.fwd_open"), 28, 16, p, () => act("fwd_open", { local: f.local }))))
       .child(btn(`fwd-toggle-${k}`, f.on ? t("machines.fwd_stop") : t("machines.fwd_start"), "ghost", true, th).on_click(() => act("fwd_toggle", { id, local: f.local, remote: f.remote, on: f.on })))
-      .child(tipButton(`fwd-rm-${k}`, "trash", t("common.remove"), 28, 16, p, () => act("fwd_remove", { id, local: f.local })));
+      .child(iconButton(`fwd-rm-${k}`, "trash", t("common.remove"), 28, 16, p, () => act("fwd_remove", { id, local: f.local })));
   });
   const found = [];
   const det = pp.detected;
-  if (det && det.error) found.push(div().text_size(12).line_height("17px").text_color(p.st_err).whitespace_normal().child(det.error));
+  if (det && det.error) found.push(div().text_size(12).line_height("18px").text_color(p.st_err).whitespace_normal().child(det.error));
   else if (det && det.ports.length === 0) found.push(muted(t("machines.no_ports"), p));
   else if (det) {
     det.ports.forEach((port, j) => {
@@ -169,7 +168,7 @@ function ports(view, m, th, act) {
         .child(textField(view, `m-port-${id}`, { placeholder: t("machines.remote_port"), onEnter: (port) => act("manual_forward", { id, port }) }, 120))
         .child(btn(`port-manual-${ix}`, t("machines.forward"), "secondary", true, th).on_click(() => act("manual_forward", { id, port: fieldText(view, `m-port-${id}`) })))
         .child(div().flex_1())
-        .when(pp.loading, (d) => d.child(busy(`detect-${ix}`, t("machines.detecting"))))
+        .when(pp.loading, (d) => d.child(busy(t("machines.detecting"), p, `detect-${ix}`)))
         .child(btnIcon(`port-detect-${ix}`, "scan", t("machines.detect"), "ghost", true, th).on_click(() => act("detect", { id }))),
     )
     .children(found);

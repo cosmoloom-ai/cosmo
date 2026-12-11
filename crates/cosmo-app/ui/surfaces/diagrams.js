@@ -11,9 +11,8 @@
 import { Native, t } from "cosmo";
 import { div } from "gpui-kit";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, btn, btnIcon, col, field, fieldText, hit, ico, iconButton, row, sectionLabel, seg, shield, statusDot, tag } from "../lib/kit.js";
-import { kbd } from "../lib/sidebar.js";
-import { agentGlyph, busy, chip, floatMenu, grid, labeled, mitem, mlabel, mrow, msep, muted, panelHeader, pick, select, toggleMenu } from "../lib/places.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, chip, col, dots, field, fieldText, hit, ico, iconButton, kbd, labeled, menuLabel, menuRow, menuSep, muted, row, sectionLabel, seg, shield, statusDot, tag } from "../lib/kit.js";
+import { grid, panelHeader, pick, select, toggleMenu, viewMenu } from "../lib/places.js";
 
 export default class Diagrams extends Surface {
   setup() {
@@ -54,40 +53,40 @@ export default class Diagrams extends Surface {
     let meta = row()
       .gap(8)
       .min_w_0()
-      .child(div().h(22).px(7).flex().items_center().flex_none().rounded(4).border_1().border_color(p.line_strong).text_size(11.5).font_weight(MEDIUM).text_color(p.fg2).child(h.kind_tag));
+      .child(div().h(22).px(7).flex().items_center().flex_none().rounded(4).border_1().border_color(p.line_strong).text_size(11).font_weight(MEDIUM).text_color(p.fg2).child(h.kind_tag));
     if (h.problems.length > 0) {
       let c = col().child(chip("problems", t("diagrams.problems", { n: h.problems.length }), "triangle-alert", false, p).text_color(p.st_wait_text).on_click((_e, cx) => toggleMenu(this, "problems", cx)));
-      if (this.menu === "problems") c = c.child(floatMenu(this, cx, "problems", h.problems.map((pr, i) => mrow(`problem-${i}`, null, pr, th, { lead: ico("triangle-alert", 13, p.st_wait) })), 420, th));
+      if (this.menu === "problems") c = c.child(viewMenu(this, cx, "problems", h.problems.map((pr, i) => menuRow(`problem-${i}`, null, pr, th.colors, { lead: ico("triangle-alert", 13, p.st_wait) })), 420, th));
       meta = meta.child(c);
     }
     let exp = col().child(btnIcon("export", "share", t("diagrams.export"), "ghost", true, th).on_click((_e, cx) => toggleMenu(this, "export", cx)));
     if (this.menu === "export") {
       const items = [
-        mlabel(h.export_scope, p),
-        mrow("x-png", "image", "PNG", th).on_click(pick(this, () => this.emit("export", { format: "png" }))),
-        mrow("x-svg", "file-code", "SVG", th).on_click(pick(this, () => this.emit("export", { format: "svg" }))),
-        msep(p),
-        mrow("x-mmd", "file-text", h.mermaid_label, th).on_click(pick(this, () => this.emit("export", { format: "mermaid" }))),
-        mrow("x-mmd-copy", "copy", t("diagrams.mermaid_copy"), th).on_click(pick(this, () => this.emit("copy_mermaid"))),
+        menuLabel(h.export_scope, p),
+        menuRow("x-png", "image", "PNG", th.colors).on_click(pick(this, () => this.emit("export", { format: "png" }))),
+        menuRow("x-svg", "file-code", "SVG", th.colors).on_click(pick(this, () => this.emit("export", { format: "svg" }))),
+        menuSep(p),
+        menuRow("x-mmd", "file-text", h.mermaid_label, th.colors).on_click(pick(this, () => this.emit("export", { format: "mermaid" }))),
+        menuRow("x-mmd-copy", "copy", t("diagrams.mermaid_copy"), th.colors).on_click(pick(this, () => this.emit("copy_mermaid"))),
       ];
-      exp = exp.child(floatMenu(this, cx, "export", items, 220, th));
+      exp = exp.child(viewMenu(this, cx, "export", items, 220, th));
     }
     let more = col().child(iconButton("more", "ellipsis", t("diagrams.more"), 28, 16, p).on_click((_e, cx) => toggleMenu(this, "more", cx)));
     if (this.menu === "more") {
-      const item = (id, icon, label, ev, opts = {}) => mrow(id, icon, label, th, opts).on_click(pick(this, () => this.emit(ev)));
+      const item = (id, icon, label, ev, opts = {}) => menuRow(id, icon, label, th.colors, opts).on_click(pick(this, () => this.emit(ev)));
       const items = [
         item("m-undo", "undo-2", t("diagrams.undo"), "undo", { trail: kbd("Ctrl Z", th) }).when(!h.can_undo, (d) => d.opacity(0.45)),
         item("m-redo", "redo-2", t("diagrams.redo"), "redo", { trail: kbd("Ctrl Y", th) }).when(!h.can_redo, (d) => d.opacity(0.45)),
         item("m-arrange", "wand-sparkles", t("diagrams.arrange"), "arrange"),
-        msep(p),
+        menuSep(p),
         item("m-props", "sliders-horizontal", t("diagrams.properties"), "props", { selected: h.show_doc }),
         item("m-source", "code", t("diagrams.source"), "source", { selected: h.source_mode }),
         item("m-icons", "cloud", t("diagrams.import_icons"), "icons"),
         item("m-icons-dir", "folder-open", t("diagrams.import_icons_folder"), "icons_dir"),
-        msep(p),
+        menuSep(p),
         item("m-delete", "trash", t("diagrams.delete"), "delete_diagram", { danger: true }),
       ];
-      more = more.child(floatMenu(this, cx, "more", items, 240, th));
+      more = more.child(viewMenu(this, cx, "more", items, 240, th));
     }
     return panelHeader(h.title, meta, [row().gap(2).child(exp).child(more)], p);
   }
@@ -106,7 +105,7 @@ export default class Diagrams extends Surface {
   canvas(e, th, cx) {
     const p = th.colors;
     let add = col().child(this.tool("t-add", "square", t("diagrams.add"), this.menu === "add", p).on_click((_e, cx) => toggleMenu(this, "add", cx)));
-    if (this.menu === "add") add = add.child(floatMenu(this, cx, "add", e.add_types.map((a) => mrow(`add-${a.type}`, a.icon, a.label, th).on_click(pick(this, () => this.emit("add_node", { type: a.type })))), 200, th));
+    if (this.menu === "add") add = add.child(viewMenu(this, cx, "add", e.add_types.map((a) => menuRow(`add-${a.type}`, a.icon, a.label, th.colors).on_click(pick(this, () => this.emit("add_node", { type: a.type })))), 200, th));
     const strip = this.floating(col().p(4).gap(2), p, th)
       .child(this.tool("t-select", "mouse-pointer-2", `${t("diagrams.tool_select")} · V`, e.tool === "select", p).on_click(() => this.emit("tool", { tool: "select" })))
       .child(this.tool("t-hand", "hand", `${t("diagrams.tool_hand")} · H`, e.tool === "hand", p).on_click(() => this.emit("tool", { tool: "hand" })))
@@ -133,10 +132,10 @@ export default class Diagrams extends Surface {
         content = row()
           .gap(10)
           .child(ico("layout-grid", 14, p.accent_text))
-          .child(div().text_size(12.5).text_color(p.fg2).child(e.banner.label))
+          .child(div().text_size(12).text_color(p.fg2).child(e.banner.label))
           .child(btn("auto-keep", t("diagrams.keep"), "primary", true, th).on_click(() => this.emit("keep_arranged")))
           .child(btn("auto-original", t("diagrams.original"), "ghost", true, th).on_click(() => this.emit("original")));
-      else content = row().gap(8).child(ico("spline", 14, p.accent_text)).child(div().text_size(12.5).text_color(p.fg2).child(t("diagrams.connect_hint")));
+      else content = row().gap(8).child(ico("spline", 14, p.accent_text)).child(div().text_size(12).text_color(p.fg2).child(t("diagrams.connect_hint")));
       overlays.push(div().absolute().top(16).left(0).right(0).flex().justify_center().child(this.floating(row().h(40).px(12), p, th).child(content)));
     }
     return Native.new("diagram-canvas", { kind: "diagram_canvas" }).children(overlays);
@@ -162,14 +161,14 @@ export default class Diagrams extends Surface {
         .on_click((_e, cx) => toggleMenu(this, "ask", cx)),
     );
     if (this.menu === "ask") {
-      const items = [mlabel(t("diagrams.ask_to"), p)]
-        .concat(a.runs.map((r) => mitem(`ask-${r.id}`, r.title, a.target === `run:${r.id}`, th, agentGlyph(r.agent, 14)).on_click(pick(this, () => send(`run:${r.id}`)))))
+      const items = [menuLabel(t("diagrams.ask_to"), p)]
+        .concat(a.runs.map((r) => menuRow(`ask-${r.id}`, null, r.title, th.colors, { selected: a.target === `run:${r.id}`, lead: agentGlyph(r.agent, 14) }).on_click(pick(this, () => send(`run:${r.id}`)))))
         .concat([
-          msep(p),
-          mitem("ask-new", t("task.new"), a.target === "new", th, ico("plus", 14, p.fg3)).on_click(pick(this, () => send("new"))),
-          mitem("ask-quick", t("diagrams.ask_quick"), a.target === "quick", th, ico("zap", 14, p.fg3)).on_click(pick(this, () => send("quick"))),
+          menuSep(p),
+          menuRow("ask-new", null, t("task.new"), th.colors, { selected: a.target === "new", lead: ico("plus", 14, p.fg3) }).on_click(pick(this, () => send("new"))),
+          menuRow("ask-quick", null, t("diagrams.ask_quick"), th.colors, { selected: a.target === "quick", lead: ico("zap", 14, p.fg3) }).on_click(pick(this, () => send("quick"))),
         ]);
-      target = target.child(floatMenu(this, cx, "ask", items, 260, th));
+      target = target.child(viewMenu(this, cx, "ask", items, 260, th));
     }
     const bar = this.floating(row().w(520).max_w_full().h(44).pl(12).pr(6).gap(8).rounded(12).shadow(th.shadows.composer), p, th)
       .child(ico("sparkles", 15, p.fg3))
@@ -223,7 +222,7 @@ export default class Diagrams extends Surface {
     const p = th.colors;
     switch (it.kind) {
       case "choice":
-        return labeled(it.label, select(this, cx, `sel-${it.key}`, it.current, null, 220, th, () => it.options.map((o, j) => mitem(`${it.key}-${j}`, o.label, o.on, th).on_click(pick(this, () => this.emit("choice", { key: it.key, value: o.value }))))), p);
+        return labeled(it.label, select(this, cx, `sel-${it.key}`, it.current, null, 220, th, () => it.options.map((o, j) => menuRow(`${it.key}-${j}`, null, o.label, th.colors, { selected: o.on }).on_click(pick(this, () => this.emit("choice", { key: it.key, value: o.value }))))), p);
       case "chips":
         return labeled(
           it.label,
@@ -341,7 +340,7 @@ export default class Diagrams extends Surface {
       );
     const pasteKey = `paste-${c.n}`;
     const fmt = select(this, cx, "fmt-choose", c.format_label, ico("file-code", 14, p.fg3), 240, th, () =>
-      c.formats.map((f, i) => mitem(`fmt-${i}`, f.name, f.on, th).on_click(pick(this, () => this.emit("format", { i })))),
+      c.formats.map((f, i) => menuRow(`fmt-${i}`, null, f.name, th.colors, { selected: f.on }).on_click(pick(this, () => this.emit("format", { i })))),
     );
     const importBox = col()
       .gap(10)
@@ -387,7 +386,7 @@ export default class Diagrams extends Surface {
       .when(b.can_cancel, (d) => d.child(btn("batch-cancel", t("diagrams.cancel_rest"), "ghost", true, th).on_click(() => this.emit("batch_cancel"))))
       .when(!b.running, (d) => d.child(btn("batch-close", t("common.close"), "secondary", true, th).on_click(() => this.emit("batch_close"))));
     const rows = b.items.map((it, i) => {
-      const mark = it.state === "generating" ? Native.new(`bdots-${i}`, { kind: "place_dots" }) : statusDot(it.status, p);
+      const mark = it.state === "generating" ? dots(`batch-${i}`) : statusDot(it.status, p);
       return div()
         .id(`batch-item-${i}`)
         .p(12)
@@ -407,7 +406,7 @@ export default class Diagrams extends Surface {
                 .min_w_0()
                 .gap(2)
                 .child(div().text_size(13).font_weight(MEDIUM).text_color(p.fg).child(it.label))
-                .when(!!it.error, (d) => d.child(div().text_size(12).line_height("17px").text_color(p.st_err).whitespace_normal().child(it.error))),
+                .when(!!it.error, (d) => d.child(div().text_size(12).line_height("18px").text_color(p.st_err).whitespace_normal().child(it.error))),
             )
             .child(hit(`batch-${it.state}-${i}`).flex().flex_row().items_center().gap(6).flex_none().text_size(12).text_color(p[it.color] ?? p.fg2).child(mark).child(it.state_label)),
         );

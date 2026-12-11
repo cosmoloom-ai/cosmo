@@ -18,8 +18,8 @@ import { div } from "gpui-kit";
 import { MessageScroller, MessageScrollerState } from "gpui-component";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, MEDIUM, SEMIBOLD, btn, btnIcon, col, empty, enter, field, hit, ico, iconButton, modal, modalFooter, probe, row, segmented, shield, withTip } from "../lib/kit.js";
-import { Menus, avatar, chip, floatMenu, mitem, mlabel, mrow, msep, nums, segIcon, selText } from "../lib/session.js";
+import { BASE, MEDIUM, SEMIBOLD, agentGlyph, avatar, btn, btnIcon, chip, col, crewGlyph, empty, enter, field, floatMenu, hit, ico, iconButton, menuLabel, menuRow, Menus, menuSep, modal, modalFooter, probe, row, seg, segmented, shield, withTip } from "../lib/kit.js";
+import { nums, selText } from "../lib/session.js";
 import { Rows } from "../session/chat.js";
 import { composer } from "../session/composer.js";
 
@@ -46,7 +46,7 @@ export default class Session extends Surface {
     const p = th.colors;
     const m = this.props();
     this.v = m.v;
-    this.menuN = this.menus.n;
+    this.menuN = this.menus.seq;
     if (!m.run) return this.emptyState(m.empty ?? {}, th);
     const r = m.run;
     let main = this.main(cx, m.main, r, th);
@@ -70,7 +70,7 @@ export default class Session extends Surface {
 
   header(cx, r, th) {
     const p = th.colors;
-    const glyph = r.crew ? Native.new("head-crew", { kind: "crew_glyph", crew: r.crew, size: 20 }) : Native.new("head-glyph", { kind: "agent_glyph", agent: r.agent, size: 20 });
+    const glyph = r.crew ? crewGlyph(r.crew, 20, "head") : agentGlyph(r.agent, 20, "head");
     const sep = () => div().size(3).rounded_full().bg(p.fg4).flex_none();
     const stateColor = { working: p.accent_text, waiting: p.st_wait_text, error: p.st_err }[r.status] ?? p.fg3;
     const part = (icon, text) => row().gap(4).flex_none().child(ico(icon, 12, p.fg3)).child(text);
@@ -93,8 +93,8 @@ export default class Session extends Surface {
         })
       : withTip(hit("s-title").text_size(14).line_height("20px").font_weight(SEMIBOLD).text_color(p.fg).truncate().cursor_pointer().child(r.title), t("session.rename")).on_click(() => this.op("rename_start"));
     const segs = segmented(p)
-      .child(segIcon("v-chat", "message-square", t("session.chat"), r.view === "chat" && !r.code, th).on_click(() => this.op("view", { chat: true })))
-      .child(segIcon("v-term", "square-terminal", t("session.terminal"), r.view === "terminal" && !r.code, th).on_click(() => this.op("view", { chat: false })));
+      .child(seg("v-chat", t("session.chat"), r.view === "chat" && !r.code, th, "message-square").on_click(() => this.op("view", { chat: true })))
+      .child(seg("v-term", t("session.terminal"), r.view === "terminal" && !r.code, th, "square-terminal").on_click(() => this.op("view", { chat: false })));
     const ch = r.changes;
     const changes = withTip(
       hit("changes-toggle")
@@ -124,7 +124,7 @@ export default class Session extends Surface {
       .gap(12)
       .border_b_1()
       .border_color(p.sheet_line)
-      .child(avatar(glyph, r.status, 36, p))
+      .child(avatar(glyph, 36, p, r.status))
       .child(col().min_w_0().flex_1().child(title).child(meta))
       .child(
         row()
@@ -154,13 +154,13 @@ export default class Session extends Surface {
     let items;
     if (which === "handoff") {
       items = [
-        mlabel(t("handoff.hint"), p),
-        ...r.handoff.map((k, i) => mrow(`handoff-to-${i}`, null, k.label, th, { selected: k.on, lead: Native.new(`ho-glyph-${k.id}`, { kind: "agent_glyph", agent: k.id, size: 14 }) }).on_click(pick(() => this.op("handoff", { agent: k.id })))),
+        menuLabel(t("handoff.hint"), p),
+        ...r.handoff.map((k, i) => menuRow(`handoff-to-${i}`, null, k.label, th.colors, { selected: k.on, lead: agentGlyph(k.id, 14, `handoff-${k.id}`) }).on_click(pick(() => this.op("handoff", { agent: k.id })))),
       ];
     } else {
       const look = r.look;
       items = [
-        mlabel(t("chat.text_size"), p),
+        menuLabel(t("chat.text_size"), p),
         row()
           .gap(6)
           .px(8)
@@ -168,15 +168,15 @@ export default class Session extends Surface {
           .child(iconButton("look-smaller", "minus", t("chat.smaller"), 24, 12, p).on_click(() => this.op("look_size", { larger: false })))
           .child(div().w(40).text_center().text_size(12).text_color(p.fg2).child(`${Math.round(look.size)}px`))
           .child(iconButton("look-larger", "plus", t("chat.larger"), 24, 12, p).on_click(() => this.op("look_size", { larger: true }))),
-        mlabel(t("chat.width"), p),
-        ...look.widths.map((w, i) => mitem(`look-width-${i}`, w.label, w.on, th, () => this.op("look_width", { i }))),
-        msep(p),
-        mitem("look-reset", t("chat.look_reset"), false, th, () => this.op("look_reset")),
+        menuLabel(t("chat.width"), p),
+        ...look.widths.map((w, i) => menuRow(`look-width-${i}`, null, w.label, th.colors, { selected: w.on }).on_click(() => this.op("look_width", { i }))),
+        menuSep(p),
+        menuRow("look-reset", null, t("chat.look_reset"), th.colors).on_click(() => this.op("look_reset")),
       ];
     }
     return col()
       .child(button)
-      .child(floatMenu(this, cx, `head-${which}`, items, 220, th, (cx) => this.menus.close(cx)));
+      .child(floatMenu(this, cx, `head-${which}`, items, 220, th, (cx) => this.menus.dismiss(cx)));
   }
 
   // ---- body ---------------------------------------------------------------
@@ -216,8 +216,8 @@ export default class Session extends Surface {
         .overflow_y_scrollbar()
         .p(12)
         .font_family(th.fonts.mono)
-        .text_size(12.5)
-        .line_height("19px")
+        .text_size(12)
+        .line_height("20px")
         .text_color(p.t_fg)
         .children(mm.log.map((l, i) => div().whitespace_nowrap().child(selText(`log${i}`, l))));
     const header = row()
@@ -431,7 +431,7 @@ export default class Session extends Surface {
       .child(btnIcon("sub-back", "arrow-left", t("chat.back_to_chat"), "ghost", true, th).on_click(() => this.op("sub_back")))
       .child(div().flex_1().min_w_0().truncate().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(s.title));
     const turns = s.turns.map((turn, i) => {
-      const el = div().text_size(13).line_height("21px").whitespace_normal().child(selText(`sub${i}`, turn.text));
+      const el = div().text_size(13).line_height("22px").whitespace_normal().child(selText(`sub${i}`, turn.text));
       return turn.user ? div().px(12).py(8).rounded(10).bg(p.bubble).text_color(p.fg).child(el) : div().text_color(p.fg).child(el);
     });
     return div()
@@ -459,12 +459,12 @@ export default class Session extends Surface {
     const items = [];
     const lead = (icon) => ico(icon, 14, p.fg3);
     if (mn.text) {
-      items.push(mrow("chat-copy", null, t("chat.copy"), th, { lead: lead("copy"), trail: div().text_size(11).text_color(p.fg3).child("Ctrl C") }).on_click(() => this.op("menu_copy")));
-      items.push(mrow("chat-add", null, t("chat.add_to_chat"), th, { lead: lead("text-quote") }).on_click(() => this.op("menu_add")));
+      items.push(menuRow("chat-copy", null, t("chat.copy"), th.colors, { lead: lead("copy"), trail: div().text_size(11).text_color(p.fg3).child("Ctrl C") }).on_click(() => this.op("menu_copy")));
+      items.push(menuRow("chat-add", null, t("chat.add_to_chat"), th.colors, { lead: lead("text-quote") }).on_click(() => this.op("menu_add")));
     }
     if (mn.msg) {
-      items.push(mrow("chat-reply", null, t("chat.reply_to_message"), th, { lead: lead("reply") }).on_click(() => this.op("menu_reply")));
-      items.push(mrow("chat-copy-msg", null, t("chat.copy_message"), th, { lead: lead("copy") }).on_click(() => this.op("menu_copy_msg")));
+      items.push(menuRow("chat-reply", null, t("chat.reply_to_message"), th.colors, { lead: lead("reply") }).on_click(() => this.op("menu_reply")));
+      items.push(menuRow("chat-copy-msg", null, t("chat.copy_message"), th.colors, { lead: lead("copy") }).on_click(() => this.op("menu_copy_msg")));
     }
     return floatMenu(this, cx, `chat-menu-${mn.x}-${mn.y}`, items, 200, th, () => this.op("menu_close"), { at: { x: mn.x, y: mn.y } });
   }
@@ -474,7 +474,7 @@ export default class Session extends Surface {
     const p = th.colors;
     const tool = (id, boxed, icon, label) => {
       const on = a.boxed === boxed;
-      return chip(id, label, icon, on, th)
+      return chip(id, label, icon, on, th.colors)
         .when(on, (d) => d.bg(p.active))
         .on_click(() => this.op("an_tool", { boxed }));
     };
