@@ -11,17 +11,18 @@
 //! the sidebar's board button, the palette or the unbound "Toggle
 //! Workspace Board" shortcut.
 
-use gpui_kit::component::scroll::ScrollableElement as _;
+use crate::i18n::{t, tf};
+use crate::overlays::task_natives::{num, text};
 use crate::palette::{Jump, JumpData, run_jump};
 use crate::state::AppState;
 use crate::theme::{alpha, pal};
-use crate::ui::*;
+use crate::ui::{Status, blocking};
 use cosmo_core::workspace_status::{self as ws_status, Board, StatusDef};
 use cosmo_core::worktree_create::CardPr;
 use cosmo_core::worktree_meta;
-use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
+use serde::Serialize;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -92,40 +93,40 @@ pub struct WorkspaceBoard {
     _subs: Vec<Subscription>,
 }
 
-/// A lane colour name ([`ws_status::COLORS`]) as a palette colour.
-pub fn status_color(id: &str, cx: &App) -> Hsla {
-    let p = pal(cx);
+/// A lane colour name ([`ws_status::COLORS`]) as the palette colour's
+/// name (the script reads `colors[name]`, so a theme change follows).
+pub fn status_color(id: &str) -> &'static str {
     match id {
-        "blue" => p.t_blue,
-        "teal" => p.t_teal,
-        "violet" => p.t_violet,
-        "orange" => p.t_orange,
-        "green" => p.t_green,
-        "red" => p.t_red,
-        "gray" => p.fg4,
-        "running" => p.st_run,
-        "waiting" => p.st_wait,
-        "done" => p.st_done,
-        _ => p.fg3,
+        "blue" => "t_blue",
+        "teal" => "t_teal",
+        "violet" => "t_violet",
+        "orange" => "t_orange",
+        "green" => "t_green",
+        "red" => "t_red",
+        "gray" => "fg4",
+        "running" => "st_run",
+        "waiting" => "st_wait",
+        "done" => "st_done",
+        _ => "fg3",
     }
 }
 
-/// A lane icon name ([`ws_status::ICONS`]) as an icon.
-pub fn status_icon(id: &str) -> IconName {
+/// A lane icon name ([`ws_status::ICONS`]) as a Lucide icon.
+pub fn status_icon(id: &str) -> &'static str {
     match id {
-        "ring" => IconName::Circle,
-        "spinner" => IconName::LoaderCircle,
-        "dashed" => IconName::CircleDashed,
-        "ellipsis" => IconName::CircleEllipsis,
-        "pull-request" => IconName::GitPullRequest,
-        "timer" => IconName::Timer,
-        "flag" => IconName::Flag,
-        "alert" => IconName::CircleAlert,
-        "pause" => IconName::CirclePause,
-        "play" => IconName::CirclePlay,
-        "check" => IconName::CircleCheck,
-        "ban" => IconName::Ban,
-        _ => IconName::CircleDot,
+        "ring" => "circle",
+        "spinner" => "loader-circle",
+        "dashed" => "circle-dashed",
+        "ellipsis" => "circle-ellipsis",
+        "pull-request" => "git-pull-request",
+        "timer" => "timer",
+        "flag" => "flag",
+        "alert" => "circle-alert",
+        "pause" => "circle-pause",
+        "play" => "circle-play",
+        "check" => "circle-check",
+        "ban" => "ban",
+        _ => "circle-dot",
     }
 }
 
@@ -136,6 +137,8 @@ pub fn status_text(s: &StatusDef) -> String {
 
 impl WorkspaceBoard {
     pub fn new(state: Entity<AppState>, data: Vec<JumpData>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        crate::overlays::task_natives::register(cx);
+        register_natives(cx.entity().downgrade(), cx);
         let query = cx.new(|cx| InputState::new(window, cx).placeholder(t("board.search")));
         let sub = cx.subscribe(&query, |_, _, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -255,214 +258,305 @@ impl WorkspaceBoard {
         let label = status_text(s);
         let input = cx.new(|cx| InputState::new(window, cx).default_value(label));
         let id = s.id.clone();
-        let sub = cx.subscribe(&input, move |this, input, ev: &InputEvent, cx| match ev {
+        let sub = cx.subscribe_in(&input, window, move |this, input, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } | InputEvent::Blur => {
+                if this.rename.as_ref().is_none_or(|(rid, _)| *rid != id) {
+                    return;
+                }
                 let v = input.read(cx).value().to_string();
                 let id = id.clone();
                 this.rename = None;
                 this.edit_board(|b| b.rename(&id, &v), cx);
+                // The field is gone: the board keeps the keyboard (Escape).
+                if !matches!(ev, InputEvent::Blur) {
+                    window.focus(&this.focus, cx);
+                }
             }
             _ => {}
         });
         input.update(cx, |s, cx| s.focus(window, cx));
+        // Typing replaces the old name (the field is drawn by the next frame).
+        cx.on_next_frame(window, |_, window, cx| window.dispatch_action(Box::new(gpui_kit::component::input::SelectAll), cx));
         self._subs.push(sub);
         self.rename = Some((s.id.clone(), input));
         cx.notify();
     }
 
-    fn card_view(&self, i: usize, c: &Card, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let s = self.state.read(cx);
-        let runs: Vec<Status> = s.open_list().iter().filter(|w| cosmo_core::git::same_path(w.root(), &c.root)).flat_map(|w| w.runs.iter().filter(|r| cosmo_core::git::same_path(&r.cwd, &c.path) || r.cwd.starts_with(&c.path)).map(Status::of_run).collect::<Vec<_>>()).collect();
-        let agg = runs.iter().copied().max_by_key(|s| s.urgency());
-        let pr = self.prs.get(&c.root).and_then(|m| m.get(&c.branch)).cloned();
-        let drag = CardDrag { root: c.root.clone(), path: c.path.clone(), name: c.name.clone() };
-        let (root, path) = (c.root.clone(), c.path.clone());
-        let state = self.state.clone();
-        hit(("board-card", i))
-            .p(px(10.))
-            .gap(px(4.))
-            .flex()
-            .flex_col()
-            .rounded(px(8.))
-            .bg(p.card)
-            .border_1()
-            .border_color(p.card_line)
-            .cursor_pointer()
-            .hover(|d| d.border_color(p.line_strong))
-            .on_drag(drag, |d, _, _, cx| cx.new(|_| Ghost(d.name.clone())))
-            .on_click(cx.listener(move |_, _, _, cx| {
-                run_jump(Jump::Worktree(root.clone(), path.clone()), &state, cx);
+    fn handle(&mut self, msg: Msg, window: &mut Window, cx: &mut Context<Self>) {
+        match msg {
+            Msg::Open { root, path } => {
+                run_jump(Jump::Worktree(root, path), &self.state, cx);
+                return cx.emit(BoardEvent::Close);
+            }
+            Msg::New => {
                 cx.emit(BoardEvent::Close);
-            }))
-            .child(
-                row()
-                    .gap(px(6.))
-                    .child(ico(IconName::GitBranch, 13., p.fg3))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::MEDIUM).text_color(p.fg).child(c.name.clone()))
-                    .when(c.pinned, |d| d.child(ico(IconName::Pin, 11., p.fg3)))
-                    .when(c.dirty > 0, |d| d.child(dot(p.fg3, 6.)))
-                    .when_some(agg, |d, s| d.child(status_dot(s, cx))),
-            )
-            .child(div().text_size(px(11.)).text_color(p.fg3).truncate().child(if c.branch == c.name { c.project.clone() } else { format!("{} \u{b7} {}", c.project, c.branch) }))
-            .when(!c.comment.is_empty(), |d| d.child(div().text_size(px(12.)).text_color(p.fg2).truncate().child(c.comment.clone())))
-            .when_some(pr, |d, pr| {
-                d.child(
-                    row()
-                        .gap(px(6.))
-                        .text_size(px(11.))
-                        .text_color(p.fg3)
-                        .child(ico(IconName::GitPullRequest, 11., if pr.draft { p.fg4 } else { p.st_done }))
-                        .child(format!("#{}", pr.number))
-                        .when(pr.review == "APPROVED", |d| d.child(div().text_color(p.st_done).child(t("side.pr_approved"))))
-                        .when(pr.review == "CHANGES_REQUESTED", |d| d.child(div().text_color(p.st_err).child(t("side.pr_changes"))))
-                        .when(pr.failed > 0, |d| d.child(row().gap(px(2.)).px(px(4.)).rounded(px(6.)).bg(alpha(p.st_err, 0.15)).text_color(p.st_err).child(ico(IconName::X, 9., p.st_err)).child(pr.failed.to_string()))),
+                return window.dispatch_action(Box::new(crate::NewWorktreeAction), cx);
+            }
+            Msg::Settings => {
+                self.settings = !self.settings;
+                self.rename = None;
+                if !self.settings {
+                    window.focus(&self.focus, cx);
+                }
+            }
+            Msg::SettingsClose => {
+                self.settings = false;
+                self.rename = None;
+                window.focus(&self.focus, cx);
+            }
+            Msg::Rename { id } => {
+                if let Some(s) = self.board.statuses.iter().find(|s| s.id == id).cloned() {
+                    self.start_rename(&s, window, cx);
+                }
+            }
+            Msg::Icon { id } => self.edit_board(|b| b.cycle_icon(&id), cx),
+            Msg::Color { id } => self.edit_board(|b| b.cycle_color(&id), cx),
+            Msg::Shift { id, by } => self.edit_board(|b| b.shift(&id, by.signum()), cx),
+            Msg::Remove { id } => self.edit_board(
+                |b| {
+                    b.remove(&id);
+                },
+                cx,
+            ),
+            Msg::Add => {
+                let label = t("board.new_status");
+                self.edit_board(
+                    |b| {
+                        b.add(&label);
+                    },
+                    cx,
                 )
-            })
-            .into_any_element()
+            }
+            Msg::Reset => self.edit_board(|b| b.statuses = ws_status::defaults(), cx),
+            Msg::Escape => {
+                if self.settings {
+                    self.settings = false;
+                    self.rename = None;
+                    window.focus(&self.focus, cx);
+                } else {
+                    return cx.emit(BoardEvent::Close);
+                }
+            }
+            Msg::Close => return cx.emit(BoardEvent::Close),
+        }
+        cx.notify();
     }
 
-    fn lane_view(&self, li: usize, s: &StatusDef, cards: &[&Card], total: usize, filtering: bool, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let color = status_color(&s.color, cx);
-        let width = self.board.column_width;
-        let id = s.id.clone();
-        let label = status_text(s);
-        let count = if filtering { format!("{} / {total}", cards.len()) } else { cards.len().to_string() };
-        let mut list = col().gap(px(6.));
-        if cards.is_empty() {
-            list = list.child(div().h(px(64.)).rounded(px(6.)).border_1().border_dashed().border_color(p.line).flex().items_center().justify_center().text_size(px(11.)).text_color(p.fg3).child(if filtering && total > 0 { t("board.no_matches") } else { t("board.empty") }));
+    fn props(&self, cx: &App) -> Props {
+        let query = self.query.read(cx).value().to_string();
+        let filtering = !query.trim().is_empty();
+        let cards = self.cards(cx);
+        let statuses = self.board.statuses.clone();
+        let total = cards.len();
+        let mut matched = 0;
+        let s = self.state.read(cx);
+        let mut lanes = vec![];
+        for st in &statuses {
+            let in_lane: Vec<&Card> = cards.iter().filter(|c| ws_status::lane_of(c.status.as_deref(), &statuses).is_some_and(|l| l.id == st.id)).collect();
+            let shown: Vec<&Card> = in_lane.iter().copied().filter(|c| !filtering || ws_status::matches(&query, &[&c.name, &c.branch, &c.comment, &c.project, &status_text(st)])).collect();
+            matched += shown.len();
+            let label = status_text(st);
+            lanes.push(LaneProps {
+                id: st.id.clone(),
+                icon: status_icon(&st.icon),
+                color: status_color(&st.color),
+                count: if filtering { format!("{} / {}", shown.len(), in_lane.len()) } else { shown.len().to_string() },
+                empty: if filtering && !in_lane.is_empty() { t("board.no_matches") } else { t("board.empty") },
+                new_tip: tf("board.new_in", &[("status", &label)]),
+                label,
+                cards: shown
+                    .into_iter()
+                    .map(|c| {
+                        let runs: Vec<Status> = s.open_list().iter().filter(|w| cosmo_core::git::same_path(w.root(), &c.root)).flat_map(|w| w.runs.iter().filter(|r| cosmo_core::git::same_path(&r.cwd, &c.path) || r.cwd.starts_with(&c.path)).map(Status::of_run).collect::<Vec<_>>()).collect();
+                        let pr = self.prs.get(&c.root).and_then(|m| m.get(&c.branch)).map(|pr| PrProps { number: pr.number, draft: pr.draft, approved: pr.review == "APPROVED", changes: pr.review == "CHANGES_REQUESTED", failed: pr.failed });
+                        CardProps {
+                            root: c.root.display().to_string(),
+                            path: c.path.display().to_string(),
+                            name: c.name.clone(),
+                            sub: if c.branch == c.name { c.project.clone() } else { format!("{} \u{b7} {}", c.project, c.branch) },
+                            comment: c.comment.clone(),
+                            pinned: c.pinned,
+                            dirty: c.dirty > 0,
+                            status: runs.iter().copied().max_by_key(|s| s.urgency()).map(crate::overlays::task_natives::status_name),
+                            pr,
+                        }
+                    })
+                    .collect(),
+            });
         }
-        for (i, c) in cards.iter().enumerate() {
-            list = list.child(self.card_view(li * 10_000 + i, c, cx));
+        Props {
+            vw: 0.,
+            vh: 0.,
+            empty: self.data.is_empty(),
+            filtering,
+            matches: tf("board.matches", &[("n", &matched.to_string()), ("total", &total.to_string())]),
+            lanes,
+            settings: self.settings,
+            statuses: statuses.iter().map(|st| StatusProps { id: st.id.clone(), label: status_text(st), icon: status_icon(&st.icon), color: status_color(&st.color), renaming: self.rename.as_ref().is_some_and(|(id, _)| *id == st.id) }).collect(),
         }
-        let new_tip = tf("board.new_in", &[("status", &label)]);
-        col()
-            .id(("board-lane", li))
+    }
+}
+
+/// What the board's script asks for (`emit("do", { op, ... })`).
+#[derive(serde::Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+enum Msg {
+    Open { root: PathBuf, path: PathBuf },
+    New,
+    Settings,
+    SettingsClose,
+    Rename { id: String },
+    Icon { id: String },
+    Color { id: String },
+    Shift { id: String, by: i32 },
+    Remove { id: String },
+    Add,
+    Reset,
+    Escape,
+    Close,
+}
+
+#[derive(Serialize)]
+struct PrProps {
+    number: u64,
+    draft: bool,
+    approved: bool,
+    changes: bool,
+    failed: usize,
+}
+
+#[derive(Serialize)]
+struct CardProps {
+    root: String,
+    path: String,
+    name: String,
+    /// "project · branch" (the project alone when the name is the branch).
+    sub: String,
+    comment: String,
+    pinned: bool,
+    dirty: bool,
+    /// Its sessions' most urgent status.
+    status: Option<&'static str>,
+    pr: Option<PrProps>,
+}
+
+#[derive(Serialize)]
+struct LaneProps {
+    id: String,
+    label: String,
+    icon: &'static str,
+    /// A palette colour's name.
+    color: &'static str,
+    count: String,
+    /// What an empty lane says.
+    empty: String,
+    new_tip: String,
+    cards: Vec<CardProps>,
+}
+
+#[derive(Serialize)]
+struct StatusProps {
+    id: String,
+    label: String,
+    icon: &'static str,
+    color: &'static str,
+    renaming: bool,
+}
+
+#[derive(Serialize)]
+struct Props {
+    /// The window's size (the board fills most of it).
+    vw: f32,
+    vh: f32,
+    /// No open Git workspace.
+    empty: bool,
+    filtering: bool,
+    matches: String,
+    lanes: Vec<LaneProps>,
+    settings: bool,
+    statuses: Vec<StatusProps>,
+}
+
+/// The board's natives: cards drag, lanes take drops and share one width
+/// (read here, so a resize redraws without the script), lane edges resize.
+fn register_natives(me: WeakEntity<WorkspaceBoard>, cx: &mut App) {
+    crate::jsui::bridge::native(cx, "board_card", |p, children, _, _| {
+        let drag = CardDrag { root: PathBuf::from(text(p, "root")), path: PathBuf::from(text(p, "path")), name: text(p, "name") };
+        div()
+            .id(SharedString::from(format!("card-drag-{}", text(p, "path"))))
+            .w_full()
+            .on_drag(drag, |d, _, _, cx| cx.new(|_| Ghost(d.name.clone())))
+            .children(children)
+            .into_any_element()
+    });
+    let m = me.clone();
+    crate::jsui::bridge::native(cx, "board_lane", move |p, children, _, cx| {
+        let width = m.upgrade().map(|b| b.read(cx).board.column_width).unwrap_or(ws_status::COLUMN_WIDTH_DEFAULT);
+        let id = text(p, "status");
+        let name = text(p, "color");
+        let tint = crate::theme::named_colors(&pal(cx)).into_iter().find(|(k, _)| *k == name).map(|(_, c)| c).unwrap_or(pal(cx).fg3);
+        let line = pal(cx).line;
+        let m = m.clone();
+        div()
+            .id(SharedString::from(format!("lane-drop-{id}")))
             .w(px(width as f32))
             .h_full()
             .flex_none()
+            .flex()
+            .flex_col()
             .relative()
             .rounded(px(8.))
             .border_1()
             .border_t_2()
-            .border_color(p.line)
-            .bg(alpha(color, 0.04))
-            .drag_over::<CardDrag>(move |d, _, _, cx| d.bg(alpha(color, 0.12)).border_color(pal(cx).accent))
-            .on_drop(cx.listener(move |this, d: &CardDrag, _, cx| this.set_status(d, id.clone(), cx)))
-            .child(
-                row()
-                    .h(px(36.))
-                    .flex_none()
-                    .pl(px(12.))
-                    .pr(px(8.))
-                    .gap(px(6.))
-                    .border_b_1()
-                    .border_color(p.line)
-                    .child(ico(status_icon(&s.icon), 14., color))
-                    .child(div().min_w_0().truncate().text_size(px(12.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(label))
-                    .child(div().px(px(6.)).rounded(px(8.)).bg(p.bg_sunk).text_size(px(10.)).text_color(p.fg3).child(count))
-                    .child(div().flex_1())
-                    .child(icon_button_sized(("board-new", li), IconName::Plus, new_tip, 24., 13., cx).on_click(cx.listener(|_, _, window, cx| {
-                        cx.emit(BoardEvent::Close);
-                        window.dispatch_action(Box::new(crate::NewWorktreeAction), cx);
-                    }))),
-            )
-            .child(div().id(("board-lane-scroll", li)).flex_1().min_h_0().overflow_y_scrollbar().p(px(6.)).child(list))
-            // Column resize handle (all lanes share one width).
-            .child(
-                div()
-                    .id(("board-resize", li))
-                    .absolute()
-                    .top_0()
-                    .right(px(-5.))
-                    .w(px(8.))
-                    .h(px(36.))
-                    .cursor_col_resize()
-                    .on_mouse_down(MouseButton::Left, cx.listener(move |this, ev: &MouseDownEvent, _, _| this.resizing = Some((f32::from(ev.position.x), width))))
-                    .on_drag(LaneResize, |_, _, _, cx| cx.new(|_| Ghost(String::new())))
-                    .on_click(cx.listener(|this, ev: &ClickEvent, _, cx| {
-                        if ev.click_count() > 1 {
-                            this.edit_board(|b| b.column_width = ws_status::COLUMN_WIDTH_DEFAULT, cx);
-                        }
-                    })),
-            )
+            .border_color(line)
+            .bg(alpha(tint, 0.04))
+            .drag_over::<CardDrag>(move |d, _, _, cx| d.bg(alpha(tint, 0.12)).border_color(pal(cx).accent))
+            .on_drop(move |d: &CardDrag, _, cx| {
+                let _ = m.update(cx, |this, cx| this.set_status(d, id.clone(), cx));
+            })
+            .children(children)
             .into_any_element()
-    }
-
-    /// Board settings: the statuses (rename, colour, icon, order, remove) and Add status.
-    fn settings_menu(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = pal(cx);
-        let n = self.board.statuses.len();
-        let mut items: Vec<AnyElement> = vec![menu_label(t("board.statuses"), cx)];
-        for (i, s) in self.board.statuses.iter().enumerate() {
-            let color = status_color(&s.color, cx);
-            let (id1, id2, id3, id4, id5) = (s.id.clone(), s.id.clone(), s.id.clone(), s.id.clone(), s.id.clone());
-            let s2 = s.clone();
-            let name: AnyElement = match &self.rename {
-                Some((rid, input)) if *rid == s.id => div().flex_1().child(text_field(input, true, cx).h(px(26.))).into_any_element(),
-                _ => hit(("bs-name", i))
-                    .flex_1()
-                    .min_w_0()
-                    .truncate()
-                    .cursor_text()
-                    .text_size(px(12.))
-                    .text_color(p.fg)
-                    .child(status_text(s))
-                    .on_click(cx.listener(move |this, _, window, cx| this.start_rename(&s2, window, cx)))
-                    .into_any_element(),
-            };
-            items.push(
-                row()
-                    .h(px(32.))
-                    .px(px(6.))
-                    .gap(px(4.))
-                    .child(icon_button_sized(("bs-icon", i), status_icon(&s.icon), t("board.change_icon"), 24., 13., cx).text_color(color).on_click(cx.listener(move |this, _, _, cx| this.edit_board(|b| b.cycle_icon(&id1), cx))))
-                    .child(hit(("bs-color", i)).size(px(14.)).flex_none().rounded_full().bg(color).cursor_pointer().on_click(cx.listener(move |this, _, _, cx| this.edit_board(|b| b.cycle_color(&id2), cx))))
-                    .child(name)
-                    .child(icon_button_sized(("bs-left", i), IconName::ArrowLeft, t("board.move_left"), 22., 12., cx).when(i == 0, |d| d.opacity(0.3)).on_click(cx.listener(move |this, _, _, cx| this.edit_board(|b| b.shift(&id3, -1), cx))))
-                    .child(icon_button_sized(("bs-right", i), IconName::ArrowRight, t("board.move_right"), 22., 12., cx).when(i + 1 == n, |d| d.opacity(0.3)).on_click(cx.listener(move |this, _, _, cx| this.edit_board(|b| b.shift(&id4, 1), cx))))
-                    .child(icon_button_sized(("bs-remove", i), IconName::Trash, t("board.remove_status"), 22., 12., cx).when(n <= 1, |d| d.opacity(0.3)).on_click(cx.listener(move |this, _, _, cx| {
-                        let id = id5.clone();
-                        this.edit_board(|b| {
-                            b.remove(&id);
-                        }, cx);
-                    })))
-                    .into_any_element(),
-            );
-        }
-        items.push(menu_sep(cx));
-        items.push(
-            menu_row("bs-add", Some(ico(IconName::Plus, 14., p.fg3).into_any_element()), t("board.add_status"), None, false, cx)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    let label = t("board.new_status");
-                    this.edit_board(|b| {
-                        b.add(&label);
-                    }, cx)
-                }))
-                .into_any_element(),
-        );
-        items.push(
-            menu_row("bs-reset", Some(ico(IconName::RotateCcw, 14., p.fg3).into_any_element()), t("board.reset_statuses"), None, false, cx)
-                .on_click(cx.listener(|this, _, _, cx| this.edit_board(|b| b.statuses = ws_status::defaults(), cx)))
-                .into_any_element(),
-        );
+    });
+    let m = me.clone();
+    crate::jsui::bridge::native(cx, "board_lanes", move |_, children, _, _| {
+        let m = m.clone();
         div()
-            .absolute()
-            .top(px(44.))
-            .right(px(48.))
-            .child(menu_w(
-                items,
-                320.,
-                cx.listener(|this, _, _, cx| {
-                    this.settings = false;
-                    this.rename = None;
-                    cx.notify();
-                }),
-                cx,
-            ))
+            .id("board-lanes-drag")
+            .size_full()
+            .on_drag_move(move |ev: &DragMoveEvent<LaneResize>, window, cx| {
+                let _ = m.update(cx, |this, _| {
+                    if let Some((x0, w0)) = this.resizing {
+                        let w = (w0 as f32 + f32::from(ev.event.position.x) - x0).round().max(0.) as u32;
+                        this.board.column_width = ws_status::clamp_width(w);
+                    }
+                });
+                window.refresh();
+            })
+            .children(children)
             .into_any_element()
-    }
+    });
+    crate::jsui::bridge::native(cx, "board_resize", move |p, _, _, cx| {
+        let li = num(p, "lane").unwrap_or(0.) as usize;
+        let width = me.upgrade().map(|b| b.read(cx).board.column_width).unwrap_or(ws_status::COLUMN_WIDTH_DEFAULT);
+        let (m1, m2) = (me.clone(), me.clone());
+        crate::ui::hit(("board-resize", li))
+            .absolute()
+            .top_0()
+            .right(px(-5.))
+            .w(px(8.))
+            .h(px(36.))
+            .cursor_col_resize()
+            .on_mouse_down(MouseButton::Left, move |ev: &MouseDownEvent, _, cx| {
+                let _ = m1.update(cx, |this, _| this.resizing = Some((f32::from(ev.position.x), width)));
+            })
+            .on_drag(LaneResize, |_, _, _, cx| cx.new(|_| Ghost(String::new())))
+            .on_click(move |ev: &ClickEvent, _, cx| {
+                if ev.click_count() > 1 {
+                    let _ = m2.update(cx, |this, cx| this.edit_board(|b| b.column_width = ws_status::COLUMN_WIDTH_DEFAULT, cx));
+                }
+            })
+            .into_any_element()
+    });
 }
 
 impl Render for WorkspaceBoard {
@@ -472,77 +566,20 @@ impl Render for WorkspaceBoard {
             self.resizing = None;
             let _ = self.board.save();
         }
-        let p = pal(cx);
-        let size = window.viewport_size();
-        let query = self.query.read(cx).value().to_string();
-        let filtering = !query.trim().is_empty();
-        let cards = self.cards(cx);
-        let statuses = self.board.statuses.clone();
-        let total = cards.len();
-        let mut matched = 0;
-        let mut lanes: Vec<AnyElement> = vec![];
-        for (li, s) in statuses.iter().enumerate() {
-            let in_lane: Vec<&Card> = cards.iter().filter(|c| ws_status::lane_of(c.status.as_deref(), &statuses).is_some_and(|l| l.id == s.id)).collect();
-            let shown: Vec<&Card> = in_lane.iter().copied().filter(|c| !filtering || ws_status::matches(&query, &[&c.name, &c.branch, &c.comment, &c.project, &status_text(s)])).collect();
-            matched += shown.len();
-            lanes.push(self.lane_view(li, s, &shown, in_lane.len(), filtering, cx));
+        crate::overlays::task_natives::put("board-query", &self.query);
+        crate::overlays::task_natives::put_focus("board", &self.focus);
+        if let Some((_, input)) = &self.rename {
+            crate::overlays::task_natives::put("board-rename", input);
         }
-        let focused = is_focused(&self.query, window, cx);
-        let header = row()
-            .h(px(52.))
-            .flex_none()
-            .pl(px(20.))
-            .pr(px(12.))
-            .gap(px(12.))
-            .border_b_1()
-            .border_color(p.line)
-            .child(ico(IconName::SquareKanban, 16., p.accent_text))
-            .child(div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).text_color(p.fg).child(t("board.title")))
-            .child(div().w(px(280.)).child(text_field(&self.query, focused, cx).h(px(30.))))
-            .when(filtering, |d| d.child(div().text_size(px(12.)).text_color(p.fg3).child(tf("board.matches", &[("n", &matched.to_string()), ("total", &total.to_string())]))))
-            .child(div().flex_1())
-            .child(icon_button_sized("board-settings", IconName::Settings, t("board.settings"), 28., 14., cx).when(self.settings, |d| d.bg(p.hover)).on_click(cx.listener(|this, _, _, cx| {
-                this.settings = !this.settings;
-                cx.notify();
-            })))
-            .child(icon_button_sized("board-close", IconName::X, t("common.close"), 28., 14., cx).on_click(cx.listener(|_, _, _, cx| cx.emit(BoardEvent::Close))));
-        let body: AnyElement = if self.data.is_empty() {
-            div().flex_1().child(empty(IconName::SquareKanban, t("board.no_projects"), t("board.no_projects_hint"), cx)).into_any_element()
-        } else {
-            div()
-                .id("board-lanes")
-                .flex_1()
-                .min_h_0()
-                .overflow_x_scroll()
-                .p(px(12.))
-                .child(row().h_full().items_start().gap(px(10.)).children(lanes))
-                .on_drag_move(cx.listener(|this, ev: &DragMoveEvent<LaneResize>, _, cx| {
-                    if let Some((x0, w0)) = this.resizing {
-                        let w = (w0 as f32 + f32::from(ev.event.position.x) - x0).round().max(0.) as u32;
-                        this.board.column_width = ws_status::clamp_width(w);
-                        cx.notify();
-                    }
-                }))
-                .into_any_element()
-        };
-        modal(cx)
-            .id("workspace-board")
-            .relative()
-            .w((size.width - px(64.)).max(px(640.)))
-            .h((size.height - px(150.)).max(px(400.)))
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    if this.settings {
-                        this.settings = false;
-                        cx.notify();
-                    } else {
-                        cx.emit(BoardEvent::Close);
-                    }
-                }
-            }))
-            .child(header)
-            .child(body)
-            .when(self.settings, |d| d.child(self.settings_menu(cx)))
+        let size = window.viewport_size();
+        let mut props = self.props(cx);
+        (props.vw, props.vh) = (f32::from(size.width).round(), f32::from(size.height).round());
+        let me = cx.entity().downgrade();
+        crate::jsui::surface("board", "board-surface").props(props).on("do", move |v, window, cx| match serde_json::from_value::<Msg>(v) {
+            Ok(m) => {
+                let _ = me.update(cx, |this, cx| this.handle(m, window, cx));
+            }
+            Err(e) => cosmo_core::store::log_warn(&format!("board: {e}")),
+        })
     }
 }
