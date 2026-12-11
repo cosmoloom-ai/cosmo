@@ -75,15 +75,18 @@ export default class Session extends Surface {
     const stateColor = { working: p.accent_text, waiting: p.st_wait_text, error: p.st_err }[r.status] ?? p.fg3;
     const part = (icon, text) => row().gap(4).flex_none().child(ico(icon, 12, p.fg3)).child(text);
     let meta = row().gap(6).mt(1).text_size(12).line_height("18px").text_color(p.fg3).whitespace_nowrap().overflow_hidden().child(div().flex_none().font_weight(MEDIUM).text_color(stateColor).child(r.state));
-    if (r.branch) meta = meta.child(sep()).child(withTip(row().gap(4).min_w_0().child(ico("git-branch", 12, p.fg3)).child(div().min_w_0().truncate().child(r.branch)), r.branch));
-    meta = meta.child(sep()).child(div().flex_none().child(r.agent_line)).child(sep()).child(part("shield", r.access)).child(sep()).child(div().flex_none().child(r.ago));
+    if (r.branch) meta = meta.child(sep()).child(withTip(row().gap(4).min_w(48).flex_shrink(1).child(ico("git-branch", 12, p.fg3)).child(div().min_w_0().truncate().child(r.branch)), r.branch));
+    meta = meta.child(sep()).child(withTip(div().min_w(24).flex_shrink(3).truncate().child(r.agent_line), r.agent_line)).child(sep()).child(part("shield", r.access)).child(sep()).child(div().flex_none().child(r.ago));
     if (r.sleeping) meta = meta.child(sep()).child(part("moon-star", t("session.sleeping")));
     const title = r.renaming
       ? field(this, `rename-${r.id}`, {
           value: r.title,
           autofocus: true,
           select_all: true,
-          h: 24,
+          look: "bare",
+          text_size: 14,
+          weight: 600,
+          h: 20,
           onEnter: (text) => this.op("rename_save", { text }),
           onEscape: () => this.op("rename_cancel"),
           onBlur: () => this.op("rename_cancel"),
@@ -406,7 +409,8 @@ export default class Session extends Surface {
               placeholder: t("chat.find"),
               autofocus: true,
               focus: f.focus,
-              h: 28,
+              look: "bare",
+              h: 24,
               onChange: (text) => this.op("find_query", { text }),
               onEnter: (_text, _cx, ev) => this.op("find_step", { back: !!ev?.shift }),
               onEscape: () => this.op("find_close"),

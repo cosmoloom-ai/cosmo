@@ -151,7 +151,7 @@ function images(view, c, th) {
     .mb(6)
     .children(
       c.images.map((im, i) =>
-        withTip(row().id(`image-chip-${i}`).gap(4).p(3).rounded(8).bg(p.bubble), im.path)
+        row().id(`image-chip-${i}`).gap(4).p(3).rounded(8).bg(p.bubble)
           .child(Native.new(`thumb-${i}`, { kind: "ses_img", path: im.path, size: thumb, radius: 5 }))
           .child(btnIcon(`annotate-${i}`, "pencil", t("chat.annotate"), "ghost", true, th).on_click(() => view.op("annotate", { path: im.path })))
           .when(im.removable, (d) => d.child(iconButton(`unattach-${i}`, "x", t("chat.remove_image"), 22, 12, p).on_click(() => view.op("unattach", { path: im.path })))),
