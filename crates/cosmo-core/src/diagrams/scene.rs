@@ -359,7 +359,7 @@ pub fn edge_style(_d: &Diagram, e: &Edge, crossing: Option<&hw::Crossing>) -> Ed
             st.end = match t {
                 "inheritance" | "implementation" => Head::Triangle,
                 "request" | "forward" | "dataflow" => Head::Filled,
-                "association" | "aggregation" | "composition" => Head::None,
+                "association" | "aggregation" | "composition" | "line" => Head::None,
                 _ => Head::Open,
             };
             st.start = match t {
@@ -704,7 +704,8 @@ fn draw_node(b: &mut B, d: &Diagram, n: &Node, rect: Rect, opts: &Opts, parent: 
     let (x, y, w, h) = (rect.x, rect.y, rect.w, rect.h);
     let fg = ink(Ink::Fg);
     let strong = line(ink(Ink::LineStrong), 1.);
-    match n.node_type.as_str() {
+    let ty = size::shape_of(&n.node_type);
+    match ty {
         "layer" | "block" => layer_card(b, n, rect, opts),
         "part" | "ip" => pin_card(b, n, rect),
         "class" | "interface" | "enum" => class_box(b, n, rect),
@@ -719,7 +720,7 @@ fn draw_node(b: &mut B, d: &Diagram, n: &Node, rect: Rect, opts: &Opts, parent: 
         "merge" | "choice" | "decision" => {
             let (cx, cy) = rect.center();
             b.poly(&[(cx, y), (x + w, cy), (cx, y + h), (x, cy)], true, Some(ink(Ink::Card)), Some(strong));
-            if n.node_type == "decision" || n.node_type == "choice" {
+            if ty == "decision" || ty == "choice" {
                 let lines = wrap(&n.label, BODY, false, true, w * 0.6, 2);
                 let top = cy - lines.len() as f32 * BODY_LH / 2.;
                 for (i, l) in lines.iter().enumerate() {
@@ -909,6 +910,12 @@ fn draw_node(b: &mut B, d: &Diagram, n: &Node, rect: Rect, opts: &Opts, parent: 
             card(b, d, n, rect, opts, false);
             let icon = if dd.platform.as_deref() == Some("mobile") { "smartphone" } else { "monitor" };
             b.icon(r(x + w - 22., y + 8., 14., 14.), Icon::Lucide(icon), ink(Ink::Fg3));
+        }
+        "text" => {
+            // a free canvas's caption: the words alone, no box
+            for (i, l) in wrap(&n.label, TITLE, false, true, w, 4).iter().enumerate() {
+                b.text(x, y + 4. + i as f32 * TITLE_LH, w, l.clone(), TITLE, Weight::Medium, false, fg, Align::Center);
+            }
         }
         "package" => {
             let tab_w = 90f32.min(w * 0.5);

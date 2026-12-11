@@ -95,11 +95,26 @@ fn fit_w(lines: impl Iterator<Item = (String, f32, bool)>, min: f32, max: f32) -
     w.clamp(min, max).round()
 }
 
+/// The drawing a free canvas's shape borrows (a rounded box is drawn as a
+/// state, an ellipse as a use case, a diamond as a decision).
+pub fn shape_of(node_type: &str) -> &str {
+    match node_type {
+        "rounded" => "state",
+        "ellipse" => "usecase",
+        "diamond" => "decision",
+        t => t,
+    }
+}
+
 /// Approximate drawn size of a node in diagram units.
 pub fn node_size(n: &Node) -> Size {
     let d = &n.data;
     let s = |w: f32, h: f32| Size { w, h };
-    match n.node_type.as_str() {
+    match shape_of(&n.node_type) {
+        "text" => {
+            let lines = wrap(&n.label, TITLE, false, true, 240., 4).len().max(1) as f32;
+            s((width(&n.label, TITLE, false, true) + 16.).clamp(60., 256.), 8. + lines * TITLE_LH)
+        }
         "class" | "interface" | "enum" => {
             let attrs: Vec<String> = d.attributes.iter().flatten().map(|m| super::members_to_text(std::slice::from_ref(m), false)).collect();
             let methods: Vec<String> = d.methods.iter().flatten().map(|m| super::members_to_text(std::slice::from_ref(m), true)).collect();

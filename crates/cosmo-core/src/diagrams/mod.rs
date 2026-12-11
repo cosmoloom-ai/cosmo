@@ -1,7 +1,8 @@
 //! Diagrams, created only when the user asks: UML, C4, ER, UX flow,
 //! microservice, data flow, high-level / cloud, neural network, hardware
 //! schematic and FPGA block — the 19 kinds of the Cosmo diagram format v1
-//! (`model`). Stored as JSON in `.cosmo/diagrams/<name>.json`; the skills'
+//! (`model`) — plus a free canvas the user draws by hand (generic shapes,
+//! no notation). Stored as JSON in `.cosmo/diagrams/<name>.json`; the skills'
 //! `diagrams/*.cosmo.json` and `ux/*.cosmo.json` files are listed and edited
 //! in place too.
 //!
@@ -58,6 +59,8 @@ pub enum Kind {
     NnArchitecture,
     HwSchematic,
     FpgaBlock,
+    /// A blank canvas the user designs by hand: plain shapes and arrows.
+    Freeform,
 }
 
 /// Groups of the New diagram view.
@@ -88,7 +91,7 @@ impl Group {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 19] = [
+    pub const ALL: [Kind; 20] = [
         Kind::HighLevel,
         Kind::C4Context,
         Kind::C4Container,
@@ -108,6 +111,7 @@ impl Kind {
         Kind::HwSchematic,
         Kind::FpgaBlock,
         Kind::UxFlow,
+        Kind::Freeform,
     ];
 
     pub fn id(self) -> &'static str {
@@ -131,6 +135,7 @@ impl Kind {
             Kind::NnArchitecture => "nn-architecture",
             Kind::HwSchematic => "hw-schematic",
             Kind::FpgaBlock => "fpga-block",
+            Kind::Freeform => "freeform",
         }
     }
 
@@ -155,13 +160,14 @@ impl Kind {
             Kind::NnArchitecture => "Model",
             Kind::HwSchematic => "Board",
             Kind::FpgaBlock => "FPGA",
+            Kind::Freeform => "Free",
             _ => "UML",
         }
     }
 
     pub fn group(self) -> Group {
         match self {
-            Kind::HighLevel | Kind::C4Context | Kind::C4Container | Kind::C4Component | Kind::Microservice | Kind::Dataflow => Group::Architecture,
+            Kind::HighLevel | Kind::C4Context | Kind::C4Container | Kind::C4Component | Kind::Microservice | Kind::Dataflow | Kind::Freeform => Group::Architecture,
             Kind::UmlClass | Kind::UmlPackage | Kind::UmlComponent | Kind::UmlDeployment => Group::UmlStructure,
             Kind::UmlUsecase | Kind::UmlSequence | Kind::UmlActivity | Kind::UmlState => Group::UmlBehaviour,
             Kind::Erd => Group::Data,
@@ -193,6 +199,7 @@ impl Kind {
             Kind::NnArchitecture => (&["layer", "block", "note"], &["forward", "skip", "attention"]),
             Kind::HwSchematic => (&["part", "zone", "note"], &["net"]),
             Kind::FpgaBlock => (&["ip", "zone", "note"], &["signal", "clock", "reset"]),
+            Kind::Freeform => (&["box", "rounded", "ellipse", "diamond", "database", "queue", "person", "actor", "client", "zone", "note", "text"], &["arrow", "line", "dashed"]),
         }
     }
 
@@ -210,7 +217,7 @@ impl Kind {
 }
 
 /// Edge types drawn dashed (asynchronous or "weak" relations).
-pub const DASHED_EDGES: &[&str] = &["dependency", "implementation", "include", "extend", "import", "merge", "publish", "subscribe", "skip", "attention", "clock", "reset"];
+pub const DASHED_EDGES: &[&str] = &["dashed", "dependency", "implementation", "include", "extend", "import", "merge", "publish", "subscribe", "skip", "attention", "clock", "reset"];
 
 /// Keyword shown on an edge of this type.
 pub fn stereo(edge_type: &str) -> Option<&'static str> {
@@ -713,9 +720,30 @@ pub fn blank(kind: Kind, title: &str) -> Diagram {
     d
 }
 
+/// A free canvas with nothing on it yet: the user adds shapes, logos and arrows.
+pub fn empty_canvas(title: &str) -> Diagram {
+    Diagram { kind: Kind::Freeform.id().into(), title: title.into(), ..Default::default() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_free_canvas_starts_empty_and_takes_every_shape() {
+        let mut d = empty_canvas("Sketch");
+        assert!(d.nodes.is_empty() && d.edges.is_empty());
+        for (i, t) in Kind::Freeform.rules().0.iter().enumerate() {
+            let mut n = Node { id: format!("n{i}"), node_type: t.to_string(), label: format!("Shape {i}"), position: Some(Pos { x: i as f32 * 300., y: 0. }), ..Default::default() };
+            n.data.tech = Some("MongoDB".into());
+            d.nodes.push(n);
+        }
+        d.edges.push(Edge { id: "e".into(), source: "n0".into(), target: "n1".into(), edge_type: "line".into(), ..Default::default() });
+        assert!(d.problems().is_empty(), "{:?}", d.problems());
+        let s = scene::build(&d, &scene::Opts { fast: false, pack_icon: &|_| None });
+        assert_eq!(s.boxes.len(), d.nodes.len(), "every shape is drawn");
+        assert!(s.items.iter().any(|it| matches!(it, scene::Prim::Icon { icon: scene::Icon::Tech("mongodb", _), .. })), "the logo shows on the box");
+    }
 
     #[test]
     fn reply_is_normalised() {

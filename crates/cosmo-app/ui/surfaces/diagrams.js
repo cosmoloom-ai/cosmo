@@ -9,9 +9,9 @@
 // list there; fields send what is typed.
 
 import { Native, t } from "cosmo";
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, chip, col, dots, field, fieldText, hit, ico, iconButton, kbd, labeled, menuLabel, menuRow, menuSep, muted, row, sectionLabel, seg, shield, statusDot, tag } from "../lib/kit.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, chip, col, dots, field, fieldText, hit, ico, iconButton, kbd, labeled, menuLabel, menuRow, menuSep, muted, row, sectionLabel, seg, selectBox, shield, statusDot, tag } from "../lib/kit.js";
 import { grid, panelHeader, pick, select, toggleMenu, viewMenu } from "../lib/places.js";
 
 export default class Diagrams extends Surface {
@@ -109,10 +109,10 @@ export default class Diagrams extends Surface {
     const strip = this.floating(col().p(4).gap(2), p, th)
       .child(this.tool("t-select", "mouse-pointer-2", `${t("diagrams.tool_select")} · V`, e.tool === "select", p).on_click(() => this.emit("tool", { tool: "select" })))
       .child(this.tool("t-hand", "hand", `${t("diagrams.tool_hand")} · H`, e.tool === "hand", p).on_click(() => this.emit("tool", { tool: "hand" })))
-      .child(add)
+      .when(!e.free, (d) => d.child(add))
       .child(this.tool("t-connect", "spline", `${t("diagrams.connect")} · C`, e.tool === "connect", p).on_click(() => this.emit("tool", { tool: e.tool === "connect" ? "select" : "connect" })))
       .when(e.seq, (d) => d.child(this.tool("t-message", "move-right", t("diagrams.add_message"), false, p).on_click(() => this.emit("add_message"))))
-      .when(!e.seq, (d) => d.child(this.tool("t-note", "type", t("dnode.note"), false, p).on_click(() => this.emit("add_node", { type: "note" }))))
+      .when(!e.seq && !e.free, (d) => d.child(this.tool("t-note", "type", t("dnode.note"), false, p).on_click(() => this.emit("add_node", { type: "note" }))))
       .child(div().h(1).mx(4).my(2).bg(p.line))
       .when(!e.seq, (d) => d.child(this.tool("t-arrange", "wand-sparkles", t("diagrams.arrange"), false, p).on_click(() => this.emit("arrange"))))
       .child(this.tool("t-undo", "undo-2", `${t("diagrams.undo")} · Ctrl Z`, false, p).when(!e.can_undo, (d) => d.opacity(0.4)).on_click(() => this.emit("undo")));
@@ -127,7 +127,12 @@ export default class Diagrams extends Surface {
     // canvas the bar goes under the pill instead of over it.
     const bottom = div().absolute().bottom(16).left(16).right(16).flex().flex_row().flex_wrap().items_end().gap(12).child(div().flex_none().child(pill)).child(this.askBar(e.ask, th, cx));
     let overlays = [div().absolute().top(16).left(16).child(strip), bottom];
-    if (e.empty) overlays.unshift(div().absolute().inset_0().flex().items_center().justify_center().child(muted(t("diagrams.empty_hint"), p)));
+    if (e.empty) overlays.unshift(div().absolute().inset_0().flex().items_center().justify_center().child(muted(t(e.free ? "diagrams.canvas_hint" : "diagrams.empty_hint"), p)));
+    // A blank canvas: its shapes in a palette along the top.
+    if (e.free) {
+      const shapes = this.floating(row().h(40).px(4).gap(2), p, th).children(e.add_types.map((a) => this.tool(`shape-${a.type}`, a.icon, a.label, false, p).on_click(() => this.emit("add_node", { type: a.type }))));
+      overlays.push(div().absolute().top(16).left(64).right(16).flex().justify_center().child(shapes));
+    }
     if (e.banner) {
       let content;
       if (e.banner.kind === "busy") content = busy(e.banner.label, p);
@@ -139,7 +144,7 @@ export default class Diagrams extends Surface {
           .child(btn("auto-keep", t("diagrams.keep"), "primary", true, th).on_click(() => this.emit("keep_arranged")))
           .child(btn("auto-original", t("diagrams.original"), "ghost", true, th).on_click(() => this.emit("original")));
       else content = row().gap(8).child(ico("spline", 14, p.accent_text)).child(div().text_size(12).text_color(p.fg2).child(t("diagrams.connect_hint")));
-      overlays.push(div().absolute().top(16).left(0).right(0).flex().justify_center().child(this.floating(row().h(40).px(12), p, th).child(content)));
+      overlays.push(div().absolute().top(e.free ? 64 : 16).left(0).right(0).flex().justify_center().child(this.floating(row().h(40).px(12), p, th).child(content)));
     }
     return Native.new("diagram-canvas", { kind: "diagram_canvas" }).children(overlays);
   }
@@ -266,11 +271,104 @@ export default class Diagrams extends Surface {
           row().gap(2).children(it.buttons.map((b, j) => iconButton(`align-${j}`, b.icon, b.label, 28, 16, p).on_click(() => this.emit("align", { how: j })))),
           p,
         );
+      case "logo":
+        return labeled(it.label, this.logoPicker(it, th, cx), p);
       case "label":
         return sectionLabel(it.text, p);
       default:
         return div().text_size(12).text_color(p.st_wait_text).whitespace_normal().child(it.text);
     }
+  }
+
+  /**
+   * The logo picker: a select whose menu is a tree — a search field, then
+   * the groups (Languages, Cloud, Database, …) that open and close, each
+   * logo with its name. A search opens every group that has a match; with
+   * none, the group of the current logo is open.
+   */
+  logoPicker(it, th, cx) {
+    const p = th.colors;
+    const key = "sel-logo";
+    const open = this.menu === key;
+    const lead = it.current ? logoIco(it.current, 16) : ico("image-off", 14, p.fg4);
+    const label = it.current ? it.current.title : it.raw || t("diagrams.logo_none");
+    let c = col()
+      .min_w_0()
+      .child(
+        selectBox(key, label, lead, open, th).on_click((_e, cx) => {
+          if (!open) {
+            this.logoQ = "";
+            this.logoOpen = {};
+          }
+          toggleMenu(this, key, cx);
+        }),
+      );
+    if (open) c = c.child(viewMenu(this, cx, key, this.logoRows(it, th), 264, th));
+    return c;
+  }
+
+  logoRows(it, th) {
+    const p = th.colors;
+    const q = (this.logoQ ?? "").trim().toLowerCase();
+    const choose = (value) => pick(this, () => this.emit("choice", { key: it.key, value }));
+    const rows = [
+      div()
+        .px(8)
+        .pt(4)
+        .pb(6)
+        .flex_none()
+        .child(
+          // a fresh field each time the menu opens (it starts empty)
+          field(this, `logo-search-${this.menuN ?? 0}`, {
+            id: "logo-search",
+            h: 28,
+            prefix: "search",
+            placeholder: t("diagrams.logo_search"),
+            autofocus: true,
+            onChange: (text, cx) => {
+              this.logoQ = text;
+              cx.notify();
+            },
+          }),
+        ),
+    ];
+    if (!q) rows.push(menuRow("logo-none", "image-off", t("diagrams.logo_none"), p, { selected: !it.current && !it.raw }).on_click(choose("")));
+    let shown = 0;
+    for (const g of it.groups) {
+      const items = q ? g.items.filter((x) => x.title.toLowerCase().includes(q) || x.slug.includes(q) || g.label.toLowerCase().includes(q)) : g.items;
+      if (items.length === 0) continue;
+      shown += items.length;
+      const holds = !!it.current && g.items.some((x) => x.slug === it.current.slug);
+      const expanded = q ? true : (this.logoOpen?.[g.id] ?? holds);
+      rows.push(
+        hit(`logo-group-${g.id}`)
+          .h(30)
+          .flex_none()
+          .mx(4)
+          .px(6)
+          .flex()
+          .flex_row()
+          .items_center()
+          .gap(6)
+          .rounded(6)
+          .cursor_pointer()
+          .hover((d) => d.bg(p.hover))
+          .child(ico(expanded ? "chevron-down" : "chevron-right", 12, p.fg3))
+          .child(div().flex_1().min_w_0().truncate().text_size(12).font_weight(SEMIBOLD).text_color(p.fg2).child(g.label))
+          .child(div().text_size(11).text_color(p.fg4).child(String(items.length)))
+          .on_click((_e, cx) => {
+            this.logoOpen = { ...(this.logoOpen ?? {}), [g.id]: !expanded };
+            cx.notify();
+          }),
+      );
+      if (!expanded) continue;
+      for (const x of items) {
+        const cur = !!it.current && it.current.slug === x.slug;
+        rows.push(menuRow(`logo-${x.slug}`, null, x.title, p, { lead: logoIco(x, 16), selected: cur }).pl(26).on_click(choose(x.slug)));
+      }
+    }
+    if (q && shown === 0) rows.push(div().px(12).py(8).child(muted(t("diagrams.logo_no_match"), p)));
+    return rows;
   }
 
   // ---- source ---------------------------------------------------------------
@@ -373,10 +471,27 @@ export default class Diagrams extends Surface {
           .child(div().flex_1())
           .child(btnIcon("do-import", "import", t("diagrams.import"), "secondary", false, th).on_click(() => this.emit("import", { text: fieldText(this, pasteKey) }))),
       );
+    // A blank canvas: a name, and the user draws it by hand.
+    const canvasKey = `canvas-name-${c.n}`;
+    const canvasCard = hit("blank-canvas")
+      .p(14)
+      .rounded(8)
+      .bg(p.sheet)
+      .border_1()
+      .border_color(p.line)
+      .child(
+        row()
+          .gap(12)
+          .flex_wrap()
+          .child(div().size(32).flex_none().rounded(8).bg(p.accent_soft).flex().items_center().justify_center().child(ico("pen-tool", 16, p.accent_text)))
+          .child(col().flex_1().min_w(180).gap(2).child(div().text_size(13).font_weight(MEDIUM).text_color(p.fg).child(t("dkind.freeform"))).child(div().text_size(12).text_color(p.fg3).child(t("diagrams.canvas_desc"))))
+          .child(div().w(220).flex_shrink(1).min_w(140).child(field(this, canvasKey, { id: "canvas-name", h: 30, placeholder: t("diagrams.canvas_name"), onEnter: (text) => this.emit("canvas", { text }) })))
+          .child(btnIcon("create-canvas", "plus", t("diagrams.canvas_create"), "primary", false, th).on_click(() => this.emit("canvas", { text: fieldText(this, canvasKey) }))),
+      );
     return hit("creator")
       .size_full()
       .overflow_y_scrollbar()
-      .child(col().max_w(940).w_full().mx_auto().p(28).gap(20).children(groups).child(start).child(div().h(1).bg(p.line)).child(importBox));
+      .child(col().max_w(940).w_full().mx_auto().p(28).gap(20).child(canvasCard).children(groups).child(start).child(div().h(1).bg(p.line)).child(importBox));
   }
 
   batch(b, th) {
@@ -418,3 +533,7 @@ export default class Diagrams extends Surface {
   }
 }
 
+/** A bundled technology logo (`tech/<slug>.svg`) in its brand colour. */
+function logoIco(logo, size) {
+  return svg(`tech/${logo.slug}.svg`).size(size).flex_none().text_color(logo.color);
+}

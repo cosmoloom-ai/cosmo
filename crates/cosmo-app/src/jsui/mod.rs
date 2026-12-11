@@ -21,7 +21,7 @@ mod reload;
 mod surface;
 #[cfg(test)]
 mod tests;
-mod values;
+pub(crate) mod values;
 
 pub use surface::{JsUi, surface};
 

@@ -742,6 +742,7 @@ fn diagram_name(kind: Kind) -> &'static str {
         Kind::NnArchitecture => "model",
         Kind::HwSchematic => "hardware",
         Kind::FpgaBlock => "fpga-blocks",
+        Kind::Freeform => "canvas",
     }
 }
 
