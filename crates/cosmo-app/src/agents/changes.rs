@@ -445,7 +445,7 @@ impl ChangesPanel {
 
 impl Render for ChangesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let props = self.model(window, cx);
+        let props = jsui::prof::time("changes.model", || self.model(window, cx));
         let me = cx.entity().downgrade();
         let surface = jsui::surface("changes", ("changes-surface", self.p as usize)).props(props).on("op", move |p, window, cx| match serde_json::from_value::<ops::Op>(p) {
             Ok(op) => {

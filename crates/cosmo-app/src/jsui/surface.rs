@@ -73,12 +73,13 @@ fn mount(name: &'static str, sid: u64, window: &mut Window, cx: &mut App) -> any
         (ui.runtime.clone(), ui.source.clone())
     };
     let loaded = {
-        let staged = bundle::stage(&source)?;
+        let staged = super::prof::time("load.stage", || bundle::stage(&source))?;
+        let _s = super::prof::span("load.eval");
         runtime.load_application(&staged.dir, &format!("surfaces/{name}.js"))?
     };
     let inner = bridge::inner(cx);
     inner.mounting.set(Some(sid));
-    let view = runtime.mount_application(&loaded, window, cx);
+    let view = super::prof::time("load.mount", || runtime.mount_application(&loaded, window, cx));
     inner.mounting.set(None);
     let view = view?;
     cx.global_mut::<JsUi>().loads.push(started.elapsed());
@@ -144,6 +145,7 @@ pub fn surface(name: &'static str, id: impl Into<ElementId>) -> JsSurface {
 impl JsSurface {
     /// The call site's data, read by the script with `props()`.
     pub fn props(mut self, props: impl Serialize) -> Self {
+        let _s = super::prof::span("surface.to_value");
         self.props = serde_json::to_value(props).unwrap_or(Value::Null);
         self
     }
@@ -176,6 +178,7 @@ impl RenderOnce for JsSurface {
             (s.sid, s.view.clone(), s.error.clone())
         };
         let inner = bridge::inner(cx);
+        let _s = super::prof::span("surface.set_props");
         if bridge::set_props(&inner, sid, self.props, self.handlers)
             && let Some(v) = &view
         {

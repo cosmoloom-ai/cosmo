@@ -191,7 +191,7 @@ impl CosmoApp {
 
     /// The window's script with this frame's props.
     pub(super) fn root(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let props = self.root_props(window, cx);
+        let props = crate::jsui::prof::time("app.root_props", || self.root_props(window, cx));
         let me = cx.entity().downgrade();
         crate::jsui::surface("app", "app").props(props).on("do", move |v, window, cx| match serde_json::from_value::<Op>(v) {
             Ok(op) => {

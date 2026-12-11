@@ -88,6 +88,10 @@ pub(crate) struct Inner {
     next_sid: Cell<u64>,
     theme_rev: Cell<u64>,
     stats: Cell<Stats>,
+    /// Why scripts rendered, per cause (`topic:<name>`, `props:<surface>`):
+    /// the perf notes say what a render was for.
+    #[cfg(test)]
+    causes: RefCell<std::collections::BTreeMap<String, u64>>,
 }
 
 struct BridgeGlobal(Rc<Inner>);
@@ -115,6 +119,22 @@ fn stat(inner: &Inner, f: impl FnOnce(&mut Stats)) {
 #[cfg(test)] // Read by the UI tests and perf notes.
 pub fn stats(cx: &App) -> Stats {
     try_inner(cx).map(|i| i.stats.get()).unwrap_or_default()
+}
+
+/// Count a script render asked for by `cause` (tests only).
+#[cfg(test)]
+fn cause(inner: &Inner, cause: impl FnOnce() -> String) {
+    *inner.causes.borrow_mut().entry(cause()).or_default() += 1;
+}
+#[cfg(not(test))]
+#[inline]
+fn cause(_: &Inner, _: impl FnOnce() -> String) {}
+
+/// The script renders asked for so far, by cause (`topic:<name>` per surface
+/// refreshed, `props:<surface>` per changed props), and forget them.
+#[cfg(test)]
+pub fn take_causes(cx: &App) -> String {
+    try_inner(cx).map(|i| std::mem::take(&mut *i.causes.borrow_mut()).into_iter().map(|(k, n)| format!("{k}={n}")).collect::<Vec<_>>().join(" ")).unwrap_or_default()
 }
 
 /// The props each surface named `name` was last given (the UI tests read
@@ -156,6 +176,7 @@ pub fn changed(cx: &mut App, name: &'static str) {
         return;
     }
     let Some(produce) = inner.topics.borrow().get(name).map(|t| t.produce.clone()) else { return };
+    let _s = super::prof::span(name);
     let fresh = produce(cx);
     {
         let mut topics = inner.topics.borrow_mut();
@@ -172,6 +193,7 @@ pub fn changed(cx: &mut App, name: &'static str) {
     for s in inner.surfaces.borrow().values() {
         if s.deps.contains(name) {
             views.extend(s.view.as_ref().and_then(|v| v.upgrade()));
+            cause(&inner, || format!("topic:{name}>{}", s.name));
         }
         if s.watched.contains(name) {
             let _ = s.events.unbounded_send(HostValue::Str(name.to_string()));
@@ -269,6 +291,7 @@ pub(crate) fn set_props(inner: &Inner, sid: u64, props: Value, handlers: Vec<(St
     if s.props == props {
         return false;
     }
+    cause(inner, || format!("props:{}", s.name));
     s.props_host = to_host(&props);
     s.props = props;
     true
