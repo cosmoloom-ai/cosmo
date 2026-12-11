@@ -73,7 +73,9 @@ export default class Session extends Surface {
     const glyph = r.crew ? crewGlyph(r.crew, 20, "head") : agentGlyph(r.agent, 20, "head");
     const sep = () => div().size(3).rounded_full().bg(p.fg4).flex_none();
     const stateColor = { working: p.accent_text, waiting: p.st_wait_text, error: p.st_err }[r.status] ?? p.fg3;
-    const part = (icon, text) => row().gap(4).flex_none().child(ico(icon, 12, p.fg3)).child(text);
+    // Each part gives way (cut with an ellipsis, whole in its hover label)
+    // in a narrow header instead of being clipped at the edge.
+    const part = (icon, text) => withTip(row().gap(4).min_w(28).flex_shrink(2).child(ico(icon, 12, p.fg3)).child(div().min_w_0().truncate().child(text)), text);
     let meta = row().gap(6).mt(1).text_size(12).line_height("18px").text_color(p.fg3).whitespace_nowrap().overflow_hidden().child(div().flex_none().font_weight(MEDIUM).text_color(stateColor).child(r.state));
     if (r.branch) meta = meta.child(sep()).child(withTip(row().gap(4).min_w(48).flex_shrink(1).child(ico("git-branch", 12, p.fg3)).child(div().min_w_0().truncate().child(r.branch)), r.branch));
     meta = meta.child(sep()).child(withTip(div().min_w(24).flex_shrink(3).truncate().child(r.agent_line), r.agent_line)).child(sep()).child(part("shield", r.access)).child(sep()).child(div().flex_none().child(r.ago));

@@ -21,9 +21,20 @@ export function composer(view, cx, c, th) {
   const op = (name, payload) => view.op(name, payload);
   const menus = view.menus;
   const chipMenu = (key, m, label, icon, items) => {
-    const trigger = chip(`c-${key}`, label, icon, false, th.colors).text_size(fs - 1).h(chipH).on_click((_e, cx) => menus.toggle(key, cx));
+    // In a narrow chat the chips give way (their labels cut) before the
+    // send button would be pushed out of the box.
+    const trigger = chip(`c-${key}`, "", icon, false, th.colors)
+      .flex_shrink(1)
+      .min_w(0)
+      .text_size(fs - 1)
+      .h(chipH)
+      .child(div().min_w_0().truncate().child(label))
+      .tooltip(label)
+      .on_click((_e, cx) => menus.toggle(key, cx));
     // Its menu opens upwards, over the chip (at the window's bottom).
     return col()
+      .flex_shrink(1)
+      .min_w(0)
       .when(menus.is(key), (d) => d.child(floatMenu(view, cx, `c-${key}`, [menuLabel(m.hint, p), ...items], 220, th, (cx) => menus.dismiss(cx), { up: true })))
       .child(trigger);
   };
@@ -48,7 +59,7 @@ export function composer(view, cx, c, th) {
     c.access.items.map((a, i) => menuRow(`cm-access-${i}`, null, a.label, th.colors, { selected: a.on }).on_click(pick(() => op("access", { i })))),
   );
   const ring = c.ring
-    ? withTip(row().id("ctx-ring").gap(4).px(6).h(24).rounded(6).text_size(11).text_color(p.fg3).hover((s) => s.bg(p.hover)), c.ring.tip)
+    ? withTip(row().id("ctx-ring").flex_none().gap(4).px(6).h(24).rounded(6).text_size(11).text_color(p.fg3).hover((s) => s.bg(p.hover)), c.ring.tip)
         .child(Native.new("ctx-ring-arc", { kind: "ses_ring", f: c.ring.f }))
         .child(c.ring.pct)
     : null;
@@ -81,6 +92,7 @@ export function composer(view, cx, c, th) {
       row()
         .gap(4)
         .mt(4)
+        .min_w(0)
         .child(iconButton("attach", "paperclip", t("chat.attach"), 28, 14, p).on_click(() => op("attach")))
         .when(!!modelChip, (d) => d.child(modelChip))
         .child(accessChip)
