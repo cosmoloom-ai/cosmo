@@ -93,3 +93,107 @@ fn perf_inbox_drawer() {
     ui.keys("escape");
     assert!(ui.close());
 }
+
+/// How many script surfaces a scripted view loaded so far.
+fn mounts(ui: &mut Ui) -> usize {
+    ui.cx.update(|_, cx| cx.try_global::<crate::jsui::JsUi>().map(|u| u.loads.len()).unwrap_or_default())
+}
+
+/// The surfaces on screen with the height of their description (the levels
+/// nested script views share, `MAX_DESCRIPTION_DEPTH`).
+fn heights(ui: &mut Ui) -> Vec<(String, usize)> {
+    ui.cx.update(|_, cx| {
+        let inner = crate::jsui::bridge::inner(cx);
+        let list: Vec<_> = inner.surfaces.borrow().values().map(|s| (s.name.to_string(), s.view.clone())).collect();
+        let mut out: Vec<(String, usize)> = list
+            .into_iter()
+            .filter_map(|(name, view)| {
+                let view = view?.upgrade()?;
+                let tree = view.read(cx).snapshot()?.debug_tree();
+                let h = tree.lines().map(|l| (l.len() - l.trim_start().len()) / 2 + 1).max().unwrap_or(0);
+                Some((name, h))
+            })
+            .collect();
+        out.sort();
+        out
+    })
+}
+
+/// Surface loads at start, per place switch and per overlay opened and
+/// closed; the idle frame; the description height of every surface seen
+/// (`--ignored perf_root --nocapture`).
+#[test]
+#[ignore]
+fn perf_root() {
+    use crate::state::{GitView, HubTab, Place, ProjectView};
+    let Some(_g) = setup() else { return };
+    let root = repo();
+    let tools = temp("cosmo-ui-tools");
+    let started = Instant::now();
+    let mut ui = Ui::open(config(&fake_agent(&tools), &temp("cosmo-ui-wt")), &root);
+    let start_ms = ms(started.elapsed());
+    ui.frame();
+    let start_mounts = mounts(&mut ui);
+    let (idle_avg, idle_p95) = frames(&mut ui, 60, |_, _| {});
+    let mut seen: std::collections::BTreeMap<String, usize> = Default::default();
+    let mut note = |ui: &mut Ui, seen: &mut std::collections::BTreeMap<String, usize>| {
+        for (n, h) in heights(ui) {
+            let e = seen.entry(n).or_default();
+            *e = (*e).max(h);
+        }
+    };
+    note(&mut ui, &mut seen);
+    let places = [Place::Hub(HubTab::Sessions), Place::Project(ProjectView::Plan), Place::Git(GitView::Changes), Place::Tabs, Place::Agents];
+    let mut place_mounts = vec![];
+    for round in 0..2 {
+        for p in places {
+            let before = mounts(&mut ui);
+            let st = ui.state();
+            ui.cx.update(|_, cx| st.update(cx, |s, cx| {
+                s.place = p;
+                cx.notify();
+            }));
+            ui.frame();
+            ui.frame();
+            note(&mut ui, &mut seen);
+            if round == 1 {
+                place_mounts.push(format!("{p:?}:{}", mounts(&mut ui) - before));
+            }
+        }
+    }
+    // Back to the app's focus (a place may have taken it).
+    let app = ui.app.clone();
+    ui.cx.update(|window, cx| {
+        let f = app.read(cx).focus_handle.clone();
+        window.focus(&f, cx);
+    });
+    let mut overlay_mounts = vec![];
+    for (name, key) in [("palette", "ctrl-k"), ("launcher", "ctrl-n"), ("settings", "ctrl-,"), ("keymap", "ctrl-/"), ("inbox", "ctrl-i")] {
+        let before = mounts(&mut ui);
+        ui.keys(key);
+        ui.frame();
+        ui.frame();
+        note(&mut ui, &mut seen);
+        let open = mounts(&mut ui) - before;
+        let shown = ui.bounds(if name == "inbox" { "in-close" } else { "scrim" }).is_some();
+        ui.keys(if name == "inbox" { "ctrl-i" } else { "escape" });
+        ui.frame();
+        ui.frame();
+        ui.keys(key);
+        ui.frame();
+        ui.keys(if name == "inbox" { "ctrl-i" } else { "escape" });
+        ui.frame();
+        overlay_mounts.push(format!("{name}{}:{open}+{}", if shown { "" } else { "(not shown)" }, mounts(&mut ui) - before - open));
+    }
+    let (idle2_avg, idle2_p95) = frames(&mut ui, 60, |_, _| {});
+    eprintln!(
+        "PERF-ROOT app_start_ms={start_ms:.1} start_mounts={start_mounts} idle_frame_ms={idle_avg:.2}/p95 {idle_p95:.2} \
+         idle_after_ms={idle2_avg:.2}/p95 {idle2_p95:.2} total_mounts={} places=[{}] overlays(open+reopen)=[{}] mem_mb={:.1}",
+        mounts(&mut ui),
+        place_mounts.join(" "),
+        overlay_mounts.join(" "),
+        memory_mb()
+    );
+    eprintln!("PERF-ROOT heights {:?}", seen);
+    assert!(ui.close());
+}
