@@ -1113,6 +1113,13 @@ fn diagrams_import_arrange_undo_export() {
         ui.click_at("paste", 30., 16.);
         ui.type_text(text);
         ui.pump(300);
+        // A notice still up from the export sits over the Import button (a
+        // notice takes the clicks on it): gone first, as a user waits for it.
+        let st = ui.state();
+        ui.cx.update(|_, cx| st.update(cx, |s, cx| {
+            s.toast = None;
+            cx.notify();
+        }));
         // Where the fields were and what the app said, for a failure.
         let (paste, button) = (ui.bounds("paste"), ui.bounds("do-import"));
         ui.click("do-import");
