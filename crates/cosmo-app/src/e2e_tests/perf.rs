@@ -33,6 +33,33 @@ fn private_mb() -> Option<f64> {
     String::from_utf8_lossy(&out.stdout).trim().parse::<f64>().ok().map(|b| b / 1_048_576.)
 }
 
+/// The bytes allocated on the process heap, in MB: what Rust and the C
+/// code (the script engine) hold, without the allocator's slack or freed
+/// pages kept for reuse. Windows only (`None` elsewhere).
+fn heap_mb() -> Option<f64> {
+    #[cfg(windows)]
+    {
+        #[repr(C)]
+        struct HeapSummary {
+            cb: u32,
+            allocated: usize,
+            committed: usize,
+            reserved: usize,
+            max_reserve: usize,
+        }
+        unsafe extern "system" {
+            fn GetProcessHeap() -> isize;
+            fn HeapSummary(heap: isize, flags: u32, summary: *mut HeapSummary) -> i32;
+        }
+        let mut s = HeapSummary { cb: std::mem::size_of::<HeapSummary>() as u32, allocated: 0, committed: 0, reserved: 0, max_reserve: 0 };
+        // SAFETY: a plain query of this process's own heap into `s`.
+        let ok = unsafe { HeapSummary(GetProcessHeap(), 0, &mut s) } != 0;
+        ok.then(|| s.allocated as f64 / 1_048_576.)
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Draw `n` frames, `before` running ahead of each; average and 95th
 /// percentile of the draw, in ms.
 fn frames(ui: &mut Ui, n: usize, mut before: impl FnMut(&mut Ui, usize)) -> (f64, f64) {
@@ -629,9 +656,11 @@ enum Toggle {
 }
 
 /// Every overlay opened and closed `COSMO_PERF_CYCLES` times (1 000 by
-/// default): the open (key to first frame) per overlay, and the process's
-/// memory after a warm-up and at the end. The surfaces alive must be the
-/// same after each cycle.
+/// default): the open (key to first frame) per overlay, the process's
+/// memory after a warm-up and at the end, and the bytes in use on its heap
+/// every 100 cycles (what grows for good shows there; private memory also
+/// moves with the script engine's collections). The surfaces alive must be
+/// the same after each cycle.
 #[test]
 #[ignore]
 fn perf_overlay_cycles() {
@@ -666,9 +695,20 @@ fn perf_overlay_cycles() {
             window.focus(&f, cx);
         });
     };
+    // Time passes, and the frames it brings come: the test platform has no
+    // frame loop, so what was asked for the next frame (an animation's
+    // `request_animation_frame`) is delivered here as the app's platform
+    // does, or it would pile up in the window for good.
+    let pass = |ui: &mut Ui| {
+        ui.cx.executor().advance_clock(Duration::from_millis(100));
+        ui.cx.update(|window, cx| {
+            window.simulate_next_frame(cx);
+        });
+    };
     let base = live_surfaces(&mut ui);
     let mut opens: Vec<Vec<f64>> = vec![vec![]; overlays.len()];
     let (mut mem_warm, mut private_warm) = (0., 0.);
+    let mut heap = vec![];
     let all = Instant::now();
     for c in 0..cycles.max(11) {
         for (i, (name, how)) in overlays.iter().enumerate() {
@@ -693,7 +733,7 @@ fn perf_overlay_cycles() {
             opens[i].push(ms(t.elapsed()));
             // Time passes between a click and the next, as for a user: the
             // scripts' short timers (enter animations, focus) run out.
-            ui.cx.executor().advance_clock(Duration::from_millis(100));
+            pass(&mut ui);
             if c == 0 {
                 assert!(live_surfaces(&mut ui).len() > base.len(), "{name} opened: {:?}", live_surfaces(&mut ui));
             }
@@ -703,7 +743,7 @@ fn perf_overlay_cycles() {
             };
             ui.keys(close);
             ui.frame();
-            ui.cx.executor().advance_clock(Duration::from_millis(100));
+            pass(&mut ui);
             if live_surfaces(&mut ui) != base {
                 // Escape went to a field that kept it: close as the scrim does.
                 refocus(&mut ui);
@@ -719,6 +759,9 @@ fn perf_overlay_cycles() {
         if c == 10 {
             mem_warm = memory_mb();
             private_warm = private_mb().unwrap_or_default();
+        }
+        if c % 100 == 10 {
+            heap.push(format!("{c}:{:.1}", heap_mb().unwrap_or_default()));
         }
     }
     let total_s = all.elapsed().as_secs_f64();
@@ -740,6 +783,8 @@ fn perf_overlay_cycles() {
         private_mb().unwrap_or_default(),
         mounts(&mut ui)
     );
+    heap.push(format!("end:{:.1}", heap_mb().unwrap_or_default()));
+    eprintln!("PERF-HEAP heap_mb by cycle=[{}]", heap.join(" "));
     ui.cx.update(|_, cx| eprintln!("PERF-JS {}", crate::jsui::perf_line(cx)));
     eprintln!("PERF-BLOCKING notify: {}", blocking(&mut ui, 20, |ui, _| poke(ui)));
     eprintln!("PERF-READS 20 frames: {}", blocking_reads(&mut ui, 20, true, |_, _| {}));
