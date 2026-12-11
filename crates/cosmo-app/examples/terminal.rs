@@ -18,6 +18,12 @@ mod terminal;
 mod motion;
 #[path = "../src/ui/system.rs"]
 mod system;
+/// No surface scripts here: the `terminal` native is registered with nothing.
+mod jsui {
+    pub mod bridge {
+        pub fn native(_: &mut gpui_kit::App, _: &'static str, _: impl Fn(&gpui_shell::HostValue, Vec<gpui_kit::AnyElement>, &mut gpui_kit::Window, &mut gpui_kit::App) -> gpui_kit::AnyElement + 'static) {}
+    }
+}
 /// No installed plugins here: links open, the menu has no plugin actions.
 mod plugin_host {
     pub fn link_clicked(_url: &str, _cx: &mut gpui_kit::App) -> bool {
