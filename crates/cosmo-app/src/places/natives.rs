@@ -28,10 +28,13 @@ use std::collections::HashMap;
 thread_local! {
     static VIEWS: RefCell<HashMap<String, AnyWeakView>> = RefCell::new(HashMap::new());
     static FOCUS: RefCell<HashMap<String, WeakFocusHandle>> = RefCell::new(HashMap::new());
-    /// `place_tabs` strips: their scroll, the tab last moved into sight and
-    /// the strip's width then.
-    static STRIPS: RefCell<HashMap<String, (ScrollHandle, Option<usize>, Pixels)>> = RefCell::new(HashMap::new());
+    /// `place_tabs` strips by key.
+    static STRIPS: RefCell<HashMap<String, Strip>> = RefCell::new(HashMap::new());
 }
+
+/// A `place_tabs` strip: its scroll, the tab last moved into sight and the
+/// strip's width then.
+type Strip = (ScrollHandle, Option<usize>, Pixels);
 
 struct Registered;
 impl Global for Registered {}
