@@ -26,7 +26,6 @@ mod scm;
 use gpui_kit::base::ElementExt as _;
 use crate::jsui;
 use crate::state::AppState;
-use crate::theme::pal;
 use crate::ui::*;
 use cosmo_core::events::Domain;
 use cosmo_core::git::{self, DiffLine, FileChange, numstat, since_for};
@@ -128,17 +127,6 @@ pub struct ChangesPanel {
     /// A multi-repo task folder's members (unified Source Control).
     members: Option<members::Members>,
     _subs: Vec<Subscription>,
-}
-
-/// Colour of a status letter (M amber, A green, D red).
-pub fn status_color(code: char, cx: &App) -> Hsla {
-    let p = pal(cx);
-    match code {
-        'A' | 'U' | '?' => p.add,
-        'D' => p.del,
-        '!' => p.st_err,
-        _ => p.st_wait_text,
-    }
 }
 
 pub fn status_letter(c: &FileChange) -> char {
