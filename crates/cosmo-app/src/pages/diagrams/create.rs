@@ -29,6 +29,8 @@ pub(crate) struct Batch {
     /// Cancel the rest: the one being made finishes, the queued ones do not start.
     pub cancel: bool,
     pub running: bool,
+    /// Where results strayed from the Manifest's platform, shown when the batch ends.
+    pub warnings: Vec<String>,
 }
 
 impl DiagramsPage {
@@ -154,7 +156,7 @@ Base them on the code and the project's requirements; never guess numbers.",
             report::<()>(&self.state, Err(anyhow::anyhow!(t("diagrams.pick_kind"))), None, cx);
             return;
         }
-        self.batch = Some(Batch { items: kinds.into_iter().map(|k| (k, ItemState::Queued)).collect(), cancel: false, running: true });
+        self.batch = Some(Batch { items: kinds.into_iter().map(|k| (k, ItemState::Queued)).collect(), cancel: false, running: true, warnings: vec![] });
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             loop {
@@ -174,7 +176,7 @@ Base them on the code and the project's requirements; never guess numbers.",
 
     /// Start the next queued kind (none when cancelled or all made).
     #[allow(clippy::type_complexity)]
-    fn next_item(&mut self, cx: &mut Context<Self>) -> Option<(usize, Kind, Option<Task<Option<anyhow::Result<cosmo_core::diagrams::Diagram>>>>)> {
+    fn next_item(&mut self, cx: &mut Context<Self>) -> Option<(usize, Kind, Option<Task<Option<anyhow::Result<(cosmo_core::diagrams::Diagram, Option<String>)>>>>)> {
         let b = self.batch.as_mut()?;
         if b.cancel {
             for it in b.items.iter_mut().filter(|it| it.1 == ItemState::Queued) {
@@ -189,9 +191,15 @@ Base them on the code and the project's requirements; never guess numbers.",
         Some((ix, kind, self.generate_one(kind, cx)))
     }
 
-    fn finish_item(&mut self, ix: usize, kind: Kind, res: anyhow::Result<cosmo_core::diagrams::Diagram>, cx: &mut Context<Self>) {
+    fn finish_item(&mut self, ix: usize, kind: Kind, res: anyhow::Result<(cosmo_core::diagrams::Diagram, Option<String>)>, cx: &mut Context<Self>) {
         let (_, name) = self.subject_name(kind, cx);
-        let state = match res.and_then(|d| self.save_new(d, &name, cx)) {
+        let state = match res.and_then(|(d, warning)| {
+            let key = self.save_new(d, &name, cx)?;
+            if let (Some(w), Some(b)) = (warning, self.batch.as_mut()) {
+                b.warnings.push(w);
+            }
+            Ok(key)
+        }) {
             Ok(key) => ItemState::Done(key),
             Err(e) => ItemState::Failed(format!("{e}")),
         };
@@ -206,6 +214,8 @@ Base them on the code and the project's requirements; never guess numbers.",
         b.running = false;
         let total = b.items.len();
         let made: Vec<String> = b.items.iter().filter_map(|it| if let ItemState::Done(k) = &it.1 { Some(k.clone()) } else { None }).collect();
+        // After the summary toast, so the platform notice is the one that stays.
+        let warning = (!b.warnings.is_empty()).then(|| b.warnings.join(" "));
         // One kind: as before — it opens, or its error shows and the creator stays.
         if total == 1 {
             let item = b.items[0].1.clone();
@@ -213,6 +223,7 @@ Base them on the code and the project's requirements; never guess numbers.",
             match item {
                 ItemState::Done(key) => {
                     report(&self.state, Ok(()), Some(t("diagrams.created")), cx);
+                    self.platform_notice(warning, cx);
                     if self.creating {
                         self.open(key, window, cx);
                     }
@@ -230,6 +241,7 @@ Base them on the code and the project's requirements; never guess numbers.",
             s.toast(msg, made.is_empty());
             cx.notify();
         });
+        self.platform_notice(warning, cx);
         cx.notify();
     }
 

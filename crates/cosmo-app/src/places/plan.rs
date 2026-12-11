@@ -333,7 +333,7 @@ impl PlanView {
         self.job(
             label,
             move |w, s| {
-                let reply = providers::complete(&s, "default", &pipeline::interview_prompt(&idea), &w.root)?;
+                let reply = providers::complete(&s, "default", &pipeline::interview_prompt(&idea, &pipeline::platform_section(&w.store)), &w.root)?;
                 let questions = pipeline::parse_questions(&reply)?;
                 pipeline::save_interview(&w.store, &Interview { idea, questions })?;
                 Ok(())
@@ -364,7 +364,7 @@ impl PlanView {
         self.job(
             label,
             move |w, s| {
-                let reply = providers::complete(&s, "default", &pipeline::intent_prompt(&interview), &w.root)?;
+                let reply = providers::complete(&s, "default", &pipeline::intent_prompt(&interview, &pipeline::platform_section(&w.store)), &w.root)?;
                 let text = pipeline::clean_text(&reply);
                 pipeline::save_intent(&w.store, text.trim())?;
                 pipeline::clear_interview(&w.store)?;
@@ -407,7 +407,7 @@ impl PlanView {
             move |w, s| {
                 let m = manifest::load(&w.store);
                 let rules = if m.in_use() { m.to_markdown() } else { String::new() };
-                let prompt = pipeline::requirements_prompt(&text, &rules, &pipeline::requirements(&w.store));
+                let prompt = pipeline::requirements_prompt(&text, &pipeline::platform_section(&w.store), &rules, &pipeline::requirements(&w.store));
                 let reply = providers::complete(&s, "default", &prompt, &w.root)?;
                 pipeline::apply_requirements(&w.store, &reply)
             },
@@ -428,7 +428,7 @@ impl PlanView {
             label,
             move |w, s| {
                 let design = design_summary(&w.store);
-                let prompt = pipeline::tasks_prompt(&pipeline::intent(&w.store), &pipeline::requirements(&w.store), &tasks::load(&w.store), &design);
+                let prompt = pipeline::tasks_prompt(&pipeline::intent(&w.store), &pipeline::platform_section(&w.store), &pipeline::requirements(&w.store), &tasks::load(&w.store), &design);
                 let reply = providers::complete(&s, "default", &prompt, &w.root)?;
                 pipeline::apply_tasks(&w.store, &reply, worktree)
             },
@@ -563,7 +563,7 @@ impl PlanView {
         let settings = self.state.read(cx).config.oneshot_provider();
         cx.spawn(async move |this, cx| {
             let mut queue: VecDeque<Job> = jobs.into();
-            let (mut made, mut errors) = (0usize, Vec::<String>::new());
+            let (mut made, mut errors, mut warnings) = (0usize, Vec::<String>::new(), Vec::<String>::new());
             while let Some(job) = queue.pop_front() {
                 let label = tf("plan.making", &[("what", &job.title)]);
                 let (w2, s2, j2) = (w.clone(), settings.clone(), job.clone());
@@ -575,9 +575,10 @@ impl PlanView {
                     return;
                 };
                 match task.await.unwrap_or_else(|| Err(anyhow::anyhow!("interrupted"))) {
-                    Ok(more) => {
+                    Ok(ran) => {
                         made += 1;
-                        queue.extend(more);
+                        queue.extend(ran.more);
+                        warnings.extend(ran.warnings);
                     }
                     Err(e) => errors.push(format!("{}: {e}", job.title)),
                 }
@@ -595,6 +596,10 @@ impl PlanView {
                     None => Ok(tf("plan.made", &[("n", &made.to_string())])),
                 };
                 this.toast(res, cx);
+                // What strayed from the Manifest's platform stays on screen last.
+                if !warnings.is_empty() {
+                    this.toast(Err(anyhow::anyhow!(warnings.join(" "))), cx);
+                }
                 this.reload(cx);
             });
         })

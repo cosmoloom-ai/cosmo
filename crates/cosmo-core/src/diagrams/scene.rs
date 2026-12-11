@@ -1005,11 +1005,13 @@ fn entity_box(b: &mut B, n: &Node, rect: Rect) {
 
 fn screen_box(b: &mut B, n: &Node, rect: Rect) {
     let (x, y, w, _h) = (rect.x, rect.y, rect.w, rect.h);
-    let mobile = n.data.platform.as_deref() != Some("web");
+    let mobile = size::is_mobile(n.data.platform.as_deref());
     let strong = line(ink(Ink::LineStrong), 1.);
     b.rect(rect, if mobile { 16. } else { 8. }, Some(ink(Ink::Card)), Some(strong));
     b.text(x + 12., y + 10., w - 24., truncate(&n.label, TITLE, false, true, w - 24.), TITLE, Weight::Bold, false, ink(Ink::Fg), Align::Left);
-    let route = n.data.route.clone().unwrap_or_else(|| if mobile { "mobile".into() } else { "web".into() });
+    // Under the title: the route, else the platform the node names (never
+    // a guessed one: a web product's flow once read "mobile" here).
+    let route = n.data.route.clone().or_else(|| n.data.platform.clone()).unwrap_or_default();
     b.text(x + 12., y + 28., w - 24., truncate(&route, 10., true, false, w - 24.), 10., Weight::Normal, true, ink(Ink::Fg3), Align::Left);
     let mut ey = y + 52.;
     let els = n.data.elements.clone().unwrap_or_default();

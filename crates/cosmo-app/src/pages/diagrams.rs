@@ -25,6 +25,7 @@ use crate::places::natives::{self, on};
 use crate::state::{AppState, UiRequest};
 use crate::ui::*;
 use cosmo_core::config::AppConfig;
+use cosmo_core::manifest::platform;
 use cosmo_core::diagrams::import::Format;
 use cosmo_core::diagrams::layout::{self, ArrangeMode};
 use cosmo_core::diagrams::scene::{self, Scene};
@@ -506,10 +507,19 @@ impl DiagramsPage {
 
     // ---- create / revise ----------------------------------------------------
 
+    /// Intent, requirements, the Manifest's platform and rules.
     fn context(&self, cx: &App) -> String {
-        ws(&self.state, cx)
-            .map(|w| format!("{}\n\nRequirements:\n{}", pipeline::intent(&w.store), serde_json::to_string_pretty(&pipeline::requirements(&w.store)).unwrap_or_default()))
-            .unwrap_or_default()
+        ws(&self.state, cx).map(|w| pipeline::design_context(&w.store)).unwrap_or_default()
+    }
+
+    /// A platform notice from a generated diagram, shown as an error toast.
+    pub(crate) fn platform_notice(&self, warning: Option<String>, cx: &mut App) {
+        if let Some(w) = warning {
+            self.state.update(cx, |s, cx| {
+                s.toast(w, true);
+                cx.notify();
+            });
+        }
     }
 
     /// Save a new diagram and open it.
@@ -583,8 +593,9 @@ impl DiagramsPage {
     }
 
     /// One-shot generation of one diagram with the default agent, off the
-    /// UI thread (the diagram is returned, not saved).
-    pub(crate) fn generate_one(&self, kind: Kind, cx: &mut Context<Self>) -> Option<Task<Option<anyhow::Result<Diagram>>>> {
+    /// UI thread (the diagram is returned, not saved), kept on the
+    /// Manifest's platform; the notice says where it strayed.
+    pub(crate) fn generate_one(&self, kind: Kind, cx: &mut Context<Self>) -> Option<Task<Option<anyhow::Result<(Diagram, Option<String>)>>>> {
         let w = ws(&self.state, cx)?;
         let (subject, _) = self.subject_name(kind, cx);
         let title = if subject.trim().is_empty() { t(&kind.key()) } else { subject.clone() };
@@ -596,7 +607,9 @@ impl DiagramsPage {
             if d.title.trim().is_empty() {
                 d.title = title;
             }
-            Ok::<Diagram, anyhow::Error>(layout::arrange_all(&d))
+            let platforms = platform::platforms(&w.store);
+            let warning = platform::fit_diagram(&mut d, &platforms, None).warning(&platforms).map(|m| format!("{}: {m}", d.title));
+            Ok::<_, anyhow::Error>((layout::arrange_all(&d), warning))
         }))
     }
 
@@ -665,15 +678,18 @@ Allowed node types: {}. Allowed edge types: {}.",
         let prompt = diagrams::prompt(kind, &format!("{request}{focus}"), &self.context(cx), Some(&doc));
         let job = blocking(cx, move || {
             let reply = providers::complete(&settings, "default", &prompt, &w.root)?;
-            let d = diagrams::parse_reply(&reply, kind)?;
-            Ok::<Diagram, anyhow::Error>(layout::place_missing(&d))
+            let mut d = diagrams::parse_reply(&reply, kind)?;
+            let platforms = platform::platforms(&w.store);
+            let warning = platform::fit_diagram(&mut d, &platforms, None).warning(&platforms);
+            Ok::<_, anyhow::Error>((layout::place_missing(&d), warning))
         });
         cx.spawn(async move |this, cx| {
             let res = job.await.unwrap_or_else(|| Err(anyhow::anyhow!("interrupted")));
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
-                if let Some(d) = report(&this.state, res, Some(t("diagrams.revised")), cx) {
+                if let Some((d, warning)) = report(&this.state, res, Some(t("diagrams.revised")), cx) {
                     this.commit(d, None, cx);
+                    this.platform_notice(warning, cx);
                 }
                 cx.notify();
             });
@@ -700,6 +716,12 @@ Allowed node types: {}. Allowed edge types: {}.",
         let id = diagrams::unique_id(node_type, &taken);
         let mut n = Node { id: id.clone(), node_type: node_type.into(), label: tf("diagrams.new_node", &[("type", &t(&format!("dnode.{node_type}")).to_lowercase())]), ..Default::default() };
         diagrams::size::seed_data(&mut n);
+        // A new screen or client is on the Manifest's platform (the file's own when it names one).
+        if let Some(w) = ws(&self.state, cx) {
+            let mut one = Diagram { nodes: vec![n], ..Default::default() };
+            platform::fill_missing(&mut one, &platform::platforms(&w.store), self.selected.as_deref().and_then(platform::from_key));
+            n = one.nodes.remove(0);
+        }
         if node_type == "process" {
             n.data.number = Some((doc.nodes.iter().filter(|x| x.node_type == "process").count() + 1).to_string());
         }

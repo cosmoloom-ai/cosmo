@@ -7,11 +7,15 @@
 //! most specific folder, everything else follows the workspace-wide rules.
 //! Agents get only the rules of the projects their task touches. Nothing is
 //! enforced: Required and Recommended only tell agents how firm a rule is.
+//! The Web, Mobile and Desktop presets also fix the platform every
+//! generated screen, flow and diagram is made for (`platform`).
 
 mod catalog;
+pub mod platform;
 pub mod scan;
 
 pub use catalog::{Group, Level, Preset, RULES, Rule, library_for, rule_by_code, stricter};
+pub use platform::Platform;
 
 use crate::store::Store;
 use anyhow::Result;
@@ -264,9 +268,22 @@ impl Manifest {
     const INTRO: &'static str = "Required rules are firm: ask the user before you deviate from one. Recommended rules are the default; \
 deviate only with a reason you state in your report.\n";
 
+    /// The platform line agents read before the rules.
+    fn platform_line(platforms: &[Platform]) -> String {
+        if platforms.is_empty() {
+            return String::new();
+        }
+        let names: Vec<&str> = platforms.iter().map(|p| p.id()).collect();
+        format!(
+            "\nTarget platform: {}. Design, describe and build screens, user flows and clients for this platform only; never for another \
+unless the requirements name it.\n",
+            names.join(" + ")
+        )
+    }
+
     /// The whole manifest as Markdown (`.cosmo/manifest.md`).
     pub fn to_markdown(&self) -> String {
-        let mut md = format!("# Manifest\n\n{}", Self::INTRO);
+        let mut md = format!("# Manifest\n\n{}{}", Self::INTRO, Self::platform_line(&self.platforms()));
         let before = md.len();
         for i in 0..self.projects.len() {
             self.scope_markdown(Some(i), "##", &mut md);
@@ -283,9 +300,10 @@ deviate only with a reason you state in your report.\n";
         if !self.in_use() {
             return None;
         }
-        let mut md = format!("## Manifest\n\n{}", Self::INTRO);
+        let scopes = self.scopes_for(text, paths);
+        let mut md = format!("## Manifest\n\n{}{}", Self::INTRO, Self::platform_line(&self.platforms_in(&scopes)));
         let before = md.len();
-        for scope in self.scopes_for(text, paths) {
+        for scope in scopes {
             self.scope_markdown(scope, "###", &mut md);
         }
         (md.len() > before).then_some(md)
@@ -454,6 +472,34 @@ mod tests {
         // Nothing mentioned: every scope.
         let all = m.prompt_for("Tidy up", &[]).unwrap();
         assert!(all.contains("P-EMB-ISR") && all.contains("P-FPGA-CDC"));
+    }
+
+    #[test]
+    fn mobile_preset_has_its_own_rules() {
+        let m = Manifest::from_preset(Preset::Mobile);
+        for code in ["P-MOB-GUIDELINES", "P-MOB-A11Y", "P-MOB-OFFLINE", "P-MOB-PRIVACY", "P-MOB-SECURE", "P-MOB-STORE"] {
+            assert!(m.choice(code).enabled, "{code} is on");
+        }
+        assert_eq!(m.choice("P-MOB-PRIVACY").level, Level::Required);
+        assert!(m.offered(None).iter().any(|r| r.group == Group::Mobile));
+        // A web manifest is not cluttered with them.
+        assert!(!rules_for(&[Preset::Web]).contains_key("P-MOB-A11Y"));
+        let md = m.to_markdown();
+        assert!(md.contains("Target platform: mobile") && md.contains("P-MOB-A11Y"));
+        let p: Preset = serde_json::from_str("\"mobile\"").unwrap();
+        assert_eq!(p, Preset::Mobile);
+    }
+
+    /// Agents are told the platform with the rules, only for the projects
+    /// the task touches.
+    #[test]
+    fn prompt_names_the_platform_of_the_touched_project() {
+        let mut m = Manifest::from_preset(Preset::Web);
+        assert!(m.prompt_for("Draw the user flow", &[]).unwrap().contains("Target platform: web."));
+        m.projects.push(Project::new("App", "app", vec![Preset::Mobile], &[]));
+        let p = m.prompt_for("Fix the login screen in app/src", &[]).unwrap();
+        assert!(p.contains("Target platform: mobile."), "{p}");
+        assert!(m.prompt_for("Tidy up", &[]).unwrap().contains("Target platform: web + mobile."));
     }
 
     #[test]

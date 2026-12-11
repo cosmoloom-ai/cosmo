@@ -18,6 +18,7 @@ use crate::places::natives::{self, on};
 use crate::state::AppState;
 use crate::theme::pal;
 use crate::ui::*;
+use cosmo_core::manifest::platform;
 use cosmo_core::screens::{self, Device, Screen};
 use cosmo_core::tasks::{self, Task};
 use cosmo_core::{pipeline, providers};
@@ -97,12 +98,14 @@ impl ScreensPage {
             }
         })
         .detach();
+        // The Manifest's platform: a mobile product starts on the phone.
+        let device = state.read(cx).ws.as_ref().map(|w| platform::device_for(Device::Desktop, &platform::platforms(&w.store))).unwrap_or(Device::Desktop);
         let mut this = Self {
             state,
             screens: vec![],
             thumbs: HashMap::new(),
             selected: None,
-            device: Device::Desktop,
+            device,
             describe_n: 0,
             revise_n: 0,
             busy: None,
@@ -287,10 +290,9 @@ impl ScreensPage {
         .detach();
     }
 
+    /// Intent, requirements, the Manifest's platform and rules.
     fn context(&self, cx: &App) -> String {
-        ws(&self.state, cx)
-            .map(|w| format!("{}\n\nRequirements:\n{}", pipeline::intent(&w.store), serde_json::to_string_pretty(&pipeline::requirements(&w.store)).unwrap_or_default()))
-            .unwrap_or_default()
+        ws(&self.state, cx).map(|w| pipeline::design_context(&w.store)).unwrap_or_default()
     }
 
     /// Create a new screen (`target` None) or revise an existing one.
@@ -316,18 +318,26 @@ impl ScreensPage {
         let job = blocking(cx, move || {
             let reply = providers::complete(&settings, "default", &prompt, &w.root)?;
             let html = screens::extract_html(&reply)?;
+            // A screen that strays from the Manifest's platform is kept and reported.
+            let warning = platform::check_html(&html, screen.device, &platform::platforms(&w.store));
             let saved = screens::save(&w.store, screen, &html)?;
             let thumb = if has_browser { screens::render_thumb(&w.store, &saved) } else { None };
-            Ok::<_, anyhow::Error>((saved, thumb))
+            Ok::<_, anyhow::Error>((saved, thumb, warning))
         });
         cx.spawn(async move |this, cx| {
             let res = job.await.unwrap_or_else(|| Err(anyhow::anyhow!("interrupted")));
             let _ = this.update(cx, |this, cx| {
                 this.busy = None;
-                if let Some((saved, thumb)) = report(&this.state, res, Some(t("screens.ready")), cx) {
+                if let Some((saved, thumb, warning)) = report(&this.state, res, Some(t("screens.ready")), cx) {
                     this.select(Some(saved.name.clone()), cx);
                     if let Some(p) = thumb {
                         this.thumbs.insert(saved.name, p);
+                    }
+                    if let Some(w) = warning {
+                        this.state.update(cx, |s, cx| {
+                            s.toast(w, true);
+                            cx.notify();
+                        });
                     }
                 }
                 this.reload(cx);

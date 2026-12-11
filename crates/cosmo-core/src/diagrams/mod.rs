@@ -498,8 +498,11 @@ fn title_from_file(name: &str) -> String {
 }
 
 /// Every diagram of the workspace: Cosmo's own, then the skills' files.
+/// Screens and clients without a platform show the Manifest's (saved with
+/// the next edit).
 pub fn list(store: &Store) -> Vec<(Key, Diagram)> {
     let root = workspace_root(store);
+    let platforms = crate::manifest::platform::platforms(store);
     let mut out = vec![];
     let mut push_dir = |dir: PathBuf, rel: &str, accept: &dyn Fn(&str) -> bool| {
         let mut files: Vec<(Key, PathBuf)> = fs::read_dir(&dir)
@@ -514,9 +517,10 @@ pub fn list(store: &Store) -> Vec<(Key, Diagram)> {
             .collect();
         files.sort();
         for (key, path) in files {
-            if let Ok(d) = read(&path)
+            if let Ok(mut d) = read(&path)
                 && Kind::from_id(&d.kind).is_some()
             {
+                crate::manifest::platform::fill_missing(&mut d, &platforms, crate::manifest::platform::from_key(&key));
                 out.push((key, d));
             }
         }
@@ -594,7 +598,9 @@ Rules:\n- node types: {nodes}\n- edge types: {edges}\n\
 - omit `position` for new nodes; keep existing positions exactly\n\
 - data by type: class/interface `attributes` [{{name,type,visibility}}] and `methods` [{{name,params,returns,visibility}}]; enum `values`; \
 entity `columns` [{{name,type,pk,fk,nullable}}]; containers and services `technology`; frames (zone, trust-boundary, package, block, a use case `system`) list members in `contains`; \
-optional `tech` names a technology logo (e.g. PostgreSQL, Redis, Kubernetes, PyTorch); cloud nodes `provider` + `service`\n\
+optional `tech` names a technology logo (e.g. PostgreSQL, Redis, Kubernetes, PyTorch); cloud nodes `provider` + `service`; \
+`screen` nodes `platform` (web, mobile or desktop), `route` and `elements`; `client` nodes `platform`\n\
+- the platform is the target platform of the project context: never assume mobile or web on your own\n\
 - edges: `data.sourceCardinality` / `targetCardinality` for class and ER relations; sequence messages `data.order` (1..n) and `data.messageType` (sync, async, reply, create), \
 `data.fragment` (\"alt [ok]\", \"else\", \"loop [each]\"); hardware nets `data.net`, `data.bus`, `data.sourcePin` / `targetPin`; FPGA `data.iface`, `data.width`, `data.clockDomain`, `data.cdc`\n\
 - never guess numbers, part numbers, shapes or frequencies: write null\n\
@@ -654,6 +660,27 @@ mod tests {
         assert_ne!(d.nodes[1].id, d.nodes[2].id, "duplicate id fixed");
         assert!(d.edges.is_empty(), "edge to a missing node dropped");
         assert_eq!(parent_map(&d).get("a").map(String::as_str), Some("z"));
+    }
+
+    /// A web workspace's flow whose screens name no platform reads as web
+    /// (it used to be drawn "mobile"); a platform someone set stays.
+    #[test]
+    fn listed_screens_take_the_manifest_platform() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-diagram-platform"));
+        let store = Store::new(&dir);
+        store.ensure().unwrap();
+        crate::manifest::save(&store, &crate::manifest::Manifest::from_preset(crate::manifest::Preset::Web)).unwrap();
+        let screen = |id: &str, platform: Option<&str>| {
+            let mut n = Node { id: id.into(), node_type: "screen".into(), label: id.into(), ..Default::default() };
+            n.data.platform = platform.map(str::to_string);
+            n
+        };
+        let d = Diagram { kind: "ux-flow".into(), title: "Flow".into(), nodes: vec![screen("a", None), screen("b", Some("mobile"))], ..Default::default() };
+        save(&store, ".cosmo/diagrams/ux-flow.json", &d).unwrap();
+        let (_, got) = list(&store).remove(0);
+        assert_eq!(got.nodes[0].data.platform.as_deref(), Some("web"));
+        assert_eq!(got.nodes[1].data.platform.as_deref(), Some("mobile"));
+        std::fs::remove_dir_all(dir).ok();
     }
 
     #[test]
