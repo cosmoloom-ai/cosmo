@@ -10,7 +10,8 @@
 //!   whenever `rev` changes (clear after a submit, a picked suggestion);
 //! * `autofocus`, `select_all` — when the field appears;
 //! * `focus` — any value: the field takes the keyboard whenever it changes;
-//! * `placeholder`, `masked`, `h` (one line's height), `multiline` with
+//! * `placeholder`, `masked` (both follow the script: a language change
+//!   relabels a field on screen), `h` (one line's height), `multiline` with
 //!   `rows`/`max_rows` (it grows between them) and `submit_on_enter`;
 //! * `escape` — the script handles Escape: it goes no further;
 //! * `look` "bare" — text only (`size` "large" / "small", or `text_size`
@@ -80,14 +81,32 @@ impl Edit {
             Edit::Area(s) => s.update(cx, |s, cx| s.set_value(value, window, cx)),
         }
     }
+
+    fn set_placeholder(&self, text: String, window: &mut Window, cx: &mut App) {
+        match self {
+            Edit::Line(s) => s.update(cx, |s, cx| s.set_placeholder(text, window, cx)),
+            Edit::Area(s) => s.update(cx, |s, cx| s.set_placeholder(text, window, cx)),
+        }
+    }
+
+    #[cfg(test)]
+    fn placeholder(&self, cx: &App) -> String {
+        match self {
+            Edit::Line(s) => s.read(cx).presentation().placeholder().to_string(),
+            Edit::Area(s) => s.read(cx).presentation().placeholder().to_string(),
+        }
+    }
 }
 
 /// A field's retained state (keyed by surface and key).
 struct Field {
     edit: Edit,
-    /// The last `rev` and `focus` props seen (a change applies them).
+    /// The last `rev`, `focus`, `placeholder` and `masked` props seen (a
+    /// change applies them: a placeholder follows the language).
     rev: Value,
     focus: Value,
+    placeholder: String,
+    masked: bool,
     /// The text the script last heard, and an Enter being delivered.
     last: String,
     entering: bool,
@@ -137,7 +156,7 @@ impl Field {
             window.defer(cx, move |window, cx| edit.focus(all, window, cx));
         }
         let last = text(p, "value");
-        Field { edit, rev: prop(p, "rev"), focus: prop(p, "focus"), last, entering: false, _sub }
+        Field { edit, rev: prop(p, "rev"), focus: prop(p, "focus"), placeholder: text(p, "placeholder"), masked: flag(p, "masked"), last, entering: false, _sub }
     }
 
     /// Tell the script. One Enter reaches the input twice (its action
@@ -188,21 +207,37 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
     let id = SharedString::from(format!("jsui-field-{sid}-{key}"));
     let state = window.use_keyed_state(id, cx, |window, cx| Field::new(p, sid, key.clone(), window, cx));
     let (rev, focus) = (prop(p, "rev"), prop(p, "focus"));
-    let value = text(p, "value");
-    let (edit, set, refocus) = state.update(cx, |f, _| {
+    let (value, placeholder, masked) = (text(p, "value"), text(p, "placeholder"), flag(p, "masked"));
+    #[cfg(test)]
+    tests::note(&key, &state);
+    let (edit, set, refocus, relabel, remask) = state.update(cx, |f, _| {
         let set = f.rev != rev;
         let refocus = f.focus != focus;
+        let relabel = f.placeholder != placeholder;
+        let remask = f.masked != masked;
         if set {
             // The script knows the text it sets.
             f.last = value.clone();
         }
         f.rev = rev;
         f.focus = focus;
-        (f.edit.clone(), set, refocus)
+        f.placeholder = placeholder.clone();
+        f.masked = masked;
+        (f.edit.clone(), set, refocus, relabel, remask)
     });
     if set {
         let edit = edit.clone();
         window.defer(cx, move |window, cx| edit.set_value(value, window, cx));
+    }
+    // The placeholder is the script's text of the moment: it follows a
+    // change of language (or of what the field is for).
+    if relabel {
+        let edit = edit.clone();
+        window.defer(cx, move |window, cx| edit.set_placeholder(placeholder, window, cx));
+    }
+    if remask && let Edit::Line(s) = &edit {
+        let s = s.clone();
+        window.defer(cx, move |window, cx| s.update(cx, |s, cx| s.set_masked(masked, window, cx)));
     }
     if refocus {
         let edit = edit.clone();
@@ -285,4 +320,27 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
         })
         .child(body)
         .into_any_element()
+}
+
+/// What the tests read of a field: its input's placeholder, by key.
+#[cfg(test)]
+pub(super) mod tests {
+    use super::Field;
+    use gpui_kit::{App, Entity, WeakEntity};
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    thread_local! {
+        static FIELDS: RefCell<HashMap<String, WeakEntity<Field>>> = RefCell::default();
+    }
+
+    pub(super) fn note(key: &str, field: &Entity<Field>) {
+        FIELDS.with(|m| m.borrow_mut().insert(key.to_string(), field.downgrade()));
+    }
+
+    /// The placeholder the field `key` shows now.
+    pub(in crate::jsui) fn placeholder(key: &str, cx: &App) -> Option<String> {
+        let f = FIELDS.with(|m| m.borrow().get(key).and_then(|w| w.upgrade()))?;
+        Some(f.read(cx).edit.placeholder(cx))
+    }
 }

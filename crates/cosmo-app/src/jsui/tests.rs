@@ -52,11 +52,15 @@ export default class Ok extends Surface {
 "#;
 
 fn open(dir: &Path, names: Vec<&'static str>) -> (VisualTestContext, Entity<Counter>) {
+    open_in(dir, names, cosmo_core::config::ThemePref::Light)
+}
+
+fn open_in(dir: &Path, names: Vec<&'static str>, theme: cosmo_core::config::ThemePref) -> (VisualTestContext, Entity<Counter>) {
     let mut cx = TestAppContext::single();
     let counter = cx.update(|cx| {
         gpui_kit::init(cx);
         super::init(cx);
-        crate::theme::apply(cosmo_core::config::ThemePref::Light, None, cx);
+        crate::theme::apply(theme, None, cx);
         JsUi::start(cx, Source::Dev(dir.to_path_buf()), false).unwrap();
         let counter = cx.new(|_| Counter { n: 0 });
         let c = counter.clone();
@@ -236,5 +240,67 @@ fn a_field_takes_the_keyboard_and_reports_to_the_script() {
     v.simulate_input("Y");
     v.run_until_parked();
     assert_eq!(log.borrow().last().map(String::as_str), Some("change:abcY"), "{:?}", log.borrow());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const LABEL: &str = r#"
+import { div } from "gpui-kit";
+import { Surface } from "../lib/surface.js";
+import { field } from "../lib/kit.js";
+export default class L extends Surface {
+  render() {
+    const c = this.state("count");
+    return div().size_full().child(field(this, "label", { id: "label-field", placeholder: c.n ? "Ara" : "Search" }));
+  }
+}
+"#;
+
+/// A field's placeholder is the script's text of the moment: when the
+/// language changes (here: the topic the text comes from), the field that
+/// is already on screen shows the new one.
+#[test]
+fn a_field_placeholder_follows_the_script() {
+    let dir = scripts(&[("label", LABEL)]);
+    let (mut v, counter) = open(&dir, vec!["label"]);
+    assert!(has(&mut v, "label-field"));
+    assert_eq!(v.update(|_, cx| super::field::tests::placeholder("label", cx)).as_deref(), Some("Search"));
+    v.update(|_, cx| {
+        counter.update(cx, |c, cx| {
+            c.n = 1;
+            cx.notify();
+        })
+    });
+    frame(&mut v);
+    frame(&mut v);
+    assert_eq!(v.update(|_, cx| super::field::tests::placeholder("label", cx)).as_deref(), Some("Ara"), "the new language's placeholder");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+const SCRIM: &str = r#"
+import { div } from "gpui-kit";
+import { Surface } from "../lib/surface.js";
+import { fade, hit } from "../lib/kit.js";
+export default class S extends Surface {
+  render(cx) {
+    const p = this.theme().colors;
+    return div().size_full().relative().child(fade(this, cx, hit("scrim").absolute().inset_0().bg(p.scrim), "scrim-in", 120));
+  }
+}
+"#;
+
+/// The dark theme's scrim (black at 52 %, `#00000085`) is painted: a
+/// pure black with an alpha is a colour, not "no colour".
+#[test]
+fn a_dark_scrim_is_painted() {
+    let dir = scripts(&[("scrim", SCRIM)]);
+    let (mut v, _) = open_in(&dir, vec!["scrim"], cosmo_core::config::ThemePref::Dark);
+    assert!(has(&mut v, "scrim"));
+    v.executor().advance_clock(std::time::Duration::from_millis(400));
+    frame(&mut v);
+    let colour = v.update(|_, cx| crate::theme::pal(cx).scrim);
+    assert_eq!(super::values::hex(colour), "#00000085", "the dark scrim is black at 52 %");
+    let quads = v.update(|window, _| window.painted_quads());
+    let scrim = quads.iter().filter_map(|q| q.background.as_solid()).find(|c| c.l == 0. && (c.a - colour.a).abs() < 0.01);
+    assert!(scrim.is_some(), "the scrim is in the frame: {:?}", quads.iter().map(|q| q.background).collect::<Vec<_>>());
     let _ = std::fs::remove_dir_all(dir);
 }
