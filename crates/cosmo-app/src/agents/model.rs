@@ -202,10 +202,6 @@ impl AgentsView {
         });
         let sign_in = self.sign_in_notice(r, &entries, cx);
         let subagent = self.subagent.as_ref().filter(|(id, _, _)| *id == r.id).map(|(_, title, turns)| json!({ "title": title, "turns": turns.iter().map(|t| json!({ "user": t.user, "text": t.text })).collect::<Vec<_>>() }));
-        let menu = self.chat_menu.as_ref().map(|(at, text, target)| {
-            let msg = target.and_then(|ix| entries.get(ix)).is_some_and(|e| matches!(&e.item, ChatItem::UserMessage { .. } | ChatItem::AgentText { .. } | ChatItem::Message { .. }));
-            json!({ "x": f32::from(at.x), "y": f32::from(at.y), "text": !text.trim().is_empty(), "msg": msg })
-        });
         let annotate = self.extras.annotate.as_ref().map(|a| {
             let (w, h) = (a.size.0.max(1) as f32, a.size.1.max(1) as f32);
             let s = (super::annotate::AREA.0 / w).min(super::annotate::AREA.1 / h).min(1.);
@@ -229,7 +225,6 @@ impl AgentsView {
             "find": find,
             "sign_in": sign_in,
             "subagent": subagent,
-            "menu": menu,
             "annotate": annotate,
             "composer": composer,
         })

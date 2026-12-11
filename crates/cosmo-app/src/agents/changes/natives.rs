@@ -62,7 +62,18 @@ pub(super) fn register(cx: &mut App) {
                 let marks = this.ai_marks();
                 let hooks = Notes { notes: &rows, on_line: Some(&on_line), ai: &marks };
                 let r = diffview::render(&this.diff, this.opts, Some(&hooks), cx);
-                div().id("ch-diff").flex_1().min_h_0().overflow_y_scroll().track_scroll(&this.diff_scroll).py(px(8.)).children(r.rows).into_any_element()
+                // Right-click on selected lines: Cosmo's menu (Copy, Send to Agent / Crew).
+                let label = this.selected.clone();
+                div()
+                    .id("ch-diff")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&this.diff_scroll)
+                    .py(px(8.))
+                    .on_mouse_down(MouseButton::Right, move |ev, window, cx| crate::ui::context_menu::selection_menu(ev.position, label.clone(), window, cx))
+                    .children(r.rows)
+                    .into_any_element()
             }
         }
     });

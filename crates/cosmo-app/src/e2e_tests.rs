@@ -941,6 +941,84 @@ fn terminal_typing_and_code_lines_to_session_and_crew() {
     assert!(ui.close());
 }
 
+/// Right-click in the code viewer opens Cosmo's menu, not the system's:
+/// the edit rows, the file's rows and the selected lines to a session
+/// (the agents' list a level down). Then a web address opens in a
+/// browser tab of the Tabs place, which keeps it across a restart of the
+/// place.
+#[test]
+fn code_context_menu_and_browser_tab() {
+    let Some(_g) = setup() else { return };
+    let root = repo();
+    let tools = temp("cosmo-ui-tools");
+    let mut ui = Ui::open(config(&fake_agent(&tools), &temp("cosmo-ui-wt")), &root);
+    // The launcher by its action (its key differs by platform).
+    ui.cx.dispatch_action(crate::NewTask);
+    ui.type_text("Wait for input");
+    ui.click("pl-main");
+    ui.click("la-start");
+    ui.wait("the agent to wait for input", 60, |ui| ui.runs().first().is_some_and(|r| r.state == RunState::Idle));
+    let run = ui.runs()[0].id.clone();
+    let typed = root.join(format!(".cosmo/runs/{run}.typed.txt"));
+
+    ui.click("v-chat");
+    let agents = ui.app.read_with(&ui.cx, |a, _| a.agents_view()).expect("session view");
+    ui.cx.update(|window, cx| agents.update(cx, |a, cx| a.open_code(Some("main.rs".into()), false, window, cx)));
+    ui.pump(500);
+    let code = agents.read_with(&ui.cx, |a, _| a.code_viewer()).expect("code viewer");
+    ui.cx.update(|_, cx| code.update(cx, |c, cx| c.select_lines(1, 2, cx)));
+    ui.frame();
+    // On the selection's first line: a right-click elsewhere moves the
+    // cursor there first, as in any editor.
+    let on_line_1 = |ui: &mut Ui| {
+        let b = ui.bounds("code-editor").expect("the editor");
+        let position = gpui_kit::point(b.origin.x + b.size.width * 0.3, b.origin.y + gpui_kit::px(10.));
+        ui.cx.simulate_event(gpui_kit::MouseDownEvent { button: gpui_kit::MouseButton::Right, position, modifiers: Modifiers::none(), click_count: 1, first_mouse: false });
+        ui.cx.simulate_event(gpui_kit::MouseUpEvent { button: gpui_kit::MouseButton::Right, position, modifiers: Modifiers::none(), click_count: 1 });
+        ui.frame();
+    };
+    on_line_1(&mut ui);
+    ui.wait("Cosmo's menu", 10, |ui| ui.bounds("ctx-send-agent").is_some());
+    for row in ["ctx-cut", "ctx-copy", "ctx-paste", "ctx-select-all", "ctx-send-crew", "ctx-copy-path", "ctx-copy-rel"] {
+        assert!(ui.bounds(row).is_some(), "the menu has `{row}`");
+    }
+    // Escape closes it; the next right-click opens it again.
+    ui.keys("escape");
+    assert!(!ui.cx.update(|_, cx| crate::ui::context_menu::is_open(cx)), "Escape closed the menu");
+    on_line_1(&mut ui);
+    ui.click("ctx-send-agent");
+    assert!(ui.bounds("ctx-back").is_some(), "a level down, with a way back");
+    ui.click(&format!("ctx-to-{run}"));
+    assert!(!ui.cx.update(|_, cx| crate::ui::context_menu::is_open(cx)), "picking a row closes the menu");
+    ui.wait("the quoted lines to reach the agent", 30, |_| std::fs::read_to_string(&typed).is_ok_and(|t| t.lines().count() >= 2));
+    assert!(ui.read(|s| s.feeds.quoted("main.rs")).contains(&(1, 2)), "the lines are marked as sent");
+
+    // A web address: a browser tab in the Tabs place.
+    ui.cx.update(|_, cx| crate::ui::browser::open("localhost:3000/login", cx));
+    ui.pump(300);
+    assert_eq!(ui.place(), crate::state::Place::Tabs);
+    let store = ui.read(|s| s.ws.as_ref().map(|w| w.store.clone())).expect("a workspace");
+    let l = cosmo_core::tabs::load(&store, &root);
+    assert!(
+        l.tabs().iter().any(|t| matches!(&t.kind, cosmo_core::tabs::TabKind::Browser { url } if url == "http://localhost:3000/login")),
+        "the browser tab is in the layout: {:?}",
+        l.tabs().iter().map(|t| &t.kind).collect::<Vec<_>>()
+    );
+    assert!(ui.bounds("browser").is_some(), "the browser pane is on screen");
+    assert!(ui.bounds("br-reload").is_some() && ui.bounds("br-external").is_some());
+
+    // New browser tab (Mod+Shift+B): one each time, the address bar waiting.
+    for _ in 0..2 {
+        ui.cx.dispatch_action(crate::places::tabs::NewBrowserTab);
+        ui.pump(200);
+    }
+    let blank = cosmo_core::tabs::TabKind::Browser { url: String::new() };
+    let l = cosmo_core::tabs::load(&store, &root);
+    assert_eq!(l.tabs().iter().filter(|t| t.kind == blank).count(), 2, "two new tabs");
+    assert!(ui.bounds("browser").is_some());
+    assert!(ui.close());
+}
+
 /// Settings (session view), Ctrl+K and the light / dark switch.
 #[test]
 fn settings_palette_and_theme() {

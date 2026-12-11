@@ -38,7 +38,9 @@ impl Popout {
 }
 
 impl Render for Popout {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Web views (a browser tab) show here while nothing covers them.
+        crate::ui::webview::begin_frame(true, window, cx);
         let p = pal(cx);
         div()
             .id("popout")
@@ -51,6 +53,8 @@ impl Render for Popout {
             .text_size(px(13.))
             .line_height(px(20.))
             .child(self.content.clone())
+            .children(crate::ui::context_menu::render(window, cx))
+            .child(canvas(|_, window, cx| crate::ui::webview::end_frame(window, cx), |_, _, _, _| {}).absolute().size_0())
     }
 }
 

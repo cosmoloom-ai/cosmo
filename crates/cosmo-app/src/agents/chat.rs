@@ -12,6 +12,7 @@ use cosmo_core::orchestrator::{Applied, ChatView, RunInfo, RunState};
 use cosmo_core::providers::Permission;
 use cosmo_core::session::{self, ChatEntry, ChatItem, PermissionState};
 use gpui_kit::*;
+use gpui_kit::assets::IconName;
 
 actions!(chat, [CycleAccess, ComposerUp, ComposerDown, ComposerTab, ComposerEscape, ComposerEnter, FindInChat]);
 
@@ -285,6 +286,55 @@ impl AgentsView {
             }
             cx.notify();
         });
+    }
+
+    /// The conversation's right-click menu (Cosmo's, `ui::context_menu`):
+    /// for the text selected Copy, Add to chat and Send to Agent / Crew;
+    /// for the message under the pointer (`target`) Reply, Copy message and
+    /// its web links to open in Cosmo's browser.
+    pub(super) fn chat_menu_entries(&self, r: &RunInfo, text: &str, target: Option<usize>, cx: &mut Context<Self>) -> Vec<crate::ui::context_menu::Entry> {
+        use crate::ui::context_menu::{Entry, Lead, keys, send_text_entries};
+        let message: Option<String> = target.and_then(|ix| {
+            self.state.update(cx, |s, _| {
+                s.chat(&r.id).and_then(|c| match c.entries.get(ix).map(|e| &e.item) {
+                    Some(ChatItem::UserMessage { text } | ChatItem::AgentText { text } | ChatItem::Message { text, .. }) => Some(text.clone()),
+                    _ => None,
+                })
+            })
+        });
+        let msg = message.is_some();
+        let me = cx.entity().downgrade();
+        let op = |op: super::Op| {
+            let me = me.clone();
+            move |window: &mut Window, cx: &mut App| {
+                let _ = me.update(cx, |this, cx| this.op(op.clone(), window, cx));
+            }
+        };
+        let mut out = vec![];
+        if !text.trim().is_empty() {
+            out.push(Entry::item("chat-copy", Lead::Icon(IconName::Copy), t("chat.copy"), op(super::Op::MenuCopy)).keys(keys("C")));
+            out.push(Entry::item("chat-add", Lead::Icon(IconName::TextQuote), t("chat.add_to_chat"), op(super::Op::MenuAdd)));
+            out.extend(crate::ui::context_menu::browse_entry(text));
+        }
+        if msg {
+            out.push(Entry::Sep);
+            out.push(Entry::item("chat-reply", Lead::Icon(IconName::Reply), t("chat.reply_to_message"), op(super::Op::MenuReply)));
+            out.push(Entry::item("chat-copy-msg", Lead::Icon(IconName::Copy), t("chat.copy_message"), op(super::Op::MenuCopyMsg)));
+            // The message's links (a few), each to a browser tab.
+            let links = crate::ui::browser::web_links(message.as_deref().unwrap_or_default());
+            if !links.is_empty() {
+                out.push(Entry::Sep);
+            }
+            for (i, url) in links.into_iter().take(3).enumerate() {
+                let label = crate::i18n::tf("ctx.open_link_in_browser", &[("url", &crate::ui::browser::short_url(&url))]);
+                out.push(Entry::item(format!("chat-link-{i}"), Lead::Icon(IconName::Globe), label, move |_, cx| crate::ui::browser::open(&url, cx)));
+            }
+        }
+        if !text.trim().is_empty() {
+            out.push(Entry::Sep);
+            out.extend(send_text_entries(&self.state, cosmo_core::session::composer::selection_quote(text), cx));
+        }
+        out
     }
 
     /// A row of the conversation's right-click menu: Copy and Add to chat

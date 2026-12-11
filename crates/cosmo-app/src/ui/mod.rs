@@ -4,7 +4,9 @@
 //! button per group and status shown by shape as well as colour.
 
 pub mod agent_picker;
+pub mod browser;
 pub mod confirm;
+pub mod context_menu;
 pub mod floating_terminal;
 pub mod motion;
 pub mod system;
@@ -160,7 +162,7 @@ pub fn text_field(state: &Entity<InputState>, focused: bool, cx: &App) -> Div {
         .rounded(px(6.))
         .bg(if p.dark { p.bg_sunk } else { p.sheet })
         .shadow(if focused { p.focus_ring() } else { p.ring(p.line_strong) })
-        .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false).small()))
+        .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false).small().context_menu(context_menu::text_menu(state))))
 }
 
 /// Busy marker: three teal dots + label.
@@ -218,27 +220,34 @@ fn menu_items(items: Vec<AnyElement>) -> impl IntoElement {
 /// A context menu at `position` (window coordinates, e.g. where the
 /// right-click was); `on_close` fires on a click outside it.
 pub fn menu_at(position: Point<Pixels>, items: Vec<AnyElement>, width: f32, on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static, cx: &App) -> impl IntoElement {
+    menu_at_with(position, items, width, on_close, |d| d, cx)
+}
+
+/// [`menu_at`] whose box `with` adds to (the keyboard: its focus and keys).
+pub fn menu_at_with(
+    position: Point<Pixels>,
+    items: Vec<AnyElement>,
+    width: f32,
+    on_close: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
+    with: impl FnOnce(Stateful<Div>) -> Stateful<Div>,
+    cx: &App,
+) -> impl IntoElement {
     webview::note_cover();
     let p = pal(cx);
-    deferred(
-        anchored().position(position).snap_to_window_with_margin(px(8.)).child(
-            col()
-                .id("ctx-menu")
-                .min_w(px(width))
-                // A long menu scrolls, with a scrollbar, instead of running off the window.
-                .max_h(px(520.))
-                .overflow_hidden()
-                .py(px(4.))
-                .bg(p.raised)
-                .rounded(px(10.))
-                .shadow(p.pop_shadow())
-                .occlude()
-                .on_mouse_down_out(on_close)
-                .child(menu_items(items))
-                .with_animation("ctx-menu-in", motion::animation(motion::QUICK), |d, v| d.opacity(v)),
-        ),
-    )
-    .with_priority(2)
+    let menu = col()
+        .id("ctx-menu")
+        .min_w(px(width))
+        // A long menu scrolls, with a scrollbar, instead of running off the window.
+        .max_h(px(520.))
+        .overflow_hidden()
+        .py(px(4.))
+        .bg(p.raised)
+        .rounded(px(10.))
+        .shadow(p.pop_shadow())
+        .occlude()
+        .on_mouse_down_out(on_close)
+        .child(menu_items(items));
+    deferred(anchored().position(position).snap_to_window_with_margin(px(8.)).child(with(menu).with_animation("ctx-menu-in", motion::animation(motion::QUICK), |d, v| d.opacity(v)))).with_priority(2)
 }
 
 /// Text the mouse can select (drag, double-click a word, triple-click a
