@@ -139,11 +139,14 @@ fn blocking_reads(ui: &mut Ui, n: usize, every: bool, mut before: impl FnMut(&mu
 }
 
 /// Close the app. A release build has no selectors to answer "Quit
-/// Cosmo?" with, so its agents are stopped first.
+/// Cosmo?" with: there its agents and terminals are stopped instead.
 fn finish(mut ui: Ui) {
     if !cfg!(debug_assertions) {
         let st = ui.state();
-        ui.cx.update(|_, cx| st.update(cx, |s, _| s.shutdown()));
+        ui.cx.update(|_, cx| st.update(cx, |s, _| s.shutdown_completely()));
+        cosmo_core::term::kill_all();
+        let _ = ui.close();
+        return;
     }
     assert!(ui.close());
 }
