@@ -604,27 +604,6 @@ impl Render for MachinesSettings {
     }
 }
 
-/// The machine a workspace is on, as a small badge beside its name in the
-/// sidebar (machine groups and `machine` token, Remote
-/// badge). `None` on this computer.
-pub fn badge(root: &std::path::Path, cx: &App) -> Option<AnyElement> {
-    let label = remote::badge_of(root)?;
-    let p = pal(cx);
-    Some(
-        row()
-            .flex_none()
-            .max_w(px(110.))
-            .gap(px(3.))
-            .px(px(5.))
-            .h(px(16.))
-            .rounded(px(4.))
-            .bg(p.bg_sunk)
-            .child(ico(if label.starts_with("WSL") { IconName::Monitor } else { IconName::Server }, 10., p.fg3))
-            .child(div().min_w_0().truncate().text_size(px(10.5)).text_color(p.fg3).child(label))
-            .into_any_element(),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
