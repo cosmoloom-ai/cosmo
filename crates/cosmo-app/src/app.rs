@@ -426,6 +426,19 @@ impl CosmoApp {
         self.state.clone()
     }
 
+    /// The notification history (headless UI tests).
+    #[cfg(test)]
+    pub fn history(&self) -> Entity<History> {
+        self.history.clone()
+    }
+
+    /// Offer a crash report as a start after a crash does (headless UI tests).
+    #[cfg(test)]
+    pub fn offer_crash(&mut self, path: PathBuf, text: String, cx: &mut Context<Self>) {
+        self.crash = Some((path, text));
+        cx.notify();
+    }
+
     /// Developer aid for screenshots: `COSMO_START_PAGE=plan|diagrams|git|…`,
     /// `COSMO_START_OVERLAY=palette|newtask|settings|inbox|crew|worktree|board|resources`
     /// (`COSMO_DEMO_PROMPT` prefills New task). Agents start only with

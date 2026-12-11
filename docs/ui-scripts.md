@@ -59,7 +59,14 @@ export default class Confirm extends Surface {
 }
 ```
 
-The migrated surfaces so far are `toasts`, `confirm` and `inbox`.
+The migrated surfaces so far are `toasts`, `confirm`, `inbox` and the shell chrome: `strip`
+(breadcrumb, bell, Inbox button, window controls; also the welcome screen's strip), `status_bar`,
+`ports`, `bell_panel`, `tip`, `pet`, `crash` and `keymap`. Pieces the chrome surfaces share (the
+Cosmo mark, keyboard hints, count badges, modal headers) are in `ui/lib/shell.js`.
+
+A surface that takes the keyboard when it opens (`keymap`, `ports`, `bell_panel`, `crash`)
+makes its focus handle in `setup` and focuses it there; its Rust call site gives the app its focus
+back when it closes.
 
 ## The bridge
 
@@ -132,6 +139,10 @@ surface; nothing takes the app down. In dev mode the runtime writes `ui/gpui-kit
 - Use the kit (`ui/lib/kit.js`) and keep the Rust UI's element ids: they are the tests' selectors.
 - Buttons are clickable divs: a click must not move the keyboard focus.
 - A number passed to `line_height` is a multiple of the font size; write pixels as `"20px"`.
+- One element takes one hover handler: `on_hover` and `tooltip` on the same element stop the app
+  (GPUI refuses a second hover listener). Put them on two nested elements.
+- An icon's colour is its own (`svg` does not inherit the text colour): an icon that changes
+  colour under the pointer is two icons, one shown at a time (`hoverIco` in `lib/shell.js`).
 - An element that must not let clicks through gets a `shield()` (first child of a container; never
   inside the clickable element itself, wrap it instead).
 - No dynamic `import()`, no storage, network, file or process access: scripts get no capabilities.
