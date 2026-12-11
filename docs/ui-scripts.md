@@ -60,7 +60,7 @@ export default class Confirm extends Surface {
 }
 ```
 
-The migrated surfaces so far are `toasts`, `confirm`, `inbox`, `sidebar` and the shell chrome: `strip`
+The migrated surfaces so far are `toasts`, `confirm`, `inbox`, `sidebar`, `session`, `changes` and the shell chrome: `strip`
 (breadcrumb, bell, Inbox button, window controls; also the welcome screen's strip), `status_bar`,
 `ports`, `bell_panel`, `tip`, `pet`, `crash` and `keymap`. Pieces the chrome surfaces share (the
 Cosmo mark, keyboard hints, count badges, modal headers) are in `ui/lib/shell.js`.
@@ -106,6 +106,19 @@ layouts, keys) with one `do` callback; the pieces they share are in `ui/lib/work
 not travel in props every frame: the file tree's rows come from the `code.tree` query and Search's
 results from `search.rows`, asked again only when the props' fingerprint (`tree_sig`, `rows_rev`)
 moves on, and both lists are virtual.
+
+The session view (`session`) and the Changes panel (`changes`) are surfaces whose controllers
+are `agents::AgentsView` and `agents::changes::ChangesPanel`; there can be several of each (a
+pinned session per tab, the panel beside every session and in Git › Changes), so they use props
+and one `op` callback rather than global topics. Each draw the controller builds the model its
+script draws (`agents/model.rs`, `agents/changes/model.rs`); every click is an `op` the
+controller runs with the same methods its Rust view called. The conversation is a virtualized,
+tail-following list (gpui-component's `MessageScroller`): only the rows on screen are drawn,
+each by the script; Rust says when to go to the end or to a row (find, the reply strip) with
+counters in the model, and the script splices the list by row keys so the reader keeps their
+place. Reasoning is not shown. Pieces the two share (selectable text, counts, cards, chips,
+floating menus, layers) are in `ui/lib/session.js`; the rows in `ui/session/chat.js`, the
+composer in `ui/session/composer.js`, the panel's parts in `ui/changes/*`.
 
 A surface that takes the keyboard when it opens (`keymap`, `ports`, `bell_panel`, `crash`)
 makes its focus handle in `setup` and focuses it there; its Rust call site gives the app its focus
@@ -170,6 +183,18 @@ with the same zones); a tab's content is `terminal` or `task_view`. The code vie
 page by page, selectable), `code_confirm`, `code_layer` (a full-window layer), `tree_drag` and
 `tree_root` (move entries, take files from the system). Notebooks (`editor/notebook_view.rs`):
 `nb_frame`, `notebook_cell` (a cell's editor or drawn source) and `nb_outputs`.
+
+The session's (`agents/natives.rs`): `ses_view` (a Rust view the session owns: the agent's
+terminal, the code viewer, the Changes panel — painting and keys unchanged), `ses_composer`
+(the message box with its keys: Enter sends or picks, Shift+Enter a new line, Ctrl+Enter
+steers, Shift+Tab the access mode, Up / Down, Tab, Escape, Ctrl+V of images), `ses_keys` (the
+chat's keyboard: Y / N, number keys, Esc, Ctrl+F) and `ses_focus`, `sel_text` (text the mouse
+selects, one run of the window's selection, with find and `code` tints), `ses_scroll` (a
+scrolling box the app moves to a child), `ses_float` / `ses_layer`, `ses_dots`, `ses_ring`,
+`ses_img`, `ses_diagram`, `ses_diff`, `ses_arrive` and `annotate_canvas`. The Changes
+panel's (`agents/changes/natives.rs`): `ch_diff` (the diff with its notes, line clicks and AI
+marks, an image comparison, a PR file's diff) and `ch_keys` (F7, Ctrl+Shift+A). The panel's
+Rust frame keeps its text selection apart from the chat's.
 
 ## Tooltips and text fields
 
