@@ -9,9 +9,14 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+/// What a screen is designed for. `Desktop` is a desktop application's
+/// window; `Web` a site or web app in a browser (drawn in a browser frame).
+/// Screens written before `Web` existed have no other meaning for
+/// `desktop`, so it stays the default when a file names none.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Device {
+    Web,
     #[default]
     Desktop,
     Tablet,
@@ -19,20 +24,74 @@ pub enum Device {
 }
 
 impl Device {
-    pub const ALL: [Device; 3] = [Device::Desktop, Device::Tablet, Device::Mobile];
+    pub const ALL: [Device; 4] = [Device::Web, Device::Desktop, Device::Tablet, Device::Mobile];
     pub fn key(self) -> &'static str {
         match self {
+            Device::Web => "screens.web",
             Device::Desktop => "screens.desktop",
             Device::Tablet => "screens.tablet",
             Device::Mobile => "screens.mobile",
         }
     }
+    /// The id in `screens.json` (`web`, `desktop`, …).
+    pub fn id(self) -> &'static str {
+        match self {
+            Device::Web => "web",
+            Device::Desktop => "desktop",
+            Device::Tablet => "tablet",
+            Device::Mobile => "mobile",
+        }
+    }
+    pub fn from_id(id: &str) -> Option<Device> {
+        Device::ALL.into_iter().find(|d| d.id() == id)
+    }
+    /// The viewport the page is designed at (a web page's is the browser's
+    /// content area, under its address bar).
     pub fn size(self) -> (u32, u32) {
         match self {
+            Device::Web => (1440, 900),
             Device::Desktop => (1280, 800),
             Device::Tablet => (834, 1112),
             Device::Mobile => (390, 844),
         }
+    }
+    /// What the designer is told about the target, beyond its size.
+    fn brief(self) -> &'static str {
+        match self {
+            Device::Web => "a web page or web app shown in a browser (no browser chrome in the page itself). Responsive: \
+designed at 1440 px wide, it must still work down to 375 px (Tailwind `sm:`/`md:`/`lg:` classes); web conventions \
+(top navigation or sidebar, links, URLs per screen)",
+            Device::Desktop => "a desktop application's window (native-app conventions: toolbar or sidebar, dense controls, \
+keyboard shortcuts shown in menus and tooltips; no marketing layout, no browser look)",
+            Device::Tablet => "a tablet app (touch: 44×44 px targets, no hover-only affordances, safe areas)",
+            Device::Mobile => "a phone app (touch: 44×44 px targets, thumb-reachable primary actions, safe areas, \
+platform navigation such as a tab bar or a back button)",
+        }
+    }
+}
+
+/// The device new screens start with: what the workspace's manifest says
+/// the product is (its presets: `web` → Web, `mobile` → Mobile, `desktop`
+/// → Desktop; the first that names a platform wins), else Web.
+pub fn default_device(store: &Store) -> Device {
+    let m = crate::manifest::load(store);
+    let presets = m.presets.iter().chain(m.projects.iter().flat_map(|p| p.presets.iter()));
+    // By the preset's id, so platforms added to the manifest later count too.
+    presets
+        .filter_map(|p| serde_json::to_value(p).ok().and_then(|v| v.as_str().map(str::to_string)))
+        .find_map(|id| device_for_preset(&id))
+        .unwrap_or(Device::Web)
+}
+
+fn device_for_preset(id: &str) -> Option<Device> {
+    if id.contains("mobile") || id == "ios" || id == "android" {
+        Some(Device::Mobile)
+    } else if id.contains("web") {
+        Some(Device::Web)
+    } else if id.contains("desktop") {
+        Some(Device::Desktop)
+    } else {
+        None
     }
 }
 
@@ -83,9 +142,133 @@ pub fn list(store: &Store) -> Vec<Screen> {
     v
 }
 
+/// A screen as an agent reads it in a list: its file, title and target.
+fn file_line(s: &Screen) -> String {
+    let (w, h) = s.device.size();
+    format!("- `.cosmo/ui/{}.html` — {} ({}, {w}×{h})", s.name, s.title, s.device.id())
+}
+
+/// Words that say a task is about user interface (a word starting with one
+/// of these; `ui` and `ux` only as whole words).
+const UI_WORDS: &[&str] = &[
+    "screen", "page", "view", "form", "button", "frontend", "front-end", "layout", "component", "style", "css", "tailwind", "design",
+    "dialog", "modal", "navigation", "menu", "dashboard", "html", "react", "vue", "svelte", "angular", "swiftui", "compose", "flutter",
+    "widget", "ekran", "sayfa", "arayüz", "tasarım", "görünüm", "buton", "düğme", "bileşen", "menü", "pencere",
+];
+
+fn about_ui(text: &str) -> bool {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '-')).any(|w| w == "ui" || w == "ux" || UI_WORDS.iter().any(|u| w.starts_with(u)))
+}
+
+/// What an agent's run prompt says about the designed screens: when its
+/// task builds user interface, the screens are the specification and are
+/// reproduced 1:1. The screens the task names (by file, `ui/<name>` or
+/// title) come first. `None` when there are no screens, or the task
+/// neither names one nor is about UI.
+pub fn agent_brief(store: &Store, task_text: &str) -> Option<String> {
+    let all = list(store);
+    if all.is_empty() {
+        return None;
+    }
+    let text = task_text.to_lowercase();
+    let named = |s: &Screen| {
+        let title = s.title.trim().to_lowercase();
+        text.contains(&format!("{}.html", s.name)) || text.contains(&format!("ui/{}", s.name)) || (title.chars().count() >= 4 && text.contains(&title))
+    };
+    let (mine, others): (Vec<&Screen>, Vec<&Screen>) = all.iter().partition(|s| named(s));
+    if mine.is_empty() && !about_ui(&text) {
+        return None;
+    }
+    let mut p = String::from(
+        "## UI screens: the approved design\n\
+The product's screens are designed as runnable HTML files in `.cosmo/ui/` (index: `.cosmo/ui/screens.json`; open a file \
+to read it, or open it in a browser to see it). When this task builds or changes user interface, the screen is the \
+specification: reproduce it 1:1 in the project's own stack — the same layout and structure, spacing and sizes, colours \
+and design tokens (the Tailwind config at the top of the file), typography, icons, copy and labels, states, interactions \
+and the links between screens. Do not restyle, simplify or \"improve\" it. Where it cannot be followed (a requirement \
+or the platform says otherwise), ask with `cosmo ask` before deviating. Before `cosmo done`, compare the result with the \
+screen side by side and fix every difference.\n",
+    );
+    if !mine.is_empty() {
+        p.push_str("\nScreens this task implements:\n");
+        for s in &mine {
+            p.push_str(&file_line(s));
+            p.push('\n');
+        }
+    }
+    if !others.is_empty() {
+        p.push_str(if mine.is_empty() { "\nScreens:\n" } else { "\nOther screens (for shared components and links):\n" });
+        for s in others.iter().take(30) {
+            p.push_str(&file_line(s));
+            p.push('\n');
+        }
+    }
+    Some(p)
+}
+
+/// What the task planner is told about the designed screens: a task that
+/// builds UI names the screen files it implements, so the agent that runs
+/// it reproduces them. Empty when there are none.
+pub fn tasks_note(store: &Store) -> String {
+    let all = list(store);
+    if all.is_empty() {
+        return String::new();
+    }
+    let lines: Vec<String> = all.iter().take(40).map(file_line).collect();
+    format!(
+        "\n## Designed screens\nThese HTML screens are the approved UI. Every task that builds user interface names, in its \
+detail, the screen files it implements (for example \"Implement `.cosmo/ui/login.html` 1:1: same layout, spacing, colours, \
+copy and components\"), so the agent reproduces them exactly.\n{}\n",
+        lines.join("\n")
+    )
+}
+
+/// A screen name for a title: [`slug`] after the accents and Turkish
+/// letters are spelled in ASCII (`Giriş` → `giris`, not `giri`).
+pub fn name_for(title: &str) -> String {
+    let ascii: String = title
+        .chars()
+        .map(|c| match c {
+            'ç' | 'Ç' => 'c',
+            'ğ' | 'Ğ' => 'g',
+            'ı' | 'I' | 'İ' | 'î' | 'í' | 'ì' | 'ï' => 'i',
+            'ö' | 'Ö' | 'ó' | 'ò' | 'ô' | 'õ' => 'o',
+            'ş' | 'Ş' => 's',
+            'ü' | 'Ü' | 'ú' | 'ù' | 'û' => 'u',
+            'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'Â' | 'Ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'ñ' => 'n',
+            c => c,
+        })
+        .collect();
+    let s = slug(&ascii);
+    s.chars().take(80).collect::<String>().trim_end_matches('-').to_string()
+}
+
+/// `base`, or `base-2`, `base-3`… when a screen of that name exists (a new
+/// screen never replaces another one).
+pub fn unique_name(store: &Store, base: &str) -> String {
+    let taken = |n: &str| html_path(store, n).exists();
+    if !taken(base) {
+        return base.to_string();
+    }
+    (2..).map(|n| format!("{base}-{n}")).find(|c| !taken(c)).unwrap_or_else(|| base.to_string())
+}
+
+/// The page's `<title>`, when it has a short one (the designer is asked
+/// for the screen's name there).
+pub fn html_title(html: &str) -> Option<String> {
+    let lower = html.to_ascii_lowercase();
+    let start = lower.find("<title>")? + "<title>".len();
+    let end = start + lower[start..].find("</title>")?;
+    let t = html[start..end].split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = t.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'");
+    (!t.is_empty() && t.chars().count() <= 80).then_some(t)
+}
+
 pub fn save(store: &Store, mut screen: Screen, html: &str) -> Result<Screen> {
     if screen.name.is_empty() {
-        screen.name = slug(&screen.title);
+        screen.name = name_for(&screen.title);
     }
     if !valid_name(&screen.name) {
         bail!("not a screen name: {}", screen.name);
@@ -108,18 +291,75 @@ pub fn delete(store: &Store, name: &str) -> Result<()> {
     store.update_json(INDEX, |all: &mut Vec<Screen>| all.retain(|s| s.name != name))
 }
 
-pub fn prompt(description: &str, device: Device, context: &str, existing: Option<&str>) -> String {
+/// The one-shot prompt that designs a screen (`existing`: its current
+/// HTML, to revise it). `others` are the workspace's other screens: links
+/// to them make the screens a clickable prototype (Cosmo's full-screen
+/// view follows `href="<name>.html"` and `data-screen="<name>"`).
+pub fn prompt(description: &str, device: Device, context: &str, existing: Option<&str>, others: &[Screen]) -> String {
     let (w, h) = device.size();
     let task = match existing {
         Some(html) => format!("Revise this screen as requested. Keep everything else.\n\nRequest: {description}\n\nCurrent HTML:\n{html}"),
         None => format!("Design this screen: {description}"),
     };
+    let links = if others.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = others.iter().filter(|s| valid_name(&s.name)).take(40).map(|s| format!("  - `{}.html` — {} ({})", s.name, s.title, s.device.id())).collect();
+        format!(
+            "- The other screens of this product are below. Where this screen leads to one of them (navigation, a button \
+that opens it, a form that submits to it), link it: `<a href=\"<name>.html\">` or `data-screen=\"<name>\"` on the \
+clickable element. Reuse their design system (the same Tailwind config, colours, type, components) so they look like one product:\n{}\n",
+            list.join("\n")
+        )
+    };
     format!(
         "{task}\n\nReturn ONE complete, self-contained HTML document (<!DOCTYPE html> … </html>), nothing else.\n\
-- Target viewport: {w}×{h} ({device:?}).\n\
+- Target: {} — viewport {w}×{h} ({}).\n\
+- `<title>` is the screen's short name (2–4 words, in the project's language).\n\
 - Use Tailwind from https://cdn.tailwindcss.com; no other external files. Inline SVG for icons.\n\
 - Realistic content from the project, working hover/focus states, simple interactions in plain JavaScript.\n\
-- Clean, modern, accessible: real labels, good contrast, consistent spacing.\n\n## Project context\n{context}\n"
+- Everything clickable is a real `<a>` or `<button>` (or has `role=\"button\"`).\n\
+- Clean, modern, accessible: real labels, good contrast, consistent spacing.\n{links}\n## Project context\n{context}\n",
+        device.brief(),
+        device.id()
+    )
+}
+
+/// What an agent session is asked to design new screens (one per device)
+/// when the request goes to it instead of a one-shot job.
+pub fn agent_request_new(request: &str, devices: &[Device], others: &[Screen]) -> String {
+    let targets: Vec<String> = devices
+        .iter()
+        .map(|d| {
+            let (w, h) = d.size();
+            format!("- `{}` ({w}×{h}): {}", d.id(), d.brief())
+        })
+        .collect();
+    let existing: Vec<String> = others.iter().filter(|s| valid_name(&s.name)).take(40).map(file_line).collect();
+    let existing = if existing.is_empty() { String::new() } else { format!("\n\nExisting screens (reuse their design system; link to them where this screen leads):\n{}", existing.join("\n")) };
+    format!(
+        "Design a new UI screen for this project (follow the `cosmo-ux` skill when it is available): {request}\n\n\
+Make one screen per device:\n{}\n\n\
+Each screen is one complete, self-contained HTML document at `.cosmo/ui/<name>.html` (`name`: kebab-case ASCII, unique; \
+add the device to it when there are several), with Tailwind from https://cdn.tailwindcss.com and inline SVG icons, \
+realistic content from the project, everything clickable a real `<a>` or `<button>`, and links to other screens as \
+`<a href=\"<name>.html\">` or `data-screen=\"<name>\"`. Add each to `.cosmo/ui/screens.json` (a JSON array; keep the other \
+entries): `{{\"name\", \"title\", \"prompt\": the request, \"device\", \"updated\": Unix seconds}}`. Cosmo shows them on its \
+Screens canvas.{existing}",
+        targets.join("\n")
+    )
+}
+
+/// What an agent session is asked to change a screen.
+pub fn agent_request_revise(screen: &Screen, request: &str) -> String {
+    let (w, h) = screen.device.size();
+    format!(
+        "Change the UI screen `.cosmo/ui/{}.html` (\"{}\", {} {w}×{h}) as requested: {request}\n\n\
+Edit that file in place and keep everything the request does not change (its design system, content and links). \
+Then set its `updated` in `.cosmo/ui/screens.json` to the current Unix time (keep the other entries), so Cosmo shows the new version.",
+        screen.name,
+        screen.title,
+        screen.device.id()
     )
 }
 
@@ -167,19 +407,51 @@ pub fn canvas_html(data: &serde_json::Value) -> String {
 /// What the canvas page shows (`cosmo.update(data)` in it): the screens
 /// with their sizes and places, plus `extra`.
 pub fn canvas_data(screens: &[Screen], extra: serde_json::Value) -> serde_json::Value {
+    use crate::i18n::t;
     let mut data = serde_json::json!({
         "screens": screens.iter().filter(|s| valid_name(&s.name)).map(|s| {
             let (w, h) = s.device.size();
             serde_json::json!({
-                "name": s.name, "title": s.title, "device": s.device, "deviceLabel": crate::i18n::t(s.device.key()),
+                "name": s.name, "title": s.title, "device": s.device, "deviceLabel": t(s.device.key()),
                 "w": w, "h": h, "x": s.x, "y": s.y, "v": s.updated,
             })
         }).collect::<Vec<_>>(),
+        // The full-screen view's viewport choice.
+        "devices": Device::ALL.iter().map(|d| {
+            let (w, h) = d.size();
+            serde_json::json!({ "id": d.id(), "label": t(d.key()), "w": w, "h": h })
+        }).collect::<Vec<_>>(),
+        "labels": canvas_labels(),
     });
     if let (Some(d), serde_json::Value::Object(more)) = (data.as_object_mut(), extra) {
         d.extend(more);
     }
     data
+}
+
+/// The canvas page's words (also when it is opened in a browser).
+fn canvas_labels() -> serde_json::Value {
+    use crate::i18n::t;
+    let keys = [
+        ("hint", "screens.canvas_hint"),
+        ("empty", "screens.empty"),
+        ("zoomIn", "screens.zoom_in"),
+        ("zoomOut", "screens.zoom_out"),
+        ("fit", "screens.zoom_fit"),
+        ("actual", "screens.zoom_actual"),
+        ("fullscreen", "screens.fullscreen"),
+        ("close", "screens.fullscreen_close"),
+        ("hotspots", "screens.hotspots"),
+        ("hotNav", "screens.hotspots_nav"),
+        ("hotAction", "screens.hotspots_action"),
+        ("back", "screens.back"),
+        ("forward", "screens.forward"),
+        ("reload", "screens.reload"),
+        ("missing", "screens.missing_screen"),
+        ("generating", "screens.generating"),
+        ("revising", "screens.revising"),
+    ];
+    serde_json::Value::Object(keys.iter().map(|(k, key)| (k.to_string(), serde_json::Value::String(t(key)))).collect())
 }
 
 const CANVAS: &str = include_str!("screens_canvas.html");
@@ -396,6 +668,72 @@ mod tests {
         let evil = Screen { name: "evil".into(), title: "</script><script>alert(1)</script>".into(), ..Default::default() };
         let html = canvas_page(&[evil], serde_json::json!({}));
         assert_eq!(html.matches("</script>").count(), 1, "only the page's own script end");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Web is a device of its own (a browser page), and screens saved
+    /// before it existed still read as desktop.
+    #[test]
+    fn web_screens_and_old_files() {
+        assert_eq!(Device::from_id("web"), Some(Device::Web));
+        assert_eq!(Device::Web.size(), (1440, 900));
+        let old: Screen = serde_json::from_str(r#"{"name":"cart","title":"Cart"}"#).unwrap();
+        assert_eq!(old.device, Device::Desktop);
+        let p = prompt("A cart", Device::Web, "ctx", None, &[Screen { name: "pay".into(), title: "Pay".into(), ..Default::default() }]);
+        assert!(p.contains("1440×900") && p.contains("browser"), "{p}");
+        assert!(p.contains("`pay.html` — Pay") && p.contains("href=\"<name>.html\""), "links to the other screens: {p}");
+        let data = canvas_data(&[], serde_json::json!({}));
+        assert_eq!(data["devices"].as_array().unwrap().len(), 4);
+        assert!(data["labels"]["hotspots"].as_str().is_some_and(|l| !l.is_empty()));
+    }
+
+    /// New screens start on the platform the manifest names.
+    #[test]
+    fn new_screens_follow_the_manifest() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-ui"));
+        let store = Store::new(&dir);
+        store.ensure().unwrap();
+        assert_eq!(default_device(&store), Device::Web, "nothing said: web");
+        fs::write(store.path("manifest.json"), r#"{"presets":["desktop"]}"#).unwrap();
+        assert_eq!(default_device(&store), Device::Desktop);
+        fs::write(store.path("manifest.json"), r#"{"presets":["web"]}"#).unwrap();
+        assert_eq!(default_device(&store), Device::Web);
+        assert_eq!(device_for_preset("mobile"), Some(Device::Mobile));
+        assert_eq!(device_for_preset("library"), None);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn names_and_titles() {
+        assert_eq!(name_for("Giriş"), "giris");
+        assert_eq!(name_for("Kiracı ve Yetki Yönetimi"), "kiraci-ve-yetki-yonetimi");
+        assert_eq!(html_title("<html><head><TITLE>\n Sepet &amp; Ödeme </title>"), Some("Sepet & Ödeme".into()));
+        assert_eq!(html_title("<html><title></title>"), None);
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-ui"));
+        let store = Store::new(&dir);
+        store.ensure().unwrap();
+        assert_eq!(unique_name(&store, "cart"), "cart");
+        save(&store, Screen { title: "Cart".into(), ..Default::default() }, "<html></html>").unwrap();
+        assert_eq!(unique_name(&store, "cart"), "cart-2", "a new screen never replaces one");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// An agent building UI gets the screens as its spec; other tasks do not.
+    #[test]
+    fn ui_tasks_get_the_screens_as_their_spec() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-ui"));
+        let store = Store::new(&dir);
+        store.ensure().unwrap();
+        assert!(agent_brief(&store, "Build the login page").is_none(), "no screens, nothing to say");
+        save(&store, Screen { title: "Login".into(), device: Device::Web, ..Default::default() }, "<html></html>").unwrap();
+        save(&store, Screen { title: "Orders".into(), ..Default::default() }, "<html></html>").unwrap();
+        let b = agent_brief(&store, "Implement the screen. The approved design is `.cosmo/ui/login.html`").unwrap();
+        assert!(b.contains("1:1"), "{b}");
+        let (mine, rest) = b.split_once("Other screens").unwrap();
+        assert!(mine.contains("`.cosmo/ui/login.html` — Login (web, 1440×900)") && rest.contains("orders.html"), "{b}");
+        assert!(agent_brief(&store, "Add a dashboard page").is_some(), "about UI");
+        assert!(agent_brief(&store, "Fix the database migration").is_none(), "not about UI");
+        assert!(tasks_note(&store).contains("`.cosmo/ui/orders.html`"));
         fs::remove_dir_all(dir).ok();
     }
 

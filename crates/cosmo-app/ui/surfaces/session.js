@@ -399,7 +399,6 @@ export default class Session extends Surface {
       )
       .child(div().flex_none().pt(12).pb(16).px(pad).child(composer(this, cx, mm.composer, th)));
     if (mm.annotate) column = column.child(this.annotate(cx, mm.annotate, th));
-    if (mm.menu) column = column.child(this.chatMenu(cx, mm.menu, th));
     return column;
   }
 
@@ -467,22 +466,6 @@ export default class Session extends Surface {
           .child(head)
           .children(turns),
       );
-  }
-
-  /** The conversation's right-click menu. */
-  chatMenu(cx, mn, th) {
-    const p = th.colors;
-    const items = [];
-    const lead = (icon) => ico(icon, 14, p.fg3);
-    if (mn.text) {
-      items.push(menuRow("chat-copy", null, t("chat.copy"), th.colors, { lead: lead("copy"), trail: div().text_size(11).text_color(p.fg3).child("Ctrl C") }).on_click(() => this.op("menu_copy")));
-      items.push(menuRow("chat-add", null, t("chat.add_to_chat"), th.colors, { lead: lead("text-quote") }).on_click(() => this.op("menu_add")));
-    }
-    if (mn.msg) {
-      items.push(menuRow("chat-reply", null, t("chat.reply_to_message"), th.colors, { lead: lead("reply") }).on_click(() => this.op("menu_reply")));
-      items.push(menuRow("chat-copy-msg", null, t("chat.copy_message"), th.colors, { lead: lead("copy") }).on_click(() => this.op("menu_copy_msg")));
-    }
-    return floatMenu(this, cx, `chat-menu-${mn.x}-${mn.y}`, items, 200, th, () => this.op("menu_close"), { at: { x: mn.x, y: mn.y } });
   }
 
   /** Annotating an image: pins and boxes on it, a note each. */

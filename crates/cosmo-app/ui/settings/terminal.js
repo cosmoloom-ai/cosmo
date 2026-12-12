@@ -19,6 +19,7 @@ const SWITCHES = [
   ["tset-osc52", "tset.clipboard_write", "clipboard_write"],
   ["tset-images", "tset.inline_images", "inline_images"],
   ["tset-links", "tset.link_actions", "link_actions"],
+  ["tset-links-cosmo", "tset.links_in_cosmo", "links_in_cosmo"],
   ["tset-right", "tset.right_clicks", "right_clicks"],
   ["tset-veil", "tset.pane_veil", "pane_veil"],
 ];

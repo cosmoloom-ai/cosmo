@@ -241,7 +241,7 @@ pub(super) fn register(cx: &mut App) {
                 .absolute()
                 .inset_0(),
             )
-            .child(Textarea::new(&composer).appearance(false).text_size(px(fs)).line_height(px(fs + 7.)).on_paste(move |item, window, cx| m1.update(cx, |this, cx| this.paste_into_composer(item, window, cx)).unwrap_or(false)))
+            .child(Textarea::new(&composer).appearance(false).text_size(px(fs)).line_height(px(fs + 7.)).context_menu(crate::ui::context_menu::text_menu(&composer)).on_paste(move |item, window, cx| m1.update(cx, |this, cx| this.paste_into_composer(item, window, cx)).unwrap_or(false)))
             .on_action(move |_: &ComposerUp, window, cx| {
                 if !m2.update(cx, |this, cx| this.composer_arrow(true, window, cx)).unwrap_or(false) {
                     cx.propagate();

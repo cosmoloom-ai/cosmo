@@ -2,6 +2,7 @@
 //! Screens, Manifest (standards), Memory and Skills. Each renders inside
 //! the sheet.
 
+mod ask;
 pub mod contracts;
 pub mod diagrams;
 pub mod memory;

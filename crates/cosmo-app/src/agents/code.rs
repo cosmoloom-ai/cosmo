@@ -39,13 +39,14 @@ use cosmo_core::orchestrator::RunSpec;
 use cosmo_core::session::Quote;
 use cosmo_core::tasks::Placement;
 use gpui_kit::component::input::{
-    Copy as CopyText, Cut, Editor, EditorState, GutterDecoration, GutterDecorationCollection, Input, InputEvent, InputState, Paste, Position, RopeExt as _, SelectAll,
+    Editor, EditorState, GutterDecoration, GutterDecorationCollection, Input, InputEvent, InputState, Position, RopeExt as _,
 };
 use gpui_kit::component::text::{TextView, TextViewState};
 use serde::Serialize;
 use crate::agents::changes::status_letter;
 use crate::editor::tree::{DragGhost, DraggedEntry};
 use gpui_kit::*;
+use gpui_kit::assets::IconName;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1017,22 +1018,39 @@ impl CodeViewer {
     }
 
     fn send_action(&mut self, _: &ed::SendSelection, window: &mut Window, cx: &mut Context<Self>) {
-        let (a, b) = {
-            let e = self.editor.read(cx);
-            let r = e.selected_range();
-            let a = e.text().offset_to_position(r.start).line + 1;
-            let mut b = e.text().offset_to_position(r.end).line + 1;
-            // A selection that ends at the start of a line does not take it.
-            if r.end > r.start && e.text().offset_to_position(r.end).character == 0 && b > a {
-                b -= 1;
-            }
-            (a, b)
-        };
-        self.sel = Some((a, b));
+        self.sel = Some(self.editor_lines(cx));
         self.send_menu = false;
         self.note_focus += 1;
         let _ = window;
         cx.notify();
+    }
+
+    /// The editor's selected lines, 1-based (the cursor's line without a
+    /// selection).
+    fn editor_lines(&self, cx: &App) -> (u32, u32) {
+        let e = self.editor.read(cx);
+        let r = e.selected_range();
+        let a = e.text().offset_to_position(r.start).line + 1;
+        let mut b = e.text().offset_to_position(r.end).line + 1;
+        // A selection that ends at the start of a line does not take it.
+        if r.end > r.start && e.text().offset_to_position(r.end).character == 0 && b > a {
+            b -= 1;
+        }
+        (a, b)
+    }
+
+    /// The right-click menu's Send to Agent / Crew: the editor's lines go
+    /// straight to `target`, as the send box would send them without a note.
+    pub(crate) fn send_selection_to(&mut self, target: crate::ui::context_menu::Target, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::ui::context_menu::Target;
+        self.sel = Some(self.editor_lines(cx));
+        self.send_menu = false;
+        self.note.clear();
+        match target {
+            Target::Run(id) => self.send_to_run(id, window, cx),
+            Target::Crew(id) => self.send_to_crew(id, window, cx),
+            Target::NewTask => self.send_to_new_task(window, cx),
+        }
     }
 
     pub(crate) fn copy_path(&self, rel: Option<&str>, relative: bool, cx: &mut App) {
@@ -1981,7 +1999,7 @@ impl CodeViewer {
             let p = pal(cx);
             let picked = sel == Some((r, c));
             if let Some((_, _, input)) = edit.as_ref().filter(|(er, ec, _)| *er == r && *ec == c) {
-                return div().w(px(w)).flex_none().h_full().px(px(4.)).flex().items_center().border_1().border_color(p.accent).bg(p.sheet).child(div().flex_1().min_w_0().child(gpui_kit::component::Sizable::small(Input::new(input).appearance(false)))).into_any_element();
+                return div().w(px(w)).flex_none().h_full().px(px(4.)).flex().items_center().border_1().border_color(p.accent).bg(p.sheet).child(div().flex_1().min_w_0().child(gpui_kit::component::Sizable::small(Input::new(input).appearance(false).context_menu(crate::ui::context_menu::text_menu(input))))).into_any_element();
             }
             let weak = weak.clone();
             div()
@@ -2365,6 +2383,41 @@ fn load(root: &std::path::Path, rel: &str, kind: DocKind) -> (Doc, Loaded) {
 
 /// "Reveal in Finder" on macOS, "Reveal in File Explorer" on Windows,
 /// "Open Containing Folder" elsewhere.
+/// The code editor's right-click rows around the edit rows: the selected
+/// lines (the cursor's line without a selection) to a session or a crew,
+/// with a note (the send box); after, the file's own rows.
+fn editor_menu(me: &WeakEntity<CodeViewer>, cx: &mut App) -> (Vec<crate::ui::context_menu::Entry>, Vec<crate::ui::context_menu::Entry>) {
+    use crate::ui::context_menu::{Entry, Lead};
+    let Some(this) = me.upgrade() else { return (vec![], vec![]) };
+    let v = this.read(cx);
+    let focus = v.editor.read(cx).focus_handle(cx);
+    let act = |action: Box<dyn Action>| {
+        let focus = focus.clone();
+        move |window: &mut Window, cx: &mut App| focus.dispatch_action(action.as_ref(), window, cx)
+    };
+    let mut before = vec![];
+    if v.path.is_some() {
+        let weak = me.clone();
+        before = crate::ui::context_menu::send_entries(
+            &v.state,
+            move |target, window, cx| {
+                let _ = weak.update(cx, |v, cx| v.send_selection_to(target, window, cx));
+            },
+            cx,
+        );
+        before.push(Entry::item("ctx-send-note", Lead::Icon(IconName::MessageSquare), t("ctx.send_with_note"), act(Box::new(ed::SendSelection))));
+    }
+    let mac = crate::keymap::modifier();
+    let after = vec![
+        Entry::item("ctx-find", Lead::Icon(IconName::Search), t("code.find_in_files"), act(Box::new(ed::FindInFiles))).keys(format!("{mac} Shift F")),
+        Entry::Sep,
+        Entry::item("ctx-copy-path", Lead::Icon(IconName::Copy), t("code.copy_path"), act(Box::new(ed::CopyPath))).enabled(v.path.is_some()),
+        Entry::item("ctx-copy-rel", Lead::Icon(IconName::Copy), t("code.copy_relative_path"), act(Box::new(ed::CopyRelativePath))).keys(format!("{mac} Alt Shift C")).enabled(v.path.is_some()),
+        Entry::item("ctx-reveal", Lead::Icon(IconName::FolderOpen), t(reveal_key()), act(Box::new(ed::RevealFile))).enabled(v.path.is_some()),
+    ];
+    (before, after)
+}
+
 pub(crate) fn reveal_key() -> &'static str {
     if cfg!(target_os = "macos") {
         "code.reveal_finder"
@@ -2509,9 +2562,11 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
 
     crate::jsui::bridge::native(cx, "code_editor", |p, _, _, cx| {
         let Some(this) = owner(p) else { return Empty.into_any_element() };
+        let me = this.downgrade();
         let v = this.read(cx);
         let readonly = v.doc.as_ref().is_some_and(|d| d.unreadable || d.large);
         div()
+            .debug_selector(|| "code-editor".into())
             .size_full()
             .min_h_0()
             .child(
@@ -2521,26 +2576,23 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
                     .font_family(crate::fonts::MONO)
                     .text_size(px(12.5))
                     .size_full()
-                    .context_menu(|menu, _, _| {
-                        menu.menu(t("code.send_selection"), Box::new(ed::SendSelection))
-                            .separator()
-                            .menu(t("code.cut"), Box::new(Cut))
-                            .menu(t("code.copy"), Box::new(CopyText))
-                            .menu(t("code.paste"), Box::new(Paste))
-                            .menu(t("code.select_all"), Box::new(SelectAll))
-                            .separator()
-                            .menu(t("code.find_in_files"), Box::new(ed::FindInFiles))
-                            .menu(t("code.copy_path"), Box::new(ed::CopyPath))
-                            .menu(t("code.copy_relative_path"), Box::new(ed::CopyRelativePath))
-                            .menu(t(reveal_key()), Box::new(ed::RevealFile))
-                    }),
+                    // Cosmo's menu, not the system's: the selection to a
+                    // session or a crew, the edit rows, the file's own.
+                    .context_menu(crate::ui::context_menu::text_menu_with(&v.editor, move |_, cx| editor_menu(&me, cx))),
             )
             .into_any_element()
     });
 
     crate::jsui::bridge::native(cx, "code_markdown", |p, _, _, cx| {
-        let Some(md) = owner(p).and_then(|v| v.read(cx).md.clone()) else { return Empty.into_any_element() };
-        div().size_full().min_w_0().child(TextView::new(&md).markdown_extensions(viewers::extensions()).scrollable(true).selectable(true).size_full().px(px(32.)).py(px(20.))).into_any_element()
+        let Some(this) = owner(p) else { return Empty.into_any_element() };
+        let Some(md) = this.read(cx).md.clone() else { return Empty.into_any_element() };
+        let label = this.read(cx).path.clone();
+        div()
+            .size_full()
+            .min_w_0()
+            .on_mouse_down(MouseButton::Right, move |ev, window, cx| crate::ui::context_menu::selection_menu(ev.position, label.clone(), window, cx))
+            .child(TextView::new(&md).markdown_extensions(viewers::extensions()).scrollable(true).selectable(true).size_full().px(px(32.)).py(px(20.)))
+            .into_any_element()
     });
 
     crate::jsui::bridge::native(cx, "code_image", |p, _, _, cx| {
@@ -2563,7 +2615,16 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
                 None => Empty.into_any_element(),
             }
         };
-        div().size_full().min_h_0().flex().flex_col().child(list).into_any_element()
+        // Right-click on selected lines: Cosmo's menu (Copy, Send to Agent / Crew).
+        let label = v.path.clone();
+        div()
+            .size_full()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .on_mouse_down(MouseButton::Right, move |ev, window, cx| crate::ui::context_menu::selection_menu(ev.position, label.clone(), window, cx))
+            .child(list)
+            .into_any_element()
     });
 
     crate::jsui::bridge::native(cx, "code_csv", |p, _, _, cx| match owner(p) {
@@ -2585,7 +2646,16 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
                     .child(div().p(px(16.)).rounded(px(8.)).border_1().border_color(pl.sheet_line).bg(pl.sheet).text_size(px(13.)).line_height(px(20.)).text_color(pl.fg).child(selectable(SharedString::from(format!("pdf-page-{i}")), if text.trim().is_empty() { t("pdf.empty_page") } else { text.clone() }, cx))),
             );
         }
-        div().id("pdf-pages").size_full().min_h_0().overflow_y_scrollbar().bg(pl.bg_sunk).child(list).into_any_element()
+        let label = this.read(cx).path.clone();
+        div()
+            .id("pdf-pages")
+            .size_full()
+            .min_h_0()
+            .overflow_y_scrollbar()
+            .bg(pl.bg_sunk)
+            .on_mouse_down(MouseButton::Right, move |ev, window, cx| crate::ui::context_menu::selection_menu(ev.position, label.clone(), window, cx))
+            .child(list)
+            .into_any_element()
     });
 
     crate::jsui::bridge::native(cx, "code_confirm", |p, _, window, cx| {

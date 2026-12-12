@@ -22,7 +22,7 @@ mod inspector;
 use super::{report, ws};
 use crate::jsui;
 use crate::places::natives::{self, on};
-use crate::state::{AppState, UiRequest};
+use crate::state::AppState;
 use crate::ui::*;
 use cosmo_core::config::AppConfig;
 use cosmo_core::manifest::platform;
@@ -80,12 +80,7 @@ pub(crate) enum Drag {
     Connect { from: String, pin: Option<String>, to: (f32, f32) },
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum AskTarget {
-    Run(String),
-    NewTask,
-    Quick,
-}
+pub(crate) use super::ask::AskTarget;
 
 /// The installed cloud icon packs and the icons already matched.
 #[derive(Default)]
@@ -660,22 +655,9 @@ Allowed node types: {}. Allowed edge types: {}.",
         self.ask_target = target.clone();
         match target {
             AskTarget::Quick => self.revise_quick(request, cx),
-            AskTarget::Run(run) => {
+            AskTarget::Run(_) | AskTarget::NewTask => {
                 let Some(text) = self.ask_prompt(&request, cx) else { return };
-                self.state.update(cx, |s, cx| {
-                    match s.send_to_run(&run, &text) {
-                        Ok(()) => s.toast(t("diagrams.sent"), false),
-                        Err(e) => s.toast(format!("{e}"), true),
-                    }
-                    cx.notify();
-                });
-            }
-            AskTarget::NewTask => {
-                let Some(text) = self.ask_prompt(&request, cx) else { return };
-                self.state.update(cx, |s, cx| {
-                    s.request(UiRequest::NewTask(text));
-                    cx.notify();
-                });
+                super::ask::hand_off(&self.state, &target, text, cx);
             }
         }
         self.ask_n += 1;
@@ -1019,22 +1001,6 @@ struct Banner {
 }
 
 #[derive(serde::Serialize)]
-struct AskRun {
-    id: String,
-    agent: String,
-    title: String,
-}
-
-#[derive(serde::Serialize)]
-struct AskSnap {
-    n: u64,
-    agent: String,
-    target: String,
-    runs: Vec<AskRun>,
-    placeholder: String,
-}
-
-#[derive(serde::Serialize)]
 struct EditorSnap {
     tool: &'static str,
     seq: bool,
@@ -1045,7 +1011,7 @@ struct EditorSnap {
     add_types: Vec<AddType>,
     can_undo: bool,
     banner: Option<Banner>,
-    ask: AskSnap,
+    ask: super::ask::AskSnap,
     inspector: Option<inspector::InspectorSnap>,
 }
 
@@ -1125,13 +1091,6 @@ impl DiagramsPage {
 
     fn editor_snap(&self, cx: &App) -> EditorSnap {
         let kind = self.doc.as_ref().map(|d| d.kind()).unwrap_or(Kind::HighLevel);
-        let runs: Vec<_> = self.state.read(cx).runs.iter().filter(|r| r.state.is_live()).cloned().collect();
-        let default_agent = self.state.read(cx).config.oneshot_provider().kind;
-        let (agent, target) = match &self.ask_target {
-            AskTarget::Run(id) => (runs.iter().find(|r| r.id == *id).map(|r| r.agent).unwrap_or(default_agent), format!("run:{id}")),
-            AskTarget::NewTask => (default_agent, "new".to_string()),
-            AskTarget::Quick => (default_agent, "quick".to_string()),
-        };
         let banner = if let Some(b) = &self.busy {
             Some(Banner { kind: "busy", label: b.to_string() })
         } else if let Some((mode, _)) = &self.auto {
@@ -1154,13 +1113,7 @@ impl DiagramsPage {
             add_types: kind.rules().0.iter().map(|&nt| AddType { r#type: nt, icon: node_icon(nt), label: t(&format!("dnode.{nt}")) }).collect(),
             can_undo: !self.undo.is_empty(),
             banner,
-            ask: AskSnap {
-                n: self.ask_n,
-                agent: agent.id().to_string(),
-                target,
-                runs: runs.iter().map(|r| AskRun { id: r.id.clone(), agent: r.agent.id().to_string(), title: r.title.clone() }).collect(),
-                placeholder: if self.sel.is_empty() { t("diagrams.ask_placeholder") } else { t("diagrams.ask_selection") },
-            },
+            ask: super::ask::snap(&self.state, &self.ask_target, self.ask_n, if self.sel.is_empty() { t("diagrams.ask_placeholder") } else { t("diagrams.ask_selection") }, None, cx),
             inspector: self.inspector_snap(&crate::theme::pal(cx)),
         }
     }
@@ -1254,14 +1207,7 @@ impl Render for DiagramsPage {
                 }
                 cx.notify();
             }))
-            .on("ask", on(&me, |this, p: Ask, _, cx| {
-                let target = match p.target.as_str() {
-                    "quick" => AskTarget::Quick,
-                    "new" => AskTarget::NewTask,
-                    other => other.strip_prefix("run:").map(|id| AskTarget::Run(id.to_string())).unwrap_or(AskTarget::NewTask),
-                };
-                this.send_ask(p.text, target, cx);
-            }))
+            .on("ask", on(&me, |this, p: Ask, _, cx| this.send_ask(p.text, AskTarget::from_key(&p.target), cx)))
             // inspector
             .on("field", on(&me, |this, p: inspector::FieldArg, _, cx| this.apply_field(&p.key, &p.text, cx)))
             .on("choice", on(&me, |this, p: inspector::ChoiceArg, window, cx| this.set_choice(&p.key, p.value, window, cx)))

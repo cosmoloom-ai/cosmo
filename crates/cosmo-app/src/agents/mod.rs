@@ -162,7 +162,7 @@ pub fn pretty_model(m: &str) -> String {
 }
 
 /// What the session script asks for (`emit("op", { op, ... })`).
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Debug, Clone)]
 #[serde(tag = "op", rename_all = "snake_case")]
 enum Op {
     // The header.
@@ -199,7 +199,6 @@ enum Op {
     RewindCancel,
     RewindGo,
     Menu { x: f32, y: f32, ix: Option<usize> },
-    MenuClose,
     MenuCopy,
     MenuAdd,
     MenuReply,
@@ -714,13 +713,11 @@ impl AgentsView {
             Op::Menu { x, y, ix } => {
                 let text = gpui_kit::base::TextSelection::selected_text(window, cx);
                 if !text.trim().is_empty() || ix.is_some() {
-                    self.chat_menu = Some((point(px(x), px(y)), text, ix));
-                    cx.notify();
+                    let at = point(px(x), px(y));
+                    let entries = self.chat_menu_entries(&r, &text, ix, cx);
+                    self.chat_menu = Some((at, text, ix));
+                    crate::ui::context_menu::open(at, entries, window, cx);
                 }
-            }
-            Op::MenuClose => {
-                self.chat_menu = None;
-                cx.notify();
             }
             Op::MenuCopy | Op::MenuAdd | Op::MenuReply | Op::MenuCopyMsg => self.menu_pick(&r, op, window, cx),
             Op::FindQuery { text } => {

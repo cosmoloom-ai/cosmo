@@ -249,7 +249,7 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
         // Text only (a dialog's title line, the palette's query): `size`
         // "large" for a dialog's query; `text_size`, `weight` for a title.
         Edit::Line(s) if text(p, "look") == "bare" => {
-            let input = gpui_kit::component::input::Input::new(s).appearance(false);
+            let input = gpui_kit::component::input::Input::new(s).appearance(false).context_menu(crate::ui::context_menu::text_menu(s));
             let input = match text(p, "size").as_str() {
                 "large" => input.large(),
                 "small" => input.small(),
@@ -282,7 +282,7 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
                     .bg(if pal.dark { pal.bg_sunk } else { pal.sheet })
                     .shadow(if focused { pal.focus_ring() } else { pal.ring(pal.line_strong) })
                     .child(crate::ui::ico(n, 13., if focused { pal.fg2 } else { pal.fg3 }))
-                    .child(div().flex_1().min_w_0().child(gpui_kit::component::input::Input::new(s).appearance(false).small())),
+                    .child(div().flex_1().min_w_0().child(gpui_kit::component::input::Input::new(s).appearance(false).small().context_menu(crate::ui::context_menu::text_menu(s)))),
                 None => crate::ui::text_field(s, focused, cx).h(h),
             }
         }
@@ -290,7 +290,7 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
         Edit::Area(s) if text(p, "look") == "bare" => {
             let size = px(num(p, "text_size").filter(|n| *n > 0.).unwrap_or(13.));
             let line = px(num(p, "line_height").filter(|n| *n > 0.).unwrap_or(20.));
-            div().w_full().min_w_0().text_size(size).line_height(line).child(Textarea::new(s).appearance(false).text_size(size))
+            div().w_full().min_w_0().text_size(size).line_height(line).child(Textarea::new(s).appearance(false).text_size(size).context_menu(crate::ui::context_menu::text_menu(s)))
         }
         Edit::Area(s) => div()
             .flex()
@@ -300,7 +300,7 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
             .rounded(px(6.))
             .bg(if pal.dark { pal.bg_sunk } else { pal.sheet })
             .shadow(if focused { pal.focus_ring() } else { pal.ring(pal.line_strong) })
-            .child(Textarea::new(s).appearance(false).text_size(px(13.))),
+            .child(Textarea::new(s).appearance(false).text_size(px(13.)).context_menu(crate::ui::context_menu::text_menu(s))),
     };
     let stop = flag(p, "escape");
     div()

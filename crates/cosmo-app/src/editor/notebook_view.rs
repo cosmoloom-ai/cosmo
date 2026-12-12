@@ -539,7 +539,7 @@ impl NotebookView {
                 .border_1()
                 .border_color(p.accent)
                 .bg(p.bg_sunk)
-                .child(Editor::new(&self.editor).bordered(false).font_family(crate::fonts::MONO).text_size(px(12.5)).size_full())
+                .child(Editor::new(&self.editor).bordered(false).font_family(crate::fonts::MONO).text_size(px(12.5)).size_full().context_menu(crate::ui::context_menu::text_menu(&self.editor)))
                 .into_any_element();
         }
         let lang = self.nb.as_ref().map(|nb| nb.language()).unwrap_or_else(|| "python".into());

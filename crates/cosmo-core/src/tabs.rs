@@ -1,5 +1,5 @@
 //! Tabs and tab groups of a worktree. Everything open (a terminal, an
-//! agent session, a file, a diff, a pull request) is a tab in a group, and
+//! agent session, a file, a diff, a pull request, a web page) is a tab in a group, and
 //! the groups are split side by side and stacked like terminal panes
 //! ([`crate::panes`], with group ids as the leaves). Pure data, so the rules
 //! are tested without a window:
@@ -41,6 +41,9 @@ pub enum TabKind {
     Diff { path: String },
     /// A pull request.
     Pr { number: u64 },
+    /// A web page in the browser pane: the address it shows now (empty: a
+    /// new tab waiting for one).
+    Browser { url: String },
 }
 
 impl TabKind {
@@ -52,6 +55,7 @@ impl TabKind {
             TabKind::Agent { .. } => 1,
             TabKind::File { .. } | TabKind::Diff { .. } => 2,
             TabKind::Pr { .. } => 3,
+            TabKind::Browser { .. } => 4,
         }
     }
 
@@ -202,6 +206,13 @@ impl TabLayout {
             self.activate(&existing);
             return existing;
         }
+        self.open_new(kind, group)
+    }
+
+    /// Open a new tab of `kind` even when one like it is open (a new
+    /// browser tab), after the active tab of `group` (default: the focused
+    /// group).
+    pub fn open_new(&mut self, kind: TabKind, group: Option<&str>) -> String {
         let gid = match group {
             Some(g) if self.group(g).is_some() => g.to_string(),
             _ => self.focused.clone(),
@@ -406,6 +417,20 @@ impl TabLayout {
         let Some(t) = self.groups.iter_mut().flat_map(|g| g.tabs.iter_mut()).find(|t| t.id == tab) else { return false };
         t.label = label.map(str::trim).filter(|l| !l.is_empty()).map(String::from);
         true
+    }
+
+    /// A browser tab moved on to `url` (kept, so the tab opens there next
+    /// time). Another tab already showing `url` stays apart: this one is
+    /// not closed in its favour.
+    pub fn set_url(&mut self, tab: &str, url: &str) -> bool {
+        let Some(t) = self.groups.iter_mut().flat_map(|g| g.tabs.iter_mut()).find(|t| t.id == tab) else { return false };
+        match &mut t.kind {
+            TabKind::Browser { url: u } if u != url => {
+                *u = url.to_string();
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Make a layout read from disk consistent: each tab in one group,
@@ -646,6 +671,24 @@ mod tests {
         assert_eq!(broken.focused, broken.groups[0].id);
         assert!(broken.groups[0].active.is_some());
         assert!(!broken.recent.contains(&"tab-gone".to_string()));
+
+        // A browser tab keeps the page it moved on to.
+        let mut web = TabLayout::default();
+        let tab = web.open(TabKind::Browser { url: "http://localhost:3000".into() }, None);
+        assert!(web.set_url(&tab, "http://localhost:3000/login"));
+        assert!(!web.set_url(&tab, "http://localhost:3000/login"), "the same address changes nothing");
+        save(&store, &main, &web);
+        assert_eq!(load(&store, &main).tab(&tab).map(|t| t.kind.clone()), Some(TabKind::Browser { url: "http://localhost:3000/login".into() }));
+        assert_eq!(web.find(&TabKind::Browser { url: "http://localhost:3000/login".into() }), Some(tab.as_str()));
+        let mut file = TabLayout::default();
+        let f = file.open(TabKind::File { path: "a.rs".into() }, None);
+        assert!(!file.set_url(&f, "https://example.com"), "only a browser tab has an address");
+        // A new tab opens even beside one like it; `open` finds that one.
+        let blank = TabKind::Browser { url: String::new() };
+        let a = web.open_new(blank.clone(), None);
+        let b = web.open_new(blank.clone(), None);
+        assert_ne!(a, b);
+        assert_eq!(web.open(blank, None), a, "open goes to the first");
 
         // A layout saved with per-group lists of used tabs still reads.
         let older = r#"{"groups": [{"id": "g", "tabs": [{"id": "t", "kind": {"type": "pr", "number": 3}}], "active": null, "recent": ["t"]}],

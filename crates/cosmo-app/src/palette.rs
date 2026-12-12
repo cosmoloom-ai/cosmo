@@ -52,6 +52,9 @@ pub enum Command {
     PluginAction(String),
     /// An installed plugin's pane (plugin id, entry point).
     PluginPane(String, String),
+    /// A web page in the browser pane (`None`: a new tab, its address bar
+    /// waiting for one).
+    Browse(Option<String>),
 }
 
 /// Where a jump palette row goes.
@@ -219,6 +222,7 @@ impl Palette {
             e.push(Entry::new(Group::Suggested, Lead::Icon("square-terminal"), t("term.new"), "Ctrl Shift `", true, Command::NewTerminal));
             e.push(Entry::new(Group::Suggested, Lead::Icon("users"), t("crew.new"), "", false, Command::NewCrew));
             e.push(Entry::new(Group::Suggested, Lead::Icon("shapes"), t("diagrams.new"), "", false, Command::NewDiagram));
+            e.push(Entry::new(Group::Suggested, Lead::Icon("globe"), t("browser.open_url"), "", false, Command::Browse(None)));
         }
         // The session on screen can be removed from here too (keyboard users).
         if let Some(r) = s.selected_run.as_ref().and_then(|id| s.runs.iter().find(|r| &r.id == id)) {
@@ -412,7 +416,19 @@ impl Palette {
         if self.jump {
             return self.jump_matches(q);
         }
-        let hits: Vec<(u8, usize)> = self.entries.iter().enumerate().filter_map(|(i, e)| tier(e, q).map(|t| (t, i))).collect();
+        // An address typed: "Open … in browser pane" comes first when it
+        // can only be one (`localhost:3000`, `https://…`), last when it may
+        // be a file's name too (`main.rs`).
+        let address = typed_address(q).map(|_| if surely_address(q) { 0 } else { 5 });
+        let hits: Vec<(u8, usize)> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(i, e)| match (address, &e.cmd) {
+                (Some(t), Command::Browse(None)) => Some((t, i)),
+                _ => tier(e, q).map(|t| (t, i)),
+            })
+            .collect();
         if q.is_empty() {
             return hits.into_iter().map(|(_, i)| i).take(200).collect();
         }
@@ -459,6 +475,7 @@ impl Palette {
 
     fn command_at(&self, ix: usize) -> Command {
         match self.entries.get(ix) {
+            Some(Entry { cmd: Command::Browse(None), .. }) => Command::Browse(typed_address(&self.query)),
             Some(e) => e.cmd.clone(),
             None => Command::Jump(Jump::Create(self.query.trim().to_string())),
         }
@@ -513,6 +530,26 @@ fn tier(e: &Entry, q: &str) -> Option<u8> {
     } else {
         None
     }
+}
+
+/// The query when it is a web address (`localhost:3000`, `https://…`,
+/// `example.com`), as the browser pane would load it.
+fn typed_address(q: &str) -> Option<String> {
+    let q = q.trim();
+    let lower = q.to_ascii_lowercase();
+    let schemed = lower.starts_with("http://") || lower.starts_with("https://");
+    let hostlike = !q.contains(char::is_whitespace) && (lower.starts_with("localhost") || lower.starts_with("127.") || (q.contains('.') && !q.starts_with('.') && !q.ends_with('.')));
+    if !(schemed || hostlike) {
+        return None;
+    }
+    crate::ui::browser::normalize(q)
+}
+
+/// The query cannot be anything but a web address: a scheme, a local host
+/// or `www.`.
+fn surely_address(q: &str) -> bool {
+    let q = q.trim().to_ascii_lowercase();
+    ["http://", "https://", "localhost", "127.", "0.0.0.0", "www."].iter().any(|p| q.starts_with(p))
 }
 
 /// Every character of `q` appears in `s` in order.
@@ -588,11 +625,15 @@ impl Palette {
                 Lead::Icon(n) => (*n, None),
                 Lead::Status(s) => ("", Some(crate::overlays::task_natives::status_name(*s))),
             };
+            let label = match (&e.cmd, typed_address(&self.query)) {
+                (Command::Browse(None), Some(url)) => tf("browser.open_this", &[("url", &url)]),
+                _ => e.label.clone(),
+            };
             rows.push(Row::Item {
                 n,
                 ix: Some(ix),
                 key: format!("pal-{ix}"),
-                label: e.label.clone(),
+                label,
                 detail: e.detail.clone(),
                 hint: e.hint.clone(),
                 kbd: e.kbd,
@@ -678,6 +719,19 @@ mod tests {
         assert!(super::fuzzy("pull requests", "prq"));
         assert!(super::fuzzy("new task", "nt"));
         assert!(!super::fuzzy("memory", "mx"));
+    }
+
+    #[test]
+    fn an_address_typed_opens_in_the_browser_pane() {
+        use super::typed_address;
+        assert_eq!(typed_address("localhost:3000").as_deref(), Some("http://localhost:3000"));
+        assert_eq!(typed_address(" https://example.com ").as_deref(), Some("https://example.com"));
+        assert_eq!(typed_address("docs.rs/gpui").as_deref(), Some("https://docs.rs/gpui"));
+        assert_eq!(typed_address("pull requests"), None);
+        assert_eq!(typed_address("ports"), None);
+        assert_eq!(typed_address("settings."), None);
+        assert!(super::surely_address("localhost:5173") && super::surely_address("https://a.dev"));
+        assert!(!super::surely_address("main.rs"), "a file's name too: the row comes last");
     }
 
     #[test]

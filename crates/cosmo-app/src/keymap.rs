@@ -120,6 +120,7 @@ pub fn entries() -> Vec<Entry> {
         entry!("tab.splitRight", "shortcut.tab_split_right", PANES, Some(TAB_GROUPS), |mac| if mac { vec!["Cmd+D"] } else { vec!["Ctrl+Shift+D"] }, crate::places::tabs::SplitGroupRight),
         entry!("tab.splitDown", "shortcut.tab_split_down", PANES, Some(TAB_GROUPS), |mac| if mac { vec!["Cmd+Shift+D"] } else { vec!["Alt+Shift+D"] }, crate::places::tabs::SplitGroupDown),
         entry!("tabs.open", "shortcut.tabs_open", GENERAL, None, |_| vec![], crate::places::tabs::OpenTabs),
+        entry!("browser.newTab", "shortcut.new_browser_tab", GENERAL, None, |_| vec!["Mod+Shift+B"], crate::places::tabs::NewBrowserTab),
         entry!("tabs.popOut", "shortcut.tabs_pop_out", GENERAL, None, |_| vec![], crate::places::tabs::PopOutTabs),
         entry!("agents.popOut", "shortcut.board_pop_out", AGENTS, None, |_| vec![], crate::places::tabs::PopOutBoard),
         // Floating terminal.

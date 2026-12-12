@@ -79,6 +79,34 @@ mod ui {
         let p = pal(cx);
         div().flex().flex_row().items_center().h(px(32.)).px(px(4.)).rounded(px(6.)).bg(p.sheet).child(div().flex_1().min_w_0().child(Input::new(state).appearance(false).small()))
     }
+
+    /// No sessions here: nothing to send to.
+    pub mod context_menu {
+        use gpui_kit::*;
+        pub fn can_send(_: &App) -> bool {
+            false
+        }
+        pub fn fenced(_: Option<&str>, text: &str) -> String {
+            text.to_string()
+        }
+        pub fn open_send(_: Point<Pixels>, _: String, _: bool, _: &mut Window, _: &mut App) {}
+    }
+
+    /// No browser pane here: links go to the system's browser.
+    pub mod browser {
+        pub fn open(url: &str, cx: &mut gpui_kit::App) {
+            cx.open_url(url);
+        }
+        pub fn open_link(url: &str, _: bool, cx: &mut gpui_kit::App) {
+            cx.open_url(url);
+        }
+    }
+
+    pub mod webview {
+        pub fn web_page(_: &str) -> bool {
+            false
+        }
+    }
 }
 
 use cosmo_core::config::ThemePref;

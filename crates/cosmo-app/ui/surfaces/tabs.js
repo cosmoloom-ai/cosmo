@@ -181,7 +181,7 @@ export default class Tabs extends Surface {
       .when(!active, (d) => d.hover((s) => s.bg(p.hover).text_color(p.fg2)))
       // The active tab's bar marks the focused group.
       .when(active && g.focused, (d) => d.child(div().absolute().top(0).left(0).right(0).h(2).bg(p.accent)))
-      .child(ico(tab.icon, 13, active ? p.fg2 : p.fg3))
+      .child(tab.favicon ? Native.new(`tab-fav-${tab.id}`, { kind: "tab_favicon", owner: this.s.owner, tab: tab.id }) : ico(tab.icon, 13, active ? p.fg2 : p.fg3))
       .child(div().min_w_0().truncate().child(tab.title))
       .tooltip(tab.title)
       .child(
@@ -273,6 +273,7 @@ export default class Tabs extends Surface {
     const items = [
       menuRow("tm-terminal", "square-terminal", t("tabs.new_terminal"), p).on_click(() => this.do("new_terminal", { group })),
       menuRow("tm-agent", "bot", t("tabs.new_agent"), p).on_click(() => this.do("new_agent", { group })),
+      menuRow("tm-browser", "globe", t("tabs.new_browser"), p).on_click(() => this.do("new_browser", { group })),
       menuRow("tm-file", "search", t("tabs.open_file"), p).on_click(() => this.do("open_file", { group })),
     ];
     return floatMenu(this, cx, key, items, 220, th, () => this.do("menu_close"), { priority: 3 });
