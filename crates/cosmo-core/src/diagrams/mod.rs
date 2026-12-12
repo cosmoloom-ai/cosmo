@@ -1,7 +1,8 @@
 //! Diagrams, created only when the user asks: UML, C4, ER, UX flow,
 //! microservice, data flow, high-level / cloud, neural network, hardware
 //! schematic and FPGA block — the 19 kinds of the Cosmo diagram format v1
-//! (`model`). Stored as JSON in `.cosmo/diagrams/<name>.json`; the skills'
+//! (`model`) — plus a free canvas the user draws by hand (generic shapes,
+//! no notation). Stored as JSON in `.cosmo/diagrams/<name>.json`; the skills'
 //! `diagrams/*.cosmo.json` and `ux/*.cosmo.json` files are listed and edited
 //! in place too.
 //!
@@ -58,6 +59,8 @@ pub enum Kind {
     NnArchitecture,
     HwSchematic,
     FpgaBlock,
+    /// A blank canvas the user designs by hand: plain shapes and arrows.
+    Freeform,
 }
 
 /// Groups of the New diagram view.
@@ -88,7 +91,7 @@ impl Group {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 19] = [
+    pub const ALL: [Kind; 20] = [
         Kind::HighLevel,
         Kind::C4Context,
         Kind::C4Container,
@@ -108,6 +111,7 @@ impl Kind {
         Kind::HwSchematic,
         Kind::FpgaBlock,
         Kind::UxFlow,
+        Kind::Freeform,
     ];
 
     pub fn id(self) -> &'static str {
@@ -131,6 +135,7 @@ impl Kind {
             Kind::NnArchitecture => "nn-architecture",
             Kind::HwSchematic => "hw-schematic",
             Kind::FpgaBlock => "fpga-block",
+            Kind::Freeform => "freeform",
         }
     }
 
@@ -155,13 +160,14 @@ impl Kind {
             Kind::NnArchitecture => "Model",
             Kind::HwSchematic => "Board",
             Kind::FpgaBlock => "FPGA",
+            Kind::Freeform => "Free",
             _ => "UML",
         }
     }
 
     pub fn group(self) -> Group {
         match self {
-            Kind::HighLevel | Kind::C4Context | Kind::C4Container | Kind::C4Component | Kind::Microservice | Kind::Dataflow => Group::Architecture,
+            Kind::HighLevel | Kind::C4Context | Kind::C4Container | Kind::C4Component | Kind::Microservice | Kind::Dataflow | Kind::Freeform => Group::Architecture,
             Kind::UmlClass | Kind::UmlPackage | Kind::UmlComponent | Kind::UmlDeployment => Group::UmlStructure,
             Kind::UmlUsecase | Kind::UmlSequence | Kind::UmlActivity | Kind::UmlState => Group::UmlBehaviour,
             Kind::Erd => Group::Data,
@@ -193,6 +199,7 @@ impl Kind {
             Kind::NnArchitecture => (&["layer", "block", "note"], &["forward", "skip", "attention"]),
             Kind::HwSchematic => (&["part", "zone", "note"], &["net"]),
             Kind::FpgaBlock => (&["ip", "zone", "note"], &["signal", "clock", "reset"]),
+            Kind::Freeform => (&["box", "rounded", "ellipse", "diamond", "database", "queue", "person", "actor", "client", "zone", "note", "text"], &["arrow", "line", "dashed"]),
         }
     }
 
@@ -210,7 +217,7 @@ impl Kind {
 }
 
 /// Edge types drawn dashed (asynchronous or "weak" relations).
-pub const DASHED_EDGES: &[&str] = &["dependency", "implementation", "include", "extend", "import", "merge", "publish", "subscribe", "skip", "attention", "clock", "reset"];
+pub const DASHED_EDGES: &[&str] = &["dashed", "dependency", "implementation", "include", "extend", "import", "merge", "publish", "subscribe", "skip", "attention", "clock", "reset"];
 
 /// Keyword shown on an edge of this type.
 pub fn stereo(edge_type: &str) -> Option<&'static str> {
@@ -480,7 +487,7 @@ pub fn read(path: &Path) -> Result<Diagram> {
         return Err(anyhow!("{} is too large", path.display()));
     }
     let text = fs::read_to_string(path)?;
-    let mut d: Diagram = serde_json::from_str(text.trim_start_matches('\u{feff}'))?;
+    let mut d = from_value_lenient(serde_json::from_str(text.trim_start_matches('\u{feff}'))?)?;
     d.migrate();
     if d.title.trim().is_empty() {
         d.title = path.file_name().map(|f| title_from_file(&f.to_string_lossy())).unwrap_or_default();
@@ -597,7 +604,7 @@ Rules:\n- node types: {nodes}\n- edge types: {edges}\n\
 - ids are stable names (letters, digits, - or _), never renamed when revising\n\
 - omit `position` for new nodes; keep existing positions exactly\n\
 - data by type: class/interface `attributes` [{{name,type,visibility}}] and `methods` [{{name,params,returns,visibility}}]; enum `values`; \
-entity `columns` [{{name,type,pk,fk,nullable}}]; containers and services `technology`; frames (zone, trust-boundary, package, block, a use case `system`) list members in `contains`; \
+entity `columns` [{{name,type,pk,fk,nullable}}] (`pk` / `nullable` true or false, `fk` the referenced \"table.column\" or null); containers and services `technology`; frames (zone, trust-boundary, package, block, a use case `system`) list members in `contains`; \
 optional `tech` names a technology logo (e.g. PostgreSQL, Redis, Kubernetes, PyTorch); cloud nodes `provider` + `service`; \
 `screen` nodes `platform` (web, mobile or desktop), `route` and `elements`; `client` nodes `platform`\n\
 - the platform is the target platform of the project context: never assume mobile or web on your own\n\
@@ -611,11 +618,83 @@ optional `tech` names a technology logo (e.g. PostgreSQL, Redis, Kubernetes, PyT
     )
 }
 
+/// A diagram from JSON written by an agent or a skill. A field in a shape
+/// the format does not have (a list where text belongs, a number for a
+/// flag) is turned into the format's shape when it can be, else left out:
+/// one odd field never loses the whole drawing.
+pub fn from_value_lenient(v: serde_json::Value) -> Result<Diagram> {
+    use serde_json::Value;
+    let strict = match serde_json::from_value::<Diagram>(v.clone()) {
+        Ok(d) => return Ok(d),
+        Err(e) => e,
+    };
+    let mut v = v;
+    // Each `data` key on its own: kept when it reads, else in the other
+    // shape (text ↔ list of text), else dropped.
+    fn repair_data<T: serde::de::DeserializeOwned>(data: &mut serde_json::Map<String, Value>) {
+        let fits = |k: &str, val: &Value| serde_json::from_value::<T>(Value::Object([(k.to_string(), val.clone())].into_iter().collect())).is_ok();
+        let keys: Vec<String> = data.keys().cloned().collect();
+        for k in keys {
+            let val = data[&k].clone();
+            if fits(&k, &val) {
+                continue;
+            }
+            let text = model::loose_text(&val);
+            let tries = [text.clone().map(Value::String), text.map(|t| Value::Array(vec![Value::String(t)])), Some(Value::Null)];
+            match tries.into_iter().flatten().find(|t| fits(&k, t)) {
+                Some(t) => {
+                    data.insert(k, t);
+                }
+                None => {
+                    data.remove(&k);
+                }
+            }
+        }
+    }
+    let text_keys = ["label", "description"];
+    if let Some(nodes) = v.get_mut("nodes").and_then(Value::as_array_mut) {
+        nodes.retain(Value::is_object);
+        for n in nodes.iter_mut() {
+            if let Some(data) = n.get_mut("data").and_then(Value::as_object_mut) {
+                repair_data::<NodeData>(data);
+            }
+            let o = n.as_object_mut().expect("kept objects only");
+            for k in text_keys {
+                if let Some(val) = o.get(k).filter(|v| !v.is_string() && !v.is_null()) {
+                    let t = model::loose_text(val).unwrap_or_default();
+                    o.insert(k.into(), Value::String(t));
+                }
+            }
+            for k in ["position", "data"] {
+                if serde_json::from_value::<Node>(n.clone()).is_ok() {
+                    break;
+                }
+                n.as_object_mut().expect("kept objects only").remove(k);
+            }
+        }
+    }
+    if let Some(edges) = v.get_mut("edges").and_then(Value::as_array_mut) {
+        edges.retain(Value::is_object);
+        for e in edges.iter_mut() {
+            if let Some(data) = e.get_mut("data").and_then(Value::as_object_mut) {
+                repair_data::<EdgeData>(data);
+            }
+            let o = e.as_object_mut().expect("kept objects only");
+            if let Some(val) = o.get("label").filter(|v| !v.is_string() && !v.is_null()) {
+                let t = model::loose_text(val).unwrap_or_default();
+                o.insert("label".into(), Value::String(t));
+            }
+        }
+    }
+    serde_json::from_value::<Diagram>(v).map_err(|_| anyhow!("not a Cosmo diagram: {strict}"))
+}
+
 /// Parse an agent's reply into a valid diagram of `kind`.
 pub fn parse_reply(reply: &str, kind: Kind) -> Result<Diagram> {
     let start = reply.find('{').ok_or_else(|| anyhow!("no JSON object in the reply"))?;
     let end = reply.rfind('}').ok_or_else(|| anyhow!("no JSON object in the reply"))?;
-    let mut d: Diagram = serde_json::from_str(&reply[start..=end])?;
+    let v: serde_json::Value = serde_json::from_str(&reply[start..=end]).map_err(|e| anyhow!("the reply is not valid JSON: {e}"))?;
+    let mut d = from_value_lenient(v)?;
     d.kind = kind.id().into();
     d.normalize();
     if d.nodes.is_empty() && kind != Kind::UmlSequence {
@@ -647,9 +726,30 @@ pub fn blank(kind: Kind, title: &str) -> Diagram {
     d
 }
 
+/// A free canvas with nothing on it yet: the user adds shapes, logos and arrows.
+pub fn empty_canvas(title: &str) -> Diagram {
+    Diagram { kind: Kind::Freeform.id().into(), title: title.into(), ..Default::default() }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_free_canvas_starts_empty_and_takes_every_shape() {
+        let mut d = empty_canvas("Sketch");
+        assert!(d.nodes.is_empty() && d.edges.is_empty());
+        for (i, t) in Kind::Freeform.rules().0.iter().enumerate() {
+            let mut n = Node { id: format!("n{i}"), node_type: t.to_string(), label: format!("Shape {i}"), position: Some(Pos { x: i as f32 * 300., y: 0. }), ..Default::default() };
+            n.data.tech = Some("MongoDB".into());
+            d.nodes.push(n);
+        }
+        d.edges.push(Edge { id: "e".into(), source: "n0".into(), target: "n1".into(), edge_type: "line".into(), ..Default::default() });
+        assert!(d.problems().is_empty(), "{:?}", d.problems());
+        let s = scene::build(&d, &scene::Opts { fast: false, pack_icon: &|_| None });
+        assert_eq!(s.boxes.len(), d.nodes.len(), "every shape is drawn");
+        assert!(s.items.iter().any(|it| matches!(it, scene::Prim::Icon { icon: scene::Icon::Tech("mongodb", _), .. })), "the logo shows on the box");
+    }
 
     #[test]
     fn reply_is_normalised() {
@@ -660,6 +760,52 @@ mod tests {
         assert_ne!(d.nodes[1].id, d.nodes[2].id, "duplicate id fixed");
         assert!(d.edges.is_empty(), "edge to a missing node dropped");
         assert_eq!(parent_map(&d).get("a").map(String::as_str), Some("z"));
+    }
+
+    /// The reply Claude Code gave to the pipeline's "database" step for a
+    /// real project (cut down): every column carries `"fk": true|false`.
+    /// The strict reader refused it ("invalid type: boolean, expected a
+    /// string"), so no ERD was ever saved.
+    const ERD_REPLY: &str = r#"{"version": 1, "kind": "erd", "title": "Bulut ERP – Sistem Geneli Veri Modeli (çok kiracılı)", "nodes": [{"id": "tenants", "type": "entity", "label": "tenants", "description": "Kiracı şirket (R-001).", "data": {"tech": "PostgreSQL", "columns": [{"name": "id", "type": "uuid", "pk": true, "fk": false, "nullable": false}, {"name": "code", "type": "varchar(50) unique", "pk": false, "fk": false, "nullable": false}, {"name": "tax_office", "type": "varchar(100)", "pk": false, "fk": false, "nullable": true}]}}, {"id": "iam_users", "type": "entity", "label": "iam_users", "description": "Kiracıya bağlı kullanıcı.", "data": {"columns": [{"name": "id", "type": "uuid", "pk": true, "fk": false, "nullable": false}, {"name": "tenant_id", "type": "uuid", "pk": false, "fk": true, "nullable": false}, {"name": "username", "type": "varchar(100)", "pk": false, "fk": false, "nullable": false}]}}, {"id": "iam_roles", "type": "entity", "label": "iam_roles", "description": "Kiracı yöneticisinin tanımladığı rol (R-004).", "data": {"columns": [{"name": "id", "type": "uuid", "pk": true, "fk": false, "nullable": false}, {"name": "tenant_id", "type": "uuid", "pk": false, "fk": {"table": "tenants", "column": "id"}, "nullable": false}, {"name": "version", "type": "integer", "default": 0, "unique": null}]}}], "edges": [{"id": "e1", "source": "tenants", "target": "iam_users", "type": "relationship", "label": "kullanıcıları", "data": {"sourceCardinality": "1", "targetCardinality": "0..*"}}, {"id": "e2", "source": "tenants", "target": "iam_roles", "type": "relationship", "label": "rolleri", "data": {"sourceCardinality": "1", "targetCardinality": "0..*"}}]}"#;
+
+    #[test]
+    fn an_agents_erd_reply_is_read_and_saved() {
+        let d = parse_reply(ERD_REPLY, Kind::Erd).expect("the ERD reply reads");
+        assert_eq!(d.nodes.len(), 3);
+        assert_eq!(d.edges.len(), 2);
+        let cols = |id: &str| d.node(id).unwrap().data.columns.clone().unwrap();
+        assert!(cols("tenants")[0].pk && cols("tenants")[0].fk.is_none());
+        assert!(cols("tenants")[2].nullable);
+        assert_eq!(cols("iam_users")[1].fk.as_deref(), Some(""), "a flag without a target is still a foreign key");
+        assert_eq!(cols("iam_roles")[1].fk.as_deref(), Some("tenants.id"));
+        assert_eq!(cols("iam_roles")[2].default.as_deref(), Some("0"));
+        assert_eq!(model::columns_to_text(&cols("iam_users")[1..2]), "tenant_id uuid FK");
+        assert!(d.problems().is_empty(), "{:?}", d.problems());
+        // saved, listed and read back like any other diagram
+        let dir = std::env::temp_dir().join(format!("cosmo-erd-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::new(&dir);
+        let key = crate::pipeline::diagram_key("data-model");
+        save(&store, &key, &layout::arrange_all(&d)).unwrap();
+        let listed = list(&store);
+        assert!(listed.iter().any(|(k, x)| *k == key && x.nodes.len() == 3), "the ERD is listed");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn odd_fields_are_reshaped_or_dropped() {
+        let reply = r#"{"kind":"high-level","nodes":[
+            {"id":"api","type":"service","label":42,"data":{"technology":["Python","FastAPI"],"responsibilities":"Serve the API","contains":7}},
+            {"id":"db","type":"database","label":"DB","position":"top"}],
+            "edges":[{"source":"api","target":"db","type":"uses","label":1,"data":{"order":"first"}}]}"#;
+        let d = parse_reply(reply, Kind::HighLevel).unwrap();
+        let api = d.node("api").unwrap();
+        assert_eq!(api.label, "42");
+        assert_eq!(api.data.technology.as_deref(), Some("Python, FastAPI"));
+        assert_eq!(api.data.responsibilities.as_deref(), Some(&["Serve the API".to_string()][..]));
+        assert!(d.node("db").unwrap().position.is_none());
+        assert_eq!(d.edges.len(), 1);
+        assert_eq!(d.edges[0].label.as_deref(), Some("1"));
     }
 
     /// A web workspace's flow whose screens name no platform reads as web

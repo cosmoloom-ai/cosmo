@@ -497,6 +497,7 @@ fn project_icon(v: ProjectView) -> &'static str {
     match v {
         ProjectView::Plan => "list-checks",
         ProjectView::Diagrams => "shapes",
+        ProjectView::Contracts => "plug",
         ProjectView::Screens => "monitor",
         ProjectView::Code => "file-code",
         ProjectView::Manifest => "file-text",

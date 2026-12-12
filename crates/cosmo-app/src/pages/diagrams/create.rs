@@ -261,7 +261,8 @@ Base them on the code and the project's requirements; never guess numbers.",
                 label: t(g.key()),
                 kinds: Kind::ALL
                     .into_iter()
-                    .filter(|k| k.group() == g)
+                    // the blank canvas has its own card above the kinds
+                    .filter(|k| k.group() == g && *k != Kind::Freeform)
                     .map(|k| KindCard { id: k.id(), icon: kind_icon(k), label: t(&k.key()), desc: t(&format!("{}.desc", k.key())), sel: self.kinds.contains(&k) })
                     .collect(),
             })

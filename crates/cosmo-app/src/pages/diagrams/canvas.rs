@@ -5,7 +5,8 @@
 //! centres, else an 8 px grid; Alt turns it off), drag on empty canvas for
 //! a marquee, Hand tool / Space / middle button to pan, wheel to pan,
 //! Ctrl + wheel to zoom at the cursor, Connect tool to draw edges (pin to
-//! pin on hardware boxes).
+//! pin on hardware boxes), or drag the handle beside a selected box;
+//! double-click on empty canvas to add a box there.
 
 use super::{DiagramsPage, Drag, Sel, Tool, snap};
 use crate::theme::{Pal, alpha, pal};
@@ -15,6 +16,10 @@ use cosmo_core::diagrams::layout::Rect;
 use cosmo_core::diagrams::scene::{Align, Icon, Ink, Paint, Prim, Scene, Seg, Stroke, Weight};
 use cosmo_core::diagrams::{self, Kind, Pos, is_container, parent_map};
 use gpui_kit::*;
+
+/// The connect handle: its radius and its distance from the box (screen px).
+const HANDLE_R: f32 = 6.;
+const HANDLE_GAP: f32 = 16.;
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Hit {
@@ -59,7 +64,7 @@ pub(super) fn color(p: &Pal, paint: Paint) -> Hsla {
 }
 
 /// Brand colour of a technology logo, readable on the theme.
-fn logo_color(p: &Pal, hex: u32) -> Hsla {
+pub(super) fn logo_color(p: &Pal, hex: u32) -> Hsla {
     let ch = |s: u32| {
         let v = ((hex >> s) & 0xff) as f32 / 255.;
         if v <= 0.03928 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
@@ -300,11 +305,31 @@ impl DiagramsPage {
         Hit::None
     }
 
+    /// The handle beside the one selected box: dragged, it draws an edge
+    /// from the box without the Connect tool. Its centre, in diagram units.
+    fn connect_handle(&self) -> Option<(String, (f32, f32))> {
+        let id = self.sel.single_node()?;
+        let kind = self.doc.as_ref()?.kind();
+        // sequence messages have their own button; hardware edges go pin to pin
+        if kind == Kind::UmlSequence || kind.is_hardware() || self.tool != Tool::Select {
+            return None;
+        }
+        let r = self.scene.box_of(id)?;
+        Some((id.to_string(), (r.right() + HANDLE_GAP / self.zoom, r.y + r.h / 2.)))
+    }
+
     fn mouse_down(&mut self, ev: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);
         let at = self.to_doc(ev.position);
         if self.tool == Tool::Hand || self.space_down || ev.button == MouseButton::Middle {
             self.drag = Some(Drag::Pan { mouse: ev.position, start: self.pan });
+            cx.notify();
+            return;
+        }
+        if let Some((from, c)) = self.connect_handle()
+            && (at.0 - c.0).hypot(at.1 - c.1) <= (HANDLE_R + 3.) / self.zoom
+        {
+            self.drag = Some(Drag::Connect { from, pin: None, to: at });
             cx.notify();
             return;
         }
@@ -367,6 +392,11 @@ impl DiagramsPage {
                 }
             }
             Hit::None => {
+                // a double-click on empty canvas puts a box there
+                if ev.click_count >= 2 && !seq && let Some(kind) = self.doc.as_ref().map(|d| d.kind()) {
+                    self.add_node_at(kind.rules().0[0], Some(at), window, cx);
+                    return;
+                }
                 if !shift {
                     self.select(Sel::default(), window, cx);
                 }
@@ -594,6 +624,7 @@ impl DiagramsPage {
             _ => None,
         };
         let guides = self.guides.clone();
+        let handle = if self.drag.is_none() { self.connect_handle().map(|h| h.1) } else { None };
         let painter = canvas(
             move |bounds, window, _| {
                 if bounds_cell.get().size != bounds.size {
@@ -624,6 +655,11 @@ impl DiagramsPage {
                             cosmo_core::diagrams::scene::rounded(&rt.pts, 7.)
                         };
                         stroke_path(&segs, &v, &Stroke { paint: Paint { ink: Ink::Accent, alpha: 1. }, width: 2.4, dash: None }, &p, window);
+                    }
+                    if let Some(c) = handle {
+                        let c = v.pt(c);
+                        let hb = Bounds { origin: point(c.x - px(HANDLE_R), c.y - px(HANDLE_R)), size: size(px(HANDLE_R * 2.), px(HANDLE_R * 2.)) };
+                        window.paint_quad(quad(hb, px(HANDLE_R), accent, px(2.), p.sheet, BorderStyle::Solid));
                     }
                     if let Some(m) = marquee {
                         window.paint_quad(quad(v.rect(&m), px(2.), alpha(accent, 0.08), px(1.), accent, BorderStyle::Solid));

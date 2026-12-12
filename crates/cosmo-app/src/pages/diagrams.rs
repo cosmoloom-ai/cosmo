@@ -198,6 +198,7 @@ pub fn kind_icon(k: Kind) -> &'static str {
         Kind::NnArchitecture => "brain-circuit",
         Kind::HwSchematic => "circuit-board",
         Kind::FpgaBlock => "microchip",
+        Kind::Freeform => "pen-tool",
     }
 }
 
@@ -232,7 +233,11 @@ pub fn node_icon(t: &str) -> &'static str {
         "trust-boundary" => "shield-check",
         "state" => "circle-dot",
         "usecase" => "circle",
-        "decision" | "choice" | "merge" => "diamond",
+        "decision" | "choice" | "merge" | "diamond" => "diamond",
+        "box" => "square",
+        "rounded" => "rectangle-horizontal",
+        "ellipse" => "circle",
+        "text" => "type",
         _ => "square",
     }
 }
@@ -566,6 +571,12 @@ impl DiagramsPage {
         cx.notify();
     }
 
+    /// A blank canvas under `name`, opened at once: the user draws it by hand.
+    pub(crate) fn create_canvas(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        let title = if name.trim().is_empty() { t("dkind.freeform") } else { name.trim().to_string() };
+        self.add_diagram(diagrams::empty_canvas(&title), &title, window, cx);
+    }
+
     pub(crate) fn create_blank(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let kinds = self.picked_kinds();
         if kinds.is_empty() {
@@ -695,6 +706,11 @@ Allowed node types: {}. Allowed edge types: {}.",
     }
 
     pub(crate) fn add_node(&mut self, node_type: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        self.add_node_at(node_type, None, window, cx);
+    }
+
+    /// A new node centred on `at` (diagram units), else on the view's centre.
+    pub(crate) fn add_node_at(&mut self, node_type: &'static str, at: Option<(f32, f32)>, window: &mut Window, cx: &mut Context<Self>) {
         let b = self.bounds.get();
         let (zoom, pan) = (self.zoom, self.pan);
         let Some(mut doc) = self.doc.clone() else { return };
@@ -714,9 +730,13 @@ Allowed node types: {}. Allowed edge types: {}.",
         if node_type == "datastore" {
             n.data.number = Some(format!("D{}", doc.nodes.iter().filter(|x| x.node_type == "datastore").count() + 1));
         }
+        if doc.kind() == Kind::Freeform {
+            // a hand-drawn canvas: a shape says what it is by its outline
+            n.label = t(&format!("dnode.{node_type}"));
+        }
         let s = diagrams::size::node_size(&n);
-        let cxv = (f32::from(b.size.width) / 2. - pan.x) / zoom - s.w / 2.;
-        let cyv = (f32::from(b.size.height) / 2. - pan.y) / zoom - s.h / 2.;
+        let (mx, my) = at.unwrap_or(((f32::from(b.size.width) / 2. - pan.x) / zoom, (f32::from(b.size.height) / 2. - pan.y) / zoom));
+        let (cxv, cyv) = (mx - s.w / 2., my - s.h / 2.);
         n.position = Some(diagrams::Pos { x: snap(cxv, 8.), y: snap(cyv, 8.) });
         if matches!(node_type, "zone" | "trust-boundary") {
             n.data.size = Some(diagrams::Size { w: 420., h: 260. });
@@ -984,6 +1004,8 @@ struct Banner {
 struct EditorSnap {
     tool: &'static str,
     seq: bool,
+    /// A blank canvas: its shapes are a palette over the canvas.
+    free: bool,
     empty: bool,
     zoom: String,
     add_types: Vec<AddType>,
@@ -1085,13 +1107,14 @@ impl DiagramsPage {
                 Tool::Connect => "connect",
             },
             seq: kind == Kind::UmlSequence,
+            free: kind == Kind::Freeform,
             empty: self.doc.as_ref().is_some_and(|d| d.nodes.is_empty()),
             zoom: format!("{:.0}%", self.zoom * 100.),
             add_types: kind.rules().0.iter().map(|&nt| AddType { r#type: nt, icon: node_icon(nt), label: t(&format!("dnode.{nt}")) }).collect(),
             can_undo: !self.undo.is_empty(),
             banner,
             ask: super::ask::snap(&self.state, &self.ask_target, self.ask_n, if self.sel.is_empty() { t("diagrams.ask_placeholder") } else { t("diagrams.ask_selection") }, None, cx),
-            inspector: self.inspector_snap(),
+            inspector: self.inspector_snap(&crate::theme::pal(cx)),
         }
     }
 
@@ -1215,6 +1238,7 @@ impl Render for DiagramsPage {
                 }
             }))
             .on("subject", on(&me, |this, p: Text, _, _| this.subject = p.text))
+            .on("canvas", on(&me, |this, p: Text, window, cx| this.create_canvas(p.text, window, cx)))
             .on("blank", on(&me, |this, p: Subject, window, cx| {
                 this.subject = p.subject;
                 this.create_blank(window, cx);

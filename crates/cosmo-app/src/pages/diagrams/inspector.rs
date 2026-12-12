@@ -3,6 +3,7 @@
 //! Every field edits the drawing at once; typing in one field is one undo step.
 
 use super::{DiagramsPage, node_icon};
+use crate::theme::Pal;
 use crate::ui::*;
 use cosmo_core::diagrams::{self, Diagram, Edge, Kind, Node, Num, NumOrStr, Tri, hw, nn};
 use gpui_kit::*;
@@ -25,8 +26,18 @@ const MULTILINE: &[&str] = &[
     "doc_description",
 ];
 
+/// The node's fields, in order. `tech` (the technology logo) is drawn as
+/// the logo picker, not as text.
 fn node_fields(kind: Kind, n: &Node) -> Vec<&'static str> {
     let cloud = matches!(kind, Kind::HighLevel | Kind::Microservice | Kind::UmlDeployment);
+    if kind == Kind::Freeform {
+        // A hand-drawn canvas: the words and, on boxes, a logo; no notation.
+        return match n.node_type.as_str() {
+            "text" => vec!["label"],
+            "rounded" | "ellipse" | "diamond" | "note" | "actor" | "zone" => vec!["label", "description"],
+            _ => vec!["label", "tech", "technology", "description"],
+        };
+    }
     let mut f: Vec<&'static str> = match n.node_type.as_str() {
         "class" | "interface" => vec!["label", "stereotype", "attributes", "methods", "description"],
         "enum" => vec!["label", "values"],
@@ -52,7 +63,7 @@ fn node_fields(kind: Kind, n: &Node) -> Vec<&'static str> {
             v.push("description");
             v
         }
-        _ => vec!["label", "technology", "description", "responsibilities", "tech"],
+        _ => vec!["label", "tech", "technology", "description", "responsibilities"],
     };
     if cloud && matches!(n.node_type.as_str(), "service" | "database" | "queue" | "api-gateway" | "container" | "component" | "client") {
         f.extend(["provider", "service", "category", "ml_role", "icon"]);
@@ -341,6 +352,35 @@ pub(crate) enum Item {
     Align { buttons: Vec<Button> },
     Label { text: String },
     Warn { text: String },
+    /// The technology logo: a picker of the bundled logos by group.
+    Logo { key: &'static str, label: String, current: Option<Logo>, raw: String, groups: Vec<LogoGroup> },
+}
+
+#[derive(Serialize, Clone)]
+pub(crate) struct Logo {
+    slug: &'static str,
+    title: &'static str,
+    /// `#rrggbbaa`, readable on the theme (a near-white logo turns to the
+    /// text colour on a light theme, a near-black one on a dark theme).
+    color: String,
+}
+
+#[derive(Serialize)]
+pub(crate) struct LogoGroup {
+    id: &'static str,
+    label: String,
+    items: Vec<Logo>,
+}
+
+fn logo(p: &Pal, slug: &'static str) -> Option<Logo> {
+    let (title, hex) = cosmo_core::tech::get(slug)?;
+    let c = u32::from_str_radix(hex, 16).unwrap_or(0x888888);
+    Some(Logo { slug, title, color: crate::jsui::values::hex(super::canvas::logo_color(p, c)) })
+}
+
+/// Every bundled logo by group, in the picker's order.
+fn logo_groups(p: &Pal) -> Vec<LogoGroup> {
+    cosmo_core::tech::GROUPS.iter().map(|(id, slugs)| LogoGroup { id, label: t(&format!("dtech.{id}")), items: slugs.iter().filter_map(|s| logo(p, s)).collect() }).collect()
 }
 
 #[derive(Serialize)]
@@ -393,7 +433,7 @@ fn chips(key: &'static str, label: String, current: &str, options: &[(&str, Stri
 }
 
 /// The choice fields `set_choice` knows.
-const CHOICES: &[&str] = &["type", "part", "ip_type", "platform", "frame", "message_type", "bus", "iface", "source_pin", "target_pin"];
+const CHOICES: &[&str] = &["type", "part", "ip_type", "platform", "frame", "message_type", "bus", "iface", "source_pin", "target_pin", "tech"];
 
 impl DiagramsPage {
     /// The value of a field for the current selection.
@@ -492,6 +532,8 @@ impl DiagramsPage {
                         }
                     }
                     "part" => n.data.part = Some(value),
+                    // a logo by its slug; written as its title ("PostgreSQL"), as agents write it
+                    "tech" => n.data.tech = cosmo_core::tech::get(&value).map(|(title, _)| title.to_string()),
                     "ip_type" => n.data.ip_type = Some(value),
                     "platform" => n.data.platform = Some(value),
                     _ => {}
@@ -587,7 +629,7 @@ impl DiagramsPage {
     }
 
     /// What the inspector shows for the selection (`None`: it is closed).
-    pub(crate) fn inspector_snap(&self) -> Option<InspectorSnap> {
+    pub(crate) fn inspector_snap(&self, pal: &Pal) -> Option<InspectorSnap> {
         let doc = self.doc.clone()?;
         let kind = doc.kind();
         let (node_types, edge_types) = kind.rules();
@@ -612,6 +654,12 @@ impl DiagramsPage {
                 items.push(chips("platform", t("diagrams.f_platform"), &cur, &[("web", t("diagrams.web")), ("mobile", t("diagrams.mobile")), ("desktop", t("diagrams.desktop"))]));
             }
             for key in node_fields(kind, &n) {
+                if key == "tech" {
+                    let raw = n.data.tech.clone().unwrap_or_default();
+                    let slug = cosmo_core::tech::find(&raw).or_else(|| diagrams::icons::match_tech(&raw));
+                    items.push(Item::Logo { key, label: t("diagrams.f_logo"), current: slug.and_then(|s| logo(pal, s)), raw, groups: logo_groups(pal) });
+                    continue;
+                }
                 items.push(self.text_item(key));
             }
             // the frame it sits in

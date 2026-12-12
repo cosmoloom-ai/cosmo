@@ -461,6 +461,7 @@ impl CosmoApp {
                 "automations" => Some(Place::Hub(HubTab::Automations)),
                 "plan" | "project" => Some(Place::Project(ProjectView::Plan)),
                 "diagrams" => Some(Place::Project(ProjectView::Diagrams)),
+                "contracts" => Some(Place::Project(ProjectView::Contracts)),
                 "screens" => Some(Place::Project(ProjectView::Screens)),
                 "code" => Some(Place::Project(ProjectView::Code)),
                 "manifest" => Some(Place::Project(ProjectView::Manifest)),

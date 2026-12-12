@@ -1,6 +1,6 @@
 //! Project: the optional design artefacts — Plan (its pages listed under
 //! it: Manifest, Intent, Requirements, the design steps, Tasks), Diagrams
-//! (listed under the nav item), Screens, Code (the workspace's files in the
+//! (listed under the nav item), API Contracts (likewise), Screens, Code (the workspace's files in the
 //! code viewer), Memory, Skills — in a secondary column inside the sheet.
 //! `ProjectView::Manifest` (the palette, `cosmo open manifest`) opens the
 //! Plan's Manifest page.
@@ -12,6 +12,7 @@ use super::natives::{self, on};
 use super::plan::{Page, PageItem, PlanEvent, PlanView};
 use crate::agents::code::CodeViewer;
 use crate::jsui;
+use crate::pages::contracts::{ContractsEvent, ContractsPage};
 use crate::pages::diagrams::DiagramsPage;
 use crate::pages::{memory::MemoryPage, screens::ScreensPage, skills::SkillsPage};
 use crate::state::{AppState, Place, ProjectView};
@@ -44,15 +45,25 @@ struct PlanItem {
 }
 
 #[derive(Serialize)]
+struct ContractItem {
+    rel: String,
+    name: String,
+    /// "openapi", "asyncapi" or "other" (the row's icon).
+    spec: cosmo_core::contracts::Spec,
+    sel: bool,
+}
+
+#[derive(Serialize)]
 struct Props {
     current: String,
     nav: Option<Vec<NavItem>>,
     diagrams: Vec<DiagramItem>,
+    contracts: Vec<ContractItem>,
     plan: Vec<PlanItem>,
 }
 
 /// The Project list (Manifest is a page of Plan; Code has its own sidebar item).
-const NAV: [ProjectView; 5] = [ProjectView::Plan, ProjectView::Diagrams, ProjectView::Screens, ProjectView::Memory, ProjectView::Skills];
+const NAV: [ProjectView; 6] = [ProjectView::Plan, ProjectView::Diagrams, ProjectView::Contracts, ProjectView::Screens, ProjectView::Memory, ProjectView::Skills];
 
 #[derive(Deserialize)]
 struct Go {
@@ -65,6 +76,11 @@ struct Open {
 }
 
 #[derive(Deserialize)]
+struct OpenContract {
+    rel: String,
+}
+
+#[derive(Deserialize)]
 struct PageArg {
     page: String,
 }
@@ -73,6 +89,7 @@ fn view_icon(v: ProjectView) -> &'static str {
     match v {
         ProjectView::Plan => "list-checks",
         ProjectView::Diagrams => "shapes",
+        ProjectView::Contracts => "plug",
         ProjectView::Screens => "monitor",
         ProjectView::Code => "file-code",
         ProjectView::Manifest => "file-text",
@@ -85,6 +102,7 @@ pub struct ProjectPlace {
     state: Entity<AppState>,
     views: HashMap<ProjectView, AnyView>,
     diagrams: Option<Entity<DiagramsPage>>,
+    contracts: Option<Entity<ContractsPage>>,
     plan: Option<Entity<PlanView>>,
     code: Option<Entity<CodeViewer>>,
     /// The view drawn last (Code reloads its lists when it comes back).
@@ -96,7 +114,7 @@ impl ProjectPlace {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         natives::ensure(cx);
         let sub = cx.observe(&state, |_, _, cx| cx.notify());
-        Self { state, views: HashMap::new(), diagrams: None, plan: None, code: None, last: None, _subs: vec![sub] }
+        Self { state, views: HashMap::new(), diagrams: None, contracts: None, plan: None, code: None, last: None, _subs: vec![sub] }
     }
 
     fn current(&self, cx: &App) -> ProjectView {
@@ -121,6 +139,20 @@ impl ProjectPlace {
         self._subs.push(cx.observe(&d, |_, _, cx| cx.notify()));
         self.diagrams = Some(d.clone());
         d
+    }
+
+    fn contracts(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<ContractsPage> {
+        if let Some(c) = &self.contracts {
+            return c.clone();
+        }
+        let c = cx.new(|cx| ContractsPage::new(self.state.clone(), window, cx));
+        self._subs.push(cx.observe(&c, |_, _, cx| cx.notify()));
+        // "Edit" opens the file in the code viewer.
+        self._subs.push(cx.subscribe_in(&c, window, |this, _, ev: &ContractsEvent, window, cx| match ev {
+            ContractsEvent::OpenCode(rel) => this.open_code(rel.clone(), None, window, cx),
+        }));
+        self.contracts = Some(c.clone());
+        c
     }
 
     fn plan(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<PlanView> {
@@ -220,6 +252,9 @@ impl ProjectPlace {
         if v == ProjectView::Plan {
             return self.plan(window, cx).into();
         }
+        if v == ProjectView::Contracts {
+            return self.contracts(window, cx).into();
+        }
         if let Some(view) = self.views.get(&v) {
             return view.clone();
         }
@@ -228,13 +263,13 @@ impl ProjectPlace {
             ProjectView::Screens => cx.new(|cx| ScreensPage::new(s, window, cx)).into(),
             ProjectView::Memory => cx.new(|cx| MemoryPage::new(s, window, cx)).into(),
             ProjectView::Skills => cx.new(|cx| SkillsPage::new(s, window, cx)).into(),
-            ProjectView::Plan | ProjectView::Diagrams | ProjectView::Code | ProjectView::Manifest => unreachable!("handled above"),
+            ProjectView::Plan | ProjectView::Diagrams | ProjectView::Contracts | ProjectView::Code | ProjectView::Manifest => unreachable!("handled above"),
         };
         self.views.insert(v, view.clone());
         view
     }
 
-    fn nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Vec<NavItem>, Vec<DiagramItem>, Vec<PlanItem>) {
+    fn nav(&mut self, window: &mut Window, cx: &mut Context<Self>) -> (Vec<NavItem>, Vec<DiagramItem>, Vec<ContractItem>, Vec<PlanItem>) {
         let current = self.current(cx);
         // The Plan's pages are always listed: they are the flow's steps.
         let plan = self.plan(window, cx);
@@ -243,7 +278,9 @@ impl ProjectPlace {
             (p.page(), p.page_items(cx))
         };
         let plan_items = items.into_iter().map(|item| PlanItem { sel: current == ProjectView::Plan && Page::from_key(&item.page) == Some(page), item }).collect();
+        let contracts = self.contracts(window, cx);
         let diagrams = self.diagrams(window, cx);
+        let c = contracts.read(cx);
         let d = diagrams.read(cx);
         let open_diagram = d.selected.is_some() && !d.creating;
         let nav = NAV
@@ -253,17 +290,26 @@ impl ProjectPlace {
                 view: format!("{v:?}"),
                 icon: view_icon(v),
                 // A list under the item marks the open one instead.
-                on: v == current && v != ProjectView::Plan && !(v == ProjectView::Diagrams && open_diagram),
+                on: v == current && v != ProjectView::Plan && !(v == ProjectView::Diagrams && open_diagram) && !(v == ProjectView::Contracts && c.selected.is_some()),
                 active: v == current,
-                count: if v == ProjectView::Diagrams { d.list.len() } else { 0 },
+                count: match v {
+                    ProjectView::Diagrams => d.list.len(),
+                    ProjectView::Contracts => c.list.len(),
+                    _ => 0,
+                },
             })
             .collect();
+        let files = if current == ProjectView::Contracts {
+            c.list.iter().map(|f| ContractItem { rel: f.rel.clone(), name: f.name.clone(), spec: f.spec, sel: c.selected.as_deref() == Some(f.rel.as_str()) }).collect()
+        } else {
+            vec![]
+        };
         let list = if current == ProjectView::Diagrams {
             d.list.iter().map(|(n, doc)| DiagramItem { name: n.clone(), title: DiagramsPage::title_of(n, doc), sel: d.selected.as_deref() == Some(n.as_str()) && !d.creating }).collect()
         } else {
             vec![]
         };
-        (nav, list, plan_items)
+        (nav, list, files, plan_items)
     }
 }
 
@@ -276,18 +322,18 @@ impl Render for ProjectPlace {
             current = ProjectView::Plan;
         }
         // Code is its own sidebar item: no Project list beside it.
-        let (nav, diagrams, plan) = if current != ProjectView::Code {
-            let (nav, list, plan) = self.nav(window, cx);
-            (Some(nav), list, plan)
+        let (nav, diagrams, contracts, plan) = if current != ProjectView::Code {
+            let (nav, list, files, plan) = self.nav(window, cx);
+            (Some(nav), list, files, plan)
         } else {
-            (None, vec![], vec![])
+            (None, vec![], vec![], vec![])
         };
         let view = self.view(current, window, cx);
         natives::put_view("project-view", view);
         self.last = Some(current);
         let me = cx.entity().downgrade();
         jsui::surface("project", "project-place")
-            .props(Props { current: format!("{current:?}"), nav, diagrams, plan })
+            .props(Props { current: format!("{current:?}"), nav, diagrams, contracts, plan })
             .on("go", on(&me, |this, p: Go, _, cx| {
                 if let Some(v) = ProjectView::ALL.into_iter().chain([ProjectView::Code]).find(|v| format!("{v:?}") == p.view) {
                     this.go(v, cx);
@@ -301,6 +347,10 @@ impl Render for ProjectPlace {
             .on("diagram", on(&me, |this, p: Open, window, cx| {
                 let d = this.diagrams(window, cx);
                 d.update(cx, |d, cx| d.open(p.name, window, cx));
+            }))
+            .on("contract", on(&me, |this, p: OpenContract, window, cx| {
+                let c = this.contracts(window, cx);
+                c.update(cx, |c, cx| c.open(p.rel, cx));
             }))
     }
 }
