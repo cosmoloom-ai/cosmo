@@ -12,16 +12,7 @@ use cosmo_core::diagrams::{Group, Kind};
 use gpui_kit::*;
 use serde::Serialize;
 
-/// Where one kind of a "Generate" stands.
-#[derive(Clone, Debug, PartialEq)]
-pub(crate) enum ItemState {
-    Queued,
-    Generating,
-    /// Saved under this key.
-    Done(String),
-    Failed(String),
-    Cancelled,
-}
+pub(crate) use crate::pages::ask::{BatchSnap, ItemState};
 
 /// The kinds of one "Generate", made one after another in order.
 pub(crate) struct Batch {
@@ -257,45 +248,8 @@ Base them on the code and the project's requirements; never guess numbers.",
     /// Progress of a "Generate": one row per kind.
     pub(crate) fn batch_snap(&self) -> Option<BatchSnap> {
         let b = self.batch.as_ref()?;
-        let total = b.items.len();
-        let finished = b.items.iter().filter(|it| !matches!(it.1, ItemState::Queued | ItemState::Generating)).count();
-        let queued = b.items.iter().any(|it| it.1 == ItemState::Queued);
-        let items = b
-            .items
-            .iter()
-            .map(|(k, st)| {
-                let (state, status, label, color) = match st {
-                    ItemState::Queued => ("queued", "idle", t("diagrams.item_queued"), "fg3"),
-                    ItemState::Generating => ("generating", "working", t("diagrams.item_generating"), "fg2"),
-                    ItemState::Done(_) => ("done", "done", t("diagrams.item_done"), "fg2"),
-                    ItemState::Failed(_) => ("failed", "error", t("diagrams.item_failed"), "st_err"),
-                    ItemState::Cancelled => ("cancelled", "idle", t("diagrams.item_cancelled"), "fg3"),
-                };
-                BatchItem {
-                    icon: kind_icon(*k),
-                    label: t(&k.key()),
-                    state,
-                    status,
-                    state_label: label,
-                    color,
-                    error: match st {
-                        ItemState::Failed(e) => Some(e.chars().take(240).collect()),
-                        _ => None,
-                    },
-                    open: match st {
-                        ItemState::Done(key) => Some(key.clone()),
-                        _ => None,
-                    },
-                }
-            })
-            .collect();
-        Some(BatchSnap {
-            running: b.running,
-            title: if b.running { t("diagrams.batch_title") } else { t("project.diagrams") },
-            progress: tf("diagrams.batch_progress", &[("done", &finished.to_string()), ("n", &total.to_string())]),
-            can_cancel: b.running && queued && !b.cancel,
-            items,
-        })
+        let rows = b.items.iter().map(|(k, st)| (kind_icon(*k), t(&k.key()), None, st)).collect();
+        Some(crate::pages::ask::batch_snap(if b.running { t("diagrams.batch_title") } else { t("project.diagrams") }, b.running, b.cancel, rows))
     }
 
     /// The creator: kinds by group, the subject, Generate / blank / ask, and
@@ -325,27 +279,6 @@ Base them on the code and the project's requirements; never guess numbers.",
             note: self.paste_note.clone().map(|(text, err)| Note { text, err }),
         }
     }
-}
-
-#[derive(Serialize)]
-pub(crate) struct BatchItem {
-    icon: &'static str,
-    label: String,
-    state: &'static str,
-    status: &'static str,
-    state_label: String,
-    color: &'static str,
-    error: Option<String>,
-    open: Option<String>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct BatchSnap {
-    running: bool,
-    title: String,
-    progress: String,
-    can_cancel: bool,
-    items: Vec<BatchItem>,
 }
 
 #[derive(Serialize)]

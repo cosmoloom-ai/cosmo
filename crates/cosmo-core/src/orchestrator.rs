@@ -3426,6 +3426,10 @@ impl Orchestrator {
         if let Some(rules) = manifest::prompt_section(store, &format!("{}\n{}", spec.title, spec.prompt)) {
             p.push_str(&format!("\n{rules}\n"));
         }
+        // A UI task gets the designed screens as its specification.
+        if let Some(screens) = crate::screens::agent_brief(store, &format!("{}\n{}\n{}", spec.title, spec.prompt, follow_up.unwrap_or_default())) {
+            p.push_str(&format!("\n{screens}"));
+        }
         let skills = plugins::active_skills(store);
         if !skills.is_empty() {
             p.push_str("\n## Skills\nOpen and follow a skill when it fits your job:\n");

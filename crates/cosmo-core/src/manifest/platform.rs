@@ -318,13 +318,15 @@ pub fn fit_diagram(d: &mut Diagram, platforms: &[Platform], hint: Option<Platfor
 pub fn device_for(asked: Device, platforms: &[Platform]) -> Device {
     let fits = match asked {
         Device::Mobile => platforms.contains(&Platform::Mobile),
-        Device::Desktop => platforms.iter().any(|p| *p != Platform::Mobile),
+        Device::Web | Device::Desktop => platforms.iter().any(|p| *p != Platform::Mobile),
         Device::Tablet => true,
     };
     if platforms.is_empty() || fits {
         asked
     } else if platforms == [Platform::Mobile] {
         Device::Mobile
+    } else if platforms.contains(&Platform::Web) {
+        Device::Web
     } else {
         Device::Desktop
     }
@@ -435,7 +437,9 @@ mod tests {
 
     #[test]
     fn screens_are_laid_out_for_the_platform() {
-        assert_eq!(device_for(Device::Mobile, &[Platform::Web]), Device::Desktop);
+        assert_eq!(device_for(Device::Mobile, &[Platform::Web]), Device::Web);
+        assert_eq!(device_for(Device::Mobile, &[Platform::Desktop]), Device::Desktop);
+        assert_eq!(device_for(Device::Web, &[Platform::Mobile]), Device::Mobile);
         assert_eq!(device_for(Device::Desktop, &[Platform::Mobile]), Device::Mobile);
         assert_eq!(device_for(Device::Mobile, &[Platform::Web, Platform::Mobile]), Device::Mobile);
         assert_eq!(device_for(Device::Mobile, &[]), Device::Mobile);
