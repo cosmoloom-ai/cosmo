@@ -6,7 +6,7 @@
 use super::hw::{self, PIN_STUB, Side};
 use super::layout::{Rect, box_of};
 use super::nn;
-use super::route::{self, EdgeSpec, P, Route};
+use super::route::{self, EdgeSpec, Outline, P, Route};
 use super::size::{self, BODY, BODY_LH, FRAME_TOP, LAYER_W, PAD, SUB, SUB_LH, TITLE, TITLE_LH};
 use super::text::{truncate, width, wrap};
 use super::{Diagram, Edge, Kind, Node, Tri, depth, is_container, parent_map, stereo};
@@ -215,17 +215,24 @@ pub fn build(d: &Diagram, opts: &Opts) -> Scene {
     let styles: Vec<EdgeStyle> = d.edges.iter().map(|e| edge_style(d, e, crossings.get(&e.id))).collect();
     let specs: Vec<EdgeSpec> = d.edges.iter().zip(&styles).map(|(e, s)| spec_of(d, e, s)).collect();
     let rnodes: Vec<(String, Rect, bool)> = boxes.iter().map(|(id, r, f, _)| (id.clone(), *r, *f)).collect();
-    let routes = route::route_edges(&rnodes, &specs, opts.fast);
+    let mut routes = route::route_edges(&rnodes, &specs, opts.fast);
+    let by_id: HashMap<&str, &Node> = d.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    route::attach_to_outlines(&mut routes, &specs, &|id| by_id.get(id).map(|n| (box_of(n), outline(n))));
     for (i, e) in d.edges.iter().enumerate() {
         draw_edge(&mut b, e, &styles[i], &routes[i]);
+    }
+    // labels hide the lines under them but never a box: the router keeps
+    // them off the boxes, and the boxes are drawn after them all the same
+    for (i, rt) in routes.iter().enumerate() {
+        draw_label(&mut b, rt, &styles[i]);
     }
     // nodes
     for n in d.nodes.iter().filter(|n| !is_container(n)) {
         draw_node(&mut b, d, n, box_of(n), opts, &parent);
     }
-    // labels on top
+    // arrow heads and multiplicities last, so a box never hides where an edge ends
     for (i, rt) in routes.iter().enumerate() {
-        draw_label(&mut b, rt, &styles[i]);
+        draw_ends(&mut b, &styles[i], rt);
     }
     // a model's summary card above the drawing
     if d.kind() == Kind::NnArchitecture && (d.model.is_some() || d.nodes.iter().any(|n| matches!(n.node_type.as_str(), "layer" | "block"))) {
@@ -484,7 +491,6 @@ fn draw_edge(b: &mut B, e: &Edge, st: &EdgeStyle, rt: &Route) {
         return;
     }
     let _ = e;
-    let bg = ink(Ink::Bg);
     // shorten the line where a head sits so it does not poke through
     let mut pts = rt.pts.clone();
     let back = |h: Head| match h {
@@ -508,6 +514,14 @@ fn draw_edge(b: &mut B, e: &Edge, st: &EdgeStyle, rt: &Route) {
     } else {
         b.path(vec![Seg::Move(pts[0]), Seg::Cubic(pts[1], pts[2], pts[3])], None, Some(st.stroke));
     }
+}
+
+/// Arrow heads / end marks and the multiplicities just outside the ends.
+fn draw_ends(b: &mut B, st: &EdgeStyle, rt: &Route) {
+    if rt.pts.len() < 2 {
+        return;
+    }
+    let bg = ink(Ink::Bg);
     let n = rt.pts.len();
     let end_dir = if rt.curve {
         let (a, c) = (rt.pts[2], rt.pts[3]);
@@ -550,6 +564,17 @@ fn draw_label(b: &mut B, rt: &Route, st: &EdgeStyle) {
 }
 
 // ---- nodes --------------------------------------------------------------------
+
+/// The outline a node is drawn with (where edges meet it).
+pub fn outline(n: &Node) -> Outline {
+    match n.node_type.as_str() {
+        "merge" | "choice" | "decision" => Outline::Diamond,
+        "initial" | "final" | "usecase" | "process" => Outline::Ellipse,
+        "start" | "end" => Outline::Pill,
+        "api-gateway" => Outline::Hexagon(20.),
+        _ => Outline::Rect,
+    }
+}
 
 fn internal(d: &Diagram, n: &Node) -> bool {
     matches!(d.kind(), Kind::C4Context | Kind::C4Container | Kind::C4Component | Kind::HighLevel | Kind::Microservice | Kind::UmlDeployment)

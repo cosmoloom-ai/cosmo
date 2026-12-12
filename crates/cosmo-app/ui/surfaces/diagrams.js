@@ -107,8 +107,8 @@ export default class Diagrams extends Surface {
     let add = col().child(this.tool("t-add", "square", t("diagrams.add"), this.menu === "add", p).on_click((_e, cx) => toggleMenu(this, "add", cx)));
     if (this.menu === "add") add = add.child(viewMenu(this, cx, "add", e.add_types.map((a) => menuRow(`add-${a.type}`, a.icon, a.label, th.colors).on_click(pick(this, () => this.emit("add_node", { type: a.type })))), 200, th));
     const strip = this.floating(col().p(4).gap(2), p, th)
-      .child(this.tool("t-select", "mouse-pointer-2", `${t("diagrams.tool_select")} · V`, e.tool === "select", p).on_click(() => this.emit("tool", { tool: "select" })))
-      .child(this.tool("t-hand", "hand", `${t("diagrams.tool_hand")} · H`, e.tool === "hand", p).on_click(() => this.emit("tool", { tool: "hand" })))
+      .child(this.tool("t-select", "mouse-pointer-2", `${t("diagrams.tool_select_tip")} · V`, e.tool === "select", p).on_click(() => this.emit("tool", { tool: "select" })))
+      .child(this.tool("t-hand", "hand", `${t("diagrams.tool_hand_tip")} · H`, e.tool === "hand", p).on_click(() => this.emit("tool", { tool: "hand" })))
       .child(add)
       .child(this.tool("t-connect", "spline", `${t("diagrams.connect")} · C`, e.tool === "connect", p).on_click(() => this.emit("tool", { tool: e.tool === "connect" ? "select" : "connect" })))
       .when(e.seq, (d) => d.child(this.tool("t-message", "move-right", t("diagrams.add_message"), false, p).on_click(() => this.emit("add_message"))))
@@ -118,7 +118,7 @@ export default class Diagrams extends Surface {
       .child(this.tool("t-undo", "undo-2", `${t("diagrams.undo")} · Ctrl Z`, false, p).when(!e.can_undo, (d) => d.opacity(0.4)).on_click(() => this.emit("undo")));
     const pill = this.floating(row().h(36).px(4).gap(2), p, th)
       .child(iconButton("z-out", "minus", t("diagrams.zoom_out"), 28, 14, p).on_click(() => this.emit("zoom", { by: "out" })))
-      .child(hit("z-reset").w(48).text_center().text_size(12).font_family(th.fonts.mono).text_color(p.fg2).cursor_pointer().child(e.zoom).on_click(() => this.emit("zoom", { by: "reset" })))
+      .child(hit("z-reset").w(48).text_center().text_size(12).font_family(th.fonts.mono).text_color(p.fg2).cursor_pointer().tooltip(t("diagrams.zoom_tip")).child(e.zoom).on_click(() => this.emit("zoom", { by: "reset" })))
       .child(iconButton("z-in", "plus", t("diagrams.zoom_in"), 28, 14, p).on_click(() => this.emit("zoom", { by: "in" })))
       .child(div().w(1).h(18).mx(2).bg(p.line))
       .child(iconButton("z-fit", "scan", t("diagrams.fit"), 28, 14, p).on_click(() => this.emit("zoom", { by: "fit" })));

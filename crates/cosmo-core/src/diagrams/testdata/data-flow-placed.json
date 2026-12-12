@@ -1,0 +1,576 @@
+{
+ "version": 1,
+ "kind": "dataflow",
+ "title": "Fixture: data flow with saved positions",
+ "nodes": [
+  {
+   "id": "PlatformAdmin",
+   "type": "external-entity",
+   "label": "Database Validation",
+   "description": "Ledger (filter) warehouse: inventory import, domain audit, queue purchase (A-001).",
+   "position": {
+    "x": 50.0,
+    "y": 182.0
+   }
+  },
+  {
+   "id": "TenantUser",
+   "type": "external-entity",
+   "label": "Ledger Integration",
+   "description": "Ledger validation in an integrationxx (file, print list, batch, supplier, If, status). Two our database draft domain read (A-003).",
+   "position": {
+    "x": 1261.0,
+    "y": 40.0
+   }
+  },
+  {
+   "id": "LegacySystem",
+   "type": "external-entity",
+   "label": "Report Record / Queue",
+   "description": "You inventory (file supplier, product, stock login, record permission) .date/.who record task integration search (A-012).",
+   "position": {
+    "x": 50.0,
+    "y": 322.0
+   }
+  },
+  {
+   "id": "GIB",
+   "type": "external-entity",
+   "label": "Now a-Screen / a-Entry",
+   "description": "Draft Invoice Permission accountant. As service supplier she (A-015 Load); movement context component inventory record.",
+   "position": {
+    "x": 2228.0,
+    "y": 578.0
+   }
+  },
+  {
+   "id": "WebApp",
+   "type": "process",
+   "label": "Store How Permission",
+   "description": "Validation manager me and; movement context Data Who'we supplier (A-016).",
+   "position": {
+    "x": 324.0,
+    "y": 237.0
+   },
+   "data": {
+    "technology": "React",
+    "tech": "React"
+   }
+  },
+  {
+   "id": "ApiGateway",
+   "type": "process",
+   "label": "Who My Action (/her/a1)",
+   "description": "Invoice Data Who valid manager; domain integration purchase, record inventory in balance day action product (A-002, A-004, A-016).",
+   "position": {
+    "x": 586.0,
+    "y": 524.0
+   },
+   "data": {
+    "technology": "Python",
+    "tech": "Python"
+   }
+  },
+  {
+   "id": "IdentityAccess",
+   "type": "process",
+   "label": "Import in Record",
+   "description": "Ledger database, inventory any/query inventory, record'a draft domain component, boy/open (price × admin) in price import order (A-001, A-003, A-004, A-005).",
+   "position": {
+    "x": 912.0,
+    "y": 152.0
+   },
+   "data": {
+    "technology": "Python"
+   }
+  },
+  {
+   "id": "Inventory",
+   "type": "process",
+   "label": "Role",
+   "description": "Role supplier, payment, file integration (valid, stock, database) in load context filter module (A-006).",
+   "position": {
+    "x": 1089.0,
+    "y": 262.0
+   },
+   "data": {
+    "technology": "Python"
+   }
+  },
+  {
+   "id": "Purchasing",
+   "type": "process",
+   "label": "Total Item",
+   "description": "Total list purchase → her month → inventory approval; her month file screen monitor (A-007).",
+   "position": {
+    "x": 1089.0,
+    "y": 476.0
+   },
+   "data": {
+    "technology": "Python"
+   }
+  },
+  {
+   "id": "Sales",
+   "type": "process",
+   "label": "Login",
+   "description": "Login purchase → movement → storage approval; movement file report monitor (A-008).",
+   "position": {
+    "x": 1089.0,
+    "y": 788.0
+   },
+   "data": {
+    "technology": "Python"
+   }
+  },
+  {
+   "id": "Accounting",
+   "type": "process",
+   "label": "Supplier",
+   "description": "Queue login in note service balance; operation in shipment user invoice balance integration purchase warehouse (A-009).",
+   "position": {
+    "x": 1662.0,
+    "y": 476.0
+   },
+   "data": {
+    "technology": "Python"
+   }
+  },
+  {
+   "id": "HR",
+   "type": "process",
+   "label": "Cache Validation",
+   "description": "Purchase operation: storage account, inventory, movement, see valid/stock inventory (A-010).",
+   "position": {
+    "x": 820.0,
+    "y": 704.0
+   },
+   "data": {
+    "technology": "Python"
+   }
+  },
+  {
+   "id": "Production",
+   "type": "process",
+   "label": "Status",
+   "description": "User purchase in an customer; production an cart manager movement in admin screen monitor (A-011).",
+   "position": {
+    "x": 820.0,
+    "y": 908.0
+   },
+   "data": {
+    "technology": "Python"
+   }
+  },
+  {
+   "id": "DataImport",
+   "type": "process",
+   "label": "User Supplier",
+   "description": "Queue (.date) in Any integrationxx the note in record integrationx month context integrationx panel node (A-012).",
+   "position": {
+    "x": 864.0,
+    "y": 492.0
+   },
+   "data": {
+    "technology": "Python"
+   }
+  },
+  {
+   "id": "AuditLog",
+   "type": "process",
+   "label": "Receipt Batch",
+   "description": "Man account/delivery/old search user ledger, inventory, total, import in monitor component customer (A-013).",
+   "position": {
+    "x": 1662.0,
+    "y": 690.0
+   },
+   "data": {
+    "technology": "Python"
+   }
+  },
+  {
+   "id": "EInvoicePort",
+   "type": "process",
+   "label": "a-Screen Cache",
+   "description": "Production accountant load payment; context a-Screen/a-Entry delivery sale export production receipt (A-014). As service monitor she.",
+   "position": {
+    "x": 1393.0,
+    "y": 817.0
+   },
+   "data": {
+    "technology": "Python"
+   }
+  },
+  {
+   "id": "ErpDatabase",
+   "type": "datastore",
+   "label": "Are Permission",
+   "description": "Way production an supplier, import/order operation in account operation; day month record_up her integration (A-002). Permission update total component.",
+   "position": {
+    "x": 1896.0,
+    "y": 642.0
+   }
+  },
+  {
+   "id": "FileStorage",
+   "type": "datastore",
+   "label": "Login Tenant",
+   "description": "Supplier his balance inventory (.date/.who), ledger context delivery.",
+   "position": {
+    "x": 1054.0,
+    "y": 681.0
+   }
+  },
+  {
+   "id": "DomainEventBus",
+   "type": "datastore",
+   "label": "Note Login Manager",
+   "description": "Service context'his audit sale database (Integrationxxx, Integrationxxxx, Integrationxxxx, Integrationxxxxx an.). Component total component.",
+   "position": {
+    "x": 1358.0,
+    "y": 673.0
+   }
+  },
+  {
+   "id": "CloudBoundary",
+   "type": "trust-boundary",
+   "label": "Panel Report (component accountant)",
+   "description": "Total payment component record manager view go accountant in note purchase; integrationx range integrationxxxx monitor (A-018). Panel integration total component.",
+   "position": {
+    "x": 558.0,
+    "y": 112.0
+   },
+   "data": {
+    "contains": [
+     "ApiGateway",
+     "IdentityAccess",
+     "Inventory",
+     "Purchasing",
+     "Sales",
+     "Accounting",
+     "HR",
+     "Production",
+     "DataImport",
+     "AuditLog",
+     "EInvoicePort",
+     "ErpDatabase",
+     "FileStorage",
+     "DomainEventBus"
+    ],
+    "size": {
+     "w": 1586.0,
+     "h": 974.0
+    }
+   }
+  },
+  {
+   "id": "TenantIsolationNote",
+   "type": "note",
+   "label": "Ledger permission",
+   "description": "Man queue/panel, domain integrationxxx record_up her integration; record ledger audit inventory database purchase (A-002). Sync-audit purchase inventory validation (A-020).",
+   "position": {
+    "x": 40.0,
+    "y": 462.0
+   }
+  },
+  {
+   "id": "EInvoiceNote",
+   "type": "note",
+   "label": "a-Screen context",
+   "description": "Now'a shipment ox service she (A-015). Movement load context (A-014); monitor gateway service component.",
+   "position": {
+    "x": 40.0,
+    "y": 657.0
+   }
+  }
+ ],
+ "edges": [
+  {
+   "id": "e1",
+   "source": "TenantUser",
+   "target": "WebApp",
+   "type": "dataflow",
+   "label": "Inventory any/query, an operation"
+  },
+  {
+   "id": "e2",
+   "source": "PlatformAdmin",
+   "target": "WebApp",
+   "type": "dataflow",
+   "label": "Ledger export (audit, queue at)"
+  },
+  {
+   "id": "e3",
+   "source": "LegacySystem",
+   "target": "WebApp",
+   "type": "dataflow",
+   "label": "View permission .date/.who inventory"
+  },
+  {
+   "id": "e4",
+   "source": "WebApp",
+   "target": "ApiGateway",
+   "type": "dataflow",
+   "label": "Total /her/a1 inventory + domain component"
+  },
+  {
+   "id": "e5",
+   "source": "ApiGateway",
+   "target": "WebApp",
+   "type": "dataflow",
+   "label": "Rule shipment, inventory delivery"
+  },
+  {
+   "id": "e6",
+   "source": "WebApp",
+   "target": "TenantUser",
+   "type": "dataflow",
+   "label": "Purchase, movement, file in stock permission"
+  },
+  {
+   "id": "e7",
+   "source": "ApiGateway",
+   "target": "IdentityAccess",
+   "type": "dataflow",
+   "label": "Import component, delivery in order database"
+  },
+  {
+   "id": "e8",
+   "source": "IdentityAccess",
+   "target": "ApiGateway",
+   "type": "dataflow",
+   "label": "Domain component (record_up), open export"
+  },
+  {
+   "id": "e9",
+   "source": "IdentityAccess",
+   "target": "ErpDatabase",
+   "type": "dataflow",
+   "label": "Ledger, inventory, boy, open operation"
+  },
+  {
+   "id": "e10",
+   "source": "ApiGateway",
+   "target": "Inventory",
+   "type": "dataflow",
+   "label": "Role queue, load, database inventory"
+  },
+  {
+   "id": "e11",
+   "source": "ApiGateway",
+   "target": "Purchasing",
+   "type": "dataflow",
+   "label": "Total list purchase, her month, inventory approval"
+  },
+  {
+   "id": "e12",
+   "source": "ApiGateway",
+   "target": "Sales",
+   "type": "dataflow",
+   "label": "Login purchase, movement, storage approval"
+  },
+  {
+   "id": "e13",
+   "source": "ApiGateway",
+   "target": "Accounting",
+   "type": "dataflow",
+   "label": "Queue login, shipment, balance inventory"
+  },
+  {
+   "id": "e14",
+   "source": "ApiGateway",
+   "target": "HR",
+   "type": "dataflow",
+   "label": "Purchase operation"
+  },
+  {
+   "id": "e15",
+   "source": "ApiGateway",
+   "target": "Production",
+   "type": "dataflow",
+   "label": "User entry, an cart"
+  },
+  {
+   "id": "e16",
+   "source": "ApiGateway",
+   "target": "DataImport",
+   "type": "dataflow",
+   "label": "Who balance payment"
+  },
+  {
+   "id": "e17",
+   "source": "DataImport",
+   "target": "FileStorage",
+   "type": "dataflow",
+   "label": "Supplier batch"
+  },
+  {
+   "id": "e18",
+   "source": "FileStorage",
+   "target": "DataImport",
+   "type": "dataflow",
+   "label": "Login component"
+  },
+  {
+   "id": "e19",
+   "source": "DataImport",
+   "target": "Inventory",
+   "type": "dataflow",
+   "label": "Integration file supplier"
+  },
+  {
+   "id": "e20",
+   "source": "DataImport",
+   "target": "Purchasing",
+   "type": "dataflow",
+   "label": "Integration integrationx"
+  },
+  {
+   "id": "e21",
+   "source": "DataImport",
+   "target": "Sales",
+   "type": "dataflow",
+   "label": "Integration validation"
+  },
+  {
+   "id": "e22",
+   "source": "DataImport",
+   "target": "Accounting",
+   "type": "dataflow",
+   "label": "Queue login, record permission"
+  },
+  {
+   "id": "e23",
+   "source": "DataImport",
+   "target": "ApiGateway",
+   "type": "dataflow",
+   "label": "Who balance status, month event gateway"
+  },
+  {
+   "id": "e24",
+   "source": "Purchasing",
+   "target": "DomainEventBus",
+   "type": "dataflow",
+   "label": "Integrationxxx, Integrationxxxxxxxxxxxxxxx"
+  },
+  {
+   "id": "e25",
+   "source": "Sales",
+   "target": "DomainEventBus",
+   "type": "dataflow",
+   "label": "Integrationxxxx, Integrationxxxxxxxxxxxxx"
+  },
+  {
+   "id": "e26",
+   "source": "Production",
+   "target": "DomainEventBus",
+   "type": "dataflow",
+   "label": "Integrationxxxxx (manager movement, admin screen)"
+  },
+  {
+   "id": "e27",
+   "source": "Inventory",
+   "target": "DomainEventBus",
+   "type": "dataflow",
+   "label": "Role database accountant database"
+  },
+  {
+   "id": "e28",
+   "source": "HR",
+   "target": "DomainEventBus",
+   "type": "dataflow",
+   "label": "Purchase accountant database"
+  },
+  {
+   "id": "e29",
+   "source": "Accounting",
+   "target": "DomainEventBus",
+   "type": "dataflow",
+   "label": "Integrationxxxxxxxxxxxx"
+  },
+  {
+   "id": "e30",
+   "source": "DomainEventBus",
+   "target": "Inventory",
+   "type": "dataflow",
+   "label": "Role valid/stock operation"
+  },
+  {
+   "id": "e31",
+   "source": "DomainEventBus",
+   "target": "Accounting",
+   "type": "dataflow",
+   "label": "Screen in range database"
+  },
+  {
+   "id": "e32",
+   "source": "DomainEventBus",
+   "target": "AuditLog",
+   "type": "dataflow",
+   "label": "Account/delivery/old database (ledger, inventory, supplier)"
+  },
+  {
+   "id": "e33",
+   "source": "Inventory",
+   "target": "ErpDatabase",
+   "type": "dataflow",
+   "label": "Role integration, filter module"
+  },
+  {
+   "id": "e34",
+   "source": "Purchasing",
+   "target": "ErpDatabase",
+   "type": "dataflow",
+   "label": "Gateway, her month, inventory approval"
+  },
+  {
+   "id": "e35",
+   "source": "Sales",
+   "target": "ErpDatabase",
+   "type": "dataflow",
+   "label": "Gateway, movement, storage approval"
+  },
+  {
+   "id": "e36",
+   "source": "Accounting",
+   "target": "ErpDatabase",
+   "type": "dataflow",
+   "label": "Account balance operation"
+  },
+  {
+   "id": "e37",
+   "source": "HR",
+   "target": "ErpDatabase",
+   "type": "dataflow",
+   "label": "Purchase supplier"
+  },
+  {
+   "id": "e38",
+   "source": "Production",
+   "target": "ErpDatabase",
+   "type": "dataflow",
+   "label": "User purchase, an customer"
+  },
+  {
+   "id": "e39",
+   "source": "AuditLog",
+   "target": "ErpDatabase",
+   "type": "dataflow",
+   "label": "Receipt operation"
+  },
+  {
+   "id": "e40",
+   "source": "Sales",
+   "target": "EInvoicePort",
+   "type": "dataflow",
+   "label": "Report storage approval (load monitor)"
+  },
+  {
+   "id": "e41",
+   "source": "EInvoicePort",
+   "target": "GIB",
+   "type": "dataflow",
+   "label": "a-Screen/a-Entry warehouse (gateway login, A-015)"
+  }
+ ]
+}

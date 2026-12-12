@@ -1,0 +1,391 @@
+{
+ "version": 1,
+ "kind": "ux-flow",
+ "title": "Fixture: user flow",
+ "nodes": [
+  {
+   "id": "Start",
+   "type": "start",
+   "label": "Validation my",
+   "description": "Inventory Store out integrationx validation read."
+  },
+  {
+   "id": "LoginScreen",
+   "type": "screen",
+   "label": "Price",
+   "description": "Inventory any in search her valid. Domain component how our database purchase (A-003)."
+  },
+  {
+   "id": "CheckCredentials",
+   "type": "decision",
+   "label": "Import component gateway he?",
+   "description": "Who import integration purchase in database draft domain component audit."
+  },
+  {
+   "id": "CheckUserKind",
+   "type": "decision",
+   "label": "Database validation he?",
+   "description": "Database validation ledger accountant, ledger integrationxx the record approval."
+  },
+  {
+   "id": "TenantManagementScreen",
+   "type": "screen",
+   "label": "Ledger Database",
+   "description": "Database validation production (validation) shipment in service."
+  },
+  {
+   "id": "CreateTenant",
+   "type": "action",
+   "label": "Ledger account",
+   "description": "Inventory integration, domain audit in queue integration item filter integration (A-001)."
+  },
+  {
+   "id": "DashboardScreen",
+   "type": "screen",
+   "label": "You Admin",
+   "description": "Ledger integrationx price ledger. Way account permission warehouse permission (A-002)."
+  },
+  {
+   "id": "CheckPermission",
+   "type": "decision",
+   "label": "Cache/event service see by?",
+   "description": "She receipt order database: price in event context operation, account, delivery, old, report (A-004). Node, user in inventory inventory at inventory (A-005)."
+  },
+  {
+   "id": "RolesScreen",
+   "type": "screen",
+   "label": "Tenant in Customer",
+   "description": "Ledger validation account open database record purchase in integrationxx load (A-004, A-005)."
+  },
+  {
+   "id": "InventoryScreen",
+   "type": "screen",
+   "label": "Role",
+   "description": "Role supplier, payment, file integration (valid, stock, database) in load context filter module (A-006)."
+  },
+  {
+   "id": "PurchaseOrderScreen",
+   "type": "screen",
+   "label": "Total Item Purchase",
+   "description": "Integration print list purchase inventory in supplier (A-007)."
+  },
+  {
+   "id": "GoodsReceipt",
+   "type": "action",
+   "label": "Get month export",
+   "description": "Get month, record file valid accountant purchase warehouse (A-007)."
+  },
+  {
+   "id": "SupplierInvoiceScreen",
+   "type": "screen",
+   "label": "Read Approval",
+   "description": "Get report draft inventory approval screen (A-007)."
+  },
+  {
+   "id": "SalesOrderScreen",
+   "type": "screen",
+   "label": "Login Purchase",
+   "description": "Monitor batch purchase inventory in supplier (A-008)."
+  },
+  {
+   "id": "Delivery",
+   "type": "action",
+   "label": "Movement (supplier) export",
+   "description": "Movement, record file stock accountant purchase warehouse (A-008)."
+  },
+  {
+   "id": "CustomerInvoiceScreen",
+   "type": "screen",
+   "label": "Login Approval",
+   "description": "Inventory draft storage approval inventory (A-008)."
+  },
+  {
+   "id": "PostJournalEntry",
+   "type": "action",
+   "label": "Service event purchase update",
+   "description": "Read approval, batch approval in shipment user invoice note service balance event record (A-009)."
+  },
+  {
+   "id": "AccountingScreen",
+   "type": "screen",
+   "label": "Supplier",
+   "description": "Queue login, balance monitor in shipment (A-009)."
+  },
+  {
+   "id": "HrScreen",
+   "type": "screen",
+   "label": "Cache Validation",
+   "description": "Purchase storage component, inventory, movement, see valid in stock inventory (A-010)."
+  },
+  {
+   "id": "ProductionScreen",
+   "type": "screen",
+   "label": "Status",
+   "description": "User purchase in an customer. Or cart integrationx manager price manager, admin order search (A-011)."
+  },
+  {
+   "id": "ImportScreen",
+   "type": "screen",
+   "label": "User Supplier (Queue/Any)",
+   "description": "Role supplier, product, stock login in record permission .date item Any integration supplier (A-012)."
+  },
+  {
+   "id": "ValidateImport",
+   "type": "decision",
+   "label": "Way supplier gateway he?",
+   "description": "Store context inventory gateway. Ledger supplier integration validation (A-012)."
+  },
+  {
+   "id": "Logout",
+   "type": "end",
+   "label": "Payment stock",
+   "description": "Domain component purchase payment."
+  },
+  {
+   "id": "EInvoiceNote",
+   "type": "note",
+   "label": "a-Screen / a-Entry – context",
+   "description": "Screen integrationx Now'a shipment ox service she (A-015). Shipment, production purchase load payment record permission (A-014). Gateway integrationx ox store our 'Update' owner gateway."
+  }
+ ],
+ "edges": [
+  {
+   "id": "e1",
+   "source": "Start",
+   "target": "LoginScreen",
+   "type": "navigate",
+   "label": "Is"
+  },
+  {
+   "id": "e2",
+   "source": "LoginScreen",
+   "target": "CheckCredentials",
+   "type": "navigate",
+   "label": "Price two"
+  },
+  {
+   "id": "e3",
+   "source": "CheckCredentials",
+   "target": "LoginScreen",
+   "type": "navigate",
+   "label": "Entry – edit import"
+  },
+  {
+   "id": "e4",
+   "source": "CheckCredentials",
+   "target": "CheckUserKind",
+   "type": "navigate",
+   "label": "Code"
+  },
+  {
+   "id": "e5",
+   "source": "CheckUserKind",
+   "target": "TenantManagementScreen",
+   "type": "navigate",
+   "label": "Database validation"
+  },
+  {
+   "id": "e6",
+   "source": "TenantManagementScreen",
+   "target": "CreateTenant",
+   "type": "navigate",
+   "label": "Date ledger"
+  },
+  {
+   "id": "e7",
+   "source": "CreateTenant",
+   "target": "TenantManagementScreen",
+   "type": "navigate",
+   "label": "Accountant"
+  },
+  {
+   "id": "e8",
+   "source": "CheckUserKind",
+   "target": "DashboardScreen",
+   "type": "navigate",
+   "label": "Ledger integration"
+  },
+  {
+   "id": "e9",
+   "source": "DashboardScreen",
+   "target": "CheckPermission",
+   "type": "navigate",
+   "label": "Cache boy"
+  },
+  {
+   "id": "e10",
+   "source": "CheckPermission",
+   "target": "DashboardScreen",
+   "type": "navigate",
+   "label": "Entry – shipment record storage"
+  },
+  {
+   "id": "e11",
+   "source": "CheckPermission",
+   "target": "RolesScreen",
+   "type": "navigate",
+   "label": "Gateway"
+  },
+  {
+   "id": "e12",
+   "source": "CheckPermission",
+   "target": "InventoryScreen",
+   "type": "navigate",
+   "label": "Role"
+  },
+  {
+   "id": "e13",
+   "source": "CheckPermission",
+   "target": "PurchaseOrderScreen",
+   "type": "navigate",
+   "label": "Total list"
+  },
+  {
+   "id": "e14",
+   "source": "CheckPermission",
+   "target": "SalesOrderScreen",
+   "type": "navigate",
+   "label": "Login"
+  },
+  {
+   "id": "e15",
+   "source": "CheckPermission",
+   "target": "AccountingScreen",
+   "type": "navigate",
+   "label": "Supplier"
+  },
+  {
+   "id": "e16",
+   "source": "CheckPermission",
+   "target": "HrScreen",
+   "type": "navigate",
+   "label": "If"
+  },
+  {
+   "id": "e17",
+   "source": "CheckPermission",
+   "target": "ProductionScreen",
+   "type": "navigate",
+   "label": "Status"
+  },
+  {
+   "id": "e18",
+   "source": "CheckPermission",
+   "target": "ImportScreen",
+   "type": "navigate",
+   "label": "User supplier"
+  },
+  {
+   "id": "e19",
+   "source": "PurchaseOrderScreen",
+   "target": "GoodsReceipt",
+   "type": "navigate",
+   "label": "Get month"
+  },
+  {
+   "id": "e20",
+   "source": "GoodsReceipt",
+   "target": "InventoryScreen",
+   "type": "navigate",
+   "label": "Role screen module"
+  },
+  {
+   "id": "e21",
+   "source": "GoodsReceipt",
+   "target": "SupplierInvoiceScreen",
+   "type": "navigate",
+   "label": "Integrationx"
+  },
+  {
+   "id": "e22",
+   "source": "SupplierInvoiceScreen",
+   "target": "PostJournalEntry",
+   "type": "navigate",
+   "label": "Database export"
+  },
+  {
+   "id": "e23",
+   "source": "SalesOrderScreen",
+   "target": "Delivery",
+   "type": "navigate",
+   "label": "Filter to"
+  },
+  {
+   "id": "e24",
+   "source": "Delivery",
+   "target": "InventoryScreen",
+   "type": "navigate",
+   "label": "Role report module"
+  },
+  {
+   "id": "e25",
+   "source": "Delivery",
+   "target": "CustomerInvoiceScreen",
+   "type": "navigate",
+   "label": "Integrationx"
+  },
+  {
+   "id": "e26",
+   "source": "CustomerInvoiceScreen",
+   "target": "PostJournalEntry",
+   "type": "navigate",
+   "label": "Database export"
+  },
+  {
+   "id": "e27",
+   "source": "PostJournalEntry",
+   "target": "AccountingScreen",
+   "type": "navigate",
+   "label": "Operation operation"
+  },
+  {
+   "id": "e28",
+   "source": "ProductionScreen",
+   "target": "InventoryScreen",
+   "type": "navigate",
+   "label": "Or report gateway – manager report, admin screen"
+  },
+  {
+   "id": "e29",
+   "source": "ImportScreen",
+   "target": "ValidateImport",
+   "type": "navigate",
+   "label": "Login total"
+  },
+  {
+   "id": "e30",
+   "source": "ValidateImport",
+   "target": "ImportScreen",
+   "type": "navigate",
+   "label": "Entry – ledger component search"
+  },
+  {
+   "id": "e31",
+   "source": "ValidateImport",
+   "target": "DashboardScreen",
+   "type": "navigate",
+   "label": "Code – his warehouse"
+  },
+  {
+   "id": "e32",
+   "source": "RolesScreen",
+   "target": "DashboardScreen",
+   "type": "navigate",
+   "label": "File"
+  },
+  {
+   "id": "e33",
+   "source": "DashboardScreen",
+   "target": "Logout",
+   "type": "navigate",
+   "label": "Queue"
+  },
+  {
+   "id": "e34",
+   "source": "TenantManagementScreen",
+   "target": "Logout",
+   "type": "navigate",
+   "label": "Queue"
+  }
+ ]
+}

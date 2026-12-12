@@ -121,20 +121,21 @@ pub fn layered(sizes: &[Size], links: &[Link], horizontal: bool, sp: Spacing) ->
     let mut is_dummy = vec![false; n];
     let mut up: Vec<Vec<usize>> = vec![vec![]; n];
     let mut down: Vec<Vec<usize>> = vec![vec![]; n];
-    let mut label_gap = vec![0f32; ranks];
+    // labels (main-axis room, cross-axis room) of the edges through each gap between ranks
+    let mut in_gap: Vec<Vec<(f32, f32)>> = vec![vec![]; ranks];
     let label_of: HashMap<(usize, usize), (f32, f32)> = links.iter().map(|l| ((l.a, l.b), l.label)).chain(links.iter().map(|l| ((l.b, l.a), l.label))).collect();
     for &(a, b) in &dag {
         let (ra, rb) = (rank[a], rank[b]);
-        let lab = label_of.get(&(a, b)).copied().unwrap_or((0., 0.));
-        let need = if horizontal { lab.0 } else { lab.1 };
+        let lab = label_of.get(&(a, b)).copied().map(|(w, h)| if horizontal { (w, h) } else { (h, w) }).unwrap_or((0., 0.));
         let gap_at = ra + (rb - ra) / 2 - if (rb - ra) % 2 == 0 && rb - ra > 1 { 1 } else { 0 };
-        if need > 0. && gap_at < ranks {
-            label_gap[gap_at] = label_gap[gap_at].max(need);
+        if gap_at < ranks {
+            in_gap[gap_at].push(lab);
         }
         let mut prev = a;
         for r in ra + 1..rb {
             let id = csize.len();
-            csize.push(10.);
+            // a long edge's label sits about halfway down: room beside its neighbours
+            csize.push(if r == (ra + rb) / 2 && lab.1 > 0. { lab.1.max(10.) } else { 10. });
             msize.push(0.);
             node_rank.push(r);
             is_dummy.push(true);
@@ -282,7 +283,27 @@ pub fn layered(sizes: &[Size], links: &[Link], horizontal: bool, sp: Spacing) ->
             place(l, &desired, &mut x);
         }
     }
-    // 6. main axis: one band per rank
+    // 6. room for labels: the labels of the edges through a gap sit side by
+    // side across it, in as many rows as their total width needs; the lines
+    // through it get a little room each as well
+    let mut label_gap = vec![0f32; ranks];
+    for r in 0..ranks.saturating_sub(1) {
+        let labs: Vec<(f32, f32)> = in_gap[r].iter().copied().filter(|l| l.0 > 0.).collect();
+        let lines = in_gap[r].len() as f32;
+        let mut need = (lines - 1.).max(0.) * 4.;
+        if let Some(tallest) = labs.iter().map(|l| l.0).reduce(f32::max) {
+            let span = |r: usize| -> (f32, f32) {
+                layers[r].iter().filter(|&&v| !is_dummy[v]).fold((f32::MAX, f32::MIN), |acc, &v| (acc.0.min(x[v] - csize[v] / 2.), acc.1.max(x[v] + csize[v] / 2.)))
+            };
+            let (a, b) = (span(r), span(r + 1));
+            let width = (a.1.max(b.1) - a.0.min(b.0)).max(200.);
+            let total: f32 = labs.iter().map(|l| l.1 + 16.).sum();
+            let rows = (total / width).ceil().clamp(1., 4.);
+            need += tallest * rows;
+        }
+        label_gap[r] = need.min(if horizontal { 420. } else { 160. });
+    }
+    // 7. main axis: one band per rank
     let mut band = vec![0f32; ranks];
     for v in 0..total {
         band[node_rank[v]] = band[node_rank[v]].max(msize[v]);
@@ -399,13 +420,12 @@ pub fn layout(d: &Diagram, horizontal: bool) -> Diagram {
     let nn = d.kind() == Kind::NnArchitecture;
     let hw = d.kind().is_hardware();
     let sp = Spacing { nodesep: if nn { 48. } else if hw { 70. } else { 64. }, ranksep: if nn { 34. } else if hw { 130. } else { 84. } };
-    let reserve = d.edges.len() as f32 <= d.nodes.len() as f32 * 1.5;
     let edges: Vec<(String, String, (f32, f32))> = d
         .edges
         .iter()
         .filter(|e| ranks_by(d, e))
         .map(|e| {
-            let lab = edge_label_text(d, e).filter(|_| reserve).map(|t| label_size(&t)).map(|(w, h)| (w + 12., h + 8.)).unwrap_or((0., 0.));
+            let lab = edge_label_text(d, e).map(|t| label_size(&t)).map(|(w, h)| (w + 12., h + 8.)).unwrap_or((0., 0.));
             (e.source.clone(), e.target.clone(), lab)
         })
         .collect();
