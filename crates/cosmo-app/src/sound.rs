@@ -223,6 +223,7 @@ mod external {
     }
 
     /// Tries `(program, args)` in turn until one plays `file`.
+    #[cfg_attr(target_os = "macos", allow(dead_code))]
     pub fn first_that_plays(candidates: &[(&str, Vec<String>)], file: &Path) -> Result<(), String> {
         let mut tried = Vec::new();
         for (program, args) in candidates {
