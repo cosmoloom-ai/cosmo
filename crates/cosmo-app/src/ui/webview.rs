@@ -268,9 +268,11 @@ impl WebPane {
     /// outside GPUI updates (see [`Parent`]), then
     /// [`register`](Self::register) it.
     #[cfg(any(windows, target_os = "macos"))]
-    pub fn browse(parent: Parent, url: &str, on: impl Fn(WebEvent) + 'static, background: Hsla) -> anyhow::Result<Rc<Self>> {
-        let rgba = background.to_rgb();
-        let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
+    ///
+    /// No background colour is given: with one, wry turns the page's own
+    /// background off (on macOS), and a page that sets none would show the
+    /// app through it. Pages stay white underneath, as in any browser.
+    pub fn browse(parent: Parent, url: &str, on: impl Fn(WebEvent) + 'static) -> anyhow::Result<Rc<Self>> {
         let on = Rc::new(on);
         let (nav, load, title, popup) = (on.clone(), on.clone(), on.clone(), on);
         let view = wry::WebViewBuilder::new()
@@ -292,7 +294,6 @@ impl WebPane {
                 popup(WebEvent::Popup(to));
                 wry::NewWindowResponse::Deny
             })
-            .with_background_color((byte(rgba.r), byte(rgba.g), byte(rgba.b), 255))
             .with_visible(false)
             .with_focused(false)
             .with_back_forward_navigation_gestures(true)
@@ -302,7 +303,7 @@ impl WebPane {
     }
 
     #[cfg(not(any(windows, target_os = "macos")))]
-    pub fn browse(_: Parent, _: &str, _: impl Fn(WebEvent) + 'static, _: Hsla) -> anyhow::Result<Rc<Self>> {
+    pub fn browse(_: Parent, _: &str, _: impl Fn(WebEvent) + 'static) -> anyhow::Result<Rc<Self>> {
         anyhow::bail!("no web view on this platform")
     }
 

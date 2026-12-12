@@ -373,9 +373,8 @@ impl BrowserView {
         };
         self.making = true;
         let (url, tx) = (self.url.clone(), self.events.clone());
-        let bg = pal(cx).sheet;
         cx.spawn(async move |this, cx| {
-            let made = WebPane::browse(parent, &url, move |ev| { let _ = tx.unbounded_send(ev); }, bg);
+            let made = WebPane::browse(parent, &url, move |ev| { let _ = tx.unbounded_send(ev); });
             let _ = this.update(cx, |this, cx| {
                 this.making = false;
                 match made {

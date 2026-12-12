@@ -10,6 +10,7 @@
 
 import { Native, t } from "cosmo";
 import { div } from "gpui-kit";
+import { TextView } from "gpui-base";
 import { Surface } from "../lib/surface.js";
 import { MEDIUM, SEMIBOLD, btnIcon, col, empty, hit, ico, muted, row, sectionLabel, segs, tag, withAlpha } from "../lib/kit.js";
 import { panelHeader } from "../lib/places.js";
@@ -68,7 +69,7 @@ export default class Contracts extends Surface {
     const p = th.colors;
     let c = col().max_w(980).w_full().mx_auto().p(24).gap(16);
     let head = col().gap(6).child(div().text_size(20).font_weight(SEMIBOLD).text_color(p.fg).child(doc.title || this.openFile));
-    if (doc.description) head = head.child(div().text_size(13).line_height("22px").text_color(p.fg2).whitespace_normal().child(doc.description));
+    if (doc.description) head = head.child(prose(`desc-${this.openFile}`, doc.description, 13, p.fg2));
     c = c.child(head);
     if (doc.servers.length > 0)
       c = c.child(
@@ -90,7 +91,7 @@ export default class Contracts extends Surface {
     c = c.child(muted(t("contracts.count", { n: doc.op_count }), p));
     doc.sections.forEach((sec, si) => {
       let block = col().gap(6).child(row().gap(8).child(sectionLabel(sec.title, p)).child(div().text_size(11).text_color(p.fg4).child(String(sec.ops.length))));
-      if (sec.description) block = block.child(div().text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(sec.description));
+      if (sec.description) block = block.child(prose(`desc-${this.openFile}-${si}`, sec.description, 12, p.fg3));
       block = block.child(col().gap(6).children(sec.ops.map((op, oi) => this.op(op, `op-${si}-${oi}`, th, cx))));
       c = c.child(block);
     });
@@ -157,7 +158,7 @@ export default class Contracts extends Surface {
     let box = col().rounded(8).border_1().border_color(open ? p.line_strong : p.line).bg(p.sheet).child(head);
     if (!open) return box;
     let d = col().px(14).pb(14).pt(4).gap(12);
-    if (op.description) d = d.child(div().text_size(12).line_height("18px").text_color(p.fg2).whitespace_normal().child(op.description));
+    if (op.description) d = d.child(prose(`desc-${this.openFile}-${key}`, op.description, 12, p.fg2));
     if (op.id || op.deprecated)
       d = d.child(
         row()
@@ -235,4 +236,10 @@ function methodBadge(method, p) {
 function statusBadge(status, p) {
   const c = status.startsWith("2") ? p.st_done : status.startsWith("4") || status.startsWith("5") ? p.st_err : status.startsWith("3") ? p.t_blue : p.fg2;
   return div().h(20).px(6).flex_none().flex().items_center().rounded(4).bg(withAlpha(c, 0.14)).text_size(11).font_weight(SEMIBOLD).text_color(c).child(status);
+}
+
+// A description as the spec writes it: Markdown (CommonMark is the format
+// OpenAPI and AsyncAPI give for every `description`).
+function prose(id, text, size, color) {
+  return div().w_full().text_size(size).text_color(color).child(TextView.markdown(id, text).selectable(true));
 }
