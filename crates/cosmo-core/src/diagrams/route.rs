@@ -2,8 +2,9 @@
 //! target (or its pin), ends that share a side are spread along it, the
 //! path is orthogonal and goes around the boxes in its way (A* over the
 //! lines the boxes' margins span, with a cost per bend), parallel segments
-//! get their own lanes, and labels take the first spot along the path that
-//! hits no other label and no box. Pure geometry.
+//! get their own lanes, and labels take the spot along the path (on a
+//! segment, slid along it or beside it) that covers no box, no other label
+//! and as few other edges as possible. Pure geometry.
 
 use super::hw::{PIN_STUB, Side};
 use super::layout::Rect;
@@ -14,25 +15,38 @@ pub type P = (f32, f32);
 
 pub const LABEL_MAX_W: f32 = 168.;
 const LABEL_LINE_H: f32 = 15.;
-const LABEL_CHAR_W: f32 = 6.1;
 const LABEL_PAD_X: f32 = 10.;
+const LABEL_FONT: f32 = 10.5;
 const PORT_GAP: f32 = 16.;
 const STUB: f32 = 16.;
 const MARGIN: f32 = 10.;
 const BEND: f32 = 28.;
-const LANE: f32 = 7.;
-const SPOTS: [f32; 7] = [0.5, 0.38, 0.62, 0.28, 0.72, 0.18, 0.82];
+const LANE: f32 = 10.;
+/// Room kept between a label and a box.
+const LABEL_CLEAR: f32 = 4.;
 
-/// Rough size of a label chip (11 px, wraps at LABEL_MAX_W).
+/// Size of a label chip as drawn (10.5 px text, wrapped at LABEL_MAX_W, at most three lines).
 pub fn label_size(text: &str) -> (f32, f32) {
-    let raw = text.chars().count() as f32 * LABEL_CHAR_W + LABEL_PAD_X;
-    let lines = (raw / LABEL_MAX_W).ceil().max(1.);
-    (raw.min(LABEL_MAX_W), lines * LABEL_LINE_H + 2.)
+    let lines = label_lines(text);
+    let w = lines.iter().map(|l| super::text::width(l, LABEL_FONT, false, true)).fold(0., f32::max) + LABEL_PAD_X;
+    (w.min(LABEL_MAX_W), lines.len().max(1) as f32 * LABEL_LINE_H + 2.)
 }
 
 /// Lines of a label as drawn.
 pub fn label_lines(text: &str) -> Vec<String> {
-    super::text::wrap(text, 10.5, false, false, LABEL_MAX_W - LABEL_PAD_X, 3)
+    super::text::wrap(text, LABEL_FONT, false, false, LABEL_MAX_W - LABEL_PAD_X, 3)
+}
+
+/// The outline a box is drawn with, for the point where an edge meets it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Outline {
+    Rect,
+    Diamond,
+    Ellipse,
+    /// A rectangle with fully rounded ends (radius h / 2).
+    Pill,
+    /// Left and right sides pointed, `inset` deep.
+    Hexagon(f32),
 }
 
 /// What the router needs to know about one edge.
@@ -228,39 +242,220 @@ pub fn route_edges(nodes: &[(String, Rect, bool)], specs: &[EdgeSpec], fast: boo
     if !fast {
         nudge(&mut routes, &obstacles);
     }
-    // labels
     let boxes: Vec<Rect> = nodes.iter().filter(|(_, _, f)| !f).map(|(_, r, _)| *r).collect();
-    let mut order: Vec<usize> = (0..specs.len()).filter(|&i| specs[i].label.as_ref().is_some_and(|l| !l.is_empty())).collect();
-    let sizes: Vec<(f32, f32)> = specs.iter().map(|s| s.label.as_deref().map(label_size).unwrap_or((0., 0.))).collect();
-    order.sort_by(|&a, &b| (sizes[b].0 * sizes[b].1).partial_cmp(&(sizes[a].0 * sizes[a].1)).unwrap_or(Ordering::Equal));
+    place_labels(&mut routes, specs, &boxes);
+    routes
+}
+
+/// The path of a route as a polyline (curves sampled).
+fn polyline(r: &Route) -> Vec<P> {
+    if r.curve { sample_cubic(&r.pts, 24) } else { r.pts.clone() }
+}
+
+/// Does the segment a–b touch the inside of `r`? (Liang–Barsky clip.)
+fn seg_hits(a: P, b: P, r: &Rect) -> bool {
+    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+    let (mut t0, mut t1) = (0f32, 1f32);
+    for (p, q) in [(-dx, a.0 - r.x), (dx, r.right() - a.0), (-dy, a.1 - r.y), (dy, r.bottom() - a.1)] {
+        if p.abs() < 1e-6 {
+            if q <= 0. {
+                return false;
+            }
+        } else {
+            let t = q / p;
+            if p < 0. {
+                t0 = t0.max(t);
+            } else {
+                t1 = t1.min(t);
+            }
+        }
+    }
+    t1 - t0 > 1e-4
+}
+
+/// Labels, biggest first: every spot on every segment of the path (the
+/// middle, slid towards either end, and beside the line) is scored, and the
+/// cheapest taken. A spot over a box is never taken while any other exists;
+/// one over another label only when nothing else is free; covering other
+/// edges, sitting off the line, near an end or far from the middle costs a
+/// little. When the whole path is crowded the search widens around it.
+fn place_labels(routes: &mut [Route], specs: &[EdgeSpec], boxes: &[Rect]) {
+    let sizes: Vec<(f32, f32)> = specs.iter().map(|s| s.label.as_deref().filter(|l| !l.is_empty()).map(label_size).unwrap_or((0., 0.))).collect();
+    let mut order: Vec<usize> = (0..specs.len().min(routes.len())).filter(|&i| sizes[i].0 > 0. && routes[i].pts.len() >= 2).collect();
+    order.sort_by(|&a, &b| (sizes[b].0 * sizes[b].1).partial_cmp(&(sizes[a].0 * sizes[a].1)).unwrap_or(Ordering::Equal).then(a.cmp(&b)));
+    let paths: Vec<Vec<P>> = routes.iter().map(polyline).collect();
+    let mut segs: Vec<(usize, P, P)> = vec![];
+    for (ri, p) in paths.iter().enumerate() {
+        for w in p.windows(2) {
+            segs.push((ri, w[0], w[1]));
+        }
+    }
+    let count_edges = segs.len() <= 6000;
     let mut taken: Vec<Rect> = vec![];
     for i in order {
-        let r = &mut routes[i];
-        if r.pts.len() < 2 {
-            continue;
-        }
         let size = sizes[i];
-        let path = if r.curve { sample_cubic(&r.pts, 24) } else { r.pts.clone() };
-        let mut best: Option<(f32, P, Rect)> = None;
-        for t in SPOTS {
-            let c = point_at(&path, t);
-            let rect = Rect { x: c.0 - size.0 / 2. - 2., y: c.1 - size.1 / 2. - 2., w: size.0 + 4., h: size.1 + 4. };
-            let score: f32 = taken.iter().map(|o| 3. * overlap(&rect, o)).sum::<f32>() + boxes.iter().map(|o| overlap(&rect, o)).sum::<f32>();
-            if best.as_ref().is_none_or(|b| score < b.0) {
-                best = Some((score, c, rect));
+        let path = &paths[i];
+        let bb = path.iter().fold(Rect { x: path[0].0, y: path[0].1, w: 0., h: 0. }, |acc, p| acc.union(&Rect { x: p.0, y: p.1, w: 0., h: 0. })).inflate(size.0.max(size.1) + 200.);
+        let near_boxes: Vec<Rect> = boxes.iter().filter(|r| r.intersects(&bb)).map(|r| r.inflate(LABEL_CLEAR)).collect();
+        let near_labels: Vec<Rect> = taken.iter().filter(|r| r.intersects(&bb)).copied().collect();
+        let near_segs: Vec<(P, P)> = if count_edges {
+            segs.iter().filter(|(ri, a, b)| *ri != i && seg_hits(*a, *b, &bb)).map(|(_, a, b)| (*a, *b)).collect()
+        } else {
+            vec![]
+        };
+        let lens: Vec<f32> = path.windows(2).map(|w| dist(w[0], w[1])).collect();
+        let total: f32 = lens.iter().sum();
+        let rect_at = |c: P| Rect { x: c.0 - size.0 / 2., y: c.1 - size.1 / 2., w: size.0, h: size.1 };
+        let cost = |c: P, along: f32, off: f32| -> f32 {
+            let rect = rect_at(c);
+            let mut k = 0.;
+            let on_box: f32 = near_boxes.iter().map(|o| overlap(&rect, o)).sum();
+            if on_box > 0. {
+                k += 1e6 + on_box;
             }
-            if score == 0. {
-                break;
+            let on_label: f32 = near_labels.iter().map(|o| overlap(&rect.inflate(2.), o)).sum();
+            if on_label > 0. {
+                k += 1e4 + on_label;
+            }
+            k += 60. * near_segs.iter().filter(|(a, b)| seg_hits(*a, *b, &rect)).count() as f32;
+            // the arrow head and the start stay visible
+            let half_along = size.0.max(size.1) / 2.;
+            let to_end = along.min(total - along);
+            if to_end < half_along + 14. {
+                k += 300.;
+            }
+            k + (along - total / 2.).abs() * 0.25 + off.abs() * 0.8
+        };
+        let mut best: Option<(f32, P)> = None;
+        let mut start = 0.;
+        for (si, w) in path.windows(2).enumerate() {
+            let len = lens[si];
+            if len < 1. {
+                start += len;
+                continue;
+            }
+            let (ux, uy) = ((w[1].0 - w[0].0) / len, (w[1].1 - w[0].1) / len);
+            let horiz = ux.abs() >= uy.abs();
+            // along the segment: its middle, then every 12 px either way
+            let mut ts: Vec<f32> = vec![len / 2.];
+            let mut d = 12.;
+            while d < len / 2. {
+                ts.push(len / 2. - d);
+                ts.push(len / 2. + d);
+                d += 12.;
+            }
+            // beside the line: just clear of it either way
+            let side = if horiz { size.1 / 2. + 3. } else { size.0 / 2. + 4. };
+            for t in ts {
+                let p = (w[0].0 + ux * t, w[0].1 + uy * t);
+                let along = start + t;
+                // a label on a segment too short for it covers the bends
+                let short = if (if horiz { size.0 } else { size.1 }) + 8. > len { 40. } else { 0. };
+                keep(&mut best, p, cost(p, along, 0.) + short);
+                for s in [-side, side] {
+                    let q = (p.0 - uy * s, p.1 + ux * s);
+                    keep(&mut best, q, cost(q, along, s) + 30.);
+                }
+            }
+            start += len;
+        }
+        // crowded: widen the search around the path's middle and its segments' middles
+        if best.is_none_or(|b| b.0 >= 1e4) {
+            let mut seeds = vec![(point_at(path, 0.5), total / 2.)];
+            let mut acc = 0.;
+            for (si, w) in path.windows(2).enumerate() {
+                seeds.push((((w[0].0 + w[1].0) / 2., (w[0].1 + w[1].1) / 2.), acc + lens[si] / 2.));
+                acc += lens[si];
+            }
+            for ring in 1..=12 {
+                let rad = ring as f32 * 14.;
+                for (seed, along) in &seeds {
+                    for a in 0..16 {
+                        let ang = a as f32 * std::f32::consts::PI / 8.;
+                        let q = (seed.0 + rad * ang.cos(), seed.1 + rad * ang.sin());
+                        keep(&mut best, q, cost(q, *along, rad) + 40.);
+                    }
+                }
+                if best.is_some_and(|b| b.0 < 1e4) {
+                    break;
+                }
             }
         }
-        if let Some((_, c, rect)) = best {
-            taken.push(rect);
+        if let Some((_, c)) = best {
+            taken.push(rect_at(c));
+            let r = &mut routes[i];
             r.label_at = Some(c);
             r.label_size = size;
             r.label = specs[i].label.clone();
         }
     }
-    routes
+}
+
+/// Ends that meet a box (not a pin) moved from its bounding box onto its
+/// outline, so arrow heads touch the drawn border of diamonds, ellipses,
+/// pills and hexagons instead of floating beside them.
+pub fn attach_to_outlines(routes: &mut [Route], specs: &[EdgeSpec], outline: &dyn Fn(&str) -> Option<(Rect, Outline)>) {
+    for (r, s) in routes.iter_mut().zip(specs) {
+        if r.curve || r.pts.len() < 2 || s.source == s.target {
+            continue;
+        }
+        let n = r.pts.len();
+        if s.src_pin.is_none()
+            && let (Some(side), Some((b, o))) = (r.src_side, outline(&s.source))
+        {
+            r.pts[0] = on_outline(r.pts[0], side, &b, o);
+        }
+        if s.tgt_pin.is_none()
+            && let (Some(side), Some((b, o))) = (r.tgt_side, outline(&s.target))
+        {
+            r.pts[n - 1] = on_outline(r.pts[n - 1], side, &b, o);
+        }
+    }
+}
+
+/// Where a line that meets side `side` of box `b` at `p` (on the box edge,
+/// running straight in) first touches the outline.
+pub fn on_outline(p: P, side: Side, b: &Rect, o: Outline) -> P {
+    let (cx, cy) = b.center();
+    let (hw, hh) = (b.w / 2., b.h / 2.);
+    if hw <= 0. || hh <= 0. {
+        return p;
+    }
+    // depth inside the box edge, measured from the side along its normal
+    let depth = match (o, horizontal(side)) {
+        (Outline::Rect, _) => 0.,
+        (Outline::Diamond, true) => ((p.1 - cy).abs() / hh).min(1.) * hw,
+        (Outline::Diamond, false) => ((p.0 - cx).abs() / hw).min(1.) * hh,
+        (Outline::Ellipse, true) => hw * (1. - (1. - ((p.1 - cy) / hh).powi(2)).max(0.).sqrt()),
+        (Outline::Ellipse, false) => hh * (1. - (1. - ((p.0 - cx) / hw).powi(2)).max(0.).sqrt()),
+        (Outline::Pill, h) => {
+            let rad = hh.min(hw);
+            if h {
+                rad - (rad * rad - (p.1 - cy).powi(2)).max(0.).sqrt()
+            } else {
+                // along the top or bottom only the rounded ends curve away
+                let from_end = (hw - (p.0 - cx).abs()).max(0.);
+                if from_end >= rad { 0. } else { rad - (rad * rad - (rad - from_end).powi(2)).max(0.).sqrt() }
+            }
+        }
+        (Outline::Hexagon(inset), true) => inset * ((p.1 - cy).abs() / hh).min(1.),
+        (Outline::Hexagon(inset), false) => {
+            let from_end = (hw - (p.0 - cx).abs()).max(0.);
+            if from_end >= inset { 0. } else { hh * (1. - from_end / inset.max(0.01)) }
+        }
+    };
+    let o = outward(side);
+    (p.0 - o.0 * depth, p.1 - o.1 * depth)
+}
+
+fn keep(best: &mut Option<(f32, P)>, c: P, k: f32) {
+    if best.is_none_or(|b| k < b.0) {
+        *best = Some((k, c));
+    }
+}
+
+fn dist(a: P, b: P) -> f32 {
+    ((b.0 - a.0).powi(2) + (b.1 - a.1).powi(2)).sqrt()
 }
 
 fn overlap(a: &Rect, b: &Rect) -> f32 {
@@ -380,7 +575,7 @@ fn astar(s: P, ss: Side, t: P, ts: Side, all: &[Rect]) -> Option<Vec<P>> {
     }
     // ends inside an obstacle's margin (boxes very close together): that obstacle does not count
     obs.retain(|r| !(r.contains(s1.0, s1.1) && !(s1.0 == r.x || s1.0 == r.right() || s1.1 == r.y || s1.1 == r.bottom())) && !r.contains(t1.0, t1.1));
-    if obs.len() > 120 {
+    if obs.len() > 200 {
         return None;
     }
     let mut xs: Vec<f32> = vec![s1.0, t1.0, (s1.0 + t1.0) / 2.];
@@ -409,7 +604,7 @@ fn astar(s: P, ss: Side, t: P, ts: Side, all: &[Rect]) -> Option<Vec<P>> {
     let find = |v: &[f32], x: f32| v.iter().position(|a| (a - x).abs() < 0.5);
     let (si, sj, ti, tj) = (find(&xs, s1.0)?, find(&ys, s1.1)?, find(&xs, t1.0)?, find(&ys, t1.1)?);
     let (nx, ny) = (xs.len(), ys.len());
-    if nx * ny > 40_000 {
+    if nx * ny > 90_000 {
         return None;
     }
     let inside = |p: P| obs.iter().any(|r| p.0 > r.x + 0.01 && p.0 < r.right() - 0.01 && p.1 > r.y + 0.01 && p.1 < r.bottom() - 0.01);
@@ -571,4 +766,135 @@ mod tests {
             assert!((w[0].0 - w[1].0).abs() < 0.01 || (w[0].1 - w[1].1).abs() < 0.01);
         }
     }
+
+    use crate::diagrams::{Diagram, layout, scene};
+
+    fn fixture(name: &str) -> Diagram {
+        let text = match name {
+            "ux-flow" => include_str!("testdata/ux-flow.json"),
+            "containers" => include_str!("testdata/containers.json"),
+            _ => include_str!("testdata/data-flow-placed.json"),
+        };
+        serde_json::from_str(text).expect("fixture parses")
+    }
+
+    fn label_rect(r: &Route) -> Option<Rect> {
+        r.label_at.map(|c| Rect { x: c.0 - r.label_size.0 / 2., y: c.1 - r.label_size.1 / 2., w: r.label_size.0, h: r.label_size.1 })
+    }
+
+    /// Everything that makes a drawing hard to follow, as readable lines.
+    fn readability_problems(d: &Diagram) -> Vec<String> {
+        let none = |_: &crate::diagrams::Node| None;
+        let sc = scene::build(d, &scene::Opts { fast: false, pack_icon: &none });
+        let boxes: Vec<(&str, Rect)> = sc.boxes.iter().filter(|b| !b.2).map(|b| (b.0.as_str(), b.1)).collect();
+        let mut out = vec![];
+        let mut labels: Vec<(&str, Rect)> = vec![];
+        for (i, r) in sc.routes.iter().enumerate() {
+            let e = &d.edges[i];
+            if e.label.is_some() && r.label_at.is_none() {
+                out.push(format!("label of {} not placed", e.id));
+            }
+            if let Some(lr) = label_rect(r) {
+                for (id, b) in &boxes {
+                    if lr.intersects(b) {
+                        out.push(format!("label of {} over box {id}", e.id));
+                    }
+                }
+                for (other, o) in &labels {
+                    if lr.intersects(o) {
+                        out.push(format!("label of {} over label of {other}", e.id));
+                    }
+                }
+                labels.push((e.id.as_str(), lr));
+            }
+            if r.curve {
+                continue;
+            }
+            for w in r.pts.windows(2) {
+                for (id, b) in &boxes {
+                    if *id != e.source && *id != e.target && blocked(w[0], w[1], &[*b]) {
+                        out.push(format!("edge {} through box {id}", e.id));
+                    }
+                }
+            }
+            // the ends sit on the border of their boxes, not inside them or short of them
+            for (end, id) in [(r.pts[0], &e.source), (r.pts[r.pts.len() - 1], &e.target)] {
+                let Some(b) = sc.box_of(id) else { continue };
+                if !b.inflate(0.5).contains(end.0, end.1) || b.inflate(-0.5).contains(end.0, end.1) && scene::outline(d.node(id).expect("node")) == Outline::Rect {
+                    out.push(format!("edge {} ends off the border of {id}", e.id));
+                }
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn laid_out_flows_and_architectures_read_cleanly() {
+        for name in ["ux-flow", "containers", "data-flow-placed"] {
+            let d = layout::arrange_all(&fixture(name));
+            let problems = readability_problems(&d);
+            assert!(problems.is_empty(), "{name} (arranged): {problems:#?}");
+        }
+    }
+
+    #[test]
+    fn a_hand_placed_drawing_keeps_labels_off_boxes_and_edges_around_them() {
+        let (d, mode) = layout::arrange_for_view(&fixture("data-flow-placed"));
+        assert_eq!(mode, layout::ArrangeMode::None, "the saved positions are kept");
+        let problems = readability_problems(&d);
+        assert!(problems.is_empty(), "{problems:#?}");
+    }
+
+    #[test]
+    fn labels_leave_a_crowded_segment_instead_of_covering_a_box() {
+        // the only straight run passes right beside a box: the label goes elsewhere
+        let nodes = vec![
+            ("a".to_string(), Rect { x: 0., y: 0., w: 120., h: 60. }, false),
+            ("b".to_string(), Rect { x: 0., y: 200., w: 120., h: 60. }, false),
+            ("c".to_string(), Rect { x: 64., y: 100., w: 140., h: 50. }, false),
+        ];
+        let spec = EdgeSpec { source: "a".into(), target: "b".into(), label: Some("a fairly long label text".into()), ..Default::default() };
+        let r = &route_edges(&nodes, &[spec], false)[0];
+        let lr = label_rect(r).expect("placed");
+        for (id, b, _) in &nodes {
+            assert!(!lr.intersects(b), "label over {id}: {lr:?}");
+        }
+    }
+
+    #[test]
+    fn parallel_edges_between_one_pair_are_spread() {
+        let nodes = vec![("a".to_string(), Rect { x: 0., y: 0., w: 120., h: 60. }, false), ("b".to_string(), Rect { x: 0., y: 200., w: 120., h: 60. }, false)];
+        let spec = |l: &str| EdgeSpec { source: "a".into(), target: "b".into(), label: Some(l.into()), ..Default::default() };
+        let rs = route_edges(&nodes, &[spec("one"), spec("two"), spec("three")], false);
+        let xs: Vec<f32> = rs.iter().map(|r| r.pts[0].0).collect();
+        for i in 0..xs.len() {
+            for j in i + 1..xs.len() {
+                assert!((xs[i] - xs[j]).abs() >= 8., "ends too close: {xs:?}");
+            }
+        }
+        let rects: Vec<Rect> = rs.iter().filter_map(label_rect).collect();
+        assert_eq!(rects.len(), 3);
+        for i in 0..rects.len() {
+            for j in i + 1..rects.len() {
+                assert!(!rects[i].intersects(&rects[j]), "labels overlap");
+            }
+        }
+    }
+
+    #[test]
+    fn ends_meet_the_drawn_outline() {
+        let b = Rect { x: 0., y: 0., w: 200., h: 100. };
+        // straight down onto a diamond's top, 50 px right of its tip: half way down its edge
+        let p = on_outline((150., 0.), Side::T, &b, Outline::Diamond);
+        assert!((p.1 - 25.).abs() < 0.01, "{p:?}");
+        // the tip itself
+        assert_eq!(on_outline((100., 0.), Side::T, &b, Outline::Diamond), (100., 0.));
+        // an ellipse's side at its middle, and a rectangle anywhere
+        assert_eq!(on_outline((0., 50.), Side::L, &b, Outline::Ellipse), (0., 50.));
+        assert_eq!(on_outline((30., 100.), Side::B, &b, Outline::Rect), (30., 100.));
+        // a pill's rounded end
+        let p = on_outline((200., 20.), Side::R, &b, Outline::Pill);
+        assert!(p.0 < 200. && p.0 > 150., "{p:?}");
+    }
 }
+

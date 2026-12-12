@@ -581,18 +581,35 @@ impl DiagramsPage {
         cx.notify();
     }
 
+    /// The wheel and the trackpad.
+    ///
+    /// A mouse wheel reports whole lines and a trackpad (or a Magic Mouse)
+    /// exact pixels, so the two are told apart by the delta: lines zoom
+    /// around the pointer (as in design tools), pixels pan (two-finger
+    /// scroll moves the drawing). Ctrl / Cmd with either always zooms, and
+    /// Shift with the wheel pans sideways. A pinch zooms (`on_pinch`).
     fn on_scroll(&mut self, ev: &ScrollEvent, cx: &mut Context<Self>) {
         let d = ev.delta.pixel_delta(px(20.));
-        if ev.modifiers.control || ev.modifiers.platform {
-            let b = self.bounds.get();
-            let anchor = point(f32::from(ev.position.x - b.origin.x), f32::from(ev.position.y - b.origin.y));
-            let f = (-f32::from(d.y) * 0.0025).exp().clamp(0.5, 2.);
-            self.zoom_at(f, Some(anchor), cx);
-        } else {
-            self.user_view = true;
-            self.pan = point(self.pan.x + f32::from(d.x), self.pan.y + f32::from(d.y));
-            cx.notify();
+        let (dx, dy) = (f32::from(d.x), f32::from(d.y));
+        match wheel_action(ev.delta.precise(), ev.modifiers.control || ev.modifiers.platform, ev.modifiers.shift, dx, dy) {
+            Wheel::Zoom(f) => {
+                let b = self.bounds.get();
+                let anchor = point(f32::from(ev.position.x - b.origin.x), f32::from(ev.position.y - b.origin.y));
+                self.zoom_at(f, Some(anchor), cx);
+            }
+            Wheel::Pan(x, y) => {
+                self.user_view = true;
+                self.pan = point(self.pan.x + x, self.pan.y + y);
+                cx.notify();
+            }
         }
+    }
+
+    /// A trackpad pinch zooms around its centre.
+    fn on_pinch(&mut self, ev: &PinchEvent, cx: &mut Context<Self>) {
+        let b = self.bounds.get();
+        let anchor = point(f32::from(ev.position.x - b.origin.x), f32::from(ev.position.y - b.origin.y));
+        self.zoom_at((1. + ev.delta).clamp(0.5, 2.), Some(anchor), cx);
     }
 
     /// The canvas with what the script lays over it (`children`: the tool
@@ -738,12 +755,41 @@ impl DiagramsPage {
             .on_mouse_up(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.mouse_up(ev, window, cx)))
             .on_mouse_up(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.mouse_up(ev, window, cx)))
             .on_mouse_up_out(MouseButton::Left, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.mouse_up(ev, window, cx)))
+            .on_mouse_up_out(MouseButton::Middle, cx.listener(|this, ev: &MouseUpEvent, window, cx| this.mouse_up(ev, window, cx)))
             .on_scroll(cx.listener(|this, ev: &ScrollEvent, _, cx| this.on_scroll(ev, cx)))
+            .on_pinch(cx.listener(|this, ev: &PinchEvent, _, cx| this.on_pinch(ev, cx)))
             .child(painter)
             .children(images)
             .children(children)
             .into_any_element()
     }
+}
+
+/// What one wheel / trackpad scroll does to the view.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Wheel {
+    /// Zoom by this factor around the pointer.
+    Zoom(f32),
+    /// Move the drawing by (x, y) screen pixels.
+    Pan(f32, f32),
+}
+
+/// `precise`: the delta came in pixels (a trackpad or a Magic Mouse), not
+/// in lines (a mouse wheel). `(dx, dy)`: the delta in pixels.
+pub(super) fn wheel_action(precise: bool, ctrl_or_cmd: bool, shift: bool, dx: f32, dy: f32) -> Wheel {
+    // scrolling up (a positive y, as the platform reports it) zooms in, as a page scrolled up shows more above
+    let zoom = |d: f32| Wheel::Zoom((d * 0.0025).exp().clamp(0.5, 2.));
+    if ctrl_or_cmd {
+        return zoom(if dy != 0. { dy } else { dx });
+    }
+    if shift {
+        // some systems turn a shifted wheel into a horizontal one already
+        return Wheel::Pan(if dx != 0. { dx } else { dy }, 0.);
+    }
+    if precise {
+        return Wheel::Pan(dx, dy);
+    }
+    if dy != 0. { zoom(dy) } else { Wheel::Pan(dx, 0.) }
 }
 
 /// The `diagram_canvas` native: the open diagram's canvas (the newest
@@ -754,4 +800,25 @@ pub(super) fn register(me: &WeakEntity<DiagramsPage>, cx: &mut App) {
         Some(page) => page.update(cx, |this, cx| this.canvas_view(children, window, cx)),
         None => Empty.into_any_element(),
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Wheel, wheel_action};
+
+    #[test]
+    fn a_mouse_wheel_zooms_and_a_trackpad_pans() {
+        // a wheel (lines) scrolled up zooms in, scrolled down zooms out
+        assert!(matches!(wheel_action(false, false, false, 0., 60.), Wheel::Zoom(f) if f > 1.));
+        assert!(matches!(wheel_action(false, false, false, 0., -60.), Wheel::Zoom(f) if f < 1.));
+        // two fingers on a trackpad move the drawing
+        assert_eq!(wheel_action(true, false, false, 12., -30.), Wheel::Pan(12., -30.));
+        // Shift + wheel pans sideways, whichever axis the system reports
+        assert_eq!(wheel_action(false, false, true, 0., 40.), Wheel::Pan(40., 0.));
+        assert_eq!(wheel_action(false, false, true, 40., 0.), Wheel::Pan(40., 0.));
+        // Ctrl / Cmd always zooms, a trackpad included
+        assert!(matches!(wheel_action(true, true, false, 0., 10.), Wheel::Zoom(f) if f > 1.));
+        // a tilt wheel's sideways click pans
+        assert_eq!(wheel_action(false, false, false, 20., 0.), Wheel::Pan(20., 0.));
+    }
 }
