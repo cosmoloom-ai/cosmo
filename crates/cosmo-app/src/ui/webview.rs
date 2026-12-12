@@ -297,8 +297,8 @@ impl WebPane {
             .with_visible(false)
             .with_focused(false)
             .with_back_forward_navigation_gestures(true)
-            .with_url(url)
-            .build_as_child(&parent)?;
+            .with_url(url);
+        let view = with_browser_agent(view).build_as_child(&parent)?;
         Ok(Rc::new(Self::wrap(view)))
     }
 
@@ -408,6 +408,20 @@ impl WebPane {
         #[cfg(not(any(windows, target_os = "macos")))]
         let _ = js;
     }
+}
+
+/// How a browsing pane names itself to sites. WKWebView's own agent has no
+/// `Version/… Safari/…`, so sites (Google, among others) take it for an old
+/// or unknown browser and send their bare fallback pages; Safari's agent
+/// (the same engine) gets the real ones. On Windows WebView2 already names
+/// itself as Edge.
+#[cfg(target_os = "macos")]
+fn with_browser_agent(b: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
+    b.with_user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15")
+}
+#[cfg(windows)]
+fn with_browser_agent(b: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
+    b
 }
 
 /// What happens in a browsing web view ([`WebPane::browse`]).
