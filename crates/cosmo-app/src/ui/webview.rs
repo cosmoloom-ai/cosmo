@@ -424,8 +424,10 @@ fn with_browser_agent(b: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
     b
 }
 
-/// What happens in a browsing web view ([`WebPane::browse`]).
+/// What happens in a browsing web view ([`WebPane::browse`]). Linux has no
+/// browsing web view, so there only [`WebEvent::Icon`] is ever made.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
 pub enum WebEvent {
     /// A page started loading (its address).
     Started(String),
