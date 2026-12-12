@@ -210,6 +210,26 @@ prime_apprun() {
   chmod 755 "$dir/AppRun-$arch"
 }
 
+# Cosmo.icns from the app's PNGs, put in place of the PNG list in config $1.
+mac_icon() {
+  local set="$work/Cosmo.iconset" src=crates/cosmo-app/assets/icon size
+  rm -rf "$set" && mkdir -p "$set"
+  for size in 16 32 128 256 512; do
+    cp "$src/icon-$size.png" "$set/icon_${size}x${size}.png"
+    cp "$src/icon-$((size * 2)).png" "$set/icon_${size}x${size}@2x.png"
+  done
+  iconutil -c icns -o "$work/Cosmo.icns" "$set" || die "iconutil could not make Cosmo.icns"
+  python3 - "$1" "$work/Cosmo.icns" <<'PY'
+import re, sys
+path, icns = sys.argv[1], sys.argv[2]
+text = open(path).read()
+text, n = re.subn(r"^icons = \[.*?^\]", "icons = ['%s']" % icns, text, count=1, flags=re.S | re.M)
+if n != 1:
+    sys.exit("package: no icons list in " + path)
+open(path, "w").write(text)
+PY
+}
+
 installers() {
   local hook="" site config="$work/packager.toml"
   if [[ $os == macos ]]; then
@@ -221,6 +241,10 @@ installers() {
       -e "s|@ROOT@|$(winpath "$repo")|g" -e "s|@OUT@|$(winpath "$work")|g" \
       -e "s|@BIN@|$(winpath "$programs")|g" -e "s|@STAGE@|$(winpath "$notices")|g" \
       -e "s|@BEFORE_EACH@|$hook|" packaging/packager.toml >"$config"
+  # macOS takes its icon as an .icns. cargo-packager can make one from the
+  # PNGs but refuses a 1024 px image unless it is named @2x, so iconutil makes
+  # it from a proper iconset (every size and its @2x) and the config names it alone.
+  [[ $os == macos ]] && mac_icon "$config"
   # The AppImage tools are AppImages; without FUSE (containers, CI) they unpack themselves.
   export APPIMAGE_EXTRACT_AND_RUN=1
   [[ $os == linux ]] && prime_apprun
