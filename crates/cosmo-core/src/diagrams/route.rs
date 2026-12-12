@@ -16,7 +16,7 @@ pub type P = (f32, f32);
 pub const LABEL_MAX_W: f32 = 168.;
 const LABEL_LINE_H: f32 = 15.;
 const LABEL_PAD_X: f32 = 10.;
-const LABEL_FONT: f32 = 10.5;
+pub const LABEL_FONT: f32 = 11.;
 const PORT_GAP: f32 = 16.;
 const STUB: f32 = 16.;
 const MARGIN: f32 = 10.;
@@ -25,7 +25,7 @@ const LANE: f32 = 10.;
 /// Room kept between a label and a box.
 const LABEL_CLEAR: f32 = 4.;
 
-/// Size of a label chip as drawn (10.5 px text, wrapped at LABEL_MAX_W, at most three lines).
+/// Size of a label chip as drawn (11 px text, wrapped at LABEL_MAX_W, at most three lines).
 pub fn label_size(text: &str) -> (f32, f32) {
     let lines = label_lines(text);
     let w = lines.iter().map(|l| super::text::width(l, LABEL_FONT, false, true)).fold(0., f32::max) + LABEL_PAD_X;

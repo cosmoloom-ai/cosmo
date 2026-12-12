@@ -559,7 +559,7 @@ fn draw_label(b: &mut B, rt: &Route, st: &EdgeStyle) {
     b.rect(r(c.0 - w / 2., c.1 - h / 2., w, h), 4., Some(ink(Ink::Bg)), None);
     let paint = if st.stroke.paint.ink == Ink::Danger || st.stroke.paint.ink == Ink::Ok { st.stroke.paint } else { ink(Ink::Fg2) };
     for (i, l) in lines.iter().enumerate() {
-        b.text(c.0 - w / 2., c.1 - h / 2. + 1. + i as f32 * 15., w, l.clone(), 10.5, Weight::Medium, false, paint, Align::Center);
+        b.text(c.0 - w / 2., c.1 - h / 2. + 1. + i as f32 * 15., w, l.clone(), route::LABEL_FONT, Weight::Medium, false, paint, Align::Center);
     }
 }
 

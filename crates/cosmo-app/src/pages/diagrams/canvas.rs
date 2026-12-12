@@ -167,7 +167,8 @@ fn paint_scene(scene: &Scene, v: &View, p: &Pal, window: &mut Window, cx: &mut A
             }
             Prim::Text { x, y, w, text, size, weight, mono, italic, paint, align } => {
                 let fs = size * z;
-                if fs < 3.5 {
+                // Too small to read even zoomed far out (edge labels, 11 px, still show at 30 %).
+                if fs < 3. {
                     continue;
                 }
                 let font = Font {
