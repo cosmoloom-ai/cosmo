@@ -17,9 +17,9 @@ struct Host {
 }
 
 impl Render for Host {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // As the app's root does every frame.
-        crate::ui::webview::begin_frame(false, cx);
+        crate::ui::webview::begin_frame(false, window, cx);
         div().size_full().flex().children(self.names.iter().map(|n| div().size(px(200.)).relative().child(surface(n, *n))))
     }
 }

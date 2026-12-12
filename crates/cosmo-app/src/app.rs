@@ -1418,6 +1418,7 @@ impl CosmoApp {
                 }
             }
             Command::PluginAction(id) => crate::plugin_host::invoke(&self.state, &id, "palette", None, cx),
+            Command::Browse(url) => crate::ui::browser::open(url.as_deref().unwrap_or_default(), cx),
             Command::PluginPane(plugin, entrypoint) => {
                 if let Err(e) = crate::plugin_host::open_pane(&self.state, &plugin, &entrypoint, None, cx) {
                     self.state.update(cx, |s, cx| {
@@ -2018,15 +2019,16 @@ impl Render for CosmoApp {
         self.theme_fading = fading;
         // Native web views (the screens canvas) are drawn above everything:
         // they show only while their page is on screen with nothing over it.
-        let web_ok = matches!(self.state.read(cx).place, Place::Project(ProjectView::Screens))
-            && self.overlay.is_none()
+        // Each page places its own; one not placed this frame hides (the
+        // Screens canvas, a browser tab).
+        let web_ok = self.overlay.is_none()
             && !self.inbox
             && self.bell.is_none()
             && self.repo_offer.is_none()
             && self.crash.is_none()
             && self.onboarding.is_none()
             && !self.quit_all_ask;
-        crate::ui::webview::begin_frame(web_ok, cx);
+        crate::ui::webview::begin_frame(web_ok, window, cx);
         let p = pal(cx);
         let root = self.root(window, cx);
         div()
@@ -2107,6 +2109,8 @@ impl Render for CosmoApp {
             .text_size(px(13.))
             .line_height(px(20.))
             .child(root)
+            // The right-click menu of text (`ui::context_menu`), over everything.
+            .children(crate::ui::context_menu::render(window, cx))
             // Last: web views hide if anything above was drawn over the window.
             .child(canvas(|_, window, cx| crate::ui::webview::end_frame(window, cx), |_, _, _, _| {}).absolute().size_0())
     }

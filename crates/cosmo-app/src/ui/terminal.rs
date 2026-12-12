@@ -22,17 +22,20 @@
 //!   it goes to the program as the key, so an agent reads the image itself.
 //!   Copied or dropped files are typed in as
 //!   quoted paths; images among them are kept as chips.
-//! - Right-click opens the terminal menu (Copy, Paste, Select All,
-//!   Find, Copy Context, Clear, Reset Terminal; pane items in a
-//!   shell pane); a program that tracks the mouse gets right-clicks when the
-//!   pane is set to send them ("Send right-clicks to pane").
+//! - Right-click opens the terminal menu (Copy, Send to Agent / Crew with a
+//!   selection, Paste, Select All, Find, Copy Context, Clear, Reset
+//!   Terminal; pane items in a shell pane); a program that tracks the mouse
+//!   gets right-clicks when the pane is set to send them ("Send
+//!   right-clicks to pane").
 //! - Find (Ctrl+Shift+F, Cmd+F on macOS): a bar over the
 //!   terminal searches the screen and its history (Ghostty's search), Enter
 //!   and Shift+Enter step through the matches, all highlighted; Esc closes.
 //! - Links: Ctrl+click (Cmd+click on macOS) opens a URL,
 //!   an OSC 8 link or a file path (`src/main.rs:42` opens in Cosmo's code
 //!   viewer at that line); holding the key underlines it. A plain click on a
-//!   link shows Open / Copy (link actions, a setting).
+//!   link shows Open / Copy (link actions, a setting). Web links open in
+//!   Cosmo's browser pane with Shift held too, or always with the setting
+//!   "Open web links in Cosmo".
 //! - Copy mode (Ctrl+Shift+Space): a keyboard cursor over the
 //!   history with vi motions (`cosmo_core::copy_mode`), v / V select, y or
 //!   Enter copies, / and ? find, n / N step, q or Esc leaves.
@@ -320,6 +323,11 @@ enum Item {
     Find,
     CopyContext,
     OpenLink(Target),
+    /// A web link, in Cosmo's browser pane.
+    Browse(String),
+    /// The selection to a session (`false`) or a crew (`true`): the list
+    /// of them opens where the menu was.
+    Send(bool),
     CopyText(String),
     Clear,
     EditScrollback,
@@ -412,6 +420,13 @@ fn make_font(s: &TerminalSettings) -> Font {
 fn link_mods(m: &Modifiers) -> bool {
     let key = if cfg!(target_os = "macos") { m.platform && !m.control } else { m.control && !m.platform };
     key && !m.alt && !m.shift
+}
+
+/// Ctrl+Shift+click (Cmd+Shift+click on macOS): a web link opens in Cosmo's
+/// browser pane.
+fn browse_mods(m: &Modifiers) -> bool {
+    let key = if cfg!(target_os = "macos") { m.platform && !m.control } else { m.control && !m.platform };
+    key && !m.alt && m.shift
 }
 
 const IMAGE_EXTENSIONS: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff", "svg", "heic"];
@@ -750,8 +765,8 @@ impl TerminalView {
     /// key is held (or always, with link actions on).
     fn update_hover(&mut self, pos: Point<Pixels>, m: &Modifiers, cx: &mut Context<Self>) {
         let inside = self.grid.get().is_some_and(|g| g.bounds.contains(&pos));
-        let want = inside && (link_mods(m) || (self.settings.link_actions && !self.tracking(m))) && self.copy_mode.is_none();
-        let cell = want.then(|| self.cell_at(pos)).flatten().map(|(c, r, ..)| (c, r, link_mods(m)));
+        let want = inside && (link_mods(m) || browse_mods(m) || (self.settings.link_actions && !self.tracking(m))) && self.copy_mode.is_none();
+        let cell = want.then(|| self.cell_at(pos)).flatten().map(|(c, r, ..)| (c, r, link_mods(m) || browse_mods(m)));
         if cell == self.hover_cell {
             return;
         }
@@ -763,12 +778,14 @@ impl TerminalView {
         }
     }
 
-    fn open_target(&mut self, target: &Target, window: &mut Window, cx: &mut Context<Self>) {
+    /// Open a link; a web link in Cosmo's browser pane when `browse` (Shift
+    /// held) or the setting says so.
+    fn open_target(&mut self, target: &Target, browse: bool, window: &mut Window, cx: &mut Context<Self>) {
         match target {
             // `[[link_handlers]]`: a matching plugin takes the URL.
             Target::Url(url) => {
                 if !crate::plugin_host::link_clicked(url, cx) {
-                    cx.open_url(url)
+                    crate::ui::browser::open_link(url, browse || self.settings.links_in_cosmo, cx);
                 }
             }
             Target::File { path, line, .. } => open_file(path, *line, window, cx),
@@ -1012,10 +1029,10 @@ impl TerminalView {
     // ---- the menu ---------------------------------------------------------------
 
     fn run_item(&mut self, item: Item, window: &mut Window, cx: &mut Context<Self>) {
-        self.menu = None;
-        // The find bar keeps the keys it takes; everything else gives them
-        // back to the terminal.
-        if !matches!(item, Item::Find) {
+        let at = self.menu.take().map(|m| m.at);
+        // The find bar and the send list keep the keys they take; everything
+        // else gives them back to the terminal.
+        if !matches!(item, Item::Find | Item::Send(_)) {
             window.focus(&self.focus, cx);
         }
         match item {
@@ -1035,7 +1052,18 @@ impl TerminalView {
                     self.write_clipboard(recent, cx);
                 }
             }
-            Item::OpenLink(target) => self.open_target(&target, window, cx),
+            Item::OpenLink(target) => self.open_target(&target, false, window, cx),
+            Item::Browse(url) => crate::ui::browser::open(&url, cx),
+            Item::Send(crew) => {
+                // The send rows' list, where this menu was.
+                let text = self.session.with(|vt| vt.selection_text()).flatten().unwrap_or_default();
+                if let Some(at) = at
+                    && !text.trim().is_empty()
+                {
+                    let text = crate::ui::context_menu::fenced(Some("Terminal output"), &text);
+                    crate::ui::context_menu::open_send(at, text, crew, window, cx);
+                }
+            }
             Item::CopyText(text) => self.write_clipboard(text, cx),
             Item::Clear => {
                 self.session.with(|vt| vt.clear_keep_line());
@@ -1104,6 +1132,11 @@ impl TerminalView {
             };
             items.push(div().px(px(12.)).py(px(6.)).max_w(px(320.)).text_size(px(12.)).text_color(p.fg3).truncate().child(shown.clone()).into_any_element());
             items.push(row("tl-open", icon, t(open), Item::OpenLink(target.clone()), cx));
+            if let Target::Url(url) = target
+                && crate::ui::webview::web_page(url)
+            {
+                items.push(row("tl-browse", IconName::Globe, t("term.open_in_cosmo"), Item::Browse(url.clone()), cx));
+            }
             items.push(row("tl-copy", IconName::Copy, t(copy), Item::CopyText(if is_file { shown } else { text.clone() }), cx));
             if m.link_only {
                 return menu_at(m.at, items, 220., cx.listener(|this, _, _, cx| {
@@ -1117,6 +1150,15 @@ impl TerminalView {
         let has_sel = self.session.with(|vt| vt.has_selection()).unwrap_or(false);
         if has_sel {
             items.push(row("tm-copy", IconName::Copy, t("term.copy"), Item::Copy, cx));
+            if crate::ui::context_menu::can_send(cx) {
+                let more = |id: &'static str, icon: IconName, label: String, item: Item, cx: &mut Context<Self>| -> AnyElement {
+                    menu_row(id, Some(ico(icon, 14., p.fg3).into_any_element()), label, Some(ico(IconName::ChevronRight, 13., p.fg3).into_any_element()), false, cx)
+                        .on_click(cx.listener(move |this, _, window, cx| this.run_item(item.clone(), window, cx)))
+                        .into_any_element()
+                };
+                items.push(more("tm-send-agent", IconName::Send, t("ctx.send_to_agent"), Item::Send(false), cx));
+                items.push(more("tm-send-crew", IconName::Users, t("ctx.send_to_crew"), Item::Send(true), cx));
+            }
         }
         if self.live {
             items.push(row("tm-paste", IconName::ClipboardPaste, t("term.paste"), Item::Paste, cx));
@@ -1367,11 +1409,12 @@ impl TerminalView {
             cx.notify();
             return;
         }
-        // Ctrl/Cmd+click opens a link (before a program that tracks the mouse).
-        if ev.button == MouseButton::Left && link_mods(&ev.modifiers)
+        // Ctrl/Cmd+click opens a link (before a program that tracks the
+        // mouse); with Shift too, a web link opens in Cosmo's browser pane.
+        if ev.button == MouseButton::Left && (link_mods(&ev.modifiers) || browse_mods(&ev.modifiers))
             && let Some((_, target)) = self.link_at(col, row, cx)
         {
-            self.open_target(&target, window, cx);
+            self.open_target(&target, ev.modifiers.shift, window, cx);
             cx.notify();
             return;
         }
