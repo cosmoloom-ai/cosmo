@@ -101,6 +101,9 @@ pub struct SelectWorkspace(pub usize);
 pub struct SelectSession(pub usize);
 
 fn main() {
+    // Opened by "Restart to update": wait until the version it replaced has
+    // exited, so the two never run side by side (`update::relaunch`).
+    cosmo_core::update::wait_for_previous();
     cosmo_core::perf::start_clock();
     // The background core (`cosmo_core::ptyd`): the app's own program
     // started by the app, with no window; it owns the agents' and

@@ -137,13 +137,15 @@ bundles, fonts, icons, with full licence texts) and
     { "platform": "windows-x86_64", "kind": "archive", "file": "cosmo-windows-x86_64.tar.gz",
       "url": "https://github.com/<owner>/<repo>/releases/download/v0.2.0/cosmo-windows-x86_64.tar.gz",
       "sha256": "…", "size": 12345678 },
-    { "platform": "windows-x86_64", "kind": "nsis", "file": "cosmo-windows-x64-setup.exe", … },
     { "platform": "linux-x86_64", "kind": "appimage", … }, { "platform": "linux-x86_64", "kind": "deb", … },
     { "platform": "macos-aarch64", "kind": "dmg", … } ] }
 ```
 
 A platform is `<windows|macos|linux>-<std::env::consts::ARCH>`; `kind` is `archive` (the bare app) or
-the installer (`nsis`, `dmg`, `appimage`, `deb`). An app refuses a manifest of another schema. The
+the installer (`dmg`, `appimage`, `deb`). The NSIS setup is a release file but never listed: the app
+updates an NSIS install from the archive, and 0.1.0/0.1.1 (which would run the setup unattended
+after quitting, and fail) find no setup and open the release page. An app refuses a manifest of
+another schema. The
 newest manifest is always at
 `https://github.com/<owner>/<repo>/releases/latest/download/latest.json`. `SHA256SUMS` lists every
 file of the release. The release job drafts the release first and puts its generated notes in
@@ -157,28 +159,39 @@ downloads when asked) or **Automatic** (also downloads it and installs it when C
 the **Stable** or **Preview** channel (preview lists the releases through GitHub's API and takes the
 newest, prerelease or not, never an older version); and the **update delay** (none, 1, 3, 7, 14
 or 30 days after the manifest's `published` time, with "Skip delay once"). A download is checked against its
-`sha256` before anything uses it. Once one is ready the status bar shows **Restart to update**; how it
-goes in depends on the install: the NSIS setup runs silently (`/S`) after Cosmo exits (Windows);
-the tarball's `Cosmo.app` (macOS) or `cosmo/` folder is unpacked beside the install as `<install>.new`
-and swapped in after exit; the AppImage is replaced; a `.deb` is never touched (Cosmo only says a
-version is out and opens the release page). A small helper does this once the app has exited, then
-opens Cosmo again (`update::spawn_apply`; on Windows a hidden PowerShell working in the temp folder:
-started with `DETACHED_PROCESS` it would exit without running anything). Agents and terminals keep
+`sha256` before anything uses it and unpacked (in process) beside the install as `<install>.new`; a
+`Cosmo.app` must also pass `codesign --verify --deep --strict`. Once one is ready the status bar shows
+**Restart to update**. The app puts it in place itself as it quits (`update::apply`), with renames only,
+each undone if a later one fails, so the install is always one whole version: on Windows (the NSIS
+install or a `cosmo/` folder) each new file replaces the install's, a file in the way renamed aside
+first (`<name>.<n>.replaced`, removed at a later start: Windows renames a running program, such as an
+agent's `cosmo` command, but does not overwrite it), the app's program last; the uninstaller stays and
+Installed Apps shows the new version. On macOS and Linux the install becomes `<install>.old` (removed
+at the next start) and the new copy takes its name; an AppImage is replaced in one rename. A `.deb`,
+a copy the user can't write beside, or a `Cosmo.app` run from the disk image or a translocated folder
+is never touched (Cosmo only says a version is out and opens the release page). "Restart to update"
+then starts the new program directly (`update::relaunch`, no shell or script), which waits until the
+old one has exited (it holds `<config>/updates/relaunch.lock` until then). Agents and terminals keep
 running through it: the background core runs from its own copy of the program
 (`<config>/ptyd/bin/cosmo-core-<size>-<mtime>.exe` on Windows, one per build, old copies removed once no
-core runs from them), so it never holds the install, the installer's "close the running app" step
-(it stops programs named `cosmo-desktop.exe`) leaves it alone, and the new version attaches to it
-when the protocol matches. A program still running from the install (an agent's `cosmo` command) is
-renamed aside (`<name>.<n>.replaced`, removed at a later start) so the new file can be written;
-a folder that cannot be renamed whole (a process working in it, an open file) is replaced file by file,
-the app's program last. If the update does not go in, the helper writes why to
-`<config>/updates/apply-error.txt`; the next start sees it still runs the old version (`applying.json`
+core runs from them), so it never holds the install, and the new version attaches to it when the
+protocol matches. If the update does not go in, the old version stays whole, the reason goes to
+`<config>/updates/apply-error.txt`, and the next start sees it still runs the old version (`applying.json`
 names the one it was updating to), logs it, shows a toast and says so in Settings → General →
 Updates, and offers the staged update again. After an update its notes show once (What's new, also in
 the palette and the Help menu). Only builds from `packaging/package` (`COSMO_RELEASE=1`) check;
 `COSMO_NO_UPDATE=1` turns updates off; `COSMO_RELEASES_URL` (and `COSMO_RELEASES_API`) point a build
 at a test server. The repository is the one the release workflow ran in (`GITHUB_REPOSITORY` at build
-time; `COSMO_RELEASES_REPO` overrides it; `update::DEFAULT_REPO` otherwise).
+time; `COSMO_RELEASES_REPO` overrides it; `update::DEFAULT_REPO` otherwise). CI's platform tests also
+update a scratch install from the newest published release for real (the ignored test
+`update::tests::a_real_release_stages_and_goes_in`; `COSMO_UPDATE_TEST_ARCHIVE=<tarball>` runs it
+on a local one).
+
+**Adding files to a release by hand.** While CI's macOS runners are paused, the macOS files are built
+on a Mac with `bash packaging/package` and added to the published release with
+`bash packaging/release-add <tag>` (from `dist/`; `--dry-run` shows the result first): it uploads
+them and brings `latest.json` (`release-manifest.py --merge`) and `SHA256SUMS` up to date, so the
+updater offers the macOS archive too.
 
 **Signing** is off for now: the Windows files ship unsigned, `Cosmo.app` is signed ad hoc (Apple
 Silicon needs that much to run it) and the DMG is not notarized. `packaging/package` signs whatever

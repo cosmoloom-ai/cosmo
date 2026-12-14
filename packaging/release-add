@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# Add files built here (the macOS ones, made on a Mac while CI's macOS runners
+# are paused) to a published release, and bring its update manifest and
+# checksum list up to date so the in-app updater offers them.
+#
+#   bash packaging/release-add [--dry-run] <tag> [<dir>]
+#
+#   <tag>      the release, e.g. v0.1.2
+#   <dir>      the files to add (default: dist/, as packaging/package left it);
+#              symbols archives are uploaded too but never listed for updates
+#   --dry-run  write the new latest.json and SHA256SUMS to a scratch folder and
+#              print them; upload nothing
+#
+# latest.json keeps every platform the release already had and gains the
+# ones <dir> has (packaging/release-manifest.py --merge); SHA256SUMS is the
+# published list with <dir>'s files added or replaced. Needs gh, logged in
+# with write access to the repository.
+set -euo pipefail
+
+die() { printf 'release-add: %s\n' "$*" >&2; exit 1; }
+
+dry_run=0
+args=()
+for a in "$@"; do
+  case "$a" in
+    --dry-run) dry_run=1 ;;
+    -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -*) die "unknown option $a" ;;
+    *) args+=("$a") ;;
+  esac
+done
+((${#args[@]} >= 1 && ${#args[@]} <= 2)) || die "usage: release-add [--dry-run] <tag> [<dir>]"
+tag=${args[0]}
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+dir=${args[1]:-$repo_root/dist}
+[[ -d $dir ]] || die "no folder $dir"
+command -v gh >/dev/null || die "gh is not installed"
+
+repo=$(gh repo view --json nameWithOwner --jq .nameWithOwner)
+version=${tag#v}
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+
+mkdir -p "$work/new" "$work/old"
+shopt -s nullglob
+files=("$dir"/cosmo-*)
+((${#files[@]})) || die "no cosmo-* files in $dir"
+cp "${files[@]}" "$work/new/"
+
+gh release download "$tag" --repo "$repo" -p latest.json -p SHA256SUMS -D "$work/old" \
+  || die "could not read $tag's latest.json and SHA256SUMS"
+
+python3 "$repo_root/packaging/release-manifest.py" "$work/new" "$version" \
+  "https://github.com/$repo/releases/download/$tag" --merge "$work/old/latest.json" >/dev/null
+
+# SHA256SUMS: the published lines, those for the files added replaced.
+python3 - "$work/old/SHA256SUMS" "$work/new/SHA256SUMS" "$work/SHA256SUMS" <<'PY'
+import sys
+old, new, out = sys.argv[1:4]
+def read(p):
+    rows = {}
+    for line in open(p, encoding="utf-8"):
+        if line.strip():
+            digest, name = line.rstrip("\n").split("  ", 1)
+            rows[name] = digest
+    return rows
+rows = read(old)
+rows.update(read(new))
+with open(out, "w", encoding="utf-8", newline="\n") as f:
+    f.writelines(f"{d}  {n}\n" for n, d in sorted(rows.items()))
+PY
+rm -f "$work/new/SHA256SUMS"
+mv "$work/SHA256SUMS" "$work/new/SHA256SUMS"
+
+if ((dry_run)); then
+  cat "$work/new/latest.json" "$work/new/SHA256SUMS"
+  printf 'release-add: dry run, would upload to %s %s:\n' "$repo" "$tag"
+  ls -1 "$work/new"
+  exit 0
+fi
+
+# The files first, the manifest last: latest.json never names a file that
+# isn't there yet.
+uploads=()
+for f in "$work/new"/*; do
+  [[ $(basename "$f") == latest.json ]] || uploads+=("$f")
+done
+gh release upload "$tag" --repo "$repo" --clobber "${uploads[@]}"
+gh release upload "$tag" --repo "$repo" --clobber "$work/new/latest.json"
+printf 'release-add: %s %s now offers:\n' "$repo" "$tag"
+python3 -c 'import json,sys; [print(" ", d["platform"], d["kind"]) for d in json.load(open(sys.argv[1]))["downloads"]]' "$work/new/latest.json"

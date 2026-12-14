@@ -25,6 +25,9 @@ toml = "0.8"
 # build through the script engine's standard library).
 serde_yaml = "0.9"
 sha2 = "0.10"
+# Unpacking an update's tarball in process (`update::stage`).
+tar = { version = "0.4", default-features = false }
+flate2 = "1"
 # Usage-limit reset times ("resets 3pm (Europe/Istanbul)") and per-day stats
 # in the user's own time zone (already in the build through GPUI).
 jiff = "1"

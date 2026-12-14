@@ -49,6 +49,9 @@ pub struct Updater {
     pub checked: Option<i64>,
     failed: bool,
     install: Install,
+    /// This program, as it was when the app started (on Windows an update
+    /// renames the running file aside, so it is read before).
+    exe: std::path::PathBuf,
     /// "Restart to update": open the app again after installing.
     relaunch: bool,
     /// The version a "available" notice was shown for (once each).
@@ -81,7 +84,9 @@ pub fn install(state: Entity<AppState>, cx: &mut App) -> Entity<Updater> {
 impl Updater {
     fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let live = up::enabled() && !cfg!(test);
-        let install = up::detect_install(&up::Surroundings::here(), up::os());
+        let here = up::Surroundings::here();
+        // A copy this user can't write to is only told about updates.
+        let install = up::detect_install(&here, up::os()).writable();
         let dir = AppConfig::dir();
         // The update the last run left to be put in place: did it apply?
         let applied = if live { up::take_applied(&dir, up::CURRENT) } else { None };
@@ -91,9 +96,11 @@ impl Updater {
             // Installed (or given up): what was downloaded for it goes.
             up::forget_ready(&dir);
             let _ = std::fs::remove_dir_all(up::updates_dir(&dir));
-            if let Install::Folder { dir: root } | Install::MacBundle { app: root } = &install {
-                let _ = std::fs::remove_dir_all(up::beside(root, ".old"));
-            }
+        }
+        if live && let Some(root) = install.root() {
+            // The version an update replaced, and what an interrupted one
+            // left; a staged update that still waits stays.
+            up::clean_beside(root, ready.is_some());
         }
         if live && let Install::Folder { dir: root } | Install::WindowsInstaller { dir: root } = &install {
             // Programs the update set aside while they still ran.
@@ -145,6 +152,7 @@ impl Updater {
             checked: None,
             failed: false,
             install,
+            exe: here.exe,
             relaunch: false,
             told: None,
             apply_failed,
@@ -349,17 +357,27 @@ pub fn pill_click(action: PillAction, window: &mut Window, cx: &mut App) {
 }
 
 /// "Restart to update": the app quits (asking first while agents run) and
-/// opens again on the new version. `false`: nothing is ready.
+/// opens again on the new version. `false`: nothing is ready (a staged
+/// copy that went missing is downloaded again).
 pub fn want_restart(cx: &mut App) -> bool {
     let Some(u) = get(cx) else { return false };
-    u.update(cx, |u, _| {
+    u.update(cx, |u, cx| {
+        if u.ready.is_some() && up::ready(&AppConfig::dir(), up::CURRENT).is_none() {
+            up::forget_ready(&AppConfig::dir());
+            u.ready = None;
+            u.phase = if u.offer.is_some() { Phase::Available } else { Phase::Idle };
+            cx.notify();
+        }
         u.relaunch = u.ready.is_some();
         u.relaunch
     })
 }
 
-/// The app is quitting: put a ready update in place once it has exited
-/// (Automatic, or after "Restart to update"): it swaps on quit.
+/// The app is quitting: put a ready update in place now (Automatic, or
+/// after "Restart to update"), from this process, then open the new
+/// version when asked to. If it does not go in, the old version stays
+/// whole, the reason is noted, and the next start (the old version,
+/// opened again) says so.
 pub fn on_quit(cx: &mut App) {
     if cfg!(test) || !up::enabled() {
         return;
@@ -378,10 +396,18 @@ pub fn on_quit(cx: &mut App) {
     if !relaunch && !auto {
         return;
     }
-    let exe = up::Surroundings::here().exe;
-    let again = relaunch.then(|| up::relaunch_target(&install, &exe));
     STARTED.store(true, std::sync::atomic::Ordering::Relaxed);
-    if let Err(e) = up::spawn_apply(&ready, again.as_deref(), &AppConfig::dir()) {
+    let exe = u.read(cx).exe.clone();
+    let dir = AppConfig::dir();
+    let applied = up::apply(&ready, &dir);
+    match &applied {
+        Ok(()) => up::note_applied(&dir, &ready.version, None),
+        Err(e) => {
+            cosmo_core::store::log_warn(&format!("update to {}: {e:#}", ready.version));
+            up::note_applied(&dir, &ready.version, Some(&format!("{e:#}")));
+        }
+    }
+    if relaunch && let Err(e) = up::relaunch(&up::relaunch_target(&install, &exe), &dir) {
         cosmo_core::store::log_warn(&format!("update: {e:#}"));
     }
 }

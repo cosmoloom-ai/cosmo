@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cosmo's update manifest and checksum list for one release.
 
-Usage: release-manifest.py DIST VERSION BASE_URL [NOTES_FILE]
+Usage: release-manifest.py DIST VERSION BASE_URL [NOTES_FILE] [--merge OLD_LATEST_JSON]
 
 DIST holds the files packaging/package wrote for every target; BASE_URL is
 where the release serves them (a GitHub release's download folder). Writes
@@ -25,7 +25,12 @@ Schema 2:
     }
 
   platform  <windows|macos|linux>-<Rust's std::env::consts::ARCH>
-  kind      archive (the bare app, cosmo-<platform>.tar.gz) | nsis | dmg | appimage | deb
+  kind      archive (the bare app, cosmo-<platform>.tar.gz) | dmg | appimage | deb
+
+The NSIS setup is a release file but never in the manifest: Cosmo 0.1.2 and
+later update an NSIS install from the archive, and 0.1.0/0.1.1, which would
+run the setup unattended after quitting (and fail on Windows), find no setup
+listed and open the release page instead.
   published when this manifest was made (UTC), which the update delay counts from
   notes     NOTES_FILE's text, or "Cosmo <version>" without one
 
@@ -33,6 +38,11 @@ SHA256SUMS, every file in DIST in `sha256sum -c` format.
 
 A download is listed only for a platform that has its archive; files that
 fit no pattern (symbols, checksums) are left out of the manifest.
+
+--merge OLD_LATEST_JSON keeps the downloads of OLD (the release's manifest
+as published) for every platform DIST has nothing for: adding the macOS files
+built on a Mac to a release CI made, say. SHA256SUMS then lists DIST's files
+only; merge it with the published one by hand (packaging/release-add).
 """
 
 from __future__ import annotations
@@ -57,6 +67,10 @@ PATTERNS = [
     (r"cosmo-linux-(?P<arch>\w+)\.AppImage", "appimage", "linux"),
     (r"cosmo-desktop_[^_]+_(?P<arch>\w+)\.deb", "deb", "linux"),
 ]
+
+
+# Release files the updater must not be offered (see the docstring).
+UNLISTED = {"nsis"}
 
 
 def classify(name: str) -> tuple[str, str] | None:
@@ -98,7 +112,7 @@ def build(dist: pathlib.Path, version: str, base_url: str, notes: str, now: date
             "size": p.stat().st_size,
         }
         for p, (platform, kind) in found
-        if platform in with_archive
+        if platform in with_archive and kind not in UNLISTED
     ]
     downloads.sort(key=lambda d: (d["platform"], order[d["kind"]]))
     return {
@@ -110,7 +124,26 @@ def build(dist: pathlib.Path, version: str, base_url: str, notes: str, now: date
     }
 
 
+def merge(manifest: dict, old: dict) -> dict:
+    """`manifest` plus OLD's downloads for the platforms it lacks; OLD's
+    notes and publication time stay (the release is the same one)."""
+    if old.get("version") != manifest["version"]:
+        raise SystemExit(f"release-manifest: --merge {old.get('version')!r} into {manifest['version']!r}: not the same release")
+    have = {d["platform"] for d in manifest["downloads"]}
+    kept = [d for d in old.get("downloads", []) if d["platform"] not in have and d["kind"] not in UNLISTED]
+    order = {kind: i for i, (_, kind, _) in enumerate(PATTERNS)}
+    downloads = sorted(manifest["downloads"] + kept, key=lambda d: (d["platform"], order.get(d["kind"], 99)))
+    return {**manifest, "published": old.get("published", manifest["published"]), "notes": old.get("notes") or manifest["notes"], "downloads": downloads}
+
+
 def main(argv: list[str]) -> None:
+    old = None
+    if "--merge" in argv:
+        i = argv.index("--merge")
+        if i + 1 >= len(argv):
+            raise SystemExit(__doc__)
+        old = json.loads(pathlib.Path(argv[i + 1]).read_text(encoding="utf-8"))
+        argv = argv[:i] + argv[i + 2 :]
     if len(argv) not in (4, 5):
         raise SystemExit(__doc__)
     dist, version, base_url = pathlib.Path(argv[1]), argv[2].removeprefix("v"), argv[3]
@@ -118,6 +151,8 @@ def main(argv: list[str]) -> None:
     if len(argv) == 5 and pathlib.Path(argv[4]).is_file():
         notes = pathlib.Path(argv[4]).read_text(encoding="utf-8").strip()
     manifest = build(dist, version, base_url, notes or f"Cosmo {version}", datetime.datetime.now(datetime.timezone.utc))
+    if old is not None:
+        manifest = merge(manifest, old)
     text = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
     (dist / "latest.json").write_text(text, encoding="utf-8", newline="\n")
     sums = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(dist.iterdir()) if p.is_file() and p.name != "SHA256SUMS")
