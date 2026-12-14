@@ -152,7 +152,7 @@ pub fn icon_button_sized(id: impl Into<ElementId>, name: IconName, tip: impl Int
 }
 
 /// A text field drawn as the design's input: 32 px, inset border,
-/// focus = teal edge + soft ring.
+/// focus = accent edge + soft ring.
 pub fn text_field(state: &Entity<InputState>, focused: bool, cx: &App) -> Div {
     let p = pal(cx);
     row()
@@ -164,7 +164,7 @@ pub fn text_field(state: &Entity<InputState>, focused: bool, cx: &App) -> Div {
         .child(div().flex_1().min_w_0().child(Input::new(state).appearance(false).small().context_menu(context_menu::text_menu(state))))
 }
 
-/// Busy marker: three teal dots + label.
+/// Busy marker: three accent dots + label.
 pub fn busy(label: impl Into<SharedString>, cx: &App) -> Div {
     let p = pal(cx);
     row().gap(px(10.)).text_size(px(13.)).text_color(p.fg2).child(working_dots(cx)).child(label.into())
@@ -461,7 +461,7 @@ pub fn crew_glyph(badge: cosmo_core::crew::Badge, size: f32, cx: &App) -> AnyEle
 /// Round initials avatar for people (git authors).
 pub fn person(name: &str, size: f32, cx: &App) -> Div {
     let _ = cx;
-    const COLORS: [u32; 5] = [0x0c7a73, 0x6d5bd0, 0x2f7fd1, 0xc2457a, 0xb45309];
+    const COLORS: [u32; 5] = [0xbb4000, 0x6d5bd0, 0x2f7fd1, 0xc2457a, 0xb45309];
     let hash = name.bytes().fold(7u32, |h, b| h.wrapping_mul(31).wrapping_add(b as u32));
     let initials: String = {
         let words: Vec<&str> = name.split(|c: char| c.is_whitespace() || c == '.' || c == '-' || c == '_').filter(|w| !w.is_empty()).collect();

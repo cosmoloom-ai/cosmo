@@ -138,7 +138,7 @@ export function segs(items, th, pick) {
 export function toggle(id, on, th, onClick) {
   const p = th.colors;
   const ms = th.reduce_motion ? 0 : QUICK;
-  const knob = on && th.dark ? "#062320ff" : "#ffffffff";
+  const knob = on ? p.accent_fg : "#ffffffff";
   const s = hit(id)
     .w(32)
     .h(18)

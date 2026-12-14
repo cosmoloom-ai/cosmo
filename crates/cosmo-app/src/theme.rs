@@ -459,9 +459,9 @@ fn to_u32(c: Hsla) -> u32 {
     (byte(c.r) << 16) | (byte(c.g) << 8) | byte(c.b)
 }
 
-/// Accent presets for Settings › Appearance; the first is Cosmo's own teal
+/// Accent presets for Settings › Appearance; the first is Cosmo's own orange
 /// (the default, shown as "no accent chosen").
-pub const ACCENTS: &[u32] = &[0x0c7a73, 0x2f6fd0, 0x7552e0, 0xc43f8c, 0xd8493f, 0xc77412, 0x3a8f3c];
+pub const ACCENTS: &[u32] = &[0xff621c, 0x2f6fd0, 0x7552e0, 0xc43f8c, 0xd8493f, 0xc77412, 0x3a8f3c];
 
 /// The scheme names for a mode, in [`SCHEMES`] order.
 pub fn named_for(dark_mode: bool) -> Vec<&'static str> {
@@ -598,40 +598,40 @@ fn same_colours(a: &Pal, b: &Pal) -> bool {
 
 
 pub fn light() -> Pal {
-    let accent = hex(0x0c7a73);
-    let fg2 = hex(0x4a525a);
-    let fg3 = hex(0x646c75);
-    let line = hex(0xe5e8ea);
+    let accent = hex(0xbb4000);
+    let fg2 = hex(0x524f4c);
+    let fg3 = hex(0x6d6863);
+    let line = hex(0xe7e5e2);
     let st_wait_text = hex(0xa24f05);
     let st_done = hex(0x2e8b4e);
     let st_err = hex(0xc42b36);
     let t_blue = hex(0x0b62c7);
     Pal {
-        backdrop: hex(0xf0f2f2),
+        backdrop: hex(0xf4f3f1),
         sheet: hex(0xffffff),
-        sheet_line: hex(0xe3e6e8),
+        sheet_line: hex(0xe7e5e2),
         lift: hex(0xffffff),
         card: hex(0xffffff),
-        card_line: hex(0xe3e6e8),
-        bubble: hex(0xeef1f1),
-        term_bg: hex(0xf8f9f9),
-        bg_side: hex(0xf6f7f7),
-        bg_sunk: hex(0xf1f3f3),
+        card_line: hex(0xe7e5e2),
+        bubble: hex(0xf3f1ed),
+        term_bg: hex(0xfaf9f7),
+        bg_side: hex(0xf8f7f5),
+        bg_sunk: hex(0xf3f2ef),
         raised: hex(0xffffff),
-        hover: hexa(0x121417, 0.045),
-        active: hexa(0x121417, 0.075),
-        sel: hex(0xe6f2f1),
-        scrim: hexa(0x121417, 0.28),
+        hover: hexa(0x111111, 0.045),
+        active: hexa(0x111111, 0.075),
+        sel: hex(0xffebdf),
+        scrim: hexa(0x111111, 0.28),
         line,
-        line_strong: hex(0xd3d8db),
-        fg: hex(0x121417),
+        line_strong: hex(0xd9d6d1),
+        fg: hex(0x111111),
         fg2,
         fg3,
-        fg4: hex(0x9aa1a8),
+        fg4: hex(0xa19e9a),
         accent,
-        accent_hover: hex(0x0a6962),
+        accent_hover: hex(0x9b3400),
         accent_fg: hex(0xffffff),
-        accent_text: hex(0x0a6f69),
+        accent_text: hex(0xa43800),
         accent_soft: alpha(accent, 0.10),
         focus: alpha(accent, 0.35),
         st_run: accent,
@@ -659,10 +659,10 @@ pub fn light() -> Pal {
         t_blue,
         t_teal: hex(0x0c7a73),
         t_violet: hex(0x7a4fc2),
-        lanes: [hex(0x0c7a73), hex(0x6d5bd0), hex(0x2f7fd1), hex(0xc2457a)],
+        lanes: [hex(0xbb4000), hex(0x6d5bd0), hex(0x2f7fd1), hex(0xc2457a)],
         seg_on: hex(0xffffff),
-        seg_on_ring: hex(0xd3d8db),
-        shadow_ink: hex(0x121417),
+        seg_on_ring: hex(0xd9d6d1),
+        shadow_ink: hex(0x111111),
         bg: hex(0xffffff),
         panel: hex(0xffffff),
         border: line,
@@ -675,40 +675,40 @@ pub fn light() -> Pal {
 }
 
 pub fn dark() -> Pal {
-    let accent = hex(0x34b8ad);
-    let fg2 = hex(0xb0b7be);
-    let fg3 = hex(0x8b939c);
-    let line = hex(0x23272c);
+    let accent = hex(0xff621c);
+    let fg2 = hex(0xbdbbb7);
+    let fg3 = hex(0x989693);
+    let line = hex(0x292929);
     let st_wait_text = hex(0xf3b45c);
     let st_done = hex(0x4cb36b);
     let st_err = hex(0xf06b6b);
     let t_blue = hex(0x6fb3ff);
     Pal {
-        backdrop: hex(0x0b0c0e),
-        sheet: hex(0x141619),
-        sheet_line: hex(0x23272c),
-        lift: hex(0x1b1e22),
-        card: hex(0x191c20),
-        card_line: hex(0x2a2f35),
-        bubble: hex(0x1f2327),
-        term_bg: hex(0x0f1113),
-        bg_side: hex(0x0e1012),
-        bg_sunk: hex(0x0c0e10),
-        raised: hex(0x1a1d21),
+        backdrop: hex(0x090909),
+        sheet: hex(0x141414),
+        sheet_line: hex(0x292929),
+        lift: hex(0x1e1e1e),
+        card: hex(0x1b1b1b),
+        card_line: hex(0x303030),
+        bubble: hex(0x232323),
+        term_bg: hex(0x101010),
+        bg_side: hex(0x0c0c0c),
+        bg_sunk: hex(0x0a0a0a),
+        raised: hex(0x1d1d1d),
         hover: hexa(0xffffff, 0.045),
         active: hexa(0xffffff, 0.075),
         sel: alpha(accent, 0.13),
         scrim: hexa(0x000000, 0.52),
         line,
-        line_strong: hex(0x30353b),
-        fg: hex(0xeceef1),
+        line_strong: hex(0x383838),
+        fg: hex(0xf7f4ed),
         fg2,
         fg3,
-        fg4: hex(0x5d656e),
+        fg4: hex(0x696865),
         accent,
-        accent_hover: hex(0x4cc6bb),
-        accent_fg: hex(0x062320),
-        accent_text: hex(0x52c9be),
+        accent_hover: hex(0xff803f),
+        accent_fg: hex(0x110e0c),
+        accent_text: hex(0xff894f),
         accent_soft: alpha(accent, 0.14),
         focus: alpha(accent, 0.4),
         st_run: accent,
@@ -736,12 +736,12 @@ pub fn dark() -> Pal {
         t_blue,
         t_teal: hex(0x4fc7bc),
         t_violet: hex(0xb49cf2),
-        lanes: [hex(0x34b8ad), hex(0x9d8cf0), hex(0x63a8f0), hex(0xe27aa6)],
-        seg_on: hex(0x24282d),
-        seg_on_ring: hex(0x33393f),
+        lanes: [hex(0xff621c), hex(0x9d8cf0), hex(0x63a8f0), hex(0xe27aa6)],
+        seg_on: hex(0x292929),
+        seg_on_ring: hex(0x3a3a3a),
         shadow_ink: hex(0x000000),
-        bg: hex(0x141619),
-        panel: hex(0x191c20),
+        bg: hex(0x141414),
+        panel: hex(0x1b1b1b),
         border: line,
         muted: fg2,
         faint: fg3,
@@ -812,7 +812,7 @@ impl Pal {
         vec![shadow(color, 0., 0., 1.)]
     }
 
-    /// Input focus: teal edge plus a 3 px soft ring.
+    /// Input focus: accent edge plus a 3 px soft ring.
     pub fn focus_ring(&self) -> Vec<BoxShadow> {
         vec![shadow(self.focus, 0., 0., 3.), shadow(self.accent, 0., 0., 1.)]
     }
@@ -970,6 +970,20 @@ mod look_tests {
     }
 
     #[test]
+    fn default_brand_colours_are_readable() {
+        for (p, accent, ink, text, sheet) in [
+            (dark(), ACCENTS[0], 0x110e0c, 0xff894f, 0x141414),
+            (light(), 0xbb4000, 0xffffff, 0xa43800, 0xffffff),
+        ] {
+            assert_eq!((p.accent, p.accent_fg), (hex(accent), hex(ink)));
+            assert_eq!((p.accent_text, p.sheet), (hex(text), hex(sheet)));
+            assert_eq!(p.st_run, p.accent);
+            assert!(contrast(accent, ink) >= 4.5);
+            assert!(contrast(text, sheet) >= 4.5);
+        }
+    }
+
+    #[test]
     fn every_scheme_reads_well() {
         for s in SCHEMES {
             let role = |r: &str| s.role(r).unwrap();
@@ -984,7 +998,7 @@ mod look_tests {
             // The canvas is the mode's own (dark schemes are dark).
             assert_eq!(contrast(canvas, 0x000000) < contrast(canvas, 0xffffff), s.dark, "{}", s.name);
         }
-        assert_eq!(ACCENTS[0], 0x0c7a73, "Cosmo's teal is the default accent");
+        assert_eq!(ACCENTS[0], 0xff621c, "Cosmo's orange is the default accent");
     }
 
     #[test]

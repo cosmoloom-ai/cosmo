@@ -11,11 +11,11 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-alpha-orange" alt="Status: alpha">
+  <img src="https://img.shields.io/badge/status-alpha-ff621c" alt="Status: alpha">
   <a href="https://github.com/cosmoloom-ai/cosmo/actions/workflows/ci.yml"><img src="https://github.com/cosmoloom-ai/cosmo/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
   <a href="https://github.com/cosmoloom-ai/cosmo/releases"><img src="https://img.shields.io/github/v/release/cosmoloom-ai/cosmo?include_prereleases&label=release" alt="Release"></a>
-  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-informational" alt="Windows | macOS | Linux">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="Apache-2.0"></a>
+  <img src="https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux-141414" alt="Windows | macOS | Linux">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache--2.0-141414" alt="Apache-2.0"></a>
 </p>
 
 <p align="center">
@@ -188,7 +188,8 @@ Cosmo uses each agent's own sign-in (your subscription) or an API key kept in th
 - **Remote machines**: SSH hosts and WSL distros, with port forwarding.
 - **Background core**: agents and terminals survive closing the window.
 - **Computer use** (Windows) and an **Android emulator** view for agents.
-- Remappable shortcuts, light and dark themes, English and Turkish UI.
+- Remappable shortcuts and English and Turkish interfaces.
+- Cosmo opens in dark mode with orange controls on a black background. In **Settings → Appearance**, switch to light mode for a white workspace with deeper orange accents, follow the system theme, or choose your own colors.
 
 ## The `cosmo` CLI
 

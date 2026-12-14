@@ -53,9 +53,9 @@ pub(super) fn color(p: &Pal, paint: Paint) -> Hsla {
         Ink::Rose => p.lanes[3],
         Ink::Edge => {
             if p.dark {
-                crate::theme::hex(0x8b939c)
+                crate::theme::hex(0x989693)
             } else {
-                crate::theme::hex(0x7b838c)
+                crate::theme::hex(0x827d77)
             }
         }
         Ink::Note => p.st_wait,

@@ -196,7 +196,7 @@ export default class Inbox extends Surface {
     }
   }
 
-  /** A reply field (`ui::text_field`): a ring that turns teal with the keyboard. */
+  /** A reply field (`ui::text_field`): a ring that uses the accent with the keyboard. */
   field(key, p, th) {
     const state = this.replies.get(key);
     const box = row()

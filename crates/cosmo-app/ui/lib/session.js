@@ -73,7 +73,7 @@ export function outcome(kind, p, size = 13) {
 
 /** Initials in a coloured circle (`ui::person`, git authors). */
 export function person(name, size) {
-  const colors = ["#0c7a73ff", "#6d5bd0ff", "#2f7fd1ff", "#c2457aff", "#b45309ff"];
+  const colors = ["#bb4000ff", "#6d5bd0ff", "#2f7fd1ff", "#c2457aff", "#b45309ff"];
   let h = 7;
   for (const c of String(name)) h = (Math.imul(h, 31) + c.charCodeAt(0)) >>> 0;
   const words = String(name)
