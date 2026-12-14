@@ -52,12 +52,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macOS is paused for now (GitHub's hosted macOS runners are mostly
-          # out of capacity). To bring it back, add (macos-15: no deployment
-          # target is pinned, so the runner's macOS is the oldest one the app
-          # runs on):
-          #   - { target: macos-aarch64, runner: macos-15, triple: aarch64-apple-darwin }
-          #   - { target: macos-x86_64, runner: macos-15, triple: x86_64-apple-darwin }
+          # macOS: each architecture on its own runner, so nothing is cross
+          # built (Zig builds Ghostty for the machine it runs on). No
+          # deployment target is pinned, so macOS 15 is the oldest macOS the
+          # app runs on.
+          - { target: macos-aarch64, runner: macos-15, triple: aarch64-apple-darwin }
+          - { target: macos-x86_64, runner: macos-15-intel, triple: x86_64-apple-darwin }
           - { target: windows-x86_64, runner: windows-2022, triple: x86_64-pc-windows-msvc }
           # The oldest Ubuntu runner: the app links the system glibc, so this
           # sets how old a distribution it runs on (choice).

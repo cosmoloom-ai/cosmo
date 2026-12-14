@@ -187,11 +187,11 @@ update a scratch install from the newest published release for real (the ignored
 `update::tests::a_real_release_stages_and_goes_in`; `COSMO_UPDATE_TEST_ARCHIVE=<tarball>` runs it
 on a local one).
 
-**Adding files to a release by hand.** While CI's macOS runners are paused, the macOS files are built
-on a Mac with `bash packaging/package` and added to the published release with
-`bash packaging/release-add <tag>` (from `dist/`; `--dry-run` shows the result first): it uploads
-them and brings `latest.json` (`release-manifest.py --merge`) and `SHA256SUMS` up to date, so the
-updater offers the macOS archive too.
+**Adding files to a release by hand.** `release.yml` builds every platform, macOS included. Should
+a runner be unavailable, that platform's files can be built locally with `bash packaging/package`
+and added to the published release with `bash packaging/release-add <tag>` (from `dist/`;
+`--dry-run` shows the result first): it uploads them and brings `latest.json`
+(`release-manifest.py --merge`) and `SHA256SUMS` up to date, so the updater offers them too.
 
 **Signing** is off for now: the Windows files ship unsigned, `Cosmo.app` is signed ad hoc (Apple
 Silicon needs that much to run it) and the DMG is not notarized. `packaging/package` signs whatever

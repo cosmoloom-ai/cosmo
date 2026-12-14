@@ -57,10 +57,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Runners; Linux on release.yml's glibc floor (Ubuntu 22.04).
-          # macOS is paused for now (GitHub's hosted macOS runners are
-          # mostly out of capacity): add `{ platform: macos-aarch64,
-          # runner: macos-latest }` here to bring it back.
+          # Runners; Linux on release.yml's glibc floor (Ubuntu 22.04), macOS
+          # on release.yml's Apple Silicon runner.
+          - { platform: macos-aarch64, runner: macos-15 }
           - { platform: windows-x86_64, runner: windows-2022 }
           - { platform: linux-x86_64, runner: ubuntu-22.04 }
     name: ${{ matrix.platform }}

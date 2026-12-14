@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Add files built here (the macOS ones, made on a Mac while CI's macOS runners
-# are paused) to a published release, and bring its update manifest and
-# checksum list up to date so the in-app updater offers them.
+# Add files built here (when release.yml could not build a platform, e.g. its
+# runner was unavailable) to a published release, and bring its update
+# manifest and checksum list up to date so the in-app updater offers them.
 #
 #   bash packaging/release-add [--dry-run] <tag> [<dir>]
 #
