@@ -101,6 +101,10 @@ jobs:
       - name: Build
         id: build
         run: cargo build --workspace --all-targets --locked
+      # The cosmo CLI alone, as the release builds it: cosmo-core without its
+      # `terminal` feature (the workspace build turns it on for everyone).
+      - name: CLI alone
+        run: cargo build -p cosmo-cli --locked
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests

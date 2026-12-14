@@ -69,8 +69,8 @@ pub mod memory;
 pub mod merge_conflicts;
 pub mod mermaid_parse;
 pub mod model;
-#[cfg(feature = "terminal")]
 pub mod oneshot;
+#[cfg(feature = "terminal")]
 pub mod orchestrator;
 pub mod panes;
 pub mod pipeline;
