@@ -41,9 +41,6 @@ pub enum TabKind {
     Diff { path: String },
     /// A pull request.
     Pr { number: u64 },
-    /// A web page in the browser pane: the address it shows now (empty: a
-    /// new tab waiting for one).
-    Browser { url: String },
 }
 
 impl TabKind {
@@ -55,7 +52,6 @@ impl TabKind {
             TabKind::Agent { .. } => 1,
             TabKind::File { .. } | TabKind::Diff { .. } => 2,
             TabKind::Pr { .. } => 3,
-            TabKind::Browser { .. } => 4,
         }
     }
 
@@ -78,11 +74,19 @@ pub struct Tab {
 pub struct TabGroup {
     pub id: String,
     /// Left to right.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known_tabs")]
     pub tabs: Vec<Tab>,
     /// The tab it shows.
     #[serde(default)]
     pub active: Option<String>,
+}
+
+/// The tabs of a saved group that this version can show: a tab of a kind
+/// it no longer has (a browser tab of an older version) is left out
+/// instead of losing every layout ([`TabLayout::tidy`] mends the rest).
+fn known_tabs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Tab>, D::Error> {
+    let raw: Vec<serde_json::Value> = Deserialize::deserialize(d)?;
+    Ok(raw.into_iter().filter_map(|t| serde_json::from_value(t).ok()).collect())
 }
 
 impl TabGroup {
@@ -209,10 +213,9 @@ impl TabLayout {
         self.open_new(kind, group)
     }
 
-    /// Open a new tab of `kind` even when one like it is open (a new
-    /// browser tab), after the active tab of `group` (default: the focused
-    /// group).
-    pub fn open_new(&mut self, kind: TabKind, group: Option<&str>) -> String {
+    /// Open a new tab of `kind` after the active tab of `group` (default:
+    /// the focused group).
+    fn open_new(&mut self, kind: TabKind, group: Option<&str>) -> String {
         let gid = match group {
             Some(g) if self.group(g).is_some() => g.to_string(),
             _ => self.focused.clone(),
@@ -417,20 +420,6 @@ impl TabLayout {
         let Some(t) = self.groups.iter_mut().flat_map(|g| g.tabs.iter_mut()).find(|t| t.id == tab) else { return false };
         t.label = label.map(str::trim).filter(|l| !l.is_empty()).map(String::from);
         true
-    }
-
-    /// A browser tab moved on to `url` (kept, so the tab opens there next
-    /// time). Another tab already showing `url` stays apart: this one is
-    /// not closed in its favour.
-    pub fn set_url(&mut self, tab: &str, url: &str) -> bool {
-        let Some(t) = self.groups.iter_mut().flat_map(|g| g.tabs.iter_mut()).find(|t| t.id == tab) else { return false };
-        match &mut t.kind {
-            TabKind::Browser { url: u } if u != url => {
-                *u = url.to_string();
-                true
-            }
-            _ => false,
-        }
     }
 
     /// Make a layout read from disk consistent: each tab in one group,
@@ -672,23 +661,16 @@ mod tests {
         assert!(broken.groups[0].active.is_some());
         assert!(!broken.recent.contains(&"tab-gone".to_string()));
 
-        // A browser tab keeps the page it moved on to.
-        let mut web = TabLayout::default();
-        let tab = web.open(TabKind::Browser { url: "http://localhost:3000".into() }, None);
-        assert!(web.set_url(&tab, "http://localhost:3000/login"));
-        assert!(!web.set_url(&tab, "http://localhost:3000/login"), "the same address changes nothing");
-        save(&store, &main, &web);
-        assert_eq!(load(&store, &main).tab(&tab).map(|t| t.kind.clone()), Some(TabKind::Browser { url: "http://localhost:3000/login".into() }));
-        assert_eq!(web.find(&TabKind::Browser { url: "http://localhost:3000/login".into() }), Some(tab.as_str()));
-        let mut file = TabLayout::default();
-        let f = file.open(TabKind::File { path: "a.rs".into() }, None);
-        assert!(!file.set_url(&f, "https://example.com"), "only a browser tab has an address");
-        // A new tab opens even beside one like it; `open` finds that one.
-        let blank = TabKind::Browser { url: String::new() };
-        let a = web.open_new(blank.clone(), None);
-        let b = web.open_new(blank.clone(), None);
-        assert_ne!(a, b);
-        assert_eq!(web.open(blank, None), a, "open goes to the first");
+        // A tab of a kind this version no longer has (a browser tab) is
+        // left out; the rest of the layout still reads.
+        let gone = r#"{"groups": [{"id": "g", "tabs": [{"id": "w", "kind": {"type": "browser", "url": "https://example.com"}},
+                        {"id": "t", "kind": {"type": "pr", "number": 3}}], "active": "w"}],
+                        "tree": {"weight": 1.0, "node": {"terminal": "g"}}, "focused": "g", "recent": ["t", "w"]}"#;
+        let mut read: TabLayout = serde_json::from_str(gone).unwrap();
+        read.tidy();
+        assert_eq!(read.tabs().len(), 1);
+        assert_eq!(read.active_tab(), Some("t"));
+        assert_eq!(read.recent, ["t"]);
 
         // A layout saved with per-group lists of used tabs still reads.
         let older = r#"{"groups": [{"id": "g", "tabs": [{"id": "t", "kind": {"type": "pr", "number": 3}}], "active": null, "recent": ["t"]}],

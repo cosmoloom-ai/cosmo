@@ -111,9 +111,6 @@ pub struct TerminalSettings {
     /// A plain click on a link shows Open / Copy link; Ctrl/Cmd+click
     /// always opens it.
     pub link_actions: bool,
-    /// Web links open in Cosmo's browser pane (a tab) instead of the
-    /// system's browser; Shift with the click does it either way.
-    pub links_in_cosmo: bool,
     /// Right-clicks go to a program that tracks the mouse instead of the
     /// menu ("Send right-clicks to pane").
     pub right_click_to_programs: bool,
@@ -153,7 +150,6 @@ impl Default for TerminalSettings {
             option_as_alt: false,
             pane_veil: true,
             link_actions: true,
-            links_in_cosmo: false,
             right_click_to_programs: false,
             shell: ShellChoice::System,
             custom_shell: String::new(),

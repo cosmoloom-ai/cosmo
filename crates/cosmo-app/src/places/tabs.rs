@@ -27,7 +27,6 @@ use crate::agents::AgentsView;
 use crate::agents::code::{CodeEvent, CodeViewer};
 use crate::state::{AppState, LaunchOpts, Place, UiRequest};
 use crate::theme::pal;
-use crate::ui::browser::{BrowserEvent, BrowserView};
 use crate::ui::terminal::TerminalView;
 use crate::ui::{FluentBuilder, blocking, ico, row, t, tf};
 use cosmo_core::panes::{Axis, Node, Pane, Rect};
@@ -53,7 +52,6 @@ actions!(
         NextTabSameType,
         PreviousTabSameType,
         NewTerminalTab,
-        NewBrowserTab,
         CloseActiveTab,
         CloseFileTabs,
         SplitGroupRight,
@@ -142,8 +140,6 @@ pub fn register(state: &Entity<AppState>, window: &Window, cx: &mut App) {
             open_in_tabs(&state, None, None, cx);
         }
     });
-    // A new browser tab, its address bar waiting (anywhere in the app).
-    cx.on_action(|_: &NewBrowserTab, cx| crate::ui::browser::open("", cx));
     cx.on_action(|_: &PopOutTabs, cx| {
         let Some(state) = shared_state(cx) else { return };
         let Some(root) = state.read(cx).ws.as_ref().map(|w| w.root.clone()) else { return };
@@ -161,7 +157,7 @@ fn shared_state(cx: &App) -> Option<Entity<AppState>> {
 }
 
 /// The app's state, for code that runs outside its views (the right-click
-/// menu's Send to Agent, the browser's links).
+/// menu's Send to Agent).
 pub fn app_state(cx: &App) -> Option<Entity<AppState>> {
     shared_state(cx)
 }
@@ -259,8 +255,6 @@ pub struct TabsPlace {
     terms: HashMap<String, (Entity<TerminalView>, Vec<Subscription>)>,
     agents: HashMap<String, Entity<AgentsView>>,
     code: HashMap<String, (Entity<CodeViewer>, Subscription)>,
-    /// Browser panes by tab id.
-    browsers: HashMap<String, (Entity<BrowserView>, Subscription)>,
     /// The group and drop zone a dragged tab is over.
     hover: Option<(String, Zone)>,
     boxes: Rc<RefCell<HashMap<Vec<usize>, Bounds<Pixels>>>>,
@@ -311,7 +305,6 @@ impl TabsPlace {
             terms: HashMap::new(),
             agents: HashMap::new(),
             code: HashMap::new(),
-            browsers: HashMap::new(),
             hover: None,
             boxes: Rc::default(),
             divider: None,
@@ -400,15 +393,8 @@ impl TabsPlace {
             if let Some(f) = folder {
                 self.switch_folder(f, cx);
             }
-            match kind {
-                // A new browser tab, also beside an empty one.
-                Some(kind @ TabKind::Browser { .. }) if kind == (TabKind::Browser { url: String::new() }) => {
-                    self.edit(cx, |l| l.open_new(kind, None));
-                }
-                Some(kind) => {
-                    self.edit(cx, |l| l.open(kind, None));
-                }
-                None => {}
+            if let Some(kind) = kind {
+                self.edit(cx, |l| l.open(kind, None));
             }
             self.want_focus = true;
         }
@@ -513,7 +499,6 @@ impl TabsPlace {
         let tab = tab.to_string();
         self.edit(cx, |l| l.close(&tab));
         self.code.remove(&tab);
-        self.browsers.remove(&tab);
         if let Some(TabKind::Terminal { shell }) = kind {
             let root = self.root.clone();
             self.terms.remove(&shell);
@@ -652,10 +637,6 @@ impl TabsPlace {
             TabKind::File { path } => file_name(path),
             TabKind::Diff { path } => tf("tabs.diff_title", &[("name", &file_name(path))]),
             TabKind::Pr { number } => format!("#{number}"),
-            TabKind::Browser { url } => match self.browsers.get(&tab.id) {
-                Some((v, _)) => v.read(cx).tab_title(),
-                None => crate::ui::browser::tab_title("", url),
-            },
         };
         (name, kind_icon(&tab.kind))
     }
@@ -758,29 +739,6 @@ impl TabsPlace {
                 (Content::View { key }, Some(view.read(cx).focus_handle(cx)))
             }
             TabKind::Pr { number } => (Content::Pr { number }, None),
-            TabKind::Browser { url } => {
-                let view = match self.browsers.get(&tab.id) {
-                    Some((v, _)) => v.clone(),
-                    None => {
-                        let v = cx.new(|cx| BrowserView::new(url, window, cx));
-                        let id = tab.id.clone();
-                        // The tab keeps the page's address (it opens there
-                        // next time) and its name follows the page's title.
-                        let sub = cx.subscribe(&v, move |this, _, ev: &BrowserEvent, cx| match ev {
-                            BrowserEvent::Navigated(url) => {
-                                let url = url.clone();
-                                this.edit(cx, |l| l.set_url(&id, &url));
-                            }
-                            BrowserEvent::Changed => cx.notify(),
-                        });
-                        self.browsers.insert(tab.id.clone(), (v.clone(), sub));
-                        v
-                    }
-                };
-                let key = format!("tabs-{me}-web-{}", tab.id);
-                crate::overlays::task_natives::put_view(key.clone(), view.clone().into());
-                (Content::View { key }, Some(view.read(cx).focus_handle(cx)))
-            }
         }
     }
 
@@ -930,9 +888,7 @@ impl TabsPlace {
                 .map(|tab| {
                     let (title, icon) = self.title(tab, cx);
                     let renaming = self.renaming.as_ref().filter(|(r, _)| *r == tab.id).map(|(_, n)| *n);
-                    // A browser tab: its page's icon, or a spinner while it loads.
-                    let (favicon, loading) = self.browsers.get(&tab.id).map_or((false, false), |(v, _)| (v.read(cx).favicon().is_some(), v.read(cx).loading()));
-                    TabProps { id: tab.id.clone(), title, icon: if loading { "loader-circle" } else { icon_name(icon) }, favicon: favicon && !loading, active: group.active.as_deref() == Some(tab.id.as_str()), renaming, label: tab.label.clone().unwrap_or_default() }
+                    TabProps { id: tab.id.clone(), title, icon: icon_name(icon), active: group.active.as_deref() == Some(tab.id.as_str()), renaming, label: tab.label.clone().unwrap_or_default() }
                 })
                 .collect();
             let active = group.active.as_ref().and_then(|a| group.tabs.iter().find(|t| &t.id == a)).cloned();
@@ -1023,12 +979,6 @@ impl TabsPlace {
             Msg::NewAgent { group } => {
                 let g = self.menu_group(group, cx);
                 self.new_agent(g, cx);
-            }
-            Msg::NewBrowser { group } => {
-                let g = self.menu_group(group, cx);
-                self.menu = None;
-                self.edit(cx, |l| l.open_new(TabKind::Browser { url: String::new() }, g.as_deref()));
-                self.want_focus = true;
             }
             Msg::OpenFile { group } => {
                 // A new empty group's landing searches files ("/").
@@ -1139,8 +1089,6 @@ struct TabProps {
     id: String,
     title: String,
     icon: &'static str,
-    /// A browser tab with its page's icon (`tab_favicon` draws it).
-    favicon: bool,
     active: bool,
     /// A rename under way (its number: the field's key).
     renaming: Option<u64>,
@@ -1206,7 +1154,6 @@ enum Msg {
     Folder { i: usize },
     NewTerminal { group: String },
     NewAgent { group: String },
-    NewBrowser { group: String },
     OpenFile { group: String },
     Rename { tab: String },
     RenameDone { text: String },
@@ -1232,7 +1179,6 @@ fn kind_icon(k: &TabKind) -> IconName {
         TabKind::File { .. } => IconName::FileCode,
         TabKind::Diff { .. } => IconName::FileDiff,
         TabKind::Pr { .. } => IconName::GitPullRequest,
-        TabKind::Browser { .. } => IconName::Globe,
     }
 }
 
@@ -1244,7 +1190,6 @@ fn icon_name(i: IconName) -> &'static str {
         IconName::FileCode => "file-code",
         IconName::FileDiff => "file-diff",
         IconName::GitPullRequest => "git-pull-request",
-        IconName::Globe => "globe",
         _ => "file",
     }
 }
@@ -1505,15 +1450,6 @@ fn register_natives(me: &WeakEntity<TabsPlace>, cx: &mut App) {
         el.into_any_element()
     });
 
-    // A browser tab's page icon.
-    crate::jsui::bridge::native(cx, "tab_favicon", |p, _, _, cx| {
-        let image = owner(p).and_then(|this| this.read(cx).browsers.get(&prop(p, "tab")).and_then(|(v, _)| v.read(cx).favicon()));
-        match image {
-            Some(image) => img(image).size(px(13.)).flex_none().into_any_element(),
-            None => ico(IconName::Globe, 13., pal(cx).fg3).into_any_element(),
-        }
-    });
-
     crate::jsui::bridge::native(cx, "tab_drag", |p, children, _, cx| {
         let Some(this) = owner(p) else { return div().children(children).into_any_element() };
         let (tab, group) = (prop(p, "tab"), prop(p, "group"));
@@ -1523,7 +1459,6 @@ fn register_natives(me: &WeakEntity<TabsPlace>, cx: &mut App) {
             "bot" => IconName::Bot,
             "file-diff" => IconName::FileDiff,
             "git-pull-request" => IconName::GitPullRequest,
-            "globe" | "loader-circle" => IconName::Globe,
             _ => IconName::FileCode,
         };
         let drag = DraggedTab { tab: tab.clone(), label: prop(p, "label").into(), icon };

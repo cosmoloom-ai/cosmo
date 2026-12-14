@@ -382,22 +382,11 @@ pub fn selection_menu(at: Point<Pixels>, label: Option<String>, window: &mut Win
     }
     let copy = text.clone();
     let mut entries = vec![Entry::item("ctx-copy", Lead::Icon(IconName::Copy), t("ctx.copy"), move |_, cx| cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()))).keys(keys("C"))];
-    entries.extend(browse_entry(&text));
     if let Some(state) = crate::places::tabs::app_state(cx) {
         entries.push(Entry::Sep);
         entries.extend(send_text_entries(&state, fenced(label.as_deref(), &text), cx));
     }
     open(at, entries, window, cx);
-}
-
-/// "Open in Cosmo's browser" when `text` is one web address.
-pub fn browse_entry(text: &str) -> Option<Entry> {
-    let url = text.trim();
-    if url.contains(char::is_whitespace) || !crate::ui::webview::web_page(url) {
-        return None;
-    }
-    let url = url.to_string();
-    Some(Entry::item("ctx-browse", Lead::Icon(IconName::Globe), t("ctx.open_in_browser"), move |_, cx| crate::ui::browser::open(&url, cx)))
 }
 
 // ---- sending --------------------------------------------------------------

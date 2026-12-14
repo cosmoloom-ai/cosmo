@@ -258,95 +258,6 @@ impl WebPane {
         Self { view, shown: Default::default(), window: Default::default(), placed: Default::default(), area: Default::default(), bounds: Default::default() }
     }
 
-    /// A web view in `parent` that browses the web from `url` (the browser
-    /// pane). What happens in it comes to `on` ([`WebEvent`]): pages
-    /// starting and finishing (their address), titles, links to open
-    /// elsewhere. Only `http`, `https` and `about:` pages load in it; any
-    /// other link (`mailto:`, `file:`, an app's scheme) goes to `on` as
-    /// [`WebEvent::External`] and the page stays. A page asking for a new
-    /// window (`target="_blank"`) loads in this one. Starts hidden; call
-    /// outside GPUI updates (see [`Parent`]), then
-    /// [`register`](Self::register) it.
-    #[cfg(any(windows, target_os = "macos"))]
-    ///
-    /// No background colour is given: with one, wry turns the page's own
-    /// background off (on macOS), and a page that sets none would show the
-    /// app through it. Pages stay white underneath, as in any browser.
-    pub fn browse(parent: Parent, url: &str, on: impl Fn(WebEvent) + 'static) -> anyhow::Result<Rc<Self>> {
-        let on = Rc::new(on);
-        let (nav, load, title, popup) = (on.clone(), on.clone(), on.clone(), on);
-        let view = wry::WebViewBuilder::new()
-            .with_navigation_handler(move |to| {
-                if web_page(&to) {
-                    return true;
-                }
-                nav(WebEvent::External(to));
-                false
-            })
-            .with_on_page_load_handler(move |ev, url| {
-                load(match ev {
-                    wry::PageLoadEvent::Started => WebEvent::Started(url),
-                    wry::PageLoadEvent::Finished => WebEvent::Finished(url),
-                })
-            })
-            .with_document_title_changed_handler(move |t| title(WebEvent::Title(t)))
-            .with_new_window_req_handler(move |to, _| {
-                popup(WebEvent::Popup(to));
-                wry::NewWindowResponse::Deny
-            })
-            .with_visible(false)
-            .with_focused(false)
-            .with_back_forward_navigation_gestures(true)
-            .with_url(url);
-        let view = with_browser_agent(view).build_as_child(&parent)?;
-        Ok(Rc::new(Self::wrap(view)))
-    }
-
-    #[cfg(not(any(windows, target_os = "macos")))]
-    pub fn browse(_: Parent, _: &str, _: impl Fn(WebEvent) + 'static) -> anyhow::Result<Rc<Self>> {
-        anyhow::bail!("no web view on this platform")
-    }
-
-    /// Load `url` (the browser pane's address bar).
-    pub fn load(&self, url: &str) {
-        #[cfg(any(windows, target_os = "macos"))]
-        let _ = self.view.load_url(url);
-        #[cfg(not(any(windows, target_os = "macos")))]
-        let _ = url;
-    }
-
-    /// Load the page again.
-    pub fn reload(&self) {
-        #[cfg(any(windows, target_os = "macos"))]
-        let _ = self.view.reload();
-    }
-
-    /// One step back (`-1`) or forward (`1`) in the page's history.
-    pub fn go(&self, step: i32) {
-        self.run_script(&format!("history.go({step})"));
-    }
-
-    /// Stop loading the page.
-    pub fn stop(&self) {
-        self.run_script("window.stop()");
-    }
-
-    /// Ask the page for its icon's address (its `<link rel="icon">`, else
-    /// `/favicon.ico` of its origin); `on` gets it, on another thread.
-    pub fn ask_icon(&self, on: impl Fn(String) + Send + 'static) {
-        const JS: &str = "(function(){var l=document.querySelector('link[rel~=\"icon\"],link[rel=\"apple-touch-icon\"]');return (l&&l.href)?l.href:(location.origin&&location.origin!=='null'?location.origin+'/favicon.ico':'');})()";
-        #[cfg(any(windows, target_os = "macos"))]
-        let _ = self.view.evaluate_script_with_callback(JS, move |out| {
-            // The result comes as JSON (a quoted string).
-            let href = serde_json::from_str::<String>(&out).unwrap_or(out);
-            if web_page(&href) {
-                on(href);
-            }
-        });
-        #[cfg(not(any(windows, target_os = "macos")))]
-        let _ = (JS, on);
-    }
-
     /// Let the root hide it when it may not show ([`begin_frame`]).
     pub fn register(self: &Rc<Self>, cx: &mut App) {
         cx.default_global::<Registry>().panes.push(Rc::downgrade(self));
@@ -410,44 +321,6 @@ impl WebPane {
     }
 }
 
-/// How a browsing pane names itself to sites. WKWebView's own agent has no
-/// `Version/… Safari/…`, so sites (Google, among others) take it for an old
-/// or unknown browser and send their bare fallback pages; Safari's agent
-/// (the same engine) gets the real ones. On Windows WebView2 already names
-/// itself as Edge.
-#[cfg(target_os = "macos")]
-fn with_browser_agent(b: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
-    b.with_user_agent("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15")
-}
-#[cfg(windows)]
-fn with_browser_agent(b: wry::WebViewBuilder<'_>) -> wry::WebViewBuilder<'_> {
-    b
-}
-
-/// What happens in a browsing web view ([`WebPane::browse`]). Linux has no
-/// browsing web view, so there only [`WebEvent::Icon`] is ever made.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(any(windows, target_os = "macos")), allow(dead_code))]
-pub enum WebEvent {
-    /// A page started loading (its address).
-    Started(String),
-    /// A page finished loading.
-    Finished(String),
-    Title(String),
-    /// A link the web view does not load (not a web page): the system opens it.
-    External(String),
-    /// A page asked for a new window with this address.
-    Popup(String),
-    /// The page's icon is at this address ([`WebPane::ask_icon`]).
-    Icon(String),
-}
-
-/// Whether the browser pane loads `url` itself: web pages and `about:`.
-pub fn web_page(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("about:")
-}
-
 /// A colour as CSS (`hsla(…)`).
 pub fn css(c: Hsla) -> String {
     format!("hsla({:.1}, {:.1}%, {:.1}%, {:.3})", c.h * 360., c.s * 100., c.l * 100., c.a)
@@ -455,18 +328,7 @@ pub fn css(c: Hsla) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clear_of, web_page};
-
-    #[test]
-    fn the_browser_loads_web_pages_only() {
-        assert!(web_page("https://example.com/a?b"));
-        assert!(web_page("HTTP://localhost:3000"));
-        assert!(web_page("about:blank"));
-        assert!(!web_page("file:///etc/passwd"));
-        assert!(!web_page("mailto:someone@example.com"));
-        assert!(!web_page("cosmo://localhost/canvas.html"));
-        assert!(!web_page("javascript:alert(1)"));
-    }
+    use super::clear_of;
     use gpui_kit::{Bounds, point, px, size};
 
     #[test]

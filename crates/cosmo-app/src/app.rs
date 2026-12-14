@@ -1419,7 +1419,6 @@ impl CosmoApp {
                 }
             }
             Command::PluginAction(id) => crate::plugin_host::invoke(&self.state, &id, "palette", None, cx),
-            Command::Browse(url) => crate::ui::browser::open(url.as_deref().unwrap_or_default(), cx),
             Command::PluginPane(plugin, entrypoint) => {
                 if let Err(e) = crate::plugin_host::open_pane(&self.state, &plugin, &entrypoint, None, cx) {
                     self.state.update(cx, |s, cx| {
@@ -2021,7 +2020,7 @@ impl Render for CosmoApp {
         // Native web views (the screens canvas) are drawn above everything:
         // they show only while their page is on screen with nothing over it.
         // Each page places its own; one not placed this frame hides (the
-        // Screens canvas, a browser tab).
+        // Screens canvas).
         let web_ok = self.overlay.is_none()
             && !self.inbox
             && self.bell.is_none()

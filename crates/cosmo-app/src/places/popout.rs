@@ -39,7 +39,7 @@ impl Popout {
 
 impl Render for Popout {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Web views (a browser tab) show here while nothing covers them.
+        // What covers this window (menus, tips) is counted per frame.
         crate::ui::webview::begin_frame(true, window, cx);
         let p = pal(cx);
         div()
