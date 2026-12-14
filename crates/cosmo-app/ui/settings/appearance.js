@@ -45,7 +45,7 @@ export function render(ctx) {
     ),
     LANGUAGE_WORDS,
   );
-  add("settings.reduce_motion", toggle("sw-reduce-motion", a.reduce_motion, th, () => act("reduce_motion")));
+  add("settings.animations", toggle("sw-animations", a.animations, th, () => act("animations")));
   add("settings.pet", toggle("sw-pet", a.pet, th, () => act("pet")));
   add("settings.window_blur", toggle("sw-window-blur", a.blur, th, () => act("blur")));
   add("settings.status_bar", toggle("sw-status-bar", a.status_bar, th, () => act("status_bar")));

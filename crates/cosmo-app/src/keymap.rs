@@ -7,7 +7,7 @@
 //! each time, so a change applies at once.
 
 use crate::{
-    NewSession, NewTask, NewTerminal, NewWorktreeAction, NextAgent, OpenFolder, OpenNotificationTarget, OpenSettings, PreviousAgent, Quit, QuitCompletely, ReloadConfig, RunCustomCommand, ShowKeymap, ShowPorts,
+    NewSession, NewTask, NewTerminal, NewWorktreeAction, NextAgent, OpenFolder, OpenNotificationTarget, OpenSettings, PreviousAgent, Quit, QuitCompletely, ReloadConfig, RunCustomCommand, ShowKeymap, ShowPorts, StopAllAgents,
     ToggleChanges, ToggleInbox, ToggleKeepAwake, ToggleNotifications, TogglePalette, ToggleTheme,
 };
 use cosmo_core::keybindings::{self, Chord, Overrides};
@@ -79,6 +79,7 @@ pub fn entries() -> Vec<Entry> {
         entry!("workspace.board", "shortcut.workspace_board", GENERAL, None, |_| vec![], crate::overlays::board::ToggleWorkspaceBoard),
         entry!("app.quit", "shortcut.quit", GENERAL, None, |mac| if mac { vec!["Mod+Q"] } else { vec![] }, Quit),
         entry!("app.quitCompletely", "shortcut.quit_completely", GENERAL, None, |_| vec![], QuitCompletely),
+        entry!("app.stopAllAgents", "shortcut.stop_all_agents", GENERAL, None, |_| vec![], StopAllAgents),
         entry!("agent.next", "shortcut.next_agent", AGENTS, None, |_| vec!["Mod+Shift+ArrowDown"], NextAgent),
         entry!("agent.previous", "shortcut.prev_agent", AGENTS, None, |_| vec!["Mod+Shift+ArrowUp"], PreviousAgent),
         entry!("inbox.toggle", "shortcut.inbox", AGENTS, None, |_| vec!["Mod+I"], ToggleInbox),

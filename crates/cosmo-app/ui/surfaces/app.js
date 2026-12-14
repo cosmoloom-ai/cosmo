@@ -16,7 +16,9 @@
 // their surfaces' own code, drawn here. Rust views are the `app_view`
 // native. Props (app/root.rs `RootProps`): has_ws, vh, welcome, wstrip,
 // strip, side { hidden, anim }, place_motion, toasts, status, inbox_open,
-// bell_open, whats_new, tip. Topic `app.overlay`: { kind, top, closable, n }.
+// bell_open, inbox_leaving, bell_leaving, overlay_leaving, whats_new, tip.
+// A closing drawer, panel or dialog is still drawn for a moment: it fades
+// out where it was (Rust keeps its view until then). Topic `app.overlay`: { kind, top, closable, n }.
 // Callback: do({ op, index?, id? }).
 
 import { div } from "gpui-kit";
@@ -80,6 +82,7 @@ export default class App extends Surface {
       // Floating terminal (Ctrl+Alt+A), under the dialogs.
       .child(view("floating"))
       .when(!!ov, (d) => d.child(this.overlay(cx, th, ov, s.vh ?? 720)))
+      .when(!ov && !!s.overlay_leaving, (d) => d.child(this.overlayLeaving(th, s.overlay_leaving, s.vh ?? 720)))
       .child(view("dialogs"))
       // An agent's sign-in, above every dialog (Settings opens it).
       .child(view("login"))
@@ -120,9 +123,31 @@ export default class App extends Surface {
       .size_full()
       .when(!!side, (d) => d.child(side))
       .child(page)
-      // The Inbox slides in from the right edge (the drawer animates itself).
-      .when(!!s.inbox_open, (d) => d.child(div().absolute().top(40).right(8).bottom(8).child(view("inbox"))))
-      .when(!!s.bell_open, (d) => d.child(div().absolute().top(44).right(56).child(view("bell"))));
+      // The Inbox slides in from the right edge (the drawer animates itself)
+      // and back out when it closes; the bell panel fades.
+      .when(!!s.inbox_open || !!s.inbox_leaving, (d) =>
+        d.child(div().absolute().top(40).right(8).bottom(8).child(this.leaves(div().h_full().child(view("inbox")), "inbox-layer", !s.inbox_open, 16, 0))),
+      )
+      .when(!!s.bell_open || !!s.bell_leaving, (d) =>
+        d.child(div().absolute().top(44).right(56).child(this.leaves(div().child(view("bell")), "bell-layer", !s.bell_open, 0, -6))),
+      );
+  }
+
+  /**
+   * A layer that fades out (sliding `(dx, dy)` px) once `out` is set; the
+   * same id while it is open, so the change animates. Closing is quicker
+   * than opening.
+   */
+  leaves(el, id, out, dx, dy) {
+    return el
+      .id(id)
+      .relative()
+      .opacity(out ? 0 : 1)
+      .left(out ? dx : 0)
+      .top(out ? dy : 0)
+      .transition("opacity", { duration: QUICK })
+      .transition("left", { duration: QUICK })
+      .transition("top", { duration: QUICK });
   }
 
   /**
@@ -184,14 +209,37 @@ export default class App extends Surface {
     return fade(this, cx, this.layer(th, "overlay").child(scrim).child(dialog), this.slotKey("scrim", `scrim-in-${ov.kind}-${ov.n}`), QUICK);
   }
 
-  /** A full-window layer on the scrim colour that keeps the mouse from what is under it. */
-  layer(th, id) {
+  /**
+   * The overlay that just closed: its scrim and dialog fade out (the dialog
+   * settling the 8 px back down), under the same keys they came in with.
+   * Clicks already go through to the window.
+   */
+  overlayLeaving(th, ov, vh) {
+    const top = Math.min(ov.top, Math.max((vh - 560) / 2, 24));
+    const dialog = col()
+      .pt(top)
+      .pb(16)
+      .max_h(vh)
+      .child(view("overlay"))
+      .id(`overlay-in-${ov.kind}-${ov.n}`)
+      .relative()
+      .opacity(0)
+      .left(0)
+      .top(8)
+      .transition("opacity", { duration: QUICK })
+      .transition("left", { duration: QUICK })
+      .transition("top", { duration: QUICK });
+    return this.layer(th, "overlay", false).child(dialog).id(`scrim-in-${ov.kind}-${ov.n}`).opacity(0).transition("opacity", { duration: QUICK });
+  }
+
+  /** A full-window layer on the scrim colour that keeps the mouse from what is under it (`shielded`). */
+  layer(th, id, shielded = true) {
     return col()
       .absolute()
       .inset_0()
       .bg(th.colors.scrim)
       .items_center()
-      .child(shield(`${id}-shield`))
+      .when(shielded, (d) => d.child(shield(`${id}-shield`)))
       // Web views (the screens canvas) hide while a modal covers them.
       .child(Native.new(`${id}-cover`, { kind: "cover" }));
   }

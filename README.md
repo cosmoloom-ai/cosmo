@@ -100,7 +100,7 @@ Download the file for your platform from the
 | Platform | File |
 | --- | --- |
 | **Windows** x64 | `cosmo-windows-x64-setup.exe` — installs for the current user, no admin prompt |
-| **macOS** Apple Silicon / Intel | `cosmo-macos-arm64.dmg` / `cosmo-macos-x64.dmg` — not notarized yet: on first launch, allow it in System Settings → Privacy & Security → Open Anyway |
+| **macOS** Apple Silicon | `cosmo-macos-arm64.dmg` — not notarized yet: on first launch, allow it in System Settings → Privacy & Security → Open Anyway |
 | **Linux** x86-64 / ARM64 | `cosmo-linux-x86_64.AppImage` / `cosmo-linux-aarch64.AppImage` — `chmod +x` and run |
 | **Debian / Ubuntu** | `sudo apt install ./cosmo-desktop_<version>_amd64.deb` (or `_arm64.deb`) |
 

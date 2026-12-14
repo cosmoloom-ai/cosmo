@@ -609,10 +609,10 @@ impl DiagramsPage {
         let w = ws(&self.state, cx)?;
         let (subject, _) = self.subject_name(kind, cx);
         let title = if subject.trim().is_empty() { t(&kind.key()) } else { subject.clone() };
-        let settings = self.state.read(cx).config.oneshot_provider();
+        let settings = self.state.read(cx).config.oneshot_ready();
         let prompt = diagrams::prompt(kind, &subject, &self.context(cx), None);
         Some(blocking(cx, move || {
-            let reply = providers::complete(&settings, "default", &prompt, &w.root)?;
+            let reply = providers::complete(&settings?, "default", &prompt, &w.root)?;
             let mut d = diagrams::parse_reply(&reply, kind)?;
             if d.title.trim().is_empty() {
                 d.title = title;
@@ -667,7 +667,16 @@ Allowed node types: {}. Allowed edge types: {}.",
     /// One-shot revise with the default agent (no session).
     fn revise_quick(&mut self, request: String, cx: &mut Context<Self>) {
         let (Some(w), Some(doc)) = (ws(&self.state, cx), self.doc.clone()) else { return };
-        let settings = self.state.read(cx).config.oneshot_provider();
+        let settings = match self.state.read(cx).config.oneshot_ready() {
+            Ok(s) => s,
+            Err(e) => {
+                self.state.update(cx, |s, cx| {
+                    s.toast(format!("{e}"), true);
+                    cx.notify();
+                });
+                return;
+            }
+        };
         self.busy = Some(tf("flow.thinking", &[("agent", settings.kind.label())]).into());
         cx.notify();
         let kind = doc.kind();

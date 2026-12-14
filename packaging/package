@@ -159,7 +159,9 @@ split_debug_info() {
   cp "$built/cosmo-desktop$ext" "$built/cosmo$ext" "$programs/"
   case $os in
     windows) cp "$built/cosmo_desktop.pdb" "$built/cosmo.pdb" "$debuginfo/" ;;
-    macos) cp -R "$built/cosmo-desktop.dSYM" "$built/cosmo.dSYM" "$debuginfo/" ;;
+    # Cargo leaves the .dSYM bundles as links into build/: -L copies what
+    # they point to, not the links.
+    macos) cp -RL "$built/cosmo-desktop.dSYM" "$built/cosmo.dSYM" "$debuginfo/" ;;
     linux)
       local oc p
       oc=$(objcopy_for)

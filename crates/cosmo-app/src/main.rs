@@ -28,6 +28,7 @@ mod i18n;
 mod jsui;
 mod keymap;
 mod notices;
+mod oneshot_sessions;
 mod overlays;
 mod pages;
 mod palette;
@@ -78,7 +79,8 @@ actions!(
         ReloadConfig,
         ShowPorts,
         ToggleKeepAwake,
-        QuitCompletely
+        QuitCompletely,
+        StopAllAgents
     ]
 );
 

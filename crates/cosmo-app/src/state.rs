@@ -330,10 +330,13 @@ pub struct AppState {
     noted_live: HashMap<PathBuf, Vec<String>>,
     /// Scheduled automations of the open workspaces ([`crate::automations`]).
     pub automations: crate::automations::Scheduler,
+    /// One-shot jobs answering in a session ([`crate::oneshot_sessions`]).
+    pub asking: Vec<crate::oneshot_sessions::Asking>,
 }
 
 impl AppState {
     pub fn new(config: AppConfig) -> Self {
+        cosmo_core::oneshot::serve();
         Self {
             config,
             prefs: UiPrefs::load(),
@@ -360,6 +363,7 @@ impl AppState {
             locks: vec![],
             noted_live: HashMap::new(),
             automations: Default::default(),
+            asking: vec![],
             notices: vec![],
             window_active: true,
         }
@@ -450,6 +454,23 @@ impl AppState {
     /// before quitting).
     pub fn busy_all(&self) -> Busy {
         self.order.iter().map(|r| self.busy(r)).fold(Busy::default(), |a, b| Busy { agents: a.agents + b.agents, terminals: a.terminals + b.terminals })
+    }
+
+    /// Stop every running agent of every open workspace; the app and the
+    /// terminals keep running. How many stopped.
+    pub fn stop_all_agents(&mut self) -> usize {
+        let live: Vec<(PathBuf, Vec<String>)> = self.open_list().iter().map(|w| (w.root().to_path_buf(), w.runs.iter().filter(|r| r.state.is_live()).map(|r| r.id.clone()).collect())).collect();
+        let mut n = 0;
+        for (root, ids) in live {
+            if let Some(o) = self.orch_at(&root) {
+                for id in ids {
+                    o.stop(&id);
+                    n += 1;
+                }
+            }
+        }
+        self.files_changed();
+        n
     }
 
     /// Titles of the agents running in `folder` (or below it) of an open
@@ -756,6 +777,8 @@ impl AppState {
         }
         // Automations that are due start ([`crate::automations`]).
         changed |= crate::automations::tick(self);
+        // One-shot jobs of agents with no headless mode run as sessions.
+        changed |= crate::oneshot_sessions::tick(self);
         // A workspace watcher saw files change (any workspace: they share the flag).
         let woke = self.wake.swap(false, Ordering::Relaxed);
         changed |= woke;

@@ -6,8 +6,9 @@
 //! through at once. The terminal grid is never animated.
 //!
 //! GPUI draws every animation in its end state when [`App::reduce_motion`] is
-//! set; [`apply_reduce_motion`] sets it from Settings › Appearance › Reduce
-//! motion or the system's "animation effects" switch (Windows).
+//! set; [`apply_reduce_motion`] sets it unless Settings › Appearance ›
+//! Animations is on (it is off by default), and always when the system's
+//! "animation effects" switch is off (Windows).
 
 use gpui_kit::*;
 use std::time::Duration;

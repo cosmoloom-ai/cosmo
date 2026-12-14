@@ -740,7 +740,7 @@ impl ChangesPanel {
             let base = sc::pr_fields_prompt(&cwd, &base_ref, &current);
             let base_branch = sc::normalize_base_ref(&base_ref);
             let prompt = sc_ai::recipe_prompt(&recipe, &base, &[("branch", &branch), ("baseBranch", &base_branch), ("currentTitle", &current.title), ("currentBody", &current.body), ("linkedIssue", &linked)]);
-            let reply = cosmo_core::providers::complete(&settings, &model, &prompt, &cwd)?;
+            let reply = cosmo_core::providers::complete(&settings?, &model, &prompt, &cwd)?;
             sc::parse_pr_fields(&reply, &current)
         });
         cx.spawn_in(window, async move |this, cx| {
@@ -826,7 +826,7 @@ impl ChangesPanel {
         let job = blocking(cx, move || {
             let base = sc::commit_message_prompt(&cwd);
             let prompt = sc_ai::recipe_prompt(&recipe, &base, &[("branch", &branch), ("linkedIssue", &linked)]);
-            cosmo_core::providers::complete(&settings, &model, &prompt, &cwd).map(|r| sc::clean_commit_message(&r))
+            cosmo_core::providers::complete(&settings?, &model, &prompt, &cwd).map(|r| sc::clean_commit_message(&r))
         });
         cx.spawn_in(window, async move |this, cx| {
             let res = job.await.unwrap_or_else(|| Err(anyhow::anyhow!("interrupted")));
@@ -845,10 +845,13 @@ impl ChangesPanel {
     /// The agent, model and recipe of a text action (commit message, PR
     /// details): the recipe's agent when it names one, else the one-shot
     /// default.
-    fn text_recipe(&self, action: Action, cx: &App) -> (cosmo_core::config::ProviderSettings, String, sc_ai::Recipe) {
+    fn text_recipe(&self, action: Action, cx: &App) -> (anyhow::Result<cosmo_core::config::ProviderSettings>, String, sc_ai::Recipe) {
         let recipe = Recipes::load().resolve(self.root.as_deref(), action);
         let config = &self.state.read(cx).config;
-        let settings = recipe.agent.map(|a| config.provider(a)).unwrap_or_else(|| config.oneshot_provider());
+        let settings = match recipe.agent {
+            Some(a) => Ok(config.provider(a)),
+            None => config.oneshot_ready(),
+        };
         let model = recipe.model.clone().filter(|m| !m.trim().is_empty()).unwrap_or_else(|| "default".into());
         (settings, model, recipe)
     }

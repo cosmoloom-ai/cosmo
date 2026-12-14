@@ -183,6 +183,7 @@ impl Launcher {
             // Remember the choices for next time.
             if is_agent {
                 s.config.default_agent = agent;
+                s.config.default_agent_chosen = true;
                 let p = s.config.provider_mut(agent);
                 p.default_model = model;
                 p.default_effort = effort;

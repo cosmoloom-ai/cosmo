@@ -100,7 +100,8 @@ fn reset_at(text: &str, now: i64) -> Option<i64> {
 /// reset is read when the text names one.
 pub fn error_limit(text: &str, now: i64) -> Option<UsageLimit> {
     let lower = text.to_ascii_lowercase().replace('\u{2019}', "'");
-    const SIGNS: [&str; 8] = ["usage limit", "hit your limit", "resource_exhausted", "resource exhausted", "exhausted your capacity", "quota exceeded", "exceeded your quota", "quota will reset"];
+    const SIGNS: [&str; 9] =
+        ["usage limit", "hit your limit", "resource_exhausted", "resource exhausted", "exhausted your capacity", "quota exceeded", "exceeded your quota", "quota will reset", "quota reached"];
     if !SIGNS.iter().any(|s| lower.contains(s)) {
         return None;
     }
@@ -301,6 +302,9 @@ mod tests {
         assert_eq!(codex.resets_at, Some(now + 2 * 3600 + 5 * 60));
         let agy = error_limit("RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Your quota will reset after 2h5m3s.", now).unwrap();
         assert_eq!(agy.resets_at, Some(now + 2 * 3600 + 5 * 60 + 3));
+        // agy 1.5.30's own words, as it printed them.
+        let agy = error_limit("Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 8m45s.", now).unwrap();
+        assert_eq!(agy.resets_at, Some(now + 8 * 60 + 45));
         let weekly = error_limit("You've hit your weekly usage limit, try again in 3 days", now).unwrap();
         assert_eq!((weekly.window.as_deref(), weekly.resets_at), (Some("weekly"), Some(now + 3 * 86_400)));
         assert_eq!(error_limit("Quota exceeded for this project", now).unwrap().resets_at, None);

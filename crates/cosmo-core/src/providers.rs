@@ -782,8 +782,9 @@ pub mod detect {
 // ---- one-shot completions ---------------------------------------------------
 
 /// One-shot completion used by the design flow. Prefers the HTTP API when an
-/// API key is set (fast, no tools), otherwise runs a Deep agent's CLI
-/// headless in plan mode.
+/// API key is set (fast, no tools), otherwise runs the agent's CLI headless
+/// (read-only) where it has such a mode, and in a session the user sees
+/// ([`crate::oneshot`]) where it has none.
 pub fn complete(settings: &ProviderSettings, model: &str, prompt: &str, cwd: &std::path::Path) -> Result<String> {
     let kind = settings.kind;
     // "default" = this agent's default model from Settings.
@@ -801,8 +802,14 @@ pub fn complete(settings: &ProviderSettings, model: &str, prompt: &str, cwd: &st
         && let (Some(api), Some(key)) = (kind.spec().api, secrets::get(kind)) {
             return api_complete(api, &key, model, prompt);
         }
+    if kind == AgentKind::ANTIGRAVITY {
+        return antigravity_complete(settings, model, prompt, cwd);
+    }
+    if kind.id() == "opencode" {
+        return headless(settings, &opencode_run_args(model, &settings.extra_args), prompt, cwd);
+    }
     if kind.level() != Level::Deep {
-        bail!("{} only runs interactively. Choose Claude Code or Codex as the default agent.", kind.label());
+        return crate::oneshot::ask(kind, model, prompt, cwd);
     }
     let mut args = kind.run_args(model, Effort::Default, Permission::Plan);
     args.extend(settings.extra_args.iter().cloned());
@@ -813,6 +820,59 @@ pub fn complete(settings: &ProviderSettings, model: &str, prompt: &str, cwd: &st
         bail!("{} returned nothing", kind.label());
     }
     Ok(out)
+}
+
+/// Whether an agent answers a one-shot prompt headless: the Deep agents,
+/// Antigravity through its print mode and OpenCode through `run`.
+pub fn answers_headless(kind: AgentKind) -> bool {
+    kind.level() == Level::Deep || kind == AgentKind::ANTIGRAVITY || kind.id() == "opencode"
+}
+
+/// A headless run with the prompt on stdin; the answer is what it prints.
+fn headless(settings: &ProviderSettings, args: &[String], prompt: &str, cwd: &std::path::Path) -> Result<String> {
+    let kind = settings.kind;
+    let env = kind.run_env(settings, Effort::Default);
+    let out = crate::process::run_with_stdin(&resolve_command(settings), args, cwd, &env, prompt, COMPLETE_LIMIT)
+        .with_context(|| format!("{} is not available. Install it or set an API key in Settings.", kind.label()))?;
+    if out.trim().is_empty() {
+        bail!("{} returned nothing", kind.label());
+    }
+    Ok(out)
+}
+
+/// `opencode run` with its read-only `plan` agent; the session is archived
+/// so one-shot jobs stay out of the session list. The prompt comes on
+/// stdin, the answer on stdout (the model line goes to stderr).
+fn opencode_run_args(model: &str, extra: &[String]) -> Vec<String> {
+    let mut args: Vec<String> = ["run", "--agent", "plan", "--archived"].map(String::from).to_vec();
+    if !model.is_empty() && model != "default" {
+        args.extend(["--model".into(), model.into()]);
+    }
+    args.extend(extra.iter().cloned());
+    args
+}
+
+/// Antigravity's print mode, read-only (`--mode plan`). The prompt goes on
+/// the flag itself (`--print=<prompt>`): agy takes the next argument as the
+/// prompt otherwise. A command line has a size limit (Windows' is 32 767
+/// characters), so a longer prompt is refused before agy starts.
+fn antigravity_complete(settings: &ProviderSettings, model: &str, prompt: &str, cwd: &std::path::Path) -> Result<String> {
+    const LIMIT: usize = if cfg!(windows) { 30_000 } else { 120_000 };
+    let kind = AgentKind::ANTIGRAVITY;
+    if prompt.len() > LIMIT {
+        bail!("The request is too long for {} ({} KB); choose Claude Code or Codex as the default agent for it.", kind.label(), prompt.len() / 1024);
+    }
+    headless(settings, &antigravity_print_args(model, &settings.extra_args, prompt), "", cwd)
+}
+
+fn antigravity_print_args(model: &str, extra: &[String], prompt: &str) -> Vec<String> {
+    let mut args: Vec<String> = vec!["--mode".into(), "plan".into()];
+    if !model.is_empty() && model != "default" {
+        args.extend(["--model".into(), model.into()]);
+    }
+    args.extend(extra.iter().cloned());
+    args.push(format!("--print={prompt}"));
+    args
 }
 
 /// How long a one-shot completion may take (a headless CLI run, or the
@@ -1124,5 +1184,20 @@ mod tests {
         assert_eq!(k, AgentKind::ANTIGRAVITY);
         let k: AgentKind = serde_json::from_str("\"from-the-future\"").unwrap();
         assert_eq!(k, AgentKind::CLAUDE_CODE);
+    }
+
+    /// Antigravity answers one-shot prompts through its print mode, read
+    /// only, with the prompt fixed to the flag (agy takes the next argument
+    /// as the prompt otherwise).
+    #[test]
+    fn antigravity_answers_in_print_mode() {
+        assert!(answers_headless(AgentKind::ANTIGRAVITY) && answers_headless(AgentKind::CLAUDE_CODE));
+        let args = antigravity_print_args("gemini-3-pro", &["--sandbox".into()], "List the --mode flags");
+        assert_eq!(args, ["--mode", "plan", "--model", "gemini-3-pro", "--sandbox", "--print=List the --mode flags"]);
+        assert_eq!(antigravity_print_args("default", &[], "hi"), ["--mode", "plan", "--print=hi"]);
+        let opencode = AgentKind::from_id("opencode").unwrap();
+        assert!(answers_headless(opencode));
+        assert_eq!(opencode_run_args("anthropic/claude-sonnet-5", &[]), ["run", "--agent", "plan", "--archived", "--model", "anthropic/claude-sonnet-5"]);
+        assert_eq!(opencode_run_args("default", &[]), ["run", "--agent", "plan", "--archived"]);
     }
 }

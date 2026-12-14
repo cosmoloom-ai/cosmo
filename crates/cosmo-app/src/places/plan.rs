@@ -34,7 +34,7 @@ use cosmo_core::model::ago;
 use cosmo_core::pipeline::{self, Fresh, Interview, Job, Need, PipelineState, Priority, ProjectScope, ProjectType, ReqKind, Requirement, Step};
 use cosmo_core::tasks::{self, Task, TaskStatus};
 use cosmo_core::manifest::{self, Platform};
-use cosmo_core::providers;
+use cosmo_core::providers::{self, AgentKind, detect};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -125,11 +125,33 @@ pub struct PlanView {
     /// The analysis dialog's choices while it is open; `analysis_n` counts the openings.
     analysis: Option<AnalysisDraft>,
     analysis_n: u64,
+    /// Ready tasks ticked on the Tasks page (to give to an agent or crew and run).
+    checked: Vec<String>,
+    /// More than five ticked tasks about to run: asking first.
+    many: Option<Vec<String>>,
+    /// A one-shot job waiting for the user to pick the agent (no default
+    /// agent chosen, or one that only runs interactively).
+    asking_agent: Option<Pending>,
+    crews: Vec<cosmo_core::crew::Crew>,
     rev: u64,
     _subs: Vec<Subscription>,
 }
 
 impl EventEmitter<PlanEvent> for PlanView {}
+
+/// More ticked tasks than this ask before they all start.
+const MANY_TASKS: usize = 5;
+
+/// A one-shot job of the flow, held while the user picks the agent for it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pending {
+    Ask,
+    WriteIntent,
+    Derive,
+    Generate,
+    Analyse,
+    Step(Step),
+}
 
 /// What the analysis dialog will make besides the intent and requirements.
 #[derive(Default)]
@@ -228,6 +250,10 @@ impl PlanView {
             scopes: vec![],
             arch_scope: None,
             analysis: None,
+            checked: vec![],
+            many: None,
+            asking_agent: None,
+            crews: vec![],
             analysis_n: 0,
             rev: 0,
             _subs: subs,
@@ -310,6 +336,9 @@ impl PlanView {
         if let Some(w) = self.state.read(cx).ws.clone() {
             self.reqs = pipeline::requirements(&w.store);
             self.tasks = tasks::load(&w.store);
+            self.crews = cosmo_core::crew::load(&w.store);
+            let tasks = &self.tasks;
+            self.checked.retain(|id| tasks.iter().any(|t| &t.id == id && t.status == TaskStatus::Todo));
             let m = manifest::load(&w.store);
             self.manifest_in_use = m.in_use();
             self.platforms = m.platforms();
@@ -484,6 +513,160 @@ impl PlanView {
         self.state.read(cx).config.oneshot_provider().kind.label().to_string()
     }
 
+    /// Whether the default agent can take a one-shot job; if not (never
+    /// picked, or it only runs interactively) the job waits for the user
+    /// to pick the agent, and this is false. Never another agent in its place.
+    fn agent_ready(&mut self, job: Pending, cx: &mut Context<Self>) -> bool {
+        if self.state.read(cx).config.oneshot().is_ok() {
+            return true;
+        }
+        self.asking_agent = Some(job);
+        cx.notify();
+        false
+    }
+
+    /// The agent picked for the waiting job: it becomes the default agent,
+    /// then the job runs.
+    fn pick_agent(&mut self, kind: AgentKind, cx: &mut Context<Self>) {
+        let Some(job) = self.asking_agent.take() else { return };
+        self.state.update(cx, |s, cx| {
+            s.config.default_agent = kind;
+            s.config.default_agent_chosen = true;
+            s.save_config();
+            cx.notify();
+        });
+        if self.state.read(cx).config.oneshot().is_err() {
+            return;
+        }
+        match job {
+            Pending::Ask => self.ask_questions(cx),
+            Pending::WriteIntent => self.write_intent(cx),
+            Pending::Derive => self.derive(cx),
+            Pending::Generate => self.generate(cx),
+            Pending::Analyse => self.analyse(cx),
+            Pending::Step(s) => self.run_step(s, false, cx),
+        }
+    }
+
+    /// The question when a job waits for its agent: every agent that is
+    /// installed (or has an API key). One with no headless mode answers in
+    /// a session ([`cosmo_core::oneshot`]).
+    fn agent_ask_snap(&self, cx: &App) -> Option<AgentAskSnap> {
+        self.asking_agent?;
+        let config = &self.state.read(cx).config;
+        let body = t("plan.agent_not_chosen");
+        let options: Vec<AgentOption> = AgentKind::all()
+            .filter(|&k| !config.provider(k).disabled)
+            .filter(|&k| detect::installed(k) == Some(true) || config.answers_by_key(k))
+            .map(|k| AgentOption { id: k.id().to_string(), label: k.label().to_string() })
+            .collect();
+        Some(AgentAskSnap { n: self.analysis_n, body, none: options.is_empty(), options })
+    }
+
+    // ---- tasks in progress ----------------------------------------------------
+
+    /// Show a task's session (Agents).
+    fn open_run(&mut self, id: String, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            if s.run(&id).is_some() {
+                s.selected_run = Some(id);
+                s.place = Place::Agents;
+            }
+            cx.notify();
+        });
+    }
+
+    /// Start a task in progress or in review again (its agent was stopped,
+    /// or it failed): its latest session resumes its conversation, or
+    /// starts afresh where it cannot; a task with no session left starts a
+    /// new one. Then its session shows.
+    fn restart_task(&mut self, task_id: &str, cx: &mut Context<Self>) {
+        let run = self.state.read(cx).runs.iter().filter(|r| r.task_id.as_deref() == Some(task_id)).max_by_key(|r| r.started).map(|r| r.id.clone());
+        let started = self.state.update(cx, |s, cx| {
+            let res = match (s.orch.as_mut(), &run) {
+                (Some(o), Some(id)) => o.restart(id).map(|_| id.clone()),
+                (Some(o), None) => o.start_task(task_id),
+                (None, _) => Err(anyhow::anyhow!("no workspace")),
+            };
+            s.changed();
+            cx.notify();
+            res.map_err(|e| s.toast(format!("{e}"), true)).ok()
+        });
+        if let Some(id) = started {
+            self.open_run(id, cx);
+        }
+    }
+
+    // ---- ticked tasks --------------------------------------------------------
+
+    fn check_task(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(ix) = self.checked.iter().position(|c| *c == id) {
+            self.checked.remove(ix);
+        } else if self.ready(cx).contains(&id) {
+            self.checked.push(id);
+        }
+        cx.notify();
+    }
+
+    /// Give the ticked tasks to the default agent (`default`), an agent
+    /// (`agent:<id>`) or a crew (`crew:<id>`).
+    fn assign(&mut self, key: &str, cx: &mut Context<Self>) {
+        let Some(w) = self.state.read(cx).ws.clone() else { return };
+        let config = &self.state.read(cx).config;
+        let (crew, agent) = match key.split_once(':') {
+            Some(("crew", id)) => (Some(id.to_string()), None),
+            Some(("agent", id)) => match AgentKind::from_id(id) {
+                Some(k) => {
+                    let p = config.provider(k);
+                    (
+                        None,
+                        Some(cosmo_core::crew::Seat {
+                            role: "agent".into(),
+                            agent: k,
+                            model: p.default_model,
+                            effort: p.default_effort,
+                            permission: p.default_permission,
+                            instructions: String::new(),
+                        }),
+                    )
+                }
+                None => return,
+            },
+            _ => (None, None),
+        };
+        let res = tasks::assign(&w.store, &self.checked, crew, agent);
+        if let Err(e) = res {
+            self.toast(Err(e), cx);
+        }
+        self.reload(cx);
+    }
+
+    /// Run the ticked tasks; more than [`MANY_TASKS`] ask first.
+    fn run_checked(&mut self, cx: &mut Context<Self>) {
+        let ready = self.ready(cx);
+        let ids: Vec<String> = self.checked.iter().filter(|id| ready.contains(id)).cloned().collect();
+        if ids.len() > MANY_TASKS {
+            self.many = Some(ids);
+            cx.notify();
+            return;
+        }
+        self.checked.clear();
+        self.run_tasks(ids, cx);
+    }
+
+    /// The picker's entries: the default agent, the installed agents, the crews.
+    fn assign_snap(&self, cx: &App) -> AssignSnap {
+        let config = &self.state.read(cx).config;
+        let mut agents = vec![AssignItem { key: "default".into(), label: tf("plan.assign_default", &[("agent", config.default_agent.label())]), agent: Some(config.default_agent.id().to_string()) }];
+        agents.extend(crate::ui::agent_picker::enabled_agents(config).into_iter().map(|k| AssignItem {
+            key: format!("agent:{}", k.id()),
+            label: k.label().to_string(),
+            agent: Some(k.id().to_string()),
+        }));
+        let crews = self.crews.iter().map(|c| AssignItem { key: format!("crew:{}", c.id), label: c.name.clone(), agent: None }).collect();
+        AssignSnap { n: self.checked.len(), agents, crews }
+    }
+
     // ---- intent ----------------------------------------------------------
 
     /// Start the interview: the model asks a few clarifying questions.
@@ -492,6 +675,9 @@ impl PlanView {
         let idea = self.intent.trim().to_string();
         if idea.is_empty() {
             self.toast(Err(anyhow::anyhow!(t("flow.intent_empty"))), cx);
+            return;
+        }
+        if !self.agent_ready(Pending::Ask, cx) {
             return;
         }
         let label = tf("plan.asking", &[("agent", &self.agent_label(cx))]);
@@ -524,6 +710,9 @@ impl PlanView {
     /// Write the intent from the description and the answers.
     fn write_intent(&mut self, cx: &mut Context<Self>) {
         self.collect_answers(cx);
+        if !self.agent_ready(Pending::WriteIntent, cx) {
+            return;
+        }
         let interview = self.interview.clone();
         let label = tf("plan.writing_intent", &[("agent", &self.agent_label(cx))]);
         self.job(
@@ -566,6 +755,9 @@ impl PlanView {
             self.toast(Err(anyhow::anyhow!(t("flow.intent_empty"))), cx);
             return;
         }
+        if !self.agent_ready(Pending::Derive, cx) {
+            return;
+        }
         let label = tf("plan.writing_reqs", &[("agent", &self.agent_label(cx))]);
         self.job(
             label,
@@ -587,6 +779,9 @@ impl PlanView {
             return;
         }
         self.save_req_edits(cx);
+        if !self.agent_ready(Pending::Generate, cx) {
+            return;
+        }
         let worktree = self.state.read(cx).prefs.new_worktree;
         let label = tf("plan.writing_tasks", &[("agent", &self.agent_label(cx))]);
         self.job(
@@ -752,6 +947,9 @@ impl PlanView {
             self.toast(Err(anyhow::anyhow!(t("plan.nothing_picked"))), cx);
             return;
         }
+        if !self.agent_ready(Pending::Step(step), cx) {
+            return;
+        }
         self.run_jobs(jobs, vec![step], cx);
     }
 
@@ -827,7 +1025,10 @@ impl PlanView {
 
     /// Read the code into the intent and requirements, then make what the dialog picked.
     fn analyse(&mut self, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.busy.is_some() || self.analysis.is_none() {
+            return;
+        }
+        if !self.agent_ready(Pending::Analyse, cx) {
             return;
         }
         let Some(d) = self.analysis.take() else { return };
@@ -1090,7 +1291,7 @@ impl PlanView {
                     (None, TaskStatus::Doing) => Status::Working,
                     (None, TaskStatus::Todo) => Status::Idle,
                 };
-                let run = runs.iter().find(|r| r.task_id.as_deref() == Some(&task.id));
+                let run = runs.iter().filter(|r| r.task_id.as_deref() == Some(&task.id)).max_by_key(|r| r.started);
                 rows.push(TaskSnap {
                     i: ix,
                     reqs: task.requirements.clone(),
@@ -1103,6 +1304,13 @@ impl PlanView {
                     ready: task.status == TaskStatus::Todo && running.is_none(),
                     branch: run.and_then(|r| r.branch.clone()),
                     agent: run.map(|r| r.agent.id().to_string()).or_else(|| task.agent.as_ref().map(|a| a.agent.id().to_string())),
+                    crew: run
+                        .and_then(|r| r.crew_id.clone())
+                        .or_else(|| task.crew.clone())
+                        .map(|id| self.crews.iter().find(|c| c.id == id).map(|c| c.name.clone()).unwrap_or_else(|| t("crew.new_name"))),
+                    checked: self.checked.contains(&task.id),
+                    run: run.map(|r| r.id.clone()),
+                    restart: matches!(task.status, TaskStatus::Doing | TaskStatus::Review) && !run.is_some_and(|r| r.state.is_live() || r.state == cosmo_core::orchestrator::RunState::Queued),
                 });
                 ix += 1;
             }
@@ -1110,7 +1318,7 @@ impl PlanView {
                 groups.push(TaskGroup { label: t(key), rows });
             }
         }
-        TasksSnap { count: self.tasks.len(), update: fresh == Fresh::Update, n_ready: self.ready(cx).len(), uncovered: pipeline::uncovered(&self.reqs, &self.tasks).len(), groups }
+        TasksSnap { count: self.tasks.len(), update: fresh == Fresh::Update, uncovered: pipeline::uncovered(&self.reqs, &self.tasks).len(), groups }
     }
 
     fn step_snap(&self, step: Step, cx: &App) -> StepPage {
@@ -1221,6 +1429,8 @@ impl PlanView {
                 _ => None,
             },
             analysis: self.analysis_snap(),
+            agent_ask: self.agent_ask_snap(cx),
+            assign: self.assign_snap(cx),
         }
     }
 }
@@ -1343,6 +1553,43 @@ struct TaskSnap {
     ready: bool,
     branch: Option<String>,
     agent: Option<String>,
+    /// The crew's name when a crew takes it.
+    crew: Option<String>,
+    checked: bool,
+    /// Its latest session (opened from the row).
+    run: Option<String>,
+    /// In progress or in review with no agent running: it can start again.
+    restart: bool,
+}
+
+#[derive(Serialize)]
+struct AssignItem {
+    key: String,
+    label: String,
+    agent: Option<String>,
+}
+
+/// The bar over the list while tasks are ticked.
+#[derive(Serialize)]
+struct AssignSnap {
+    n: usize,
+    agents: Vec<AssignItem>,
+    crews: Vec<AssignItem>,
+}
+
+#[derive(Serialize)]
+struct AgentOption {
+    id: String,
+    label: String,
+}
+
+/// Which agent a waiting one-shot job should run on.
+#[derive(Serialize)]
+struct AgentAskSnap {
+    n: u64,
+    body: String,
+    none: bool,
+    options: Vec<AgentOption>,
 }
 
 #[derive(Serialize)]
@@ -1355,7 +1602,6 @@ struct TaskGroup {
 struct TasksSnap {
     count: usize,
     update: bool,
-    n_ready: usize,
     uncovered: usize,
     groups: Vec<TaskGroup>,
 }
@@ -1449,8 +1695,10 @@ struct Props {
     intent: IntentSnap,
     reqs: ReqsSnap,
     tasks: TasksSnap,
+    assign: AssignSnap,
     step: Option<StepPage>,
     analysis: Option<AnalysisSnap>,
+    agent_ask: Option<AgentAskSnap>,
 }
 
 #[derive(Deserialize)]
@@ -1695,9 +1943,26 @@ impl Render for PlanView {
                 cx.notify();
             }))
             .on("run_task", on(&me, |this, p: Id, _, cx| this.run_tasks(vec![p.id], cx)))
-            .on("run_ready", on(&me, |this, _: Value, _, cx| {
-                let ready = this.ready(cx);
-                this.run_tasks(ready, cx);
+            .on("open_run", on(&me, |this, p: Id, _, cx| this.open_run(p.id, cx)))
+            .on("restart_task", on(&me, |this, p: Id, _, cx| this.restart_task(&p.id, cx)))
+            .on("check_task", on(&me, |this, p: Id, _, cx| this.check_task(p.id, cx)))
+            .on(
+                "uncheck_all",
+                on(&me, |this, _: Value, _, cx| {
+                    this.checked.clear();
+                    cx.notify();
+                }),
+            )
+            .on("assign", on(&me, |this, p: Key, _, cx| this.assign(&p.key, cx)))
+            .on("run_checked", on(&me, |this, _: Value, _, cx| this.run_checked(cx)))
+            .on("pick_agent", on(&me, |this, p: Id, _, cx| {
+                if let Some(k) = AgentKind::from_id(&p.id) {
+                    this.pick_agent(k, cx);
+                }
+            }))
+            .on("agent_close", on(&me, |this, _: Value, _, cx| {
+                this.asking_agent = None;
+                cx.notify();
             }))
             .on("run_step", on(&me, |this, p: StepArg, _, cx| {
                 if let Some(s) = step_of(&p.step) {
@@ -1733,7 +1998,26 @@ impl Render for PlanView {
                 cx,
             )
         });
+        let many = self.many.as_ref().map(|ids| {
+            let n = ids.len().to_string();
+            let c = Confirm { title: tf("plan.many_title", &[("n", &n)]), body: tf("plan.many_body", &[("max", &MANY_TASKS.to_string())]), action: tf("plan.many_go", &[("n", &n)]), danger: false };
+            confirm_dialog(
+                c,
+                cx.listener(|this, _, _, cx| {
+                    this.many = None;
+                    cx.notify();
+                }),
+                cx.listener(|this, _, _, cx| {
+                    if let Some(ids) = this.many.take() {
+                        this.checked.clear();
+                        this.run_tasks(ids, cx);
+                    }
+                }),
+                window,
+                cx,
+            )
+        });
         // The asking dialog is the app's confirm (a script surface too).
-        div().size_full().child(surface).children(confirm)
+        div().size_full().child(surface).children(confirm).children(many)
     }
 }

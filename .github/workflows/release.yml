@@ -1,7 +1,7 @@
 # A release: push a tag `v<version>` matching Cargo.toml.
 #
 # Each target builds and packs on its own runner with packaging/package
-# (installer formats through cargo-packager): NSIS on Windows, a DMG per architecture on macOS, AppImage
+# (installer formats through cargo-packager): NSIS on Windows, a DMG on macOS (Apple Silicon), AppImage
 # and .deb on Linux, plus the bare app as cosmo-<target>.tar.gz for in-app
 # updates and the debug symbols. Then one job publishes everything to a
 # GitHub release: created as a draft, filled, and only then published (one
@@ -52,12 +52,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # macOS: each architecture on its own runner, so nothing is cross
-          # built (Zig builds Ghostty for the machine it runs on). No
+          # macOS: Apple Silicon only (Intel Macs are not released). No
           # deployment target is pinned, so macOS 15 is the oldest macOS the
           # app runs on.
           - { target: macos-aarch64, runner: macos-15, triple: aarch64-apple-darwin }
-          - { target: macos-x86_64, runner: macos-15-intel, triple: x86_64-apple-darwin }
           - { target: windows-x86_64, runner: windows-2022, triple: x86_64-pc-windows-msvc }
           # The oldest Ubuntu runner: the app links the system glibc, so this
           # sets how old a distribution it runs on (choice).

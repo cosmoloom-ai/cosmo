@@ -438,7 +438,7 @@ impl SettingsModal {
             "theme": theme,
             "locale": cfg.locale,
             "langs": langs,
-            "reduce_motion": prefs.reduce_motion,
+            "animations": prefs.animations,
             "pet": prefs.pet,
             "blur": prefs.window_blur,
             "status_bar": prefs.status_bar,
@@ -472,10 +472,10 @@ impl SettingsModal {
                 window.refresh();
                 cx.refresh_windows();
             }
-            AppearanceOp::ReduceMotion => {
-                self.prefs(cx, |p| p.reduce_motion = !p.reduce_motion);
-                let on = self.state.read(cx).prefs.reduce_motion;
-                crate::ui::motion::apply_reduce_motion(on, cx);
+            AppearanceOp::Animations => {
+                self.prefs(cx, |p| p.animations = !p.animations);
+                let on = self.state.read(cx).prefs.animations;
+                crate::ui::motion::apply_reduce_motion(!on, cx);
             }
             AppearanceOp::Pet => self.prefs(cx, |p| p.pet = !p.pet),
             AppearanceOp::Blur => {
@@ -859,7 +859,7 @@ enum GeneralOp {
 enum AppearanceOp {
     Theme { pref: String },
     Locale { code: String },
-    ReduceMotion,
+    Animations,
     Pet,
     Blur,
     StatusBar,

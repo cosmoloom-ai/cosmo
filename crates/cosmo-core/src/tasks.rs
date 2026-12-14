@@ -121,6 +121,17 @@ pub fn set_status(store: &Store, id: &str, status: TaskStatus) -> Result<()> {
     })
 }
 
+/// Give tasks to a crew or to one agent; neither: the default agent.
+pub fn assign(store: &Store, ids: &[String], crew: Option<String>, agent: Option<crate::crew::Seat>) -> Result<()> {
+    store.update_json(FILE, |all: &mut Vec<Task>| {
+        for t in all.iter_mut().filter(|t| ids.contains(&t.id)) {
+            t.crew = crew.clone();
+            t.agent = if crew.is_some() { None } else { agent.clone() };
+            t.updated = now();
+        }
+    })
+}
+
 pub fn remove(store: &Store, id: &str) -> Result<()> {
     store.update_json(FILE, |all: &mut Vec<Task>| all.retain(|t| t.id != id))
 }
@@ -135,6 +146,26 @@ mod tests {
         let store = Store::new(&dir);
         store.ensure().unwrap();
         (dir, store)
+    }
+
+    /// Ticked tasks go to a crew or one agent, never both; neither is the default agent.
+    #[test]
+    fn assign_gives_tasks_to_a_crew_or_an_agent() {
+        let (dir, store) = temp_store();
+        let a = add(&store, Task::new("one", "")).unwrap();
+        let b = add(&store, Task::new("two", "")).unwrap();
+        let c = add(&store, Task::new("three", "")).unwrap();
+        let seat = crate::crew::Seat { agent: crate::providers::AgentKind::CODEX, ..Default::default() };
+        assign(&store, &[a.id.clone(), b.id.clone()], None, Some(seat)).unwrap();
+        assign(&store, std::slice::from_ref(&b.id), Some("crew-1".into()), Some(crate::crew::Seat::default())).unwrap();
+        let all = load(&store);
+        let get = |id: &str| all.iter().find(|t| t.id == id).unwrap().clone();
+        assert_eq!((get(&a.id).crew, get(&a.id).agent.map(|s| s.agent)), (None, Some(crate::providers::AgentKind::CODEX)));
+        assert_eq!((get(&b.id).crew.as_deref(), get(&b.id).agent.is_none()), (Some("crew-1"), true));
+        assert_eq!((get(&c.id).crew, get(&c.id).agent.is_none()), (None, true), "an unticked task stays as it was");
+        assign(&store, std::slice::from_ref(&b.id), None, None).unwrap();
+        assert!(load(&store).iter().find(|t| t.id == b.id).is_some_and(|t| t.crew.is_none() && t.agent.is_none()));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

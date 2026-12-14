@@ -1,7 +1,7 @@
 // The agent picker (Settings › Default agent, onboarding): a trigger with
 // the agent's logo and a summary; its popup chooses the agent (installed
-// first, the others dimmed with how to install them), the model (list,
-// search or a typed custom model), the effort, the account and the
+// first, the others dimmed with how to install them), the model (from the
+// agent's list only, searchable), the effort, the account and the
 // permission. The search takes the keyboard when the popup opens.
 //
 // Props: see `ui/agent_picker.rs` (`Props`). Callbacks: do({ op, ... }).
@@ -9,7 +9,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, QUICK, agentGlyph, col, dot, enter, field, float, hit, ico, Menus, probe, row, sectionLabel, setField, shield, withTip } from "../lib/kit.js";
+import { MEDIUM, QUICK, agentGlyph, col, dot, enter, field, float, hit, ico, Menus, probe, row, sectionLabel, shield, withTip } from "../lib/kit.js";
 import { focusPoint } from "../lib/tasks.js";
 
 export default class AgentPicker extends Surface {
@@ -102,24 +102,8 @@ export default class AgentPicker extends Surface {
           .when(a.selected, (d) => d.child(ico("check", 13, p.accent))), a.tip),
     );
     const models = s.models.map((m) => this.option(m, null, th, () => this.do("model", { id: m.id })).when(m.selected, (d) => d.child(check(m))));
-    models.push(
-      s.takes_model
-        ? div()
-            .pt(6)
-            .flex_none()
-            .child(
-              field(this, "custom", {
-                h: 28,
-                prefix: "pencil",
-                placeholder: t("picker.custom_model"),
-                onEnter: (text, cx) => {
-                  this.do("custom", { text });
-                  setField(this, cx, "custom", "");
-                },
-              }),
-            )
-        : div().px(8).pt(6).text_size(11).text_color(p.faint).whitespace_normal().child(t("picker.no_model_flag")),
-    );
+    // Only the agent's own models: a typed name could be one it does not have.
+    if (!s.takes_model) models.push(div().px(8).pt(6).text_size(11).text_color(p.faint).whitespace_normal().child(t("picker.no_model_flag")));
     const iconOpt = (o, op, payload) =>
       withTip(this.option(o, o.icon ? ico(o.icon, 13, p.faint) : null, th, () => this.do(op, payload)).when(o.selected, (d) => d.child(check(o))), o.tip);
     const efforts = s.efforts.map((e) => iconOpt(e, "effort", { ix: Number(e.id) }));

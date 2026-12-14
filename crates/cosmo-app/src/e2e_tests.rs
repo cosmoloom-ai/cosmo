@@ -257,6 +257,7 @@ fn config(script: &Path, worktrees: &Path) -> AppConfig {
         p.command = script.display().to_string();
     }
     c.default_agent = AgentKind::CLAUDE_CODE;
+    c.default_agent_chosen = true;
     c.worktree_dir = Some(worktrees.to_path_buf());
     c.theme = ThemePref::Light;
     c.permission_hold_secs = 120;
@@ -541,6 +542,136 @@ fn launcher_runs_in_new_worktree_and_on_current_branch() {
 }
 
 /// A held permission request shows as a chat card and an Inbox approval;
+/// "Stop all agents" (Settings, the command palette) asks first, stops
+/// every running agent and leaves Cosmo open.
+#[test]
+fn stop_all_agents_keeps_the_app_open() {
+    let Some(_g) = setup() else { return };
+    let root = repo();
+    let tools = temp("cosmo-ui-tools");
+    let mut ui = Ui::open(config(&fake_agent(&tools), &temp("cosmo-ui-wt")), &root);
+
+    ui.new_task("First long job", false);
+    ui.new_task("Second long job", false);
+    ui.wait("two running agents", 60, |ui| ui.runs().iter().filter(|r| r.state.is_live()).count() == 2);
+    let win = ui.cx.windows()[0];
+    ui.cx.update(|w, cx| w.dispatch_action(Box::new(crate::StopAllAgents), cx));
+    ui.cx.run_until_parked();
+    ui.frame();
+    assert!(ui.runs().iter().all(|r| r.state.is_live()), "nothing stops before the answer");
+    ui.click("confirm-ok");
+    ui.wait("every agent stopped", 30, |ui| ui.runs().iter().all(|r| r.state == RunState::Stopped));
+    ui.frame();
+    assert!(ui.cx.windows().contains(&win), "Cosmo stays open");
+    assert!(ui.bounds("confirm-ok").is_none(), "the question closed");
+    assert!(ui.close(), "with nothing running the window closes without asking");
+}
+
+/// A task left in progress when its agent stopped ("Stop all agents")
+/// starts again from Plan › Tasks, which then shows its session.
+#[test]
+fn a_stopped_task_starts_again_from_the_plan() {
+    let Some(_g) = setup() else { return };
+    let root = repo();
+    let tools = temp("cosmo-ui-tools");
+    let mut ui = Ui::open(config(&fake_agent(&tools), &temp("cosmo-ui-wt")), &root);
+    let store = ui.read(|s| s.ws.as_ref().unwrap().store.clone());
+    let mut task = cosmo_core::tasks::Task::new("Long job", "Keep working");
+    task.placement = cosmo_core::tasks::Placement::Main;
+    let task = cosmo_core::tasks::add(&store, task).unwrap();
+
+    let run = ui.state().update(&mut ui.cx, |s, _| s.orch.as_mut().unwrap().start_task(&task.id).unwrap());
+    ui.wait("the task's agent", 60, |ui| ui.runs().iter().any(|r| r.id == run && r.state.is_live()));
+    ui.cx.update(|w, cx| w.dispatch_action(Box::new(crate::StopAllAgents), cx));
+    ui.cx.run_until_parked();
+    ui.frame();
+    ui.click("confirm-ok");
+    ui.wait("the agent stopped", 30, |ui| ui.runs().iter().any(|r| r.id == run && r.state == RunState::Stopped));
+    let status = cosmo_core::tasks::load(&store).into_iter().find(|t| t.id == task.id).unwrap().status;
+    assert!(matches!(status, cosmo_core::tasks::TaskStatus::Doing | cosmo_core::tasks::TaskStatus::Review), "the task stays in progress: {status:?}");
+
+    ui.state().update(&mut ui.cx, |s, _| s.place = crate::state::Place::Project(crate::state::ProjectView::Plan));
+    ui.frame();
+    ui.click("step-Tasks");
+    ui.wait("the restart button", 30, |ui| {
+        ui.frame();
+        ui.bounds("restart-task-0").is_some()
+    });
+    assert!(ui.bounds("open-run-0").is_some(), "its session opens from the row");
+    ui.click("restart-task-0");
+    ui.wait("the agent again", 60, |ui| ui.runs().iter().any(|r| r.id == run && r.state.is_live()));
+    assert_eq!(ui.read(|s| s.selected_run.clone()), Some(run.clone()), "its session shows");
+    assert!(matches!(ui.read(|s| s.place), crate::state::Place::Agents));
+    assert!(ui.close());
+}
+
+/// A default agent with no headless mode answers a one-shot job (task
+/// generation, analysis, …) in a session: it reads the request file, writes
+/// the answer file, and Cosmo returns that answer and stops the session.
+#[cfg(unix)]
+#[test]
+fn an_agent_without_a_headless_mode_answers_in_a_session() {
+    use std::os::unix::fs::PermissionsExt;
+    let Some(_g) = setup() else { return };
+    let root = repo();
+    let tools = temp("cosmo-ui-tools");
+    // Grok takes its first message as an argument and has no print mode.
+    let script = tools.join("fake-grok");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nfor a in \"$@\"; do case \"$a\" in Read*) msg=\"$a\";; esac; done\n\
+req=$(printf '%s' \"$msg\" | sed -e 's/^Read //' -e 's/ and do what it asks.*//')\n\
+ans=$(printf '%s' \"$msg\" | sed -e 's/.*answer to //' -e 's/ and change no other file.*//')\n\
+grep -q 'Name three colours' \"$req\" && printf 'red, green, blue' > \"$ans\"\nsleep 120\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let grok = AgentKind::from_id("grok").unwrap();
+    let mut cfg = config(&fake_agent(&tools), &temp("cosmo-ui-wt"));
+    cfg.provider_mut(grok).command = script.display().to_string();
+    cfg.default_agent = grok;
+    let settings = cfg.provider(grok);
+    let mut ui = Ui::open(cfg, &root);
+
+    let (tx, rx) = std::sync::mpsc::channel();
+    let cwd = root.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(cosmo_core::providers::complete(&settings, "default", "Name three colours.", &cwd).map_err(|e| e.to_string()));
+    });
+    ui.wait("the session", 30, |ui| ui.runs().iter().any(|r| r.agent == grok));
+    let run = ui.runs().into_iter().find(|r| r.agent == grok).unwrap();
+    assert_eq!(run.title, "Cosmo request");
+    let mut answer = None;
+    ui.wait("the answer", 30, |_| {
+        answer = answer.take().or_else(|| rx.try_recv().ok());
+        answer.is_some()
+    });
+    assert_eq!(answer.unwrap().unwrap(), "red, green, blue");
+    ui.wait("the session to stop", 30, |ui| ui.runs().iter().find(|r| r.id == run.id).is_some_and(|r| r.state == RunState::Stopped));
+    let runs = root.join(".cosmo/runs");
+    assert!(!std::fs::read_dir(&runs).unwrap().flatten().any(|e| e.file_name().to_string_lossy().contains(".answer.md")), "the job's files are gone");
+
+    // Stopped before it answered: the job fails and says why.
+    let settings = ui.read(|s| s.config.provider(grok));
+    let (tx, rx) = std::sync::mpsc::channel();
+    let cwd = root.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send(cosmo_core::providers::complete(&settings, "default", "Something it never answers.", &cwd).map_err(|e| e.to_string()));
+    });
+    ui.wait("the second session", 30, |ui| ui.runs().iter().any(|r| r.agent == grok && r.state.is_live()));
+    let second = ui.runs().into_iter().find(|r| r.agent == grok && r.state.is_live()).unwrap();
+    ui.state().update(&mut ui.cx, |s, _| {
+        s.orch_at(&root).unwrap().stop(&second.id);
+    });
+    let mut answer = None;
+    ui.wait("the failure", 30, |_| {
+        answer = answer.take().or_else(|| rx.try_recv().ok());
+        answer.is_some()
+    });
+    assert_eq!(answer.unwrap().unwrap_err(), "The Grok session ended before it wrote the answer.");
+    assert!(ui.close());
+}
+
 /// Allow once on the card answers the agent and clears the Inbox item, and
 /// Deny in the Inbox drawer clears the card.
 #[test]

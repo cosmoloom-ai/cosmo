@@ -169,7 +169,7 @@ function extras(ctx, e) {
     row()
       .gap(8)
       .child(div().text_size(12).text_color(p.fg3).whitespace_nowrap().child(e.background))
-      .child(btn("quit-completely", t("settings.quit_completely"), "danger", true, th).on_click(() => act("quit_completely"))),
+      .child(btn("stop-agents", t("settings.stop_agents"), "danger", true, th).when(!e.agents_running, (d) => d.opacity(0.5)).on_click(() => act("stop_agents"))),
   );
   add("settings.resume_agents", toggle("sw-resume-agents", e.resume, th, () => act("resume")));
   add("settings.terminal_history", toggle("sw-terminal-history", e.history, th, () => act("history")), t("settings.terminal_history_hint"));

@@ -21,7 +21,7 @@ use crate::jsui::bridge;
 use serde::{Deserialize, Serialize};
 
 /// The overlay on screen (`app.overlay` topic).
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 struct OverlaySnapshot {
     kind: &'static str,
     /// Space above the dialog in a tall window (the script lifts it in a
@@ -89,6 +89,21 @@ impl Overlay {
             Overlay::Emulator(v) => v.clone().into(),
         }
     }
+}
+
+/// The layers that close with an animation: what was open at the last
+/// frame, and what is closing now (still drawn while it fades out, for
+/// [`motion::QUICK`]: closing is quicker than opening). Each closing
+/// carries its number, so the timer that ends it leaves a later one alone.
+#[derive(Default)]
+pub(super) struct Layers {
+    inbox: bool,
+    bell: Option<Entity<NoticePanel>>,
+    overlay: Option<(AnyView, OverlaySnapshot)>,
+    inbox_out: Option<u32>,
+    bell_out: Option<(Entity<NoticePanel>, u32)>,
+    overlay_out: Option<(AnyView, OverlaySnapshot, u32)>,
+    n: u32,
 }
 
 /// The sidebar's column while it slides (`side.anim`).
@@ -163,6 +178,10 @@ struct RootProps {
     status: Option<crate::status_bar::BarProps>,
     inbox_open: bool,
     bell_open: bool,
+    /// Closing: drawn while they fade out.
+    inbox_leaving: bool,
+    bell_leaving: bool,
+    overlay_leaving: Option<OverlaySnapshot>,
     /// What's new: the version whose notes show.
     whats_new: Option<String>,
     tip: Option<crate::tips::Props>,
@@ -229,7 +248,75 @@ impl CosmoApp {
         })
     }
 
+    /// Note what closed since the last frame: it fades out before it goes
+    /// (not with reduced motion, nor in tests, which expect it gone at once).
+    fn track_layers(&mut self, cx: &mut Context<Self>) {
+        let mut closed = false;
+        let animate = !cfg!(test) && !cx.reduce_motion();
+        let l = &mut self.layers;
+        if self.inbox {
+            l.inbox_out = None;
+        } else if l.inbox {
+            l.n += 1;
+            l.inbox_out = Some(l.n);
+            closed = true;
+        }
+        l.inbox = self.inbox;
+        match (&self.bell, l.bell.take()) {
+            (Some(b), _) => {
+                l.bell_out = None;
+                l.bell = Some(b.clone());
+            }
+            (None, Some(old)) => {
+                l.n += 1;
+                l.bell_out = Some((old, l.n));
+                closed = true;
+            }
+            (None, None) => {}
+        }
+        let now = self.overlay.as_ref().map(|o| o.view());
+        match (now, self.overlay_snapshot(), self.layers.overlay.take()) {
+            (Some(view), Some(snap), _) => {
+                self.layers.overlay_out = None;
+                self.layers.overlay = Some((view, snap));
+            }
+            (None, _, Some((view, snap))) => {
+                self.layers.n += 1;
+                self.layers.overlay_out = Some((view, snap, self.layers.n));
+                closed = true;
+            }
+            _ => {}
+        }
+        if !closed {
+            return;
+        }
+        if !animate {
+            let l = &mut self.layers;
+            (l.inbox_out, l.bell_out, l.overlay_out) = (None, None, None);
+            return;
+        }
+        let n = self.layers.n;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(motion::QUICK + 40)).await;
+            let _ = this.update(cx, |this, cx| {
+                let l = &mut this.layers;
+                if l.inbox_out.is_some_and(|k| k <= n) {
+                    l.inbox_out = None;
+                }
+                if l.bell_out.as_ref().is_some_and(|(_, k)| *k <= n) {
+                    l.bell_out = None;
+                }
+                if l.overlay_out.as_ref().is_some_and(|(_, _, k)| *k <= n) {
+                    l.overlay_out = None;
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
     fn root_props(&mut self, window: &mut Window, cx: &mut Context<Self>) -> RootProps {
+        self.track_layers(cx);
         let has_ws = self.has_ws(cx);
         let s = self.state.read(cx);
         let welcome = (!has_ws).then(|| Welcome {
@@ -292,6 +379,9 @@ impl CosmoApp {
             status,
             inbox_open: self.inbox,
             bell_open: self.bell.is_some(),
+            inbox_leaving: self.layers.inbox_out.is_some(),
+            bell_leaving: self.layers.bell_out.is_some(),
+            overlay_leaving: self.layers.overlay_out.as_ref().map(|(_, s, _)| s.clone()),
             whats_new: self.whats_new.as_ref().map(|w| w.read(cx).version.clone()),
             tip,
         }
@@ -373,11 +463,11 @@ impl CosmoApp {
         match part {
             "sidebar" => Some(self.sidebar.clone().into_any_element()),
             "place" => self.has_ws(cx).then(|| self.place_view(window, cx).into_any_element()),
-            "overlay" => self.overlay.as_ref().map(|o| o.view().into_any_element()),
-            "bell" => self.bell.clone().map(|b| b.into_any_element()),
+            "overlay" => self.overlay.as_ref().map(|o| o.view()).or_else(|| self.layers.overlay_out.as_ref().map(|(v, _, _)| v.clone())).map(|v| v.into_any_element()),
+            "bell" => self.bell.clone().or_else(|| self.layers.bell_out.as_ref().map(|(b, _)| b.clone())).map(|b| b.into_any_element()),
             "inbox" => {
                 let me = cx.entity().downgrade();
-                self.inbox.then(|| {
+                (self.inbox || self.layers.inbox_out.is_some()).then(|| {
                     crate::jsui::surface("inbox", "inbox")
                         .on("close", move |_, window, cx| {
                             let _ = me.update(cx, |this, cx| {
@@ -465,6 +555,9 @@ impl CosmoApp {
         out.extend(self.remove_ask.clone().and_then(|(root, id)| self.remove_dialog(root, id, window, cx)));
         out.extend(self.trust_queue.first().cloned().and_then(|(root, code, n)| self.trust_dialog(root, code, n, window, cx)));
         out.extend(self.quit_ask.map(|quit| self.quit_dialog(quit, window, cx)));
+        if let Some(n) = self.stop_all_ask {
+            out.push(self.stop_all_dialog(n, window, cx));
+        }
         if self.quit_all_ask {
             out.push(self.quit_all_dialog(window, cx));
         }

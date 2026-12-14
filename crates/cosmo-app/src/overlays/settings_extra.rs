@@ -72,7 +72,17 @@ pub fn section_words(section: &str) -> Vec<String> {
             "notify.sound_request",
             "notify.agent_sounds",
         ],
-        "settings.appearance" => &["settings.theme", "settings.language", "settings.reduce_motion", "settings.pet", "settings.window_blur", "settings.status_bar", "settings.accent", "settings.dark_theme", "settings.light_theme"],
+        "settings.appearance" => &[
+            "settings.theme",
+            "settings.language",
+            "settings.animations",
+            "settings.pet",
+            "settings.window_blur",
+            "settings.status_bar",
+            "settings.accent",
+            "settings.dark_theme",
+            "settings.light_theme",
+        ],
         "settings.project" => &["project_env.vars", "project_env.secrets", "project_env.import", "conductor.title"],
         "settings.agents" => &[
             "settings.ollama_model",
@@ -676,7 +686,7 @@ pub enum ExtrasOp {
     RegisterCli,
     SaveTitle { text: String },
     Doctor,
-    QuitCompletely,
+    StopAgents,
 }
 
 impl GeneralExtras {
@@ -780,6 +790,7 @@ impl GeneralExtras {
                 "complete": done == steps.len(),
             },
             "keep_running": cfg.keep_running_in_background,
+            "agents_running": s.busy_all().agents,
             "background": if cosmo_core::term::background_attached() { tf("settings.background_count", &[("n", &cosmo_core::term::kept_live_count().to_string())]) } else { t("settings.background_off") },
             "resume": cfg.resume_agents_on_restore,
             "history": cfg.terminal_history,
@@ -816,7 +827,7 @@ impl GeneralExtras {
             ExtrasOp::RegisterCli => self.register_cli(cx),
             ExtrasOp::SaveTitle { text } => save_prefs(&self.state, cx, |p| p.window_title = text),
             ExtrasOp::Doctor => self.run_doctor(cx),
-            ExtrasOp::QuitCompletely => window.dispatch_action(Box::new(crate::QuitCompletely), cx),
+            ExtrasOp::StopAgents => window.dispatch_action(Box::new(crate::StopAllAgents), cx),
         }
         cx.notify();
     }

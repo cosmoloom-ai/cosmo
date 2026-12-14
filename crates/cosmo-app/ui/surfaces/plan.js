@@ -11,6 +11,10 @@
 // analysis on the Intent page; asking for it opens a dialog that picks each
 // project's diagrams and the screens and UX flows to make from the code.
 // With several projects the Architecture page draws for one at a time.
+// Tasks are ticked to run (never all at once): the bar over the list gives
+// them to an agent or a crew and runs them. A one-shot job (intent,
+// requirements, tasks, analysis, a step) whose default agent is not chosen,
+// or cannot answer, asks which agent to use first.
 //
 // Props: see `places/plan.rs` (`Props`). Callbacks: see the `.on(...)` list
 // there. Text fields send what is typed (`text`) and when they are left
@@ -26,6 +30,7 @@ export default class Plan extends Surface {
   setup(cx) {
     this.menu = null;
     this.focus = cx.focus_handle();
+    this.focusAgent = cx.focus_handle();
   }
 
   render(cx) {
@@ -51,13 +56,46 @@ export default class Plan extends Surface {
     if (s.page === "Manifest") body = probe(div().id("plan-manifest").flex_1().min_h_0().flex().flex_col(), "plan-manifest").child(view("plan-manifest"));
     else if (s.page === "Intent") body = this.intentPage(s, th);
     else if (s.page === "Requirements") body = this.reqsPage(s, th);
-    else if (s.page === "Tasks") body = this.tasksPage(s, th);
+    else if (s.page === "Tasks") body = this.tasksPage(s, th, cx);
     else body = this.stepPage(s, th, cx);
     return col()
       .size_full()
       .child(header)
       .child(body)
-      .when(!!s.analysis, (d) => d.child(this.analysisDialog(s.analysis, th, cx)));
+      .when(!!s.analysis, (d) => d.child(this.analysisDialog(s.analysis, th, cx)))
+      .when(!!s.agent_ask, (d) => d.child(this.agentDialog(s.agent_ask, th, cx)));
+  }
+
+  /** Which agent a waiting one-shot job runs on (it becomes the default agent). */
+  agentDialog(a, th, cx) {
+    const p = th.colors;
+    const close = () => this.emit("agent_close");
+    const options = a.options.map((o) =>
+      hit(`ag-pick-${o.id}`)
+        .h(40)
+        .px(10)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(10)
+        .rounded(8)
+        .border_1()
+        .border_color(p.line)
+        .cursor_pointer()
+        .hover((d) => d.bg(p.hover))
+        .child(agentGlyph(o.id, 18, `ag-pick-${o.id}`))
+        .child(div().flex_1().min_w_0().truncate().text_size(13).text_color(p.fg).child(o.label))
+        .on_click(() => this.emit("pick_agent", { id: o.id })),
+    );
+    const body = col()
+      .px(20)
+      .py(16)
+      .gap(12)
+      .child(div().text_size(13).line_height("20px").text_color(p.fg2).whitespace_normal().child(a.body))
+      .child(a.none ? muted(t("plan.agent_none"), p) : col().gap(6).children(options))
+      .child(muted(t("plan.agent_hint"), p));
+    const footer = row().gap(8).child(div().flex_1()).child(btn("ag-cancel", t("common.cancel"), "secondary", false, th).on_click(close));
+    return dialog(this, cx, "agent-ask", { n: a.n, title: t("plan.agent_title"), icon: "bot", body, footer, width: 460, focus: this.focusAgent, onClose: close, closeId: "agent-ask-close" }, th);
   }
 
   /** The platform the Manifest fixed; none picked: a call to pick one. */
@@ -206,17 +244,31 @@ export default class Plan extends Surface {
     return this.pageFrame("reqs", t("flow.step_reqs"), s.reqs.rows.length, actions, this.reqs(s, th), s, th);
   }
 
-  tasksPage(s, th) {
+  tasksPage(s, th, cx) {
     const p = th.colors;
     const actions = [];
     if (!s.busy && s.tasks.update) actions.push(this.updateChip("tasks-update", "generate", p));
-    if (!s.busy && s.tasks.count > 0) actions.push(btnIcon("regen", "sparkles", t("plan.regenerate"), "ghost", true, th).on_click(() => this.emit("generate")));
-    if (s.tasks.n_ready > 0) {
-      const label = t("plan.run_n", { n: s.tasks.n_ready });
-      const run = btnIcon("run-ready", "play", div().min_w_0().truncate().child(label), "primary", true, th).flex_shrink(1).min_w_0();
-      actions.push(withTip(run, label.length > 12 ? label : "").on_click(() => this.emit("run_ready")));
-    }
+    if (s.assign.n > 0) actions.push(...this.assignActions(s.assign, th, cx));
+    else if (!s.busy && s.tasks.count > 0) actions.push(btnIcon("regen", "sparkles", t("plan.regenerate"), "ghost", true, th).on_click(() => this.emit("generate")));
     return this.pageFrame("tasks", t("flow.step_tasks"), s.tasks.count, actions, this.tasks(s, th), s, th);
+  }
+
+  /** In the title row while tasks are ticked (the list does not move): give them to an agent or a crew, run them. */
+  assignActions(a, th, cx) {
+    const p = th.colors;
+    const entry = (id, it, icon) =>
+      menuRow(id, icon, it.label, p, { lead: it.agent ? agentGlyph(it.agent, 14, id) : null }).on_click(pick(this, () => this.emit("assign", { key: it.key })));
+    const items = () => {
+      const rows = [menuLabel(t("plan.assign_agents"), p)].concat(a.agents.map((it, i) => entry(`as-a-${i}`, it, null)));
+      if (a.crews.length > 0) rows.push(menuSep(p), menuLabel(t("plan.assign_crews"), p), ...a.crews.map((it, i) => entry(`as-c-${i}`, it, "users")));
+      return rows;
+    };
+    return [
+      div().flex_shrink(1).min_w_0().truncate().pr(4).text_size(13).text_color(p.fg2).child(t("plan.n_checked", { n: a.n })),
+      div().w(180).flex_none().child(select(this, cx, "assign", t("plan.assign"), ico("user-round-plus", 13, p.fg3), 240, th, items)),
+      btnIcon("run-checked", "play", t("plan.run_checked", { n: a.n }), "primary", true, th).flex_none().on_click(() => this.emit("run_checked")),
+      iconButton("uncheck-all", "x", t("plan.clear_checked"), 24, 13, p).on_click(() => this.emit("uncheck_all")),
+    ];
   }
 
   intent(s, th) {
@@ -565,6 +617,21 @@ export default class Plan extends Surface {
       .when(r.sel, (d) => d.bg(p.sel))
       .when(!r.sel, (d) => d.hover((x) => x.bg(p.hover)))
       .when(r.linked, (d) => d.child(marker(`linked-${r.i}`, p)))
+      .child(
+        r.ready
+          ? withTip(
+              hit(`check-${r.i}`)
+                .flex_none()
+                .cursor_pointer()
+                .child(checkBox(r.checked, th))
+                .on_click((_e, cx) => {
+                  cx.stop_propagation();
+                  this.emit("check_task", { id: r.id });
+                }),
+              t("plan.check_task"),
+            )
+          : div().w(16).flex_none(),
+      )
       .child(statusDot(r.status, p))
       .child(div().flex_1().min_w_0().truncate().text_size(13).text_color(r.done ? p.fg2 : p.fg).child(r.title))
       .when(!!r.branch, (d) => d.child(div().flex_none().max_w(160).truncate().text_size(12).text_color(p.fg3).child(r.branch)))
@@ -583,7 +650,37 @@ export default class Plan extends Surface {
             ),
         ),
       )
-      .when(!!r.agent, (d) => d.child(agentGlyph(r.agent, 16)))
+      // A task in progress whose agent stopped starts again here.
+      .when(r.restart, (d) =>
+        d.child(
+          btnIcon(`restart-task-${r.i}`, "rotate-cw", t("plan.restart_task"), "secondary", true, th)
+            .flex_none()
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              this.emit("restart_task", { id: r.id });
+            }),
+        ),
+      )
+      .when(!!r.run && !r.ready, (d) =>
+        d.child(
+          iconButton(`open-run-${r.i}`, "external-link", t("plan.open_session"), 24, 13, p)
+            .flex_none()
+            .on_click((_e, cx) => {
+              cx.stop_propagation();
+              this.emit("open_run", { id: r.run });
+            }),
+        ),
+      )
+      .when(!!r.crew, (d) =>
+        d.child(
+          row()
+            .flex_none()
+            .gap(4)
+            .child(ico("users", 13, p.fg3))
+            .child(div().max_w(120).truncate().text_size(12).text_color(p.fg3).child(r.crew)),
+        ),
+      )
+      .when(!r.crew && !!r.agent, (d) => d.child(agentGlyph(r.agent, 16)))
       .on_click(() => this.emit("select_task", { id: r.id }));
   }
 

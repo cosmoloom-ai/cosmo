@@ -3,7 +3,7 @@
 
 use crate::crew::Seat;
 use crate::providers::models::ListedModels;
-use crate::providers::{AgentKind, AuthMode, Effort, Level, Permission, detect};
+use crate::providers::{AgentKind, AuthMode, Effort, Permission};
 use crate::store::{read_json, replace_json};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -61,6 +61,13 @@ impl Default for ProviderSettings {
     }
 }
 
+/// Why a one-shot job cannot run on the default agent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OneShotGap {
+    /// The user never picked a default agent.
+    NotChosen,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
@@ -74,6 +81,10 @@ pub struct AppConfig {
     /// worktree runs, the design flow, diagrams and UI screens.
     #[serde(alias = "planner")]
     pub default_agent: AgentKind,
+    /// Whether the user picked the default agent (Settings, the agent
+    /// picker, a launch, or the design flow's question). Until then the
+    /// one-shot jobs ask instead of taking `default_agent`'s initial value.
+    pub default_agent_chosen: bool,
     /// Default for new tasks: run in a git worktree instead of the main checkout.
     pub worktree_by_default: bool,
     /// Where new worktrees go: `<dir>/<repo>-<hash>/<branch>`. `None` =
@@ -125,6 +136,7 @@ impl Default for AppConfig {
             recent: vec![],
             providers: AgentKind::all().map(|k| k.default_settings()).collect(),
             default_agent: AgentKind::CLAUDE_CODE,
+            default_agent_chosen: false,
             worktree_by_default: true,
             worktree_dir: None,
             permission_hold_secs: 90,
@@ -267,22 +279,32 @@ impl AppConfig {
     }
 
     /// Settings for one-shot jobs (requirements, tasks, diagrams, screens,
-    /// commit messages): the default agent when it can answer headless or
-    /// through its API key, otherwise the first installed Deep agent.
+    /// commit messages): always the default agent, never another one in its
+    /// place. Every agent answers: headless, through its API key, or in a
+    /// session ([`crate::oneshot`]).
     pub fn oneshot_provider(&self) -> ProviderSettings {
-        let can_answer = |p: &ProviderSettings| {
-            p.kind.level() == Level::Deep
-                || (p.auth == AuthMode::ApiKey && p.kind.spec().api.is_some() && secrets::get(p.kind).is_some())
-        };
-        let default = self.provider(self.default_agent);
-        if can_answer(&default) {
-            return default;
+        self.provider(self.default_agent)
+    }
+
+    /// Whether an agent answers through its API, with a key set (no CLI needed).
+    pub fn answers_by_key(&self, kind: AgentKind) -> bool {
+        self.provider(kind).auth == AuthMode::ApiKey && kind.spec().api.is_some() && secrets::get(kind).is_some()
+    }
+
+    /// [`AppConfig::oneshot`] with the reason as an error to show.
+    pub fn oneshot_ready(&self) -> Result<ProviderSettings> {
+        self.oneshot().map_err(|gap| match gap {
+            OneShotGap::NotChosen => anyhow::anyhow!(crate::i18n::t("oneshot.not_chosen")),
+        })
+    }
+
+    /// The default agent's settings for a one-shot job, or why there is
+    /// none yet (the design flow then asks which agent to use).
+    pub fn oneshot(&self) -> Result<ProviderSettings, OneShotGap> {
+        if !self.default_agent_chosen {
+            return Err(OneShotGap::NotChosen);
         }
-        AgentKind::all()
-            .filter(|k| k.level() == Level::Deep)
-            .map(|k| self.provider(k))
-            .find(|p| detect::installed(p.kind) == Some(true))
-            .unwrap_or(default)
+        Ok(self.provider(self.default_agent))
     }
 
     pub fn touch_recent(&mut self, path: &Path) {
@@ -702,5 +724,23 @@ mod tests {
         assert_eq!(agy.model_label("gemini-4-neon-low"), "Gemini 4 Neon (Low)");
         assert_eq!(back.provider(AgentKind::CLAUDE_CODE).extra_models, vec!["my-gateway-model"]);
         assert!(agy.listing_stale(1_800_000_000 + 2 * 24 * 3600) && !agy.listing_stale(1_800_000_100));
+    }
+
+    /// One-shot jobs use the default agent, whichever it is; one never
+    /// picked is a question for the user, not another agent.
+    #[test]
+    fn one_shot_jobs_take_the_default_agent_or_ask() {
+        let mut c = AppConfig::default();
+        assert_eq!(c.oneshot().unwrap_err(), OneShotGap::NotChosen);
+        c.default_agent_chosen = true;
+        assert_eq!(c.oneshot().unwrap().kind, AgentKind::CLAUDE_CODE);
+        c.default_agent = AgentKind::ANTIGRAVITY;
+        assert_eq!(c.oneshot().unwrap().kind, AgentKind::ANTIGRAVITY);
+        c.default_agent = AgentKind::from_id("opencode").unwrap();
+        assert!(c.oneshot().is_ok(), "OpenCode answers through `opencode run`");
+        let terminal = AgentKind::all().find(|k| !crate::providers::answers_headless(*k) && k.spec().api.is_none()).unwrap();
+        c.default_agent = terminal;
+        assert_eq!(c.oneshot().unwrap().kind, terminal, "an agent with no headless mode answers in a session");
+        assert_eq!(c.oneshot_provider().kind, terminal, "never another agent in its place");
     }
 }

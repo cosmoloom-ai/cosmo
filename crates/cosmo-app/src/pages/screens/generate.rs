@@ -124,12 +124,12 @@ impl ScreensPage {
     /// which one it is for; it never replaces another screen.
     fn generate_one(&self, device: Device, request: &str, several: bool, cx: &mut Context<Self>) -> Option<Task<Option<anyhow::Result<Screen>>>> {
         let w = ws(&self.state, cx)?;
-        let settings = self.state.read(cx).config.oneshot_provider();
+        let settings = self.state.read(cx).config.oneshot_ready();
         let prompt = screens::prompt(request, device, &self.context(cx), None, &self.screens);
         let fallback = short_title(request);
         let request = request.to_string();
         Some(blocking(cx, move || {
-            let reply = providers::complete(&settings, "default", &prompt, &w.root)?;
+            let reply = providers::complete(&settings?, "default", &prompt, &w.root)?;
             let html = screens::extract_html(&reply)?;
             let title = screens::html_title(&html).unwrap_or(fallback);
             let base = screens::name_for(&title);
@@ -198,7 +198,7 @@ impl ScreensPage {
             return false;
         }
         let Some(w) = ws(&self.state, cx) else { return false };
-        let settings = self.state.read(cx).config.oneshot_provider();
+        let settings = self.state.read(cx).config.oneshot_ready();
         let context = self.context(cx);
         let others: Vec<Screen> = self.screens.iter().filter(|o| o.name != s.name).cloned().collect();
         self.revising = Some(s.name.clone());
@@ -207,7 +207,7 @@ impl ScreensPage {
         let job = blocking(cx, move || {
             let current = std::fs::read_to_string(screens::html_path(&w.store, &s.name))?;
             let prompt = screens::prompt(&request, s.device, &context, Some(&current), &others);
-            let reply = providers::complete(&settings, "default", &prompt, &w.root)?;
+            let reply = providers::complete(&settings?, "default", &prompt, &w.root)?;
             let html = screens::extract_html(&reply)?;
             check_platform(&w.store, &s.title, &html, s.device);
             screens::save(&w.store, s, &html)

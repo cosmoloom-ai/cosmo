@@ -32,7 +32,7 @@ use crate::{CloseWindow, NewSession, NewTask, NewTerminal, NewWorktreeAction, Ne
 use crate::notices::{History, NoticePanel, PanelEvent};
 use crate::sound::Sound;
 use crate::status_bar::{PortsEvent, PortsPanel, StatusBar, StatusEvent};
-use crate::{OpenNotificationTarget, QuitCompletely, ReloadConfig, RunCustomCommand, ShowPorts, ToggleKeepAwake, ToggleNotifications};
+use crate::{OpenNotificationTarget, QuitCompletely, ReloadConfig, RunCustomCommand, ShowPorts, StopAllAgents, ToggleKeepAwake, ToggleNotifications};
 use cosmo_core::attention::NoticeKind;
 use cosmo_core::config::{AppConfig, ThemePref, workspace_trust};
 use cosmo_core::git::same_path;
@@ -130,6 +130,8 @@ pub struct CosmoApp {
     quit_ask: Option<bool>,
     /// "Quit completely?" is open.
     quit_all_ask: bool,
+    /// "Stop all agents?" is open, with how many run.
+    stop_all_ask: Option<usize>,
     /// The user confirmed; the window may close.
     close_confirmed: bool,
     /// Workspaces to ask "Trust …?" about, with the commands they bring
@@ -146,6 +148,9 @@ pub struct CosmoApp {
     /// The sidebar is sliding open or shut (toggle number): its column
     /// is drawn at an animated width until the slide ends.
     side_anim: Option<u32>,
+    /// The Inbox drawer, the bell panel and the overlay as last drawn, and
+    /// the ones closing (drawn while they fade out).
+    layers: root::Layers,
     /// A theme fade ran at the last frame (`theme::fading`).
     theme_fading: bool,
     /// Notification history (the bell) and its open panel.
@@ -181,7 +186,7 @@ impl CosmoApp {
         cosmo_core::providers::detect::refresh(&config);
         let state = cx.new(|_| AppState::new(config));
         cosmo_core::perf::phase("app state");
-        crate::ui::motion::apply_reduce_motion(state.read(cx).prefs.reduce_motion, cx);
+        crate::ui::motion::apply_reduce_motion(!state.read(cx).prefs.animations, cx);
         crate::overlays::inbox::register(&state, cx);
         let sidebar = cx.new(|cx| Sidebar::new(state.clone(), window, cx));
         cosmo_core::perf::phase("sidebar");
@@ -285,6 +290,7 @@ impl CosmoApp {
             remove_ask: None,
             quit_ask: None,
             quit_all_ask: false,
+            stop_all_ask: None,
             close_confirmed: false,
             trust_queue: vec![],
             trust_asked: vec![],
@@ -293,6 +299,7 @@ impl CosmoApp {
             repo_offer: None,
             side_toggles: 0,
             side_anim: None,
+            layers: Default::default(),
             theme_fading: false,
             history,
             bell: None,
@@ -1000,6 +1007,42 @@ impl CosmoApp {
         cx.quit();
     }
 
+    /// "Stop all agents": asks first; the app stays open.
+    fn stop_all_agents(&mut self, _: &StopAllAgents, _window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.state.read(cx).busy_all().agents;
+        if n == 0 {
+            self.state.update(cx, |s, cx| {
+                s.toast(t("stop_all.none"), false);
+                cx.notify();
+            });
+            return;
+        }
+        self.stop_all_ask = Some(n);
+        cx.notify();
+    }
+
+    fn stop_all_dialog(&self, n: usize, window: &Window, cx: &Context<Self>) -> AnyElement {
+        confirm_dialog(
+            Confirm { title: t("stop_all.title"), body: tf("stop_all.body", &[("n", &n.to_string())]), action: t("stop_all.action"), danger: true },
+            cx.listener(|this, _, _, cx| {
+                this.stop_all_ask = None;
+                cx.notify();
+            }),
+            cx.listener(|this, _, _, cx| {
+                this.stop_all_ask = None;
+                this.state.update(cx, |s, cx| {
+                    let n = s.stop_all_agents();
+                    s.toast(tf("stop_all.done", &[("n", &n.to_string())]), false);
+                    cx.notify();
+                });
+                cx.notify();
+            }),
+            window,
+            cx,
+        )
+        .into_any_element()
+    }
+
     fn quit_all_dialog(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         confirm_dialog(
             Confirm { title: t("quit.completely_title"), body: t("quit.completely_body"), action: t("quit.completely_action"), danger: true },
@@ -1575,7 +1618,7 @@ impl CosmoApp {
             cx.notify();
         });
         crate::theme::apply(theme, Some(window), cx);
-        crate::ui::motion::apply_reduce_motion(self.state.read(cx).prefs.reduce_motion, cx);
+        crate::ui::motion::apply_reduce_motion(!self.state.read(cx).prefs.animations, cx);
         cx.refresh_windows();
         warnings
     }
@@ -2027,7 +2070,8 @@ impl Render for CosmoApp {
             && self.repo_offer.is_none()
             && self.crash.is_none()
             && self.onboarding.is_none()
-            && !self.quit_all_ask;
+            && !self.quit_all_ask
+            && self.stop_all_ask.is_none();
         crate::ui::webview::begin_frame(web_ok, window, cx);
         let p = pal(cx);
         let root = self.root(window, cx);
@@ -2079,6 +2123,7 @@ impl Render for CosmoApp {
             .on_action(cx.listener(Self::show_emulator))
             .on_action(cx.listener(Self::toggle_keep_awake))
             .on_action(cx.listener(Self::quit_completely))
+            .on_action(cx.listener(Self::stop_all_agents))
             .on_action(cx.listener(Self::run_custom_command))
             .on_action(cx.listener(Self::show_onboarding))
             .on_action(cx.listener(Self::show_whats_new))

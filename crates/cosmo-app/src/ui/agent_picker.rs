@@ -1,5 +1,5 @@
 //! Agent picker, after the launch picker: one popup to choose the agent
-//! (with its logo), the model (list, search or a typed custom model), the
+//! (with its logo), the model (from the agent's list, searchable), the
 //! effort and the permission. "Default" entries follow Settings → Default agent.
 //! Every agent of the catalogue is listed; installed ones first, the others
 //! dimmed with their install command as a tooltip.
@@ -84,6 +84,7 @@ impl AgentPicker {
         let v = self.value.clone();
         self.state.update(cx, |s, cx| {
             s.config.default_agent = v.agent;
+            s.config.default_agent_chosen = true;
             let p = s.config.provider_mut(v.agent);
             p.default_model = if v.model.is_empty() { "default".into() } else { v.model.clone() };
             p.default_effort = v.effort;
@@ -149,14 +150,6 @@ impl AgentPicker {
             Msg::Search { text } => {
                 self.search = text;
                 return cx.notify();
-            }
-            // A model typed in (Enter in the custom model field).
-            Msg::Custom { text } => {
-                let m = text.trim().to_string();
-                if m.is_empty() {
-                    return;
-                }
-                self.value.model = m;
             }
             Msg::Agent { id } => {
                 let Some(k) = AgentKind::from_id(&id) else { return };
@@ -293,7 +286,6 @@ enum Msg {
     /// `None`: the system's own account.
     Account { id: Option<String> },
     Search { text: String },
-    Custom { text: String },
 }
 
 #[derive(Serialize)]

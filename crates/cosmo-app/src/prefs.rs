@@ -49,8 +49,10 @@ pub struct UiPrefs {
     pub new_worktree: bool,
     /// The Changes panel beside a session.
     pub changes_open: bool,
-    /// Settings › Appearance › Reduce motion: no transitions (see `ui::motion`).
-    pub reduce_motion: bool,
+    /// Settings › Appearance › Animations: transitions on (see `ui::motion`).
+    /// Off unless the user turns them on (the older `reduce_motion` is not
+    /// read: everyone starts without them).
+    pub animations: bool,
     /// Settings › Notifications: categories, toast delay and place, sounds.
     pub notices: NoticePrefs,
     /// Settings › Appearance › Status bar (bottom bar).
@@ -163,7 +165,7 @@ impl Default for UiPrefs {
             access: Permission::Auto,
             new_worktree: true,
             changes_open: true,
-            reduce_motion: false,
+            animations: false,
             notices: NoticePrefs::default(),
             status_bar: true,
             keep_awake: Default::default(),

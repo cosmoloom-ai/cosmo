@@ -21,7 +21,7 @@ const PANES: [(&str, &str); 14] = [
     ("settings.cleanup", "cl-preview"),
     ("settings.project", "env-add"),
     ("settings.notifications", "sw-notify"),
-    ("settings.appearance", "sw-reduce-motion"),
+    ("settings.appearance", "sw-animations"),
     ("settings.terminal", "tset-theme"),
     ("settings.shortcuts", "keys-reset-all"),
 ];
@@ -95,8 +95,8 @@ fn settings_panes_open_their_controls_and_close() {
     // Search: rows without the words go, the section that has them shows.
     ui.click("settings.general");
     ui.click_text("settings-search");
-    ui.type_text("reduce motion");
-    assert!(ui.bounds("sw-reduce-motion").is_some(), "search shows Appearance's row");
+    ui.type_text("animations");
+    assert!(ui.bounds("sw-animations").is_some(), "search shows Appearance's row");
     assert!(ui.bounds("sv-chat").is_none(), "rows without the words go");
     // The chosen section is in sight in the sections' column.
     let (nav, b) = (ui.bounds("settings-nav").unwrap(), ui.bounds("settings.appearance").expect("Appearance in the nav"));
