@@ -2,7 +2,9 @@
 //! https://simpleicons.org), ported from the Cosmo demo. Logos are trademarks of their owners and
 //! are shown small, next to a node label, only to name the technology. Simple Icons has no AWS or
 //! Azure mark (the vendors asked for them to be removed): those two are a plain cloud glyph in
-//! the vendor's colour.
+//! the vendor's colour. Managed database services (Amazon DynamoDB, Azure Cosmos DB, Firestore…)
+//! and databases without a free mark (SQL Server, Oracle) are named with Cosmo's own database
+//! glyph in the vendor's colour; a vendor icon pack the user imports can show the real icon.
 
 /// (slug, title, brand colour)
 pub const TECH: &[(&str, &str, &str)] = &[
@@ -74,6 +76,29 @@ pub const TECH: &[(&str, &str, &str)] = &[
     ("minio", "MinIO", "C72E49"),
     ("qdrant", "Qdrant", "DC244C"),
     ("milvus", "Milvus", "00A1EA"),
+    ("microsoftsqlserver", "Microsoft SQL Server", "CC2927"),
+    ("oracledatabase", "Oracle Database", "F80000"),
+    ("amazonrds", "Amazon RDS", "FF9900"),
+    ("amazonaurora", "Amazon Aurora", "FF9900"),
+    ("amazonredshift", "Amazon Redshift", "FF9900"),
+    ("azuresqldatabase", "Azure SQL Database", "0078D4"),
+    ("azurepostgresql", "Azure Database for PostgreSQL", "0078D4"),
+    ("azuremysql", "Azure Database for MySQL", "0078D4"),
+    ("googlecloudsql", "Cloud SQL", "4285F4"),
+    ("googlespanner", "Spanner", "4285F4"),
+    ("googlealloydb", "AlloyDB", "4285F4"),
+    ("googlebigquery", "BigQuery", "4285F4"),
+    ("amazondynamodb", "Amazon DynamoDB", "FF9900"),
+    ("amazondocumentdb", "Amazon DocumentDB", "FF9900"),
+    ("amazonelasticache", "Amazon ElastiCache", "FF9900"),
+    ("amazonneptune", "Amazon Neptune", "FF9900"),
+    ("amazonkeyspaces", "Amazon Keyspaces", "FF9900"),
+    ("azurecosmosdb", "Azure Cosmos DB", "0078D4"),
+    ("azurecacheforredis", "Azure Cache for Redis", "0078D4"),
+    ("azuretablestorage", "Azure Table Storage", "0078D4"),
+    ("googlefirestore", "Firestore", "4285F4"),
+    ("googlebigtable", "Bigtable", "4285F4"),
+    ("googlememorystore", "Memorystore", "4285F4"),
     ("apachekafka", "Apache Kafka", "231F20"),
     ("rabbitmq", "RabbitMQ", "FF6600"),
     ("natsdotio", "NATS.io", "27AAE1"),
@@ -132,8 +157,57 @@ pub const GROUPS: &[(&str, &[&str])] = &[
     ("languages", &["python", "javascript", "typescript", "openjdk", "kotlin", "go", "rust", "dotnet", "c", "cplusplus", "swift", "dart", "php", "ruby", "scala", "elixir"]),
     ("frontend", &["react", "nextdotjs", "vuedotjs", "angular", "svelte", "tailwindcss", "html5", "vite", "flutter"]),
     ("backend", &["nodedotjs", "deno", "bun", "express", "nestjs", "fastapi", "django", "flask", "spring", "laravel", "rubyonrails", "graphql", "openapiinitiative"]),
-    ("cloud", &["aws", "azure", "googlecloud", "cloudflare", "digitalocean", "alibabacloud", "hetzner", "vercel", "netlify", "firebase", "supabase", "redhatopenshift"]),
-    ("database", &["postgresql", "mysql", "mariadb", "mongodb", "redis", "sqlite", "apachecassandra", "elasticsearch", "opensearch", "neo4j", "couchbase", "clickhouse", "duckdb", "snowflake", "databricks", "minio", "qdrant", "milvus"]),
+    ("cloud", &["aws", "azure", "googlecloud", "cloudflare", "digitalocean", "alibabacloud", "hetzner", "vercel", "netlify", "firebase", "supabase", "redhatopenshift", "minio"]),
+    (
+        "sql",
+        &[
+            "postgresql",
+            "mysql",
+            "mariadb",
+            "sqlite",
+            "microsoftsqlserver",
+            "oracledatabase",
+            "clickhouse",
+            "duckdb",
+            "snowflake",
+            "databricks",
+            "amazonrds",
+            "amazonaurora",
+            "amazonredshift",
+            "azuresqldatabase",
+            "azurepostgresql",
+            "azuremysql",
+            "googlecloudsql",
+            "googlespanner",
+            "googlealloydb",
+            "googlebigquery",
+        ],
+    ),
+    (
+        "nosql",
+        &[
+            "mongodb",
+            "redis",
+            "apachecassandra",
+            "couchbase",
+            "neo4j",
+            "elasticsearch",
+            "opensearch",
+            "qdrant",
+            "milvus",
+            "amazondynamodb",
+            "amazondocumentdb",
+            "amazonelasticache",
+            "amazonneptune",
+            "amazonkeyspaces",
+            "azurecosmosdb",
+            "azurecacheforredis",
+            "azuretablestorage",
+            "googlefirestore",
+            "googlebigtable",
+            "googlememorystore",
+        ],
+    ),
     ("messaging", &["apachekafka", "rabbitmq", "natsdotio", "apachepulsar", "mqtt", "celery"]),
     ("devops", &["docker", "kubernetes", "helm", "terraform", "ansible", "githubactions", "gitlab", "jenkins", "argo", "nginx", "linux"]),
     ("observability", &["prometheus", "grafana", "opentelemetry", "sentry"]),
@@ -192,6 +266,10 @@ mod tests {
         assert_eq!(find("Node.js"), Some("nodedotjs"));
         assert_eq!(find(".NET / C#"), Some("dotnet"));
         assert_eq!(find("scikit-learn"), Some("scikitlearn"));
+        assert_eq!(find("Amazon DynamoDB"), Some("amazondynamodb"));
+        assert_eq!(find("Azure Cosmos DB"), Some("azurecosmosdb"));
+        assert_eq!(find("Google BigQuery"), Some("googlebigquery"));
+        assert!(!GROUPS.iter().any(|g| g.0 == "database"), "databases are split into SQL and NoSQL");
         // every title finds its own logo (what the picker writes)
         for (slug, title, _) in TECH {
             assert_eq!(find(title), Some(*slug), "{title}");

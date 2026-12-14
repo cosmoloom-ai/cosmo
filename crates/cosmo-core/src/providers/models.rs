@@ -90,6 +90,9 @@ impl ProviderSettings {
             Some(models) => models.clone(),
             None => self.kind.spec().models.iter().map(|&(id, label)| ModelEntry::new(id, label)).collect(),
         };
+        for tag in &self.local_tags {
+            out.push(ModelEntry::new(format!("ollama:{tag}"), format!("Ollama · {tag}")));
+        }
         for extra in self.extra_models.iter().filter(|e| *e != "default") {
             if out.iter().all(|m| &m.id != extra) {
                 out.push(ModelEntry::new(extra.clone(), label_from_id(extra)));
@@ -118,7 +121,7 @@ impl ProviderSettings {
 /// flag that are available on this system.
 pub fn can_list(kind: AgentKind) -> bool {
     let spec = kind.spec();
-    spec.list_models.is_some() && spec.model_flag.is_some() && spec.available_here()
+    (kind == AgentKind::OLLAMA || spec.list_models.is_some()) && spec.model_flag.is_some() && spec.available_here()
 }
 
 // ---- one listing per agent at a time ----------------------------------------
@@ -168,10 +171,26 @@ pub fn running(kind: AgentKind) -> bool {
 /// What Claude Code reads on stdin to answer with its models.
 pub const CLAUDE_LIST_STDIN: &str = "{\"type\":\"control_request\",\"request_id\":\"cosmo-model-discovery\",\"request\":{\"subtype\":\"list_models\"}}\n";
 
+/// Resolve a blank selection off the UI thread. Codex otherwise tries to
+/// pull its own default model, even if a different local model is installed.
+pub(crate) fn local_default(settings: &ProviderSettings, model: &str) -> Result<String> {
+    if settings.kind != AgentKind::OLLAMA || (!model.is_empty() && model != "default") {
+        return Ok(model.to_owned());
+    }
+    list(settings)?.into_iter().next().map(|m| m.id).context("No local Ollama model installed")
+}
+
 /// Run the agent's listing (blocking, up to 30 s). The executable is found
 /// on PATH and started with fixed arguments, no shell involved.
 pub fn list(settings: &ProviderSettings) -> Result<Vec<ModelEntry>> {
     let kind = settings.kind;
+    if kind == AgentKind::OLLAMA {
+        let models = crate::session::ollama::tags(settings.local_port())?;
+        if models.is_empty() {
+            bail!("No local models found. Download one with ollama pull.");
+        }
+        return Ok(models.into_iter().map(|name| ModelEntry::new(&name, &name)).collect());
+    }
     let Some(listing) = kind.spec().list_models else { bail!("{} cannot list its models", kind.label()) };
     let program = resolve_command(settings);
     if crate::process::which(&program).is_none() {

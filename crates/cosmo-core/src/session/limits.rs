@@ -93,6 +93,58 @@ fn reset_at(text: &str, now: i64) -> Option<i64> {
     }
 }
 
+/// A usage limit an agent reported as an error (Codex's
+/// `usage_limit_exceeded`, Antigravity's exhausted quota), never another
+/// error: "You've hit your usage limit … try again in 2 hours 5 minutes",
+/// "… try again at 3:05 PM", "Your quota will reset after 2h5m3s". The
+/// reset is read when the text names one.
+pub fn error_limit(text: &str, now: i64) -> Option<UsageLimit> {
+    let lower = text.to_ascii_lowercase().replace('\u{2019}', "'");
+    const SIGNS: [&str; 8] = ["usage limit", "hit your limit", "resource_exhausted", "resource exhausted", "exhausted your capacity", "quota exceeded", "exceeded your quota", "quota will reset"];
+    if !SIGNS.iter().any(|s| lower.contains(s)) {
+        return None;
+    }
+    let window = if lower.contains("weekly") {
+        Some("weekly".to_string())
+    } else if lower.contains("5-hour") || lower.contains("5 hour") || lower.contains("session limit") {
+        Some("session".to_string())
+    } else {
+        None
+    };
+    let resets_at = reset_after(&lower).map(|secs| now + secs).or_else(|| reset_at(&lower.replace("try again at", "resets"), now));
+    Some(UsageLimit { window, resets_at })
+}
+
+/// "try again in 2 days 3 hours 5 minutes", "reset after 2h5m3s",
+/// "resets in 41m" as seconds.
+fn reset_after(lower: &str) -> Option<i64> {
+    let head = regex::Regex::new(r"(?:try again in|reset(?:s)? (?:after|in))\s+").ok()?;
+    let rest = &lower[head.find(lower)?.end()..];
+    let part = regex::Regex::new(r"^\s*(?:and\s+)?(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m|seconds?|secs?|s)\b,?").ok()?;
+    let (mut at, mut total, mut any) = (0, 0i64, false);
+    while let Some(c) = part.captures(&rest[at..]) {
+        let n: i64 = c[1].parse().ok()?;
+        total += n * match c[2].chars().next()? {
+            'd' => 86_400,
+            'h' => 3_600,
+            'm' => 60,
+            _ => 1,
+        };
+        any = true;
+        at += c.get(0)?.end();
+    }
+    // "2h5m3s" runs its parts together.
+    if !any {
+        let packed = regex::Regex::new(r"^(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?").ok()?;
+        let c = packed.captures(rest)?;
+        let n = |i: usize, unit: i64| c.get(i).and_then(|m| m.as_str().parse::<i64>().ok()).map(|v| v * unit);
+        let parts = [n(1, 86_400), n(2, 3_600), n(3, 60), n(4, 1)];
+        any = parts.iter().any(Option::is_some);
+        total = parts.iter().flatten().sum();
+    }
+    (any && total > 0).then_some(total)
+}
+
 /// A time as this machine's clock shows it: `15:30`, or `Dec 12 15:30`
 /// when it is not today.
 pub fn clock(at: i64) -> String {
@@ -241,6 +293,22 @@ pub fn collect(roots: &Roots) -> Vec<RateLimits> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn limits_reported_as_errors_are_read() {
+        let now = 1_000_000;
+        let codex = error_limit("You've hit your usage limit. Upgrade to Pro or try again in 2 hours 5 minutes.", now).unwrap();
+        assert_eq!(codex.resets_at, Some(now + 2 * 3600 + 5 * 60));
+        let agy = error_limit("RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Your quota will reset after 2h5m3s.", now).unwrap();
+        assert_eq!(agy.resets_at, Some(now + 2 * 3600 + 5 * 60 + 3));
+        let weekly = error_limit("You've hit your weekly usage limit, try again in 3 days", now).unwrap();
+        assert_eq!((weekly.window.as_deref(), weekly.resets_at), (Some("weekly"), Some(now + 3 * 86_400)));
+        assert_eq!(error_limit("Quota exceeded for this project", now).unwrap().resets_at, None);
+        assert!(error_limit("context window exceeded", now).is_none());
+        assert!(error_limit("stream disconnected before completion", now).is_none());
+        let at = error_limit("You've hit your usage limit. Try again at 3:05 PM.", now).unwrap();
+        assert!(at.resets_at.is_some_and(|t| t > now && t <= now + 86_400));
+    }
 
     #[test]
     fn claude_limit_lines_are_read() {

@@ -22,7 +22,7 @@ model / effort / resume flags, API-key variable, install command, homepage).
   typed meanwhile wait and are delivered once the agent is ready.
 - Status comes from the agent's own signals: OSC 7501 program status, the window title (spinner,
   `✳`), then output heuristics.
-- **Deep** agents (Claude Code, Codex) also run headless for one-shot design jobs
+- **Deep** agents (Claude Code, Codex, Ollama) also run headless for one-shot design jobs
   (requirements, tasks, diagrams, commit messages); the others are **Terminal** agents.
 - **Subscription:** uses the CLI's own login. **API key:** stored in the OS keychain and passed to
   the CLI through its variable (e.g. `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `GEMINI_API_KEY`,
@@ -36,6 +36,39 @@ model / effort / resume flags, API-key variable, install command, homepage).
   keep the new setting for their next resume.
 - **Questions** an agent asks with `cosmo ask` appear in its chat as cards (options as buttons,
   Approve / Deny for `--approval`) and in the Inbox; answering either settles both.
+
+## Local models with Ollama
+
+1. Install [Ollama](https://ollama.com/download). Start the app or run `ollama serve`.
+2. Download a model with tool support that fits your hardware, for example `ollama pull qwen3:1.7b`.
+3. Open Settings → Agents → Ollama. The default port is 11434. Refresh the list and click a downloaded model to save it as the default. Leave the model blank to use the first local entry.
+4. Choose Ollama for a new session. Cosmo's bundled CLI connects to the local API at `127.0.0.1` directly. No other coding CLI or account is required.
+
+The session can list directories and read text files in the project. What it may do without asking follows the session's permission mode:
+
+| Mode | Write files | Run commands |
+|---|---|---|
+| Plan | no (read only) | no |
+| Agent's setting | asks first | asks first |
+| Auto | yes, in the project | asks first |
+| Full | yes, in the project | yes |
+
+Shell commands run with your user permissions and can access the network and files outside the project. Review each command before approving it, and use Full only in projects you trust. A changed mode applies when the session is started or resumed.
+
+The reply streams into the chat as the model writes it, with the model's thinking shown above it.
+
+Cosmo saves local conversation history under `.cosmo/runs`. The built-in agent uses its own file and shell tools and does not load MCP servers. To use another agent's tools with a local model, refresh the Ollama list and select an Ollama model in Codex or Aider. These optional paths require the corresponding CLI.
+
+If the picker is empty, check that `ollama list` shows a downloaded model on the same port. Listing a model does not verify tool support.
+
+**Context window.** Cosmo uses the context the model is served with, or the `num_ctx` its Modelfile sets; when neither is set it asks for 8K tokens (less if the model knows less). Before each request the conversation is fitted to that window: the oldest exchanges are left out first (the chat says so; they stay in the chat, but the model no longer sees them), then long tool outputs of the current turn are shortened. A single message that still does not fit stops the turn with an error. For a larger window, create a [Modelfile](https://docs.ollama.com/modelfile) for the downloaded model.
+
+```text
+FROM qwen3:1.7b
+PARAMETER num_ctx 16384
+```
+
+Run `ollama create cosmo-qwen3:1.7b -f Modelfile`, refresh the list and select `cosmo-qwen3:1.7b`. Larger projects may need a larger context.
 
 ## Cosmo's MCP server
 

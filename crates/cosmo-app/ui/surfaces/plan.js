@@ -8,7 +8,9 @@
 // are edited in place. Traceability crosses the pages: an open requirement
 // links to its tasks (the Tasks page marks them, with a banner), a selected
 // task links to its requirements. A folder with code and no plan offers an
-// analysis on the Intent page.
+// analysis on the Intent page; asking for it opens a dialog that picks each
+// project's diagrams and the screens and UX flows to make from the code.
+// With several projects the Architecture page draws for one at a time.
 //
 // Props: see `places/plan.rs` (`Props`). Callbacks: see the `.on(...)` list
 // there. Text fields send what is typed (`text`) and when they are left
@@ -17,12 +19,13 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, checkBox, chip, code, col, dot, field, hit, ico, iconButton, menuLabel, menuRow, menuSep, muted, probe, row, sectionLabel, seg, segmented, statusDot, withTip } from "../lib/kit.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, checkBox, chip, code, col, dialog, dot, field, hit, ico, iconButton, menuLabel, menuRow, menuSep, muted, probe, row, sectionLabel, seg, segmented, segs, statusDot, withTip } from "../lib/kit.js";
 import { badge, grid, marker, pick, select, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 export default class Plan extends Surface {
-  setup() {
+  setup(cx) {
     this.menu = null;
+    this.focus = cx.focus_handle();
   }
 
   render(cx) {
@@ -50,7 +53,11 @@ export default class Plan extends Surface {
     else if (s.page === "Requirements") body = this.reqsPage(s, th);
     else if (s.page === "Tasks") body = this.tasksPage(s, th);
     else body = this.stepPage(s, th, cx);
-    return col().size_full().child(header).child(body);
+    return col()
+      .size_full()
+      .child(header)
+      .child(body)
+      .when(!!s.analysis, (d) => d.child(this.analysisDialog(s.analysis, th, cx)));
   }
 
   /** The platform the Manifest fixed; none picked: a call to pick one. */
@@ -280,19 +287,6 @@ export default class Plan extends Surface {
 
   analysis(it, th) {
     const p = th.colors;
-    const opt = (id, label, on, ev) =>
-      hit(id)
-        .flex()
-        .flex_row()
-        .items_center()
-        .gap(8)
-        .py(3)
-        .cursor_pointer()
-        .text_size(12)
-        .text_color(p.fg2)
-        .child(checkBox(on, th))
-        .child(div().flex_1().min_w_0().child(label))
-        .on_click(() => this.emit(ev));
     return div()
       .mx(12)
       .mb(12)
@@ -306,15 +300,75 @@ export default class Plan extends Surface {
           .gap(8)
           .child(row().gap(8).child(ico("scan-search", 14, p.accent_text)).child(div().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(t("plan.analyse_title"))))
           .child(muted(t("plan.analyse_hint"), p))
-          .child(col().child(opt("an-diagrams", t("plan.analyse_diagrams"), it.analyse_diagrams, "toggle_diagrams")).child(opt("an-ui", t("plan.analyse_ui"), it.analyse_ui, "toggle_ui")))
           .child(
             row()
               .gap(8)
               .pt(2)
-              .child(btn("analyse", t("plan.analyse"), "primary", true, th).on_click(() => this.emit("analyse")))
+              .child(btn("analyse", t("plan.analyse_open"), "primary", true, th).on_click(() => this.emit("offer")))
               .child(btn("not-now", t("plan.not_now"), "ghost", true, th).on_click(() => this.emit("not_now"))),
           ),
       );
+  }
+
+  /**
+   * "Analyse this project": which diagrams to draw from the code, for the
+   * workspace and for each of its projects, and which UI parts to make.
+   */
+  analysisDialog(a, th, cx) {
+    const p = th.colors;
+    const close = () => this.emit("an_close");
+    const opt = (id, o, ev, args) =>
+      hit(id)
+        .flex()
+        .flex_row()
+        .items_center()
+        .gap(8)
+        .py(4)
+        .px(6)
+        .rounded(6)
+        .cursor_pointer()
+        .hover((d) => d.bg(p.hover))
+        .text_size(12)
+        .text_color(o.on ? p.fg : p.fg2)
+        .child(checkBox(o.on, th))
+        .child(div().flex_1().min_w_0().truncate().child(o.label))
+        .when(o.rec, (d) => d.child(div().flex_none().text_size(11).text_color(p.fg4).child(t("plan.an_rec"))))
+        .on_click(() => this.emit(ev, args));
+    const scope = (sc) => {
+      const id = sc.key || "workspace";
+      const more = sc.hidden > 0 || sc.all ? chip(`an-all-${id}`, sc.all ? t("plan.an_fewer") : t("plan.an_more", { n: sc.hidden }), sc.all ? "chevron-up" : "chevron-down", true, p).on_click(() => this.emit("an_all", { scope: sc.key })) : null;
+      return col()
+        .gap(6)
+        .child(
+          row()
+            .gap(8)
+            .child(div().flex_shrink(1).min_w_0().truncate().text_size(13).font_weight(SEMIBOLD).text_color(p.fg).child(sc.label))
+            .child(div().flex_none().text_size(12).text_color(p.fg3).child(sc.type_label))
+            .child(div().flex_1())
+            .when(!!more, (d) => d.child(more)),
+        )
+        .child(grid(2, 2, sc.options.map((o) => opt(`an-${id}-${o.id}`, o, "an_pick", { scope: sc.key, id: o.id }))));
+    };
+    const body = col()
+      .px(20)
+      .py(16)
+      .gap(20)
+      .child(muted(t("plan.an_hint"), p))
+      .child(col().gap(16).child(sectionLabel(t("plan.an_diagrams"), p)).children(a.scopes.map(scope)))
+      .child(col().gap(6).child(sectionLabel(t("plan.an_ui"), p)).child(grid(2, 2, a.ui.map((o) => opt(`an-ui-${o.id}`, o, "an_ui", { id: o.id })))));
+    const footer = row()
+      .gap(8)
+      .child(div().text_size(12).text_color(p.fg3).child(a.summary))
+      .child(div().w(16))
+      .child(btn("an-cancel", t("common.cancel"), "secondary", false, th).on_click(close))
+      .child(
+        btnIcon("an-go", "scan-search", t("plan.an_go"), "primary", false, th)
+          .when(!a.idle, (d) => d.opacity(0.5))
+          .on_click(() => {
+            if (a.idle) this.emit("analyse");
+          }),
+      );
+    return dialog(this, cx, "analysis", { n: a.n, title: t("plan.analyse_title"), icon: "scan-search", body, footer, width: 680, focus: this.focus, onClose: close, closeId: "an-close" }, th);
   }
 
   reqs(s, th) {
@@ -551,6 +605,11 @@ export default class Plan extends Surface {
       )
       .when(st.idle, (d) => d.child(btnIcon("run-step", st.fresh === "new" ? "play" : "refresh-cw", st.run_label, "primary", false, th).on_click(() => this.emit("run_step", { step: st.key }))));
     let body = col().max_w(880).w_full().mx_auto().p(24).gap(16).child(header);
+    if (st.projects) {
+      // Several projects: each draws its own diagrams.
+      const items = st.projects.map((c) => ({ id: `arch-${c.key || "workspace"}`, label: c.label, on: c.on, key: c.key }));
+      body = body.child(row().gap(10).items_start().child(div().pt(4).flex_none().text_size(12).text_color(p.fg2).child(t("plan.project"))).child(div().flex_1().min_w_0().child(segs(items, th, (it) => this.emit("arch_scope", { key: it.key })))));
+    }
     if (st.ptype) {
       const pt = st.ptype;
       const picker = select(this, cx, "ptype", pt.label, null, 220, th, () => pt.options.map((o) => menuRow(`pt-${o.key}`, null, o.label, th.colors, { selected: o.on }).on_click(pick(this, () => this.emit("project_type", { key: o.key })))));

@@ -53,10 +53,13 @@ the agent.
   Extension, Octicons, Seti UI, Powerline Symbols, Powerline Extra Symbols, Power Symbols IEC and
   Hack's extra glyphs (MIT).
 
-- **Simple Icons** 16.40.0 — technology logos in `crates/cosmo-app/assets/tech/` and the Pi and
-  Atlassian (Rovo Dev) marks in `crates/cosmo-app/assets/agents/` (CC0 1.0, https://simpleicons.org).
+- **Simple Icons** 16.40.0 — technology logos in `crates/cosmo-app/assets/tech/` and the Pi,
+  Atlassian (Rovo Dev) and Ollama marks in `crates/cosmo-app/assets/agents/` (CC0 1.0,
+  https://simpleicons.org).
   The logos are trademarks of their respective owners; Cosmo shows them only to name a technology
-  in a diagram or an agent.
+  in a diagram or an agent. The database services in `assets/tech/` (Amazon, Azure and Google
+  Cloud services, SQL Server, Oracle) are not from Simple Icons: they are Cosmo's own database
+  glyph in the vendor's colour.
 
 - **LobeHub Icons** 1.107.0 (`@lobehub/icons-static-svg`, https://github.com/lobehub/lobe-icons,
   MIT License, Copyright (c) 2023 LobeHub) — the agent marks in `crates/cosmo-app/assets/agents/`

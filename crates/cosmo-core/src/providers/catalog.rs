@@ -4,7 +4,7 @@
 //! the CLI does not document is simply not set, so Cosmo never passes a
 //! flag the agent lacks.
 //!
-//! The first three entries' positions are the `AgentKind` constants; the
+//! The first four entries' positions are the `AgentKind` constants; the
 //! order of the rest is the order agent pickers list them in.
 
 use super::models::{ModelListing, Reply};
@@ -170,6 +170,15 @@ const CLAUDE_LIST: &[&str] = &["-p", "--input-format", "stream-json", "--output-
 
 const OPENCODE_MODELS: &[(&str, &str)] = &[("opencode/gpt-5.4-mini", "OpenCode GPT 5.4 Mini")];
 
+const CODEX_MODES: PermissionFlags = PermissionFlags {
+    // Asking: on-request approvals in a read-only sandbox, reviewed by the user.
+    ask: Some(&["-a", "on-request", "-s", "read-only", "-c", "approvals_reviewer=user"]),
+    // Automatic approval review.
+    auto: Some(&["--approve-for-me"]),
+    full: Some(&["--dangerously-bypass-approvals-and-sandbox"]),
+    ..NONE
+};
+
 pub(super) static AGENTS: &[AgentSpec] = &[
     // ---- deep integration (Claude Code, Codex) and Antigravity ------------------
     agent("claude_code", "claude", "Claude Code", "Anthropic", "claude")
@@ -192,14 +201,7 @@ pub(super) static AGENTS: &[AgentSpec] = &[
         .deep()
         .trust(TrustPreset::Codex)
         .prompt_arg(true)
-        .permissions(PermissionFlags {
-            // Asking: on-request approvals in a read-only sandbox, reviewed by the user.
-            ask: Some(&["-a", "on-request", "-s", "read-only", "-c", "approvals_reviewer=user"]),
-            // Automatic approval review.
-            auto: Some(&["--approve-for-me"]),
-            full: Some(&["--dangerously-bypass-approvals-and-sandbox"]),
-            ..NONE
-        })
+        .permissions(CODEX_MODES)
         .model_flag("--model")
         // Levels differ per model; every model takes `high`.
         .effort_via(EffortFlag::CodexConfig { max: "high" })
@@ -228,6 +230,16 @@ pub(super) static AGENTS: &[AgentSpec] = &[
         .install("curl -fsSL https://antigravity.google/cli/install.sh | bash")
         .install_windows("https://antigravity.google/cli/install.ps1")
         .docs("https://antigravity.google/docs/getting-started?tab=cli")
+        .done(),
+    agent("ollama", "ollama", "Ollama", "Ollama", "ollama")
+        .deep()
+        .start_args(&["ollama"])
+        .prompt_arg(true)
+        // Plan reads only; Auto writes files without asking; Full also runs commands.
+        .permissions(PermissionFlags { plan: Some(&["--read-only"]), accept_edits: Some(&["--auto-edit"]), full: Some(&["--allow-all"]), ..NONE })
+        .model_flag("--model")
+        .resume("--resume {id}")
+        .docs("https://ollama.com/download")
         .done(),
     // ---- terminal agents, in the order pickers list them -----------------------
     // Claude Code managing its own teammates in one terminal.
@@ -330,16 +342,18 @@ pub(super) static AGENTS: &[AgentSpec] = &[
         .done(),
     agent("qwen_code", "qwen-code", "Qwen Code", "Qwen", "qwen")
         .trust(TrustPreset::QwenCode)
+        .prompt_flag("--prompt-interactive")
+        .model_flag("--model")
         .bypass(&["--approval-mode", "yolo"])
         .resume("--resume {id}")
         .install("curl -fsSL https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.sh | bash")
         .install_windows("https://qwen-code-assets.oss-cn-hangzhou.aliyuncs.com/installation/install-qwen-standalone.ps1")
         .docs("https://github.com/QwenLM/qwen-code")
-        // Listed since 1.0; no model flag is wired up yet.
         .lists_models(&["--list-models"], Reply::NameThenId)
         .done(),
     agent("kiro", "kiro", "Kiro", "Kiro", "kiro-cli")
         .start_args(&["chat", "--tui"])
+        .model_flag("--model")
         .bypass(&["--trust-all-tools"])
         .resume("--resume-id {id}")
         .install("curl -fsSL https://cli.kiro.dev/install | bash")
@@ -349,12 +363,13 @@ pub(super) static AGENTS: &[AgentSpec] = &[
         .done(),
     // Goose's "never ask" is the GOOSE_MODE variable.
     agent("goose", "goose", "Goose", "Block", "goose")
+        .start_args(&["session"])
         .bypass_env("GOOSE_MODE", "auto")
         .install("curl -fsSL https://github.com/aaif-goose/goose/releases/download/stable/download_cli.sh | bash")
         .install_windows("https://raw.githubusercontent.com/aaif-goose/goose/main/download_cli.ps1")
         .docs("https://goose-docs.ai/docs/quickstart/")
         .done(),
-    agent("aider", "aider", "Aider", "Aider", "aider").bypass(&["--yes-always"]).docs("https://aider.chat/docs/").done(),
+    agent("aider", "aider", "Aider", "Aider", "aider").model_flag("--model").bypass(&["--yes-always"]).docs("https://aider.chat/docs/").done(),
     agent("amp", "amp", "Amp", "Amp", "amp").bypass(&["--dangerously-allow-all"]).api_key("AMP_API_KEY", "amp").docs("https://ampcode.com/manual#install").done(),
     agent("kilocode", "kilo", "Kilocode", "Kilo", "kilo")
         .install("curl -fsSL https://kilo.ai/cli/install | bash")
@@ -488,7 +503,7 @@ pub(super) static AGENTS: &[AgentSpec] = &[
         .bypass(&["--yolo"])
         .docs("https://support.atlassian.com/rovo/docs/install-and-run-rovo-dev-cli-on-your-device/")
         .done(),
-    agent("openclaw", "openclaw", "OpenClaw", "OpenClaw", "openclaw").docs("https://github.com/openclaw/openclaw").done(),
+    agent("openclaw", "openclaw", "OpenClaw", "OpenClaw", "openclaw").start_args(&["tui"]).prompt_flag("--message").docs("https://github.com/openclaw/openclaw").done(),
     // `traecli` is TRAE CN's own name; another project installs `trae-cli`.
     agent("trae", "trae", "Trae", "Trae", "traecli").prompt_arg(true).bypass(&["--yolo"]).docs("https://docs.trae.cn/cli_get-started-with-trae-cli").done(),
     agent("mimo_code", "mimo-code", "MiMo Code", "Xiaomi", "mimo")
@@ -513,10 +528,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn deep_agents_lead() {
+    fn deep_agents_support_headless_runs() {
         assert_eq!(AGENTS[..3].iter().map(|a| a.id).collect::<Vec<_>>(), ["claude_code", "codex", "antigravity"]);
-        assert!(AGENTS[..2].iter().all(|a| a.level == Level::Deep));
-        assert!(AGENTS[2..].iter().all(|a| a.level == Level::Terminal));
+        let deep = AGENTS.iter().filter(|a| a.level == Level::Deep).map(|a| a.id).collect::<Vec<_>>();
+        assert_eq!(deep, ["claude_code", "codex", "ollama"]);
     }
 
     #[test]

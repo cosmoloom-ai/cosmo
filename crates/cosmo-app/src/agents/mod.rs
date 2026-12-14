@@ -212,6 +212,8 @@ enum Op {
     Attach,
     Model { id: String },
     Access { i: usize },
+    /// `None`: the System default account.
+    Account { id: Option<String> },
     StripClose,
     StripJump,
     Queue { action: String, i: usize },
@@ -744,6 +746,7 @@ impl AgentsView {
                     self.change_session(&r.id, chat::SessionChange::Access(a), cx);
                 }
             }
+            Op::Account { id } => self.change_session(&r.id, chat::SessionChange::Account(id), cx),
             Op::StripClose => {
                 self.composer_escape(window, cx);
             }

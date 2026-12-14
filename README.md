@@ -139,7 +139,9 @@ Cosmo uses each agent's own sign-in (your subscription) or an API key kept in th
 - **Live status** for every agent — working, needs you, stuck, done — with in-app notifications.
 - **Crews**: a leader plus members with their own agents and instructions (TDD pair, coder +
   reviewer, full team…).
-- **Several accounts** per agent, with an optional switch when one hits its usage limit.
+- **Several accounts** for Claude Code, Codex and Antigravity: switch a session's account from the
+  chat (its conversation goes on there), run two accounts side by side, or move on to the next
+  account automatically when one hits its usage limit.
 
 ### Worktrees & Git
 

@@ -38,6 +38,11 @@ pub struct ProviderSettings {
     pub listed: Option<ListedModels>,
     /// Used when a run does not pick its own model / effort / permission.
     pub default_model: String,
+    /// Override the local Ollama port for this provider.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ollama_port: Option<std::num::NonZeroU16>,
+    #[serde(skip)]
+    pub(crate) local_tags: Vec<String>,
     pub default_effort: Effort,
     pub default_permission: Permission,
     /// Environment for every launch of this agent (`KEY` → `VALUE`), on top
@@ -167,6 +172,9 @@ impl AppConfig {
 
     /// Bring settings written by older versions up to date.
     fn migrate(&mut self) {
+        for p in self.providers.iter_mut().filter(|p| p.kind == AgentKind::OLLAMA) {
+            p.command = "ollama".into();
+        }
         // Older versions ran Antigravity through the Gemini CLI. Gemini is its
         // own agent now and Antigravity is Google's `agy`.
         for p in self.providers.iter_mut().filter(|p| p.kind == AgentKind::ANTIGRAVITY) {
@@ -202,11 +210,16 @@ impl AppConfig {
     }
 
     pub fn provider(&self, kind: AgentKind) -> ProviderSettings {
-        self.providers
-            .iter()
-            .find(|p| p.kind == kind)
-            .cloned()
-            .unwrap_or_else(|| kind.default_settings())
+        let mut settings = self.providers.iter().find(|p| p.kind == kind).cloned().unwrap_or_else(|| kind.default_settings());
+        if matches!(kind.id(), "codex" | "aider")
+            && let Some(local) = self.providers.iter().find(|p| p.kind == AgentKind::OLLAMA && !p.disabled)
+        {
+            settings.ollama_port = local.ollama_port;
+            if let Some(listed) = &local.listed {
+                settings.local_tags = listed.models.iter().map(|m| m.id.clone()).collect();
+            }
+        }
+        settings
     }
 
     pub fn provider_mut(&mut self, kind: AgentKind) -> &mut ProviderSettings {

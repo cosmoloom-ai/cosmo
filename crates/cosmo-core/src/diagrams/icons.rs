@@ -918,6 +918,8 @@ const VENDOR_PREFIXES: &[&[&str]] = &[
 ];
 
 const STOP: &[&str] = &["for", "and", "of", "the", "on", "with"];
+/// Aliases too vague to name one product ("Azure SQL" is "SQL" without its vendor).
+const VAGUE: &[&str] = &["sql", "nosql", "db"];
 const GENERIC: &[&str] = &["database", "storage", "service", "gateway", "server", "network", "cloud", "compute", "data", "instance", "app", "apps"];
 
 fn singular(t: &str) -> String {
@@ -1201,8 +1203,18 @@ pub fn match_tech(name: &str) -> Option<&'static str> {
     }
     let mut by_key: HashMap<String, &'static str> = HashMap::new();
     for (slug, title, _) in crate::tech::TECH {
+        // "Oracle Database" without its vendor is just "database": not a name of its own.
         for k in [name_key(title), name_key(slug)] {
-            if !k.is_empty() {
+            if !k.is_empty() && !GENERIC.contains(&k.as_str()) {
+                by_key.entry(k).or_insert(slug);
+            }
+        }
+    }
+    // A managed service also goes by its vendor's other names ("Cloud Spanner", "RDS").
+    for (slug, title, _) in crate::tech::TECH {
+        let Some(provider) = [("amazon", "aws"), ("azure", "azure"), ("google", "gcp")].iter().find(|(p, _)| slug.starts_with(p)).map(|v| v.1) else { continue };
+        for k in expand_keys(provider, title).into_iter().skip(1) {
+            if !GENERIC.contains(&k.as_str()) && !VAGUE.contains(&k.as_str()) {
                 by_key.entry(k).or_insert(slug);
             }
         }
@@ -1300,6 +1312,20 @@ mod tests {
         assert_eq!(icon_name_from_stem("Arch_Amazon-EC2_64"), "Amazon EC2");
         assert_eq!(match_tech("torch"), Some("pytorch"));
         assert_eq!(match_tech("PostgreSQL 16"), Some("postgresql"));
+        // managed databases by the names they are written as
+        assert_eq!(match_tech("DynamoDB"), Some("amazondynamodb"));
+        assert_eq!(match_tech("AWS DynamoDB"), Some("amazondynamodb"));
+        assert_eq!(match_tech("Cosmos DB"), Some("azurecosmosdb"));
+        assert_eq!(match_tech("ElastiCache for Redis"), Some("amazonelasticache"));
+        assert_eq!(match_tech("Google Cloud Firestore"), Some("googlefirestore"));
+        assert_eq!(match_tech("Cloud Spanner"), Some("googlespanner"));
+        assert_eq!(match_tech("SQL Server 2022"), Some("microsoftsqlserver"));
+        assert_eq!(match_tech("Redis"), Some("redis"));
+        assert_eq!(match_tech("Database"), None);
+        assert_eq!(match_tech("SQL"), None);
+        assert_eq!(match_tech("Amazon Relational Database Service"), Some("amazonrds"));
+        assert_eq!(match_tech("MySQL"), Some("mysql"));
+        assert_eq!(match_tech("PostgreSQL"), Some("postgresql"));
         assert!(unsafe_name("C:/x.svg").is_some() && unsafe_name("a/../b.svg").is_some() && unsafe_name("a/b.svg").is_none());
     }
 }

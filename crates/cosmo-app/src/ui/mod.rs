@@ -373,6 +373,7 @@ fn agent_logo(id: &str) -> Option<Logo> {
         "openclaw" => Colour("openclaw"),
         "trae" => Colour("trae"),
         "mimo_code" => Mark("mimo"),
+        "ollama" => Mark("ollama"),
         "aider" => Picture("aider"),
         "continue" => Picture("continue"),
         "droid" => Picture("factory"),

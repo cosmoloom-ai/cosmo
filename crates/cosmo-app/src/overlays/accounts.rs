@@ -1,5 +1,5 @@
-//! Settings → Agents → Accounts: AI Provider Accounts for Claude Code
-//! and Codex ([`cosmo_core::accounts`]).
+//! Settings → Agents → Accounts: AI Provider Accounts for Claude Code,
+//! Codex and Antigravity ([`cosmo_core::accounts`]).
 //!
 //! Each provider lists **System default** (the normal login) and the saved
 //! accounts; **Use** makes one active for new sessions (running ones keep
@@ -105,11 +105,20 @@ impl AccountsSettings {
         };
         let mut lanes = vec![lane(None, t("accounts.system_default"))];
         // The System default shows its folder.
-        lanes[0]["folder"] = json!(home_short(&provider.system_home()));
+        let folder = match provider {
+            Provider::Antigravity => provider.system_home().join(".gemini"),
+            _ => provider.system_home(),
+        };
+        lanes[0]["folder"] = json!(home_short(&folder));
         for a in all.of(provider) {
             let home = accounts::home(a);
             let signed = accounts::signed_in(a, &home);
-            let email = (provider == Provider::Claude).then(|| accounts::claude_email(&home)).flatten();
+            let email = match provider {
+                Provider::Claude => accounts::claude_email(&home),
+                // Antigravity's status check names the account.
+                Provider::Antigravity => cosmo_core::agent_auth::cached(provider.agent(), Some(&a.id)).and_then(|s| s.who),
+                Provider::Codex => None,
+            };
             let label = match email {
                 Some(e) if e != a.label => format!("{} · {e}", a.label),
                 _ => a.label.clone(),
@@ -130,18 +139,38 @@ impl AccountsSettings {
         })
     }
 
-    pub fn snapshot(&self, _cx: &App) -> Value {
+    pub fn snapshot(&self, cx: &App) -> Value {
         let all = accounts::get();
+        self.check_antigravity(&all, cx);
         json!({
             "auto": all.auto_switch,
             "confirm_auto": self.confirm_auto,
-            "providers": Provider::ALL.map(|p| self.provider_snapshot(p, &all)),
+            "providers": Provider::here().map(|p| self.provider_snapshot(p, &all)).collect::<Vec<_>>(),
         })
+    }
+
+    /// Antigravity names no sign-in file: its saved accounts are checked
+    /// with `agy login --status` in their homes, once each (the sign-in
+    /// panel checks again when it closes).
+    fn check_antigravity(&self, all: &accounts::Accounts, cx: &App) {
+        use cosmo_core::agent_auth::{self as auth, Probe};
+        let kind = Provider::Antigravity.agent();
+        let settings = self.state.read(cx).config.provider(kind);
+        for a in all.of(Provider::Antigravity) {
+            if auth::cached(kind, Some(&a.id)).is_none() && !auth::checking(kind, Some(&a.id)) {
+                let home = accounts::home(a);
+                if let Err(e) = accounts::prepare_home(a, &home, &Provider::Antigravity.system_home()) {
+                    cosmo_core::store::log_warn(&format!("account {}: {e:#}", a.label));
+                    continue;
+                }
+                auth::refresh(Probe::new(kind, &settings, Some(&a.id), false));
+            }
+        }
     }
 
     pub fn act(&mut self, op: AccountsOp, cx: &mut Context<Self>) {
         use cosmo_core::agent_auth::Action;
-        let provider = |key: &str| Provider::ALL.into_iter().find(|p| p.key() == key);
+        let provider = |key: &str| Provider::here().find(|p| p.key() == key);
         let account = |id: &str| accounts::get().get(id).cloned();
         match op {
             AccountsOp::Add { provider: p } => {

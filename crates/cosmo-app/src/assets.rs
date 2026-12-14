@@ -40,6 +40,7 @@ const BRAND: &[(&str, &[u8])] = &[
     ("agents/openclaw.svg", include_bytes!("../assets/agents/openclaw.svg")),
     ("agents/trae.svg", include_bytes!("../assets/agents/trae.svg")),
     ("agents/mimo.svg", include_bytes!("../assets/agents/mimo.svg")),
+    ("agents/ollama.svg", include_bytes!("../assets/agents/ollama.svg")),
     ("agents/aider.png", include_bytes!("../assets/agents/aider.png")),
     ("agents/continue.png", include_bytes!("../assets/agents/continue.png")),
     ("agents/factory.png", include_bytes!("../assets/agents/factory.png")),

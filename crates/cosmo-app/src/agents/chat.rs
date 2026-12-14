@@ -138,6 +138,8 @@ pub(super) fn settled_label(state: PermissionState, approval: bool) -> (&'static
 pub(super) enum SessionChange {
     Model(String),
     Access(Permission),
+    /// A saved account (`None`: System default).
+    Account(Option<String>),
 }
 
 impl AgentsView {
@@ -219,12 +221,10 @@ impl AgentsView {
         }
     }
 
-    /// Whether the chat shows the agent's own terminal: it waits at a prompt
-    /// only its terminal shows (folder trust, sign-in, a menu). A normal start
-    /// stays in the chat (a "Starting" line), so the view doesn't flash to the
-    /// terminal and back.
+    /// Keep the live terminal visible for agents without transcripts.
+    /// For structured chat, show it only for prompts such as sign-in.
     pub(super) fn shows_cli(&self, r: &RunInfo, narrow: bool, cx: &App) -> bool {
-        !narrow && r.state.is_live() && r.screen_prompt && self.state.read(cx).orch.as_ref().is_some_and(|o| o.has_terminal(&r.id))
+        (!r.chat_source.is_structured() || (!narrow && r.screen_prompt)) && r.state.is_live() && self.state.read(cx).orch.as_ref().is_some_and(|o| o.has_terminal(&r.id))
     }
 
     /// Items past the count last drawn for `run` arrived now; on the first
@@ -394,6 +394,7 @@ impl AgentsView {
             let res = match (s.orch.as_mut(), &change) {
                 (Some(o), SessionChange::Model(m)) => o.set_model(&run, m),
                 (Some(o), SessionChange::Access(a)) => o.set_access(&run, *a),
+                (Some(o), SessionChange::Account(a)) => o.switch_account(&run, a.clone()).map(|()| Applied::Live),
                 (None, _) => Err(anyhow::anyhow!("no workspace")),
             };
             match res {

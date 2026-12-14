@@ -88,6 +88,7 @@ struct Step {
     thinking: Option<String>,
     error: Option<String>,
     tool_calls: Option<Vec<Call>>,
+    created_at: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -102,8 +103,31 @@ impl Step {
         self.step_index.as_u64().or_else(|| self.step_index.as_str()?.trim().parse().ok())
     }
 
+    /// An exhausted quota this step reports (an error step), when it still
+    /// holds: its reset is ahead, or the step is recent (not one read back
+    /// from an old transcript).
+    fn usage_limit(&self, now: i64) -> Option<crate::session::limits::UsageLimit> {
+        if self.status.as_deref() != Some("ERROR") {
+            return None;
+        }
+        let text = [self.error.as_deref(), self.content.as_deref()].into_iter().flatten().collect::<Vec<_>>().join("\n");
+        let limit = crate::session::limits::error_limit(&text, now)?;
+        let at = self.created_at.as_deref().and_then(|t| t.parse::<jiff::Timestamp>().ok()).map(|t| t.as_second());
+        let current = match limit.resets_at {
+            Some(reset) => reset > now,
+            None => at.is_none_or(|t| t >= now - 600),
+        };
+        current.then_some(limit)
+    }
+
     fn emit(&self, out: &mut Emit) {
         let Some(n) = self.index() else { return };
+        if let Some(limit) = self.usage_limit(crate::model::now()) {
+            // The turn is over first; the limit then moves the session or waits.
+            out.signal(Signal::TurnEnded);
+            out.signal(Signal::UsageLimit(limit));
+            return;
+        }
         let key = |part: &str| Some(format!("agy:{n}:{part}"));
         let content = self.content.as_deref().unwrap_or_default();
         match (self.source.as_deref().unwrap_or_default(), self.kind.as_deref().unwrap_or_default()) {
@@ -190,6 +214,19 @@ mod tests {
         assert!(matches!(&e[5].item, ChatItem::AgentText { text } if text == "It printed **7**."));
         assert_eq!(e.len(), 6);
         assert_eq!(signals, vec![Signal::TurnStarted, Signal::TurnEnded]);
+    }
+
+    #[test]
+    fn an_exhausted_quota_is_a_usage_limit() {
+        let now = crate::model::now();
+        let at = jiff::Timestamp::from_second(now).unwrap().to_string();
+        let line = serde_json::json!({"step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "ERROR", "created_at": at, "error": "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model."}).to_string();
+        let (_, signals) = parse_all(&[&line]);
+        assert!(signals.iter().any(|s| matches!(s, Signal::UsageLimit(_))));
+        // An old one read back is not.
+        let old = serde_json::json!({"step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "ERROR", "created_at": "2020-01-01T00:00:00Z", "error": "Quota exceeded"}).to_string();
+        let (_, signals) = parse_all(&[&old]);
+        assert!(!signals.iter().any(|s| matches!(s, Signal::UsageLimit(_))));
     }
 
     #[test]

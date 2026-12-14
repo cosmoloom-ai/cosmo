@@ -85,6 +85,7 @@ pub fn spec(kind: AgentKind) -> AuthSpec {
             env: &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN"],
             ..NONE
         },
+        "ollama" => NONE, // Local inference needs no login.
         "codex" => AuthSpec {
             login: Some(&["login"]),
             device_login: Some(&["login", "--device-auth"]),
@@ -93,7 +94,13 @@ pub fn spec(kind: AgentKind) -> AuthSpec {
             env: &["CODEX_API_KEY"],
             ..NONE
         },
-        "antigravity" => AuthSpec { in_agent_login: Some(""), in_agent_logout: Some("/logout"), ..NONE },
+        "antigravity" => AuthSpec {
+            login: Some(&["login"]),
+            device_login: Some(&["login", "--no-browser"]),
+            logout: Some(&["logout"]),
+            status: Some((&["login", "--status"], StatusFormat::ExitCode)),
+            ..NONE
+        },
         "copilot" => AuthSpec {
             login: Some(&["login"]),
             device_login: Some(&["login", "--device-code"]),
@@ -213,7 +220,7 @@ impl AuthStatus {
 #[derive(Clone, Debug)]
 pub struct Probe {
     pub kind: AgentKind,
-    /// A saved account (Claude, Codex), `None` = System default.
+    /// A saved account (Claude, Codex, Antigravity), `None` = System default.
     pub account: Option<String>,
     pub settings: ProviderSettings,
     /// Cosmo's API key mode with a key stored: no probe is needed.
@@ -785,6 +792,14 @@ mod tests {
         let s = check_with(&claude, &home, &env, &none);
         assert_eq!((s.state, s.who.as_deref()), (AuthState::SignedIn, Some("a@b.co")));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn ollama_has_no_account_actions() {
+        for action in [Action::Login, Action::Logout, Action::DeviceLogin] {
+            assert!(!supports(AgentKind::OLLAMA, action));
+            assert!(launch(AgentKind::OLLAMA, action, "cosmo", vec![]).is_none());
+        }
     }
 
     #[test]

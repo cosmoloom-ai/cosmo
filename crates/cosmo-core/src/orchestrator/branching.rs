@@ -87,6 +87,42 @@ impl Orchestrator {
         accounts::get().get(h.account.as_deref()?).map(|a| a.label.clone())
     }
 
+    /// The saved account a session runs under (`None`: System default, or
+    /// an agent without accounts).
+    pub fn account_id(&self, id: &str) -> Option<String> {
+        self.handle(id)?.account.clone()
+    }
+
+    /// The account switch in the chat: the session's agent stops and
+    /// resumes its conversation on `account` (`None`: System default),
+    /// which reads the shared conversation records; later starts keep it.
+    /// Not while the agent works (its turn would be cut off).
+    pub fn switch_account(&mut self, id: &str, account: Option<String>) -> anyhow::Result<()> {
+        let ix = self.ix(id).ok_or_else(|| anyhow::anyhow!("no such session"))?;
+        let Some(provider) = Provider::of(self.runs[ix].info.agent) else { anyhow::bail!("this agent has no accounts") };
+        if let Some(a) = account.as_deref()
+            && accounts::get().get(a).is_none_or(|a| a.provider != provider)
+        {
+            anyhow::bail!(crate::i18n::t("accounts.gone"));
+        }
+        if self.runs[ix].account == account {
+            return Ok(());
+        }
+        let state = self.runs[ix].info.state;
+        if matches!(state, RunState::Working | RunState::Waiting | RunState::WaitingOnAgent) {
+            anyhow::bail!(crate::i18n::t("accounts.switch_busy"));
+        }
+        self.runs[ix].account_chosen = true;
+        if state != RunState::Queued && (state.is_live() || self.runs[ix].conversation_exists()) {
+            self.move_to_account(ix, account, false)
+        } else {
+            // Nothing to carry: the next start uses it.
+            self.runs[ix].account = account;
+            self.ws.events.bump(Domain::Runs);
+            Ok(())
+        }
+    }
+
     /// The account (config folder and its variable) for a launch. A new
     /// conversation takes the provider's active account; a resumed one
     /// keeps the account it was made under (its records are there).
@@ -94,7 +130,7 @@ impl Orchestrator {
         let h = &mut self.runs[ix];
         let Some(provider) = Provider::of(h.info.agent) else { return (None, vec![]) };
         let all = accounts::get();
-        if new_conversation {
+        if new_conversation && !h.account_chosen {
             h.account = all.active(provider).map(|a| a.id.clone());
         }
         let Some(a) = h.account.as_deref().and_then(|id| all.get(id)).filter(|a| a.provider == provider).cloned() else {
@@ -108,7 +144,10 @@ impl Orchestrator {
         if provider == Provider::Codex {
             accounts::mirror_codex_config(&system, &home);
         }
-        (Some(home.clone()), vec![(provider.env_var().to_string(), home.display().to_string())])
+        let env = accounts::env_for(provider, &home);
+        // Claude and Codex read their records from the account's folder;
+        // Antigravity's are the shared ones of the user's home.
+        ((provider != Provider::Antigravity).then_some(home), env)
     }
 
     /// A session stopped on a usage limit: with "Switch accounts
@@ -148,9 +187,12 @@ impl Orchestrator {
         let to = accounts::home_for(provider, account.as_deref());
         let label = account.as_deref().and_then(|id| accounts::get().get(id).map(|a| a.label.clone())).unwrap_or_else(|| crate::i18n::t("accounts.system_default"));
         let h = &mut self.runs[ix];
+        // Conversations are shared between accounts: this only copies one
+        // the old account kept by itself (a link stands there now).
         let source = match provider {
             Provider::Claude => h.claude_transcript(),
             Provider::Codex => h.source.0.clone().filter(|p| p.is_file()),
+            Provider::Antigravity => None,
         };
         if let Some(src) = source {
             let dest = accounts::carry_conversation(&src, &from, &to)?;
@@ -168,7 +210,8 @@ impl Orchestrator {
         h.info.ended = Some(now());
         h.info.limit_reset = None;
         if let Ok(mut c) = h.chat.lock() {
-            c.push(ChatItem::Status { text: crate::i18n::tf("accounts.switched", &[("account", &label)]) });
+            let key = if go_on { "accounts.switched" } else { "accounts.moved" };
+            c.push(ChatItem::Status { text: crate::i18n::tf(key, &[("account", &label)]) });
         }
         let resume = h.info.session.clone().filter(|_| h.conversation_exists());
         match resume {

@@ -11,7 +11,13 @@
 //! their ids; tasks are generated without duplicates. Traceability crosses
 //! the pages: a requirement links to its tasks (the Tasks page marks them),
 //! a task to its requirements. A folder with code and no plan offers
-//! "Analyse this project" on the Intent page — never a popup.
+//! "Analyse this project" on the Intent page (a card, never a popup that
+//! opens by itself); asking for it opens a dialog that picks the diagrams
+//! of each project and the screens and UX flows to make from the code.
+//!
+//! A workspace with several projects (the Manifest's, else those found in
+//! its folders) draws architecture diagrams per project: the Architecture
+//! page picks the project, its type and its diagrams.
 //!
 //! Drawn by the UI script `ui/surfaces/plan.js`; this entity is its
 //! controller. The text fields (intent, answers, a requirement's text and
@@ -23,15 +29,16 @@ use crate::jsui;
 use crate::pages::standards::ManifestPage;
 use crate::state::{AppState, Place};
 use crate::ui::*;
+use cosmo_core::diagrams::Kind;
 use cosmo_core::model::ago;
-use cosmo_core::pipeline::{self, Fresh, Interview, Job, Need, PipelineState, Priority, ProjectType, ReqKind, Requirement, Step};
+use cosmo_core::pipeline::{self, Fresh, Interview, Job, Need, PipelineState, Priority, ProjectScope, ProjectType, ReqKind, Requirement, Step};
 use cosmo_core::tasks::{self, Task, TaskStatus};
 use cosmo_core::manifest::{self, Platform};
 use cosmo_core::providers;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 /// Requests the Project place handles (it owns the diagrams page).
 pub enum PlanEvent {
@@ -109,13 +116,39 @@ pub struct PlanView {
     /// Asking whether to remove a step that has work in it.
     removing: Option<Step>,
     offer: bool,
-    analyse_diagrams: bool,
-    analyse_ui: bool,
+    /// Projects found in the folders (the Manifest names none), looked for once.
+    detected: Vec<manifest::scan::Suggestion>,
+    /// The workspace's projects (none: the workspace is one project), and
+    /// the one the Architecture page draws for (`None`: the workspace).
+    scopes: Vec<ProjectScope>,
+    arch_scope: Option<String>,
+    /// The analysis dialog's choices while it is open; `analysis_n` counts the openings.
+    analysis: Option<AnalysisDraft>,
+    analysis_n: u64,
     rev: u64,
     _subs: Vec<Subscription>,
 }
 
 impl EventEmitter<PlanEvent> for PlanView {}
+
+/// What the analysis dialog will make besides the intent and requirements.
+#[derive(Default)]
+struct AnalysisDraft {
+    /// Diagram kinds per project (`None`: the workspace).
+    diagrams: BTreeMap<Option<String>, Vec<String>>,
+    /// UI design items (screens, UX flows).
+    ui: Vec<String>,
+    /// Projects listing every diagram kind, not only the useful ones.
+    all: BTreeSet<Option<String>>,
+}
+
+fn toggle(list: &mut Vec<String>, id: &str) {
+    if let Some(i) = list.iter().position(|p| p == id) {
+        list.remove(i);
+    } else {
+        list.push(id.to_string());
+    }
+}
 
 fn priority_level(p: Priority) -> u8 {
     match p {
@@ -191,8 +224,11 @@ impl PlanView {
             busy: None,
             removing: None,
             offer: false,
-            analyse_diagrams: false,
-            analyse_ui: false,
+            detected: vec![],
+            scopes: vec![],
+            arch_scope: None,
+            analysis: None,
+            analysis_n: 0,
             rev: 0,
             _subs: subs,
         };
@@ -279,6 +315,10 @@ impl PlanView {
             self.platforms = m.platforms();
             self.pstate = pipeline::state(&w.store);
             self.ptype = self.pstate.project_type.unwrap_or(self.ptype);
+            self.scopes = pipeline::scopes_from(&m, &self.pstate, &self.detected);
+            if self.arch_scope.as_ref().is_some_and(|id| !self.scopes.iter().any(|p| &p.id == id)) {
+                self.arch_scope = None;
+            }
             let interview = pipeline::interview(&w.store);
             if interview != self.interview {
                 self.interview = interview;
@@ -299,15 +339,20 @@ impl PlanView {
     /// Work out in the background whether to offer an analysis, and the project type.
     fn check_offer(&mut self, cx: &mut Context<Self>) {
         let Some(w) = self.state.read(cx).ws.clone() else { return };
-        let job = blocking(cx, move || (pipeline::offer_analysis(&w.store, &w.root), pipeline::project_type(&w.store, &w.root)));
+        let job = blocking(cx, move || {
+            // The projects in the folders, when the Manifest names none.
+            let detected = if manifest::load(&w.store).projects.is_empty() { manifest::scan::detect(&w.root, |_| false).projects } else { vec![] };
+            (pipeline::offer_analysis(&w.store, &w.root), pipeline::project_type(&w.store, &w.root), detected)
+        });
         cx.spawn(async move |this, cx| {
-            if let Some((offer, ptype)) = job.await {
+            if let Some((offer, ptype, detected)) = job.await {
                 let _ = this.update(cx, |this, cx| {
                     this.offer = offer;
                     if this.pstate.project_type.is_none() {
                         this.ptype = ptype;
                     }
-                    cx.notify();
+                    this.detected = detected;
+                    this.reload(cx);
                 });
             }
         })
@@ -638,20 +683,54 @@ impl PlanView {
         }
     }
 
+    /// The project the Architecture page draws for (`None`: the workspace).
+    fn scope(&self) -> Option<&ProjectScope> {
+        self.arch_scope.as_ref().and_then(|id| self.scopes.iter().find(|p| &p.id == id))
+    }
+
+    /// The architecture diagrams picked for a project or the workspace.
+    fn arch_picks(&self, scope: Option<&ProjectScope>) -> Vec<String> {
+        match scope {
+            Some(p) => self.pstate.project_picks(p),
+            None => self.pstate.workspace_picks(self.ptype, &self.scopes),
+        }
+    }
+
+    /// The Architecture options for a project, or for the workspace (with
+    /// several projects: the views of the whole system, whatever its type).
+    fn arch_options(&self, scope: Option<&ProjectScope>) -> Vec<pipeline::StepOption> {
+        match scope {
+            Some(p) => pipeline::step_options(Step::Architecture, p.ptype),
+            None if !self.scopes.is_empty() => pipeline::workspace_options(self.ptype),
+            None => pipeline::step_options(Step::Architecture, self.ptype),
+        }
+    }
+
+    /// The picks a step shows: the Architecture page's are its project's.
+    fn step_picks(&self, step: Step) -> Vec<String> {
+        if step == Step::Architecture { self.arch_picks(self.scope()) } else { self.pstate.picks(step, self.ptype) }
+    }
+
     fn toggle_pick(&mut self, step: Step, id: &str, cx: &mut Context<Self>) {
         let Some(w) = self.state.read(cx).ws.clone() else { return };
-        let mut picks = self.pstate.picks(step, self.ptype);
-        if let Some(i) = picks.iter().position(|p| p == id) {
-            picks.remove(i);
-        } else {
-            picks.push(id.to_string());
-        }
-        let _ = pipeline::update_state(&w.store, |s| s.steps.entry(step).or_default().picks = Some(picks));
+        let mut picks = self.step_picks(step);
+        toggle(&mut picks, id);
+        let project = if step == Step::Architecture { self.arch_scope.clone() } else { None };
+        let _ = pipeline::update_state(&w.store, |s| match project {
+            Some(id) => s.projects.entry(id).or_default().picks = Some(picks),
+            None => s.steps.entry(step).or_default().picks = Some(picks),
+        });
         self.reload(cx);
     }
 
     fn set_project_type(&mut self, t: ProjectType, cx: &mut Context<Self>) {
         let Some(w) = self.state.read(cx).ws.clone() else { return };
+        if let Some(id) = self.arch_scope.clone() {
+            // A project's type, and its recommended picks with it.
+            let _ = pipeline::update_state(&w.store, |s| *s.projects.entry(id).or_default() = pipeline::ProjectPlan { project_type: Some(t), picks: None });
+            self.reload(cx);
+            return;
+        }
         self.ptype = t;
         // Recommended picks follow the type until the user picks by hand.
         let _ = pipeline::update_state(&w.store, |s| {
@@ -664,8 +743,11 @@ impl PlanView {
     }
 
     fn run_step(&mut self, step: Step, from_code: bool, cx: &mut Context<Self>) {
-        let picks = self.pstate.picks(step, self.ptype);
-        let jobs = pipeline::step_jobs(step, &picks, from_code);
+        let picks = self.step_picks(step);
+        let jobs = match self.scope() {
+            Some(p) if step == Step::Architecture => pipeline::project_jobs(p, &picks, from_code),
+            _ => pipeline::step_jobs(step, &picks, from_code),
+        };
         if jobs.is_empty() {
             self.toast(Err(anyhow::anyhow!(t("plan.nothing_picked"))), cx);
             return;
@@ -728,8 +810,37 @@ impl PlanView {
 
     // ---- analysis ----------------------------------------------------------
 
+    /// "Analyse this project": the dialog, ticked with what each project's type recommends.
+    fn open_analysis(&mut self, cx: &mut Context<Self>) {
+        let mut d = AnalysisDraft::default();
+        d.diagrams.insert(None, self.arch_picks(None));
+        for p in &self.scopes {
+            d.diagrams.insert(Some(p.id.clone()), self.pstate.project_picks(p));
+        }
+        // Screens only where something has a user interface (or the step is on already).
+        let ui = self.pstate.step(Step::UiDesign).enabled || pipeline::has_ui(self.ptype) || self.scopes.iter().any(|p| pipeline::has_ui(p.ptype));
+        d.ui = if ui { self.pstate.picks(Step::UiDesign, self.ptype) } else { vec![] };
+        self.analysis = Some(d);
+        self.analysis_n += 1;
+        cx.notify();
+    }
+
+    /// Read the code into the intent and requirements, then make what the dialog picked.
     fn analyse(&mut self, cx: &mut Context<Self>) {
-        let (diagrams, ui) = (self.analyse_diagrams, self.analyse_ui);
+        if self.busy.is_some() {
+            return;
+        }
+        let Some(d) = self.analysis.take() else { return };
+        let workspace = d.diagrams.get(&None).cloned().unwrap_or_default();
+        let projects: Vec<(ProjectScope, Vec<String>)> = self.scopes.iter().map(|p| (p.clone(), d.diagrams.get(&Some(p.id.clone())).cloned().unwrap_or_default())).collect();
+        let ui = d.ui;
+        let diagrams = !workspace.is_empty() || projects.iter().any(|(_, v)| !v.is_empty());
+        let mut jobs = pipeline::step_jobs(Step::Architecture, &workspace, true);
+        for (p, picks) in &projects {
+            jobs.extend(pipeline::project_jobs(p, picks, true));
+        }
+        jobs.extend(pipeline::step_jobs(Step::UiDesign, &ui, true));
+        let steps: Vec<Step> = [(diagrams, Step::Architecture), (!ui.is_empty(), Step::UiDesign)].into_iter().filter(|(on, _)| *on).map(|(_, s)| s).collect();
         let ptype = self.ptype;
         let label = tf("plan.analysing", &[("agent", &self.agent_label(cx))]);
         self.job(
@@ -737,28 +848,29 @@ impl PlanView {
             move |w, s| {
                 let reply = providers::complete(&s, "default", &pipeline::analysis_prompt(), &w.root)?;
                 let n = pipeline::apply_analysis(&w.store, &reply)?;
-                for (on, step) in [(diagrams, Step::Architecture), (ui, Step::UiDesign)] {
-                    if on {
-                        pipeline::update_state(&w.store, |st| {
-                            st.steps.entry(step).or_default().enabled = true;
-                            st.project_type.get_or_insert(ptype);
-                        })?;
+                // What was picked is the steps' picks from now on.
+                pipeline::update_state(&w.store, |st| {
+                    if diagrams {
+                        let a = st.steps.entry(Step::Architecture).or_default();
+                        a.enabled = true;
+                        a.picks = Some(workspace);
+                        for (p, picks) in projects {
+                            st.projects.entry(p.id).or_default().picks = Some(picks);
+                        }
+                        st.project_type.get_or_insert(ptype);
                     }
-                }
+                    if !ui.is_empty() {
+                        let u = st.steps.entry(Step::UiDesign).or_default();
+                        u.enabled = true;
+                        u.picks = Some(ui);
+                    }
+                })?;
                 Ok(n)
             },
             move |this, res, cx| match res {
                 Ok(n) => {
                     this.offer = false;
                     this.toast(Ok(tf("plan.analysed", &[("n", &n.to_string())])), cx);
-                    let mut jobs = vec![];
-                    let mut steps = vec![];
-                    for (on, step) in [(diagrams, Step::Architecture), (ui, Step::UiDesign)] {
-                        if on {
-                            jobs.extend(pipeline::step_jobs(step, &this.pstate.picks(step, ptype), true));
-                            steps.push(step);
-                        }
-                    }
                     if !jobs.is_empty() {
                         this.run_jobs(jobs, steps, cx);
                     }
@@ -767,6 +879,44 @@ impl PlanView {
             },
             cx,
         );
+    }
+
+    fn analysis_snap(&self) -> Option<AnalysisSnap> {
+        let d = self.analysis.as_ref()?;
+        let scope = |p: Option<&ProjectScope>| {
+            let key = p.map(|p| p.id.clone());
+            let ptype = p.map(|p| p.ptype).unwrap_or(self.ptype);
+            let picks = d.diagrams.get(&key).cloned().unwrap_or_default();
+            let all = d.all.contains(&key);
+            let options = self.arch_options(p);
+            let shown: Vec<AnOpt> = options
+                .iter()
+                .filter(|o| all || o.need != Need::Unusual || picks.iter().any(|x| x == o.id))
+                .map(|o| AnOpt { id: o.id, label: pipeline::option_label(o.id), on: picks.iter().any(|x| x == o.id), rec: o.need == Need::Recommended })
+                .collect();
+            AnScope {
+                key: key.unwrap_or_default(),
+                label: match p {
+                    Some(p) => p.name.clone(),
+                    None if self.scopes.is_empty() => t("plan.an_this_project"),
+                    None => t("plan.scope_workspace"),
+                },
+                // The workspace of several projects has no type of its own.
+                type_label: if p.is_none() && !self.scopes.is_empty() { String::new() } else { t(ptype.key()) },
+                hidden: options.len() - shown.len(),
+                all,
+                n: picks.len(),
+                options: shown,
+            }
+        };
+        let mut scopes = vec![scope(None)];
+        scopes.extend(self.scopes.iter().map(|p| scope(Some(p))));
+        let ui = pipeline::step_options(Step::UiDesign, self.ptype)
+            .iter()
+            .map(|o| AnOpt { id: o.id, label: pipeline::option_label(o.id), on: d.ui.iter().any(|x| x == o.id), rec: o.need == Need::Recommended })
+            .collect();
+        let n = d.diagrams.values().map(Vec::len).sum::<usize>() + d.ui.len();
+        Some(AnalysisSnap { n: self.analysis_n, scopes, ui, summary: if n == 0 { t("plan.an_only_text") } else { tf("plan.an_summary", &[("n", &n.to_string())]) }, idle: self.busy.is_none() })
     }
 
     fn dismiss_offer(&mut self, cx: &mut Context<Self>) {
@@ -868,8 +1018,6 @@ impl PlanView {
             rev: self.intent_rev,
             has_intent: !self.intent.trim().is_empty(),
             offer: self.offer,
-            analyse_diagrams: self.analyse_diagrams,
-            analyse_ui: self.analyse_ui,
             interviewing: !self.interview.questions.is_empty(),
             idea: self.interview.idea.clone(),
             n: self.interview_n,
@@ -969,8 +1117,11 @@ impl PlanView {
         let ws = self.state.read(cx).ws.clone();
         let st = self.pstate.step(step);
         let fresh = ws.as_ref().map(|w| pipeline::step_fresh(&w.store, &self.pstate, step)).unwrap_or(Fresh::New);
-        let picks = self.pstate.picks(step, self.ptype);
-        let options = pipeline::step_options(step, self.ptype);
+        let scope = if step == Step::Architecture { self.scope() } else { None };
+        let ptype = scope.map(|p| p.ptype).unwrap_or(self.ptype);
+        let picks = self.step_picks(step);
+        let system = step == Step::Architecture && scope.is_none() && !self.scopes.is_empty();
+        let options = if step == Step::Architecture { self.arch_options(scope) } else { pipeline::step_options(step, ptype) };
         let mut groups = vec![];
         for (rec, key) in [(true, "plan.recommended_for"), (false, "plan.more_items")] {
             let items: Vec<OptionSnap> = options
@@ -982,13 +1133,24 @@ impl PlanView {
                     desc: pipeline::option_desc(o.id).to_string(),
                     on: picks.iter().any(|p| p == o.id),
                     unusual: o.need == Need::Unusual,
-                    output: ws.as_ref().is_some_and(|w| pipeline::option_output(&w.store, o.id).is_some()),
+                    output: ws.as_ref().is_some_and(|w| match scope {
+                        Some(p) => pipeline::project_output(&w.store, p, o.id).is_some(),
+                        None => pipeline::option_output(&w.store, o.id).is_some(),
+                    }),
                 })
                 .collect();
             if items.is_empty() {
                 continue;
             }
-            let label = if rec && step == Step::Architecture { tf(key, &[("type", &t(self.ptype.key()))]) } else if rec { t(&format!("{}.items", step.key())) } else { t(key) };
+            let label = if rec && system {
+                t("plan.system_views")
+            } else if rec && step == Step::Architecture {
+                tf(key, &[("type", &t(ptype.key()))])
+            } else if rec {
+                t(&format!("{}.items", step.key()))
+            } else {
+                t(key)
+            };
             groups.push(OptionGroup { label, options: items });
         }
         StepPage {
@@ -1009,9 +1171,13 @@ impl PlanView {
                 Fresh::Update => t("plan.sources_changed"),
             },
             no_reqs: self.reqs.is_empty(),
-            ptype: (step == Step::Architecture).then(|| ProjectTypeSnap {
-                label: t(self.ptype.key()),
-                options: ProjectType::ALL.iter().map(|&pt| Choice { key: format!("{pt:?}"), label: t(pt.key()), on: pt == self.ptype }).collect(),
+            ptype: (step == Step::Architecture && !system)
+                .then(|| ProjectTypeSnap { label: t(ptype.key()), options: ProjectType::ALL.iter().map(|&pt| Choice { key: format!("{pt:?}"), label: t(pt.key()), on: pt == ptype }).collect() }),
+            // Several projects: whose diagrams the page shows (the workspace's first).
+            projects: (step == Step::Architecture && !self.scopes.is_empty()).then(|| {
+                let mut v = vec![Choice { key: String::new(), label: t("plan.scope_workspace"), on: self.arch_scope.is_none() }];
+                v.extend(self.scopes.iter().map(|p| Choice { key: p.id.clone(), label: p.name.clone(), on: self.arch_scope.as_deref() == Some(p.id.as_str()) }));
+                v
             }),
             groups,
         }
@@ -1022,7 +1188,11 @@ impl PlanView {
         let Some(w) = self.state.read(cx).ws.clone() else { return };
         // The option ids are the pipeline's own (`&'static str`).
         let Some(id) = Step::ALL.iter().flat_map(|s| pipeline::step_options(*s, self.ptype)).map(|o| o.id).find(|o| *o == id) else { return };
-        match pipeline::option_output(&w.store, id) {
+        let out = match self.scope() {
+            Some(p) => pipeline::project_output(&w.store, p, id),
+            None => pipeline::option_output(&w.store, id),
+        };
+        match out {
             Some(pipeline::Output::Diagram(key)) => cx.emit(PlanEvent::OpenDiagram(key)),
             Some(pipeline::Output::File(path)) => crate::ui::system::open(&path, cx),
             None => {}
@@ -1050,6 +1220,7 @@ impl PlanView {
                 Page::Step(s) => Some(self.step_snap(s, cx)),
                 _ => None,
             },
+            analysis: self.analysis_snap(),
         }
     }
 }
@@ -1111,8 +1282,6 @@ struct IntentSnap {
     rev: u64,
     has_intent: bool,
     offer: bool,
-    analyse_diagrams: bool,
-    analyse_ui: bool,
     interviewing: bool,
     idea: String,
     n: u64,
@@ -1232,7 +1401,40 @@ struct StepPage {
     status: String,
     no_reqs: bool,
     ptype: Option<ProjectTypeSnap>,
+    projects: Option<Vec<Choice>>,
     groups: Vec<OptionGroup>,
+}
+
+/// The analysis dialog.
+#[derive(Serialize)]
+struct AnalysisSnap {
+    n: u64,
+    /// The workspace, then each project.
+    scopes: Vec<AnScope>,
+    ui: Vec<AnOpt>,
+    summary: String,
+    idle: bool,
+}
+
+#[derive(Serialize)]
+struct AnScope {
+    /// The project id; empty for the workspace.
+    key: String,
+    label: String,
+    type_label: String,
+    options: Vec<AnOpt>,
+    /// Kinds not useful for its type, listed only with `all`.
+    hidden: usize,
+    all: bool,
+    n: usize,
+}
+
+#[derive(Serialize)]
+struct AnOpt {
+    id: &'static str,
+    label: String,
+    on: bool,
+    rec: bool,
 }
 
 #[derive(Serialize)]
@@ -1248,6 +1450,7 @@ struct Props {
     reqs: ReqsSnap,
     tasks: TasksSnap,
     step: Option<StepPage>,
+    analysis: Option<AnalysisSnap>,
 }
 
 #[derive(Deserialize)]
@@ -1308,6 +1511,18 @@ struct Key {
 struct Pick {
     step: String,
     id: String,
+}
+
+#[derive(Deserialize)]
+struct ScopePick {
+    /// The project id; empty for the workspace.
+    scope: String,
+    id: String,
+}
+
+#[derive(Deserialize)]
+struct ScopeArg {
+    scope: String,
 }
 
 #[derive(Deserialize)]
@@ -1386,9 +1601,38 @@ impl Render for PlanView {
             .on("ask", on(&me, |this, _: Value, _, cx| this.ask_questions(cx)))
             .on("derive", on(&me, |this, _: Value, _, cx| this.derive(cx)))
             .on("generate", on(&me, |this, _: Value, _, cx| this.generate(cx)))
-            .on("offer", on(&me, |this, _: Value, _, cx| {
-                this.offer = true;
-                this.show(Page::Intent, cx);
+            .on("offer", on(&me, |this, _: Value, _, cx| this.open_analysis(cx)))
+            .on("an_close", on(&me, |this, _: Value, _, cx| {
+                this.analysis = None;
+                cx.notify();
+            }))
+            .on("an_pick", on(&me, |this, p: ScopePick, _, cx| {
+                let key = (!p.scope.is_empty()).then_some(p.scope);
+                if let Some(d) = this.analysis.as_mut()
+                    && Kind::from_id(&p.id).is_some()
+                {
+                    toggle(d.diagrams.entry(key).or_default(), &p.id);
+                    cx.notify();
+                }
+            }))
+            .on("an_all", on(&me, |this, p: ScopeArg, _, cx| {
+                let key = (!p.scope.is_empty()).then_some(p.scope);
+                if let Some(d) = this.analysis.as_mut()
+                    && !d.all.remove(&key)
+                {
+                    d.all.insert(key);
+                }
+                cx.notify();
+            }))
+            .on("an_ui", on(&me, |this, p: Id, _, cx| {
+                if let Some(d) = this.analysis.as_mut() {
+                    toggle(&mut d.ui, &p.id);
+                    cx.notify();
+                }
+            }))
+            .on("arch_scope", on(&me, |this, p: Key, _, cx| {
+                this.arch_scope = (!p.key.is_empty()).then_some(p.key);
+                cx.notify();
             }))
             .on("step_enabled", on(&me, |this, p: StepOn, _, cx| {
                 if let Some(s) = step_of(&p.step) {
@@ -1421,14 +1665,6 @@ impl Render for PlanView {
             .on("answers_blur", on(&me, |this, _: Value, _, cx| this.collect_answers(cx)))
             .on("write_intent", on(&me, |this, _: Value, _, cx| this.write_intent(cx)))
             .on("skip_interview", on(&me, |this, _: Value, _, cx| this.skip_interview(cx)))
-            .on("toggle_diagrams", on(&me, |this, _: Value, _, cx| {
-                this.analyse_diagrams = !this.analyse_diagrams;
-                cx.notify();
-            }))
-            .on("toggle_ui", on(&me, |this, _: Value, _, cx| {
-                this.analyse_ui = !this.analyse_ui;
-                cx.notify();
-            }))
             .on("analyse", on(&me, |this, _: Value, _, cx| this.analyse(cx)))
             .on("not_now", on(&me, |this, _: Value, _, cx| this.dismiss_offer(cx)))
             .on("select_req", on(&me, |this, p: IdOpt, _, cx| this.select_req(p.id, cx)))

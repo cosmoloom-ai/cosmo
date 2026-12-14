@@ -1,8 +1,8 @@
 // The composer and what stands above it: the `@` / `/` picker, queued
 // messages (Steer, Edit, move, Delete, Send all, Resume), the plan panel,
 // the reply / edit strip, the side-chat pill, the images for the next
-// message (Annotate, Remove), and the chips (attach, model, access,
-// context ring, send). The text area itself is Rust (`ses_composer`): its
+// message (Annotate, Remove), and the chips (attach, model, account,
+// access, context ring, send). The text area itself is Rust (`ses_composer`): its
 // keys stay the app's — Enter sends (or picks), Shift+Enter a new line,
 // Ctrl+Enter steers, Shift+Tab the access mode, Up / Down, Tab, Escape.
 // Everything follows the chat's text size.
@@ -51,6 +51,15 @@ export function composer(view, cx, c, th) {
         c.models.items.map((m, i) => menuRow(`cm-model-${i}`, null, m.label, th.colors, { selected: m.on }).on_click(pick(() => op("model", { id: m.id })))),
       )
     : null;
+  const accountChip = c.accounts
+    ? chipMenu(
+        "account",
+        c.accounts,
+        c.accounts.label,
+        "user-round",
+        c.accounts.items.map((a, i) => menuRow(`cm-account-${i}`, null, a.label, th.colors, { selected: a.on }).on_click(pick(() => op("account", { id: a.id })))),
+      )
+    : null;
   const accessChip = chipMenu(
     "access",
     c.access,
@@ -95,6 +104,7 @@ export function composer(view, cx, c, th) {
         .min_w(0)
         .child(iconButton("attach", "paperclip", t("chat.attach"), 28, 14, p).on_click(() => op("attach")))
         .when(!!modelChip, (d) => d.child(modelChip))
+        .when(!!accountChip, (d) => d.child(accountChip))
         .child(accessChip)
         .when(!!ring, (d) => d.child(ring))
         .child(div().flex_1())

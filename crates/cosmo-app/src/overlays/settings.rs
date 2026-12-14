@@ -539,17 +539,46 @@ impl SettingsModal {
         let command = f.command.trim().to_string();
         let models: Vec<String> = f.models.split(',').map(|m| m.trim().to_string()).filter(|m| !m.is_empty()).collect();
         let env = parse_env_text(&f.env);
+        let mut local_port = None;
+        if kind == AgentKind::OLLAMA {
+            if f.local_model.as_deref().is_some_and(|name| !name.trim().is_empty() && !cosmo_core::session::ollama::local_tag(name.trim())) {
+                self.state.update(cx, |s, _| s.toast(t("settings.ollama_local_only"), true));
+                return;
+            }
+            if !f.local_port.trim().is_empty() {
+                let Ok(port) = f.local_port.trim().parse::<std::num::NonZeroU16>() else {
+                    self.state.update(cx, |s, _| s.toast(t("settings.ollama_bad_port"), true));
+                    return;
+                };
+                local_port = Some(port);
+            }
+        }
         self.state.update(cx, |s, _| {
             let p = s.config.provider_mut(kind);
             if !command.is_empty() {
                 p.command = command.clone();
             }
-            p.extra_models = models;
-            p.env = env;
+            if kind == AgentKind::OLLAMA
+                && let Some(model) = f.local_model.as_deref()
+            {
+                if p.ollama_port != local_port {
+                    p.listed = None;
+                    p.ollama_port = local_port;
+                }
+                let model = model.trim();
+                p.default_model = if model.is_empty() { "default".into() } else { model.into() };
+            }
+            if kind != AgentKind::OLLAMA {
+                p.extra_models = models;
+                p.env = env;
+            }
             s.save_config();
             detect::refresh(&s.config);
         });
         let fields = self.providers.entry(kind).or_default();
+        if kind == AgentKind::OLLAMA {
+            fields.rev += 1;
+        }
         let res = if f.key.trim().is_empty() {
             Ok(t("settings.saved"))
         } else {
@@ -565,12 +594,20 @@ impl SettingsModal {
             }
             cx.notify();
         });
-        self.check_sign_in(kind, true, cx);
+        if kind == AgentKind::OLLAMA {
+            self.state.update(cx, |s, cx| s.refresh_models(Some(kind), true, cx));
+            changed(cx, "set.agents");
+        } else {
+            self.check_sign_in(kind, true, cx);
+        }
     }
 
     /// Read `kind`'s sign-in status again (`force`), or the first time.
     fn check_sign_in(&mut self, kind: AgentKind, force: bool, cx: &mut Context<Self>) {
         use cosmo_core::agent_auth as auth;
+        if kind == AgentKind::OLLAMA {
+            return;
+        }
         if !force && (auth::cached(kind, None).is_some() || auth::checking(kind, None)) {
             return;
         }
@@ -641,7 +678,7 @@ impl SettingsModal {
     /// starting a session, and Sign in / Sign out in Cosmo's own terminal.
     fn sign_in_snapshot(kind: AgentKind) -> Option<Value> {
         use cosmo_core::agent_auth::{self as auth, Action, AuthState};
-        if detect::installed(kind) != Some(true) {
+        if kind == AgentKind::OLLAMA || detect::installed(kind) != Some(true) {
             return None;
         }
         let status = auth::cached(kind, None);
@@ -675,7 +712,7 @@ impl SettingsModal {
             let from_cli = prov.listed.as_ref().is_some_and(|l| !l.models.is_empty());
             let busy = models::running(kind);
             json!({
-                "text": if busy { t("models.refreshing") } else if from_cli { tf("models.listed", &[("count", &choices.len().to_string())]) } else { t("models.catalogue") },
+                "text": if busy { t("models.refreshing") } else if kind == AgentKind::OLLAMA { t("settings.ollama_models") } else if from_cli { tf("models.listed", &[("count", &choices.len().to_string())]) } else { t("models.catalogue") },
                 "names": choices.iter().map(|m| m.label.as_str()).collect::<Vec<_>>().join(", "),
                 "busy": busy,
                 "refresh": installed == Some(true),
@@ -686,6 +723,9 @@ impl SettingsModal {
             "label": kind.label(),
             "command": prov.command,
             "models": prov.extra_models.join(", "),
+            "local_tags": if kind == AgentKind::OLLAMA { prov.model_choices().into_iter().map(|m| m.id).collect::<Vec<_>>() } else { vec![] },
+            "local_port": prov.ollama_port.map(|p| p.to_string()).unwrap_or_default(),
+            "local_model": if prov.default_model == "default" { "" } else { &prov.default_model },
             "env": env_text(&prov.env),
             "rev": self.providers.get(&kind).map(|f| f.rev).unwrap_or(0),
             "installed": match installed { Some(true) => "yes", Some(false) => "no", None => "checking" },
@@ -851,6 +891,8 @@ struct SaveArgs {
     key: String,
     command: String,
     models: String,
+    local_model: Option<String>,
+    local_port: String,
     env: String,
 }
 

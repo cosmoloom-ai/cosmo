@@ -54,6 +54,7 @@ pub mod fork;
 pub mod history;
 pub mod kimi;
 pub mod limits;
+pub mod ollama;
 pub mod opencode;
 pub mod qoder;
 pub mod qwen;
@@ -729,6 +730,7 @@ pub fn tool_key(id: &str) -> String {
 pub enum ChatSource {
     ClaudeTranscript,
     CodexRollout,
+    Ollama,
     /// Sessions of the Gemini CLI, which Cosmo no longer offers: kept so
     /// their saved records still load (they show no chat).
     GeminiSession,
@@ -749,6 +751,7 @@ impl ChatSource {
         match kind {
             AgentKind::CLAUDE_CODE => ChatSource::ClaudeTranscript,
             AgentKind::CODEX => ChatSource::CodexRollout,
+            AgentKind::OLLAMA => ChatSource::Ollama,
             AgentKind::ANTIGRAVITY => ChatSource::AntigravityTranscript,
             k => match k.id() {
                 "copilot" => ChatSource::CopilotEvents,
@@ -872,6 +875,21 @@ pub trait SourceReader: Send {
 
 /// The reader for an agent, starting where a persisted session left off.
 pub fn reader_for(kind: AgentKind, ctx: ReaderContext) -> Option<Box<dyn SourceReader>> {
+    reader_with_settings(&kind.default_settings(), ctx)
+}
+
+pub(crate) fn reader_with_settings(settings: &crate::config::ProviderSettings, mut ctx: ReaderContext) -> Option<Box<dyn SourceReader>> {
+    let kind = settings.kind;
+    // A custom profile can move the transcript outside the process default.
+    let home_var = match kind.id() {
+        "codex" => Some("CODEX_HOME"),
+        "copilot" => Some("COPILOT_HOME"),
+        "kimi" => Some("KIMI_CODE_HOME"),
+        _ => None,
+    };
+    if let Some(dir) = home_var.and_then(|key| settings.env.get(key)).filter(|dir| !dir.is_empty()) {
+        ctx.home = Some(ctx.cwd.join(dir));
+    }
     match ChatSource::of(kind) {
         ChatSource::ClaudeTranscript => Some(Box::new(claude::ClaudeReader::new(ctx))),
         ChatSource::CodexRollout => Some(Box::new(codex::CodexReader::new(ctx))),
@@ -882,7 +900,8 @@ pub fn reader_for(kind: AgentKind, ctx: ReaderContext) -> Option<Box<dyn SourceR
         ChatSource::KimiWire => Some(Box::new(kimi::reader(ctx))),
         ChatSource::DroidSession => Some(Box::new(droid::reader(ctx))),
         ChatSource::QoderTranscript => Some(Box::new(qoder::reader(ctx))),
-        ChatSource::OpencodeExport => Some(Box::new(opencode::OpenCodeReader::new(kind.spec().command, ctx))),
+        ChatSource::OpencodeExport => Some(Box::new(opencode::OpenCodeReader::new(&settings.command, ctx))),
+        ChatSource::Ollama => Some(Box::new(ollama::Reader::new(ctx)?)),
         ChatSource::Terminal => None,
     }
 }

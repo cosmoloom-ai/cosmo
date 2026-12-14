@@ -130,8 +130,13 @@ impl SourceReader for CodexReader {
         if self.file.is_none()
             && let Some(f) = self.discover()
         {
-            if let Ok(mut c) = self.ctx.claimed.lock() {
-                c.insert(f.clone());
+            // Discovery and claiming are separate. A concurrent reader may
+            // already have taken this file while we checked its metadata.
+            if let Ok(mut c) = self.ctx.claimed.lock()
+                && !c.insert(f.clone())
+                && self.ctx.session.is_none()
+            {
+                return (vec![], signals);
             }
             if let Some((id, _)) = session_meta(&f)
                 && self.session.as_deref() != Some(id.as_str())
@@ -166,11 +171,46 @@ fn is_context(text: &str) -> bool {
     t.starts_with("<environment_context>") || t.starts_with("<user_instructions>") || t.starts_with("# AGENTS.md")
 }
 
+/// A usage limit in an error record (`codex_error_info` names it, or its
+/// text does), when it still holds: its reset is ahead, or the record is
+/// recent (not one read back from an old rollout).
+fn usage_limit(v: &Value, message: &str) -> Option<super::limits::UsageLimit> {
+    let info = &v["payload"]["codex_error_info"];
+    let named = info.as_str() == Some("usage_limit_exceeded") || info.get("usage_limit_exceeded").is_some();
+    let now = crate::model::now();
+    let limit = super::limits::error_limit(message, now).or_else(|| named.then(super::limits::UsageLimit::default))?;
+    let current = match limit.resets_at {
+        Some(at) => at > now,
+        None => super::limits::record_time(v).is_none_or(|t| t >= now - 600),
+    };
+    current.then_some(limit)
+}
+
 /// Chat changes from one rollout line.
 pub fn parse_line(line: &str, ops: &mut Vec<ChatOp>, signals: &mut Vec<Signal>) {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return };
     let p = &v["payload"];
     match (v["type"].as_str(), p["type"].as_str()) {
+        // Newer Codex emits completed items instead of user_message /
+        // agent_message. The subsequent response_item repeats the answer.
+        (Some("event_msg"), Some("item_completed")) => {
+            let item = &p["item"];
+            let key = item["id"].as_str().map(|id| format!("codex:{id}"));
+            let text = item["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n");
+            let text = text.trim();
+            if !text.is_empty() {
+                match item["type"].as_str() {
+                    Some("UserMessage" | "user_message") if !is_context(text) => {
+                        ops.push(ChatOp::UserSeen { key, text: text.into() });
+                        signals.push(Signal::TurnStarted);
+                    }
+                    Some("AgentMessage" | "agent_message") => {
+                        ops.push(ChatOp::Upsert(key, ChatItem::AgentText { text: text.into() }));
+                    }
+                    _ => {}
+                }
+            }
+        }
         (Some("event_msg"), Some("user_message")) => {
             let text = p["message"].as_str().unwrap_or_default();
             if !is_context(text) {
@@ -190,7 +230,21 @@ pub fn parse_line(line: &str, ops: &mut Vec<ChatOp>, signals: &mut Vec<Signal>) 
                 ops.push(ChatOp::Upsert(None, ChatItem::Thinking { text: text.to_string() }));
             }
         }
-        (Some("event_msg"), Some("task_complete")) => signals.push(Signal::TurnEnded),
+        (Some("event_msg"), Some("task_complete")) => {
+            // Recent Codex reports some failures only on the final event.
+            if let Some(message) = p["error"]["message"].as_str().or_else(|| p["error"].as_str()) {
+                if let Some(limit) = usage_limit(&v, message) {
+                    // The turn is over first; the limit then moves the session or waits.
+                    signals.push(Signal::TurnEnded);
+                    signals.push(Signal::UsageLimit(limit));
+                    return;
+                }
+                // The orchestrator adds the error card and pauses the queue.
+                signals.push(Signal::TurnFailed(message.into()));
+            } else {
+                signals.push(Signal::TurnEnded);
+            }
+        }
         (Some("event_msg"), Some("token_count")) => {
             // The last request's tokens and the model's window.
             let info = &p["info"];
@@ -214,8 +268,15 @@ pub fn parse_line(line: &str, ops: &mut Vec<ChatOp>, signals: &mut Vec<Signal>) 
         }
         (Some("event_msg"), Some("error")) => {
             let text = p["message"].as_str().unwrap_or("Codex reported an error").to_string();
-            ops.push(ChatOp::Upsert(None, ChatItem::Error { text: text.clone() }));
-            signals.push(Signal::TurnFailed(text));
+            match usage_limit(&v, &text) {
+                // The account switch or the wait for the reset takes it from here.
+                Some(limit) => {
+                    // The turn is over first; the limit then moves the session or waits.
+                    signals.push(Signal::TurnEnded);
+                    signals.push(Signal::UsageLimit(limit));
+                }
+                None => signals.push(Signal::TurnFailed(text)),
+            }
         }
         (Some("response_item"), Some("function_call" | "local_shell_call" | "custom_tool_call")) => {
             let id = p["call_id"].as_str().or_else(|| p["id"].as_str()).unwrap_or_default().to_string();
@@ -264,6 +325,52 @@ mod tests {
     use crate::session::Chat;
 
     #[test]
+    fn custom_profile_rollout_is_claimed_only_once() {
+        use crate::session::transcripts::{test_context, test_home};
+        let root = test_home("custom-codex");
+        let sessions = root.join("profile/sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let meta = serde_json::json!({"type":"session_meta","payload":{"id":"abc","cwd":root}});
+        std::fs::write(sessions.join("rollout-abc.jsonl"), format!("{meta}\n")).unwrap();
+        let mut settings = crate::providers::AgentKind::CODEX.default_settings();
+        settings.env.insert("CODEX_HOME".into(), "profile".into());
+        let ctx = test_context(root.clone());
+        let mut first = crate::session::reader_with_settings(&settings, ctx.clone()).unwrap();
+        let mut second = crate::session::reader_with_settings(&settings, ctx).unwrap();
+        assert!(first.poll().1.contains(&Signal::SessionId("abc".into())));
+        assert!(second.poll().1.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_completion_explains_the_missing_reply() {
+        let (mut ops, mut signals) = (vec![], vec![]);
+        parse_line(r#"{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"context too small"}}}"#, &mut ops, &mut signals);
+        assert!(ops.is_empty(), "the orchestrator shows the failure once");
+        assert_eq!(signals, [Signal::TurnFailed("context too small".into())]);
+    }
+
+    #[test]
+    fn completed_items_are_shown_once() {
+        let mut chat = Chat::new();
+        chat.user_message("Hi");
+        let mut signals = Vec::new();
+        for line in [
+            r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u","content":[{"type":"text","text":"Hi"}]}}}"#,
+            r#"{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"m","content":[{"type":"Text","text":"Hello"}]}}}"#,
+            r#"{"type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"Hello"}]}}"#,
+            r#"{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Hello"}}"#,
+        ] {
+            let mut ops = vec![];
+            parse_line(line, &mut ops, &mut signals);
+            chat.apply(ops);
+        }
+        assert_eq!(chat.entries().len(), 2);
+        assert!(matches!(&chat.entries()[1].item, ChatItem::AgentText { text } if text == "Hello"));
+        assert_eq!(signals, [Signal::TurnStarted, Signal::TurnEnded]);
+    }
+
+    #[test]
     fn rollout_lines_become_chat() {
         let lines = [
             r#"{"type":"session_meta","payload":{"id":"abc","cwd":"/w"}}"#,
@@ -290,5 +397,16 @@ mod tests {
         assert!(matches!(&e[4].item, ChatItem::Diff { file, .. } if file == "a.rs"));
         assert!(matches!(&e[5].item, ChatItem::AgentText { text } if text == "Done."));
         assert_eq!(sig, vec![Signal::TurnStarted, Signal::TurnEnded]);
+    }
+
+    #[test]
+    fn a_usage_limit_error_is_a_limit_not_a_failure() {
+        let (mut ops, mut signals) = (Vec::new(), Vec::new());
+        let line = r#"{"type":"event_msg","payload":{"type":"error","message":"You've hit your usage limit. Try again in 3 hours.","codex_error_info":"usage_limit_exceeded"}}"#;
+        parse_line(line, &mut ops, &mut signals);
+        assert!(matches!(signals.as_slice(), [Signal::TurnEnded, Signal::UsageLimit(l)] if l.resets_at.is_some()));
+        let mut signals = Vec::new();
+        parse_line(r#"{"type":"event_msg","payload":{"type":"error","message":"stream disconnected"}}"#, &mut ops, &mut signals);
+        assert!(matches!(signals.as_slice(), [Signal::TurnFailed(_)]));
     }
 }

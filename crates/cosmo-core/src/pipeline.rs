@@ -526,7 +526,7 @@ pub enum Need {
 /// Diagram kinds of the Architecture step with R(ecommended), O(ptional) or
 /// - (unusual) per project type, in [`ProjectType::ALL`] order.
 const ARCH_DIAGRAMS: &[(&str, &str)] = &[
-    ("high-level", "RRRRO--RRRRRR"),
+    ("high-level", "RRRRO--RRO-RR"),
     ("c4-context", "RRRRROOOROOOO"),
     ("c4-container", "RRROR--RR--R-"),
     ("c4-component", "OOOOR------O-"),
@@ -607,11 +607,24 @@ pub struct StepState {
     pub ran_at: i64,
 }
 
+/// The Architecture step for one project of the workspace.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProjectPlan {
+    /// The user's choice; `None` = the project's preset.
+    pub project_type: Option<ProjectType>,
+    /// Chosen diagram kinds; `None` = the recommended ones.
+    pub picks: Option<Vec<String>>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PipelineState {
     pub steps: BTreeMap<Step, StepState>,
     pub project_type: Option<ProjectType>,
+    /// The Architecture step per project, by project id (a workspace with
+    /// several projects draws each one's diagrams).
+    pub projects: BTreeMap<String, ProjectPlan>,
     /// Digest of the intent the requirements were derived from.
     pub reqs_from: String,
     /// Digest of the requirements the tasks were generated from.
@@ -632,8 +645,107 @@ impl PipelineState {
 
     /// The options picked for a step (the recommended ones until the user chooses).
     pub fn picks(&self, s: Step, t: ProjectType) -> Vec<String> {
-        self.step(s).picks.unwrap_or_else(|| step_options(s, t).into_iter().filter(|o| o.need == Need::Recommended).map(|o| o.id.to_string()).collect())
+        self.step(s).picks.unwrap_or_else(|| recommended(s, t))
     }
+
+    /// The workspace's own architecture diagrams. With several projects
+    /// each draws its own, so the workspace starts with the views of the
+    /// whole system that one of its projects needs.
+    pub fn workspace_picks(&self, t: ProjectType, projects: &[ProjectScope]) -> Vec<String> {
+        if projects.is_empty() || self.step(Step::Architecture).picks.is_some() {
+            return self.picks(Step::Architecture, t);
+        }
+        SYSTEM_VIEWS.iter().filter(|id| projects.iter().any(|p| recommended(Step::Architecture, p.ptype).iter().any(|r| r == *id))).map(|id| id.to_string()).collect()
+    }
+
+    /// A project's architecture diagrams (the recommended ones for its type until the user chooses).
+    pub fn project_picks(&self, p: &ProjectScope) -> Vec<String> {
+        self.projects.get(&p.id).and_then(|x| x.picks.clone()).unwrap_or_else(|| recommended(Step::Architecture, p.ptype))
+    }
+}
+
+/// Views of a whole system rather than of one project's inside.
+const SYSTEM_VIEWS: &[&str] = &["high-level", "c4-context", "uml-deployment"];
+
+/// The Architecture step's options for the workspace of several projects:
+/// the views of the whole system first, the rest are each project's own.
+pub fn workspace_options(t: ProjectType) -> Vec<StepOption> {
+    let mut v: Vec<StepOption> =
+        step_options(Step::Architecture, t).into_iter().map(|o| StepOption { need: if SYSTEM_VIEWS.contains(&o.id) { Need::Recommended } else { Need::Unusual }, ..o }).collect();
+    v.sort_by_key(|x| x.need);
+    v
+}
+
+fn recommended(s: Step, t: ProjectType) -> Vec<String> {
+    step_options(s, t).into_iter().filter(|o| o.need == Need::Recommended).map(|o| o.id.to_string()).collect()
+}
+
+/// Does a project of this type have a user interface to design?
+pub fn has_ui(t: ProjectType) -> bool {
+    matches!(t, ProjectType::WebApp | ProjectType::Mobile | ProjectType::Desktop | ProjectType::Game)
+}
+
+// ---- the projects of a workspace -------------------------------------------------
+
+/// One project of the workspace the Architecture step draws for: one the
+/// Manifest names, or (when it names none) one found in the folders.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectScope {
+    pub id: String,
+    pub name: String,
+    /// Workspace-relative folders.
+    pub paths: Vec<String>,
+    pub ptype: ProjectType,
+}
+
+impl ProjectScope {
+    /// Where a diagram of this project is saved (`<project>-<diagram>`).
+    fn diagram_name(&self, kind: Kind) -> String {
+        format!("{}-{}", self.id, diagram_name(kind))
+    }
+
+    /// What the agent is told: draw this project only.
+    fn note(&self) -> String {
+        let ptype = serde_json::to_value(self.ptype).ok().and_then(|v| v.as_str().map(str::to_string)).unwrap_or_default();
+        format!(
+            "\n### Scope\nThis diagram is of one project of the workspace: \"{}\" (project type {ptype}), in {}. Read and draw only that \
+project; other projects of the workspace appear only as external systems where this one talks to them.\n",
+            self.name,
+            self.paths.iter().map(|p| format!("`{p}/`")).collect::<Vec<_>>().join(", ")
+        )
+    }
+}
+
+/// The workspace's projects: the Manifest's, else those `detected` in its
+/// folders. A single project is the workspace itself (none listed).
+pub fn scopes_from(m: &crate::manifest::Manifest, st: &PipelineState, detected: &[crate::manifest::scan::Suggestion]) -> Vec<ProjectScope> {
+    let mut list: Vec<(String, String, Vec<String>, Option<crate::manifest::Preset>)> =
+        m.projects.iter().filter(|p| !p.id.is_empty()).map(|p| (p.id.clone(), p.name.clone(), p.paths.clone(), p.presets.first().copied())).collect();
+    if m.projects.is_empty() {
+        let mut taken: Vec<String> = vec![];
+        for s in detected {
+            let base = crate::model::slug(&s.name);
+            let id = if taken.contains(&base) { (2..).map(|n| format!("{base}-{n}")).find(|c| !taken.contains(c)).unwrap_or(base) } else { base };
+            taken.push(id.clone());
+            list.push((id, s.name.clone(), vec![s.path.clone()], s.presets.first().copied()));
+        }
+    }
+    if list.len() < 2 {
+        return vec![];
+    }
+    list.into_iter()
+        .map(|(id, name, paths, preset)| {
+            let ptype = st.projects.get(&id).and_then(|p| p.project_type).or(preset.map(ProjectType::from_preset)).unwrap_or_default();
+            ProjectScope { id, name, paths, ptype }
+        })
+        .collect()
+}
+
+/// The workspace's projects, looking in its folders when the Manifest names none (blocking).
+pub fn project_scopes(store: &Store, root: &Path) -> Vec<ProjectScope> {
+    let m = crate::manifest::load(store);
+    let detected = if m.projects.is_empty() { crate::manifest::scan::detect(root, |_| false).projects } else { vec![] };
+    scopes_from(&m, &state(store), &detected)
 }
 
 const STATE: &str = "pipeline.json";
@@ -733,6 +845,8 @@ pub struct Job {
     pub kind: JobKind,
     /// Describe the existing code (analysis) instead of designing new.
     pub from_code: bool,
+    /// The project of the workspace it draws; `None` = the workspace.
+    pub project: Option<ProjectScope>,
 }
 
 fn diagram_name(kind: Kind) -> &'static str {
@@ -784,6 +898,12 @@ pub enum Output {
     File(std::path::PathBuf),
 }
 
+/// What a project's architecture option produced, if it exists.
+pub fn project_output(store: &Store, p: &ProjectScope, id: &str) -> Option<Output> {
+    let name = p.diagram_name(Kind::from_id(id)?);
+    store.diagrams_dir().join(format!("{name}.json")).exists().then(|| Output::Diagram(diagram_key(&name)))
+}
+
 pub fn option_output(store: &Store, id: &str) -> Option<Output> {
     if let Some(k) = Kind::from_id(id) {
         let name = diagram_name(k);
@@ -810,9 +930,24 @@ pub fn step_jobs(step: Step, picks: &[String], from_code: bool) -> Vec<Job> {
         } else {
             continue;
         };
-        jobs.push(Job { step, title: option_label(id), kind, from_code });
+        jobs.push(Job { step, title: option_label(id), kind, from_code, project: None });
     }
     jobs
+}
+
+/// The jobs that draw a project's picked architecture diagrams.
+pub fn project_jobs(p: &ProjectScope, picks: &[String], from_code: bool) -> Vec<Job> {
+    picks
+        .iter()
+        .filter_map(|id| Kind::from_id(id))
+        .map(|kind| Job {
+            step: Step::Architecture,
+            title: format!("{} · {}", p.name, t(&kind.key())),
+            kind: JobKind::Diagram { kind, name: p.diagram_name(kind) },
+            from_code,
+            project: Some(p.clone()),
+        })
+        .collect()
 }
 
 /// Intent, requirements, the target platform and the Manifest's rules,
@@ -940,10 +1075,19 @@ pub fn run_job(store: &Store, root: &Path, settings: &ProviderSettings, job: &Jo
             if !job.from_code {
                 ctx.push_str("\nIf code already exists in the current folder, stay consistent with it.\n");
             }
+            if let Some(p) = &job.project {
+                ctx.push_str(&p.note());
+            }
             let reply = ask(&diagrams::prompt(*kind, request, &ctx, existing.as_ref()))?;
             let mut d = diagrams::parse_reply(&reply, *kind)?;
             if d.title.trim().is_empty() {
                 d.title = job.title.clone();
+            }
+            if let Some(p) = &job.project {
+                // The project it belongs to, for the Diagrams list.
+                let mut meta = d.meta.take().and_then(|m| m.as_object().cloned()).unwrap_or_default();
+                meta.insert("project".into(), serde_json::Value::String(p.id.clone()));
+                d.meta = Some(serde_json::Value::Object(meta));
             }
             let fit = platform::fit_diagram(&mut d, &platforms, platform::from_key(&key));
             diagrams::save(store, &key, &d)?;
@@ -972,6 +1116,7 @@ pub fn run_job(store: &Store, root: &Path, settings: &ProviderSettings, job: &Jo
                     // A phone layout for a web product (or the other way) is the plan's slip, not a choice.
                     kind: JobKind::Screen { title: p.title, description: p.description, device: platform::device_for(p.device.unwrap_or(device), &platforms) },
                     from_code: job.from_code,
+                    project: None,
                 })
                 .collect();
             Ok(Ran { more, ..Default::default() })
@@ -1128,6 +1273,61 @@ mod tests {
             assert_eq!(code.len(), ProjectType::ALL.len(), "{id}");
             assert!(Kind::from_id(id).is_some(), "{id}");
         }
+    }
+
+    /// The skills read the same table (diagram-selection.md): the two stay equal.
+    #[test]
+    fn the_diagram_table_matches_the_skills_reference() {
+        let md = include_str!("../../../cosmo-plugins/references/diagram-selection.md");
+        let mut seen = 0;
+        for line in md.lines() {
+            let Some((head, cells)) = line.strip_prefix("| ").and_then(|l| l.split_once(" |")) else { continue };
+            let Some(id) = head.split('`').nth(1) else { continue };
+            let Some((_, code)) = ARCH_DIAGRAMS.iter().find(|(k, _)| *k == id) else { continue };
+            let cells: Vec<&str> = cells.split('|').map(str::trim).filter(|c| !c.is_empty()).collect();
+            if cells.len() != ProjectType::ALL.len() {
+                continue; // another table of the file
+            }
+            let row: String = cells.iter().map(|c| if c.starts_with('—') { '-' } else { c.chars().next().unwrap_or('-') }).collect();
+            assert_eq!(&row, code, "{id}");
+            seen += 1;
+        }
+        assert_eq!(seen, ARCH_DIAGRAMS.len());
+        // Neither an FPGA nor a bare-metal board is a picture of zones and services.
+        let rec = |t| recommended(Step::Architecture, t);
+        assert!(!rec(ProjectType::Fpga).contains(&"high-level".to_string()));
+        assert!(!rec(ProjectType::Embedded).contains(&"high-level".to_string()));
+        assert!(rec(ProjectType::WebApp).contains(&"high-level".to_string()));
+    }
+
+    #[test]
+    fn each_project_of_a_workspace_draws_its_own_diagrams() {
+        use crate::manifest::{Manifest, Preset, Project};
+        let mut m = Manifest::default();
+        let mut st = PipelineState::default();
+        m.projects.push(Project::new("Web", "apps/web", vec![Preset::Web], &[]));
+        assert!(scopes_from(&m, &st, &[]).is_empty(), "one project is the workspace itself");
+        m.projects.push(Project::new("Gateware", "fpga", vec![Preset::Fpga], &[]));
+        let scopes = scopes_from(&m, &st, &[]);
+        assert_eq!(scopes.iter().map(|p| (p.id.as_str(), p.ptype)).collect::<Vec<_>>(), [("web", ProjectType::WebApp), ("gateware", ProjectType::Fpga)]);
+        let fpga = &scopes[1];
+        assert!(st.project_picks(fpga).contains(&"fpga-block".to_string()));
+        // The workspace keeps the views of the whole system its projects need.
+        assert_eq!(st.workspace_picks(ProjectType::WebApp, &scopes), ["high-level", "c4-context", "uml-deployment"]);
+        let jobs = project_jobs(fpga, &["fpga-block".into(), "screens".into()], true);
+        assert_eq!(jobs.len(), 1, "only diagrams");
+        assert_eq!(jobs[0].kind, JobKind::Diagram { kind: Kind::FpgaBlock, name: "gateware-fpga-blocks".into() });
+        assert!(jobs[0].title.starts_with("Gateware · "));
+        assert!(fpga.note().contains("`fpga/`") && fpga.note().contains("project type fpga"));
+        // The user's own type and picks for a project win.
+        st.projects.insert("gateware".into(), ProjectPlan { project_type: Some(ProjectType::Embedded), picks: Some(vec!["uml-state".into()]) });
+        let scopes = scopes_from(&m, &st, &[]);
+        assert_eq!(scopes[1].ptype, ProjectType::Embedded);
+        assert_eq!(st.project_picks(&scopes[1]), ["uml-state"]);
+        // No Manifest projects: the ones found in the folders.
+        let found = |name: &str, path: &str, preset| crate::manifest::scan::Suggestion { path: path.into(), name: name.into(), presets: vec![preset], markers: vec![] };
+        let scopes = scopes_from(&Manifest::default(), &PipelineState::default(), &[found("firmware", "fw", Preset::Embedded), found("firmware", "fw2", Preset::Embedded)]);
+        assert_eq!(scopes.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["firmware", "firmware-2"]);
     }
 
     /// Every generation prompt names the Manifest's platform and carries

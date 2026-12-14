@@ -150,7 +150,7 @@ impl AgentsView {
                 window.focus(&focus, cx);
             }
             let agent = short_agent(r);
-            let (line, color) = if r.screen_prompt { (tf("chat.needs_terminal", &[("agent", agent)]), "st_wait_text") } else { (tf("chat.starting", &[("agent", agent)]), "fg2") };
+            let (line, color) = if r.screen_prompt { (tf("chat.needs_terminal", &[("agent", agent)]), "st_wait_text") } else { (agent.to_string(), "fg2") };
             // The agent asks to sign in on its own screen: offer Cosmo's sign-in panel.
             let sign_in = (r.screen_prompt && self.screen_asks_sign_in(r, cx)).then(|| tf("login.sign_in_agent", &[("agent", r.agent.label())]));
             let composer = self.composer_model(r, window, cx);
@@ -483,6 +483,17 @@ impl AgentsView {
             let label = if r.model.is_empty() || r.model == "default" { t("chat.default_model") } else { prov.model_label(&r.model) };
             json!({ "label": label, "hint": hint(live.model), "items": list.into_iter().map(|m| json!({ "id": m.id, "label": m.label, "on": m.id == current })).collect::<Vec<_>>() })
         });
+        // The account switch (Claude, Codex, Antigravity with saved accounts):
+        // the agent resumes the conversation on the one picked.
+        let accounts = cosmo_core::accounts::Provider::of(r.agent).and_then(|provider| {
+            let all = cosmo_core::accounts::get();
+            all.of(provider).next()?;
+            let current = self.state.read(cx).orch.as_ref().and_then(|o| o.account_id(&r.id));
+            let lanes: Vec<(Option<String>, String)> = std::iter::once((None, t("accounts.system_default"))).chain(all.of(provider).map(|a| (Some(a.id.clone()), a.label.clone()))).collect();
+            let label = lanes.iter().find(|(id, _)| *id == current).map(|(_, l)| l.clone()).unwrap_or_else(|| t("accounts.system_default"));
+            let items: Vec<Value> = lanes.into_iter().map(|(id, label)| json!({ "on": id == current, "id": id, "label": label })).collect();
+            Some(json!({ "label": label, "hint": t("chat.account_hint"), "items": items }))
+        });
         let access = json!({
             "label": access_label(r.permission),
             "hint": hint(live.access),
@@ -541,6 +552,7 @@ impl AgentsView {
             "has_text": has_text,
             "focused": focused,
             "models": models,
+            "accounts": accounts,
             "access": access,
             "ring": ring,
             "plan": plan,

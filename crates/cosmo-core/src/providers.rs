@@ -171,6 +171,12 @@ impl AgentSpec {
     }
 }
 
+impl ProviderSettings {
+    pub fn local_port(&self) -> u16 {
+        self.ollama_port.map_or(11434, |port| port.get())
+    }
+}
+
 // ---- AgentKind --------------------------------------------------------------
 
 /// A handle to one catalogue entry. Stored as the entry's `id` string.
@@ -181,6 +187,7 @@ impl AgentKind {
     pub const CLAUDE_CODE: AgentKind = AgentKind(0);
     pub const CODEX: AgentKind = AgentKind(1);
     pub const ANTIGRAVITY: AgentKind = AgentKind(2);
+    pub const OLLAMA: AgentKind = AgentKind(3);
 
     /// Every agent, in catalogue order.
     pub fn all() -> impl Iterator<Item = AgentKind> {
@@ -228,6 +235,8 @@ impl AgentKind {
             legacy_models: vec![],
             listed: None,
             default_model: "default".into(),
+            ollama_port: None,
+            local_tags: vec![],
             // The CLI's own effort and permission settings unless the user picks.
             default_effort: Effort::Default,
             default_permission: Permission::Cli,
@@ -259,6 +268,7 @@ impl AgentKind {
             }
             AgentKind::CODEX => {
                 a.push("exec".into());
+                a.extend(self.spec().launch_args.iter().map(|s| s.to_string()));
                 if let Some(m) = model {
                     a.extend(["--model".into(), m]);
                 }
@@ -272,7 +282,7 @@ impl AgentKind {
                 }
                 match permission {
                     Permission::Plan => a.extend(["--sandbox".into(), "read-only".into()]),
-                    Permission::Auto | Permission::Inherit => a.push("--full-auto".into()),
+                    Permission::Auto | Permission::Inherit => a.extend(["--sandbox".into(), "workspace-write".into()]),
                     Permission::Full => a.push("--dangerously-bypass-approvals-and-sandbox".into()),
                     Permission::Cli => {}
                 }
@@ -339,7 +349,24 @@ impl AgentKind {
         }
         let (perm_args, mut env) = permission_flags(spec, permission);
         args.extend(perm_args);
-        let (model, level) = launch_choice(self, settings, model, effort);
+        let local = if matches!(self.id(), "codex" | "aider") { model.strip_prefix("ollama:") } else { None };
+        let (model, level) = if let Some(tag) = local {
+            let host = format!("http://127.0.0.1:{}", settings.local_port());
+            if self == Self::CODEX {
+                args.extend(["--oss".into(), "--local-provider".into(), "ollama".into()]);
+                env.push(("CODEX_OSS_BASE_URL".into(), format!("{host}/v1")));
+                env.push(("OLLAMA_HOST".into(), host));
+                (Some(tag.to_string()), None)
+            } else {
+                env.push(("OLLAMA_API_BASE".into(), host));
+                (Some(format!("ollama_chat/{tag}")), None)
+            }
+        } else {
+            launch_choice(self, settings, model, effort)
+        };
+        if self == Self::OLLAMA {
+            args.extend(["--port".into(), settings.local_port().to_string()]);
+        }
         // OpenCode 2's main command has no `--model`: the model goes in its
         // inline config instead ([`AgentKind::config_env`]).
         let opencode2 = self.opencode_v2(settings);
@@ -356,7 +383,13 @@ impl AgentKind {
         }
         args.extend(settings.extra_args.iter().cloned());
         args.extend(extra.iter().cloned());
-        env.extend(settings.env.iter().filter(|(k, _)| !k.trim().is_empty()).map(|(k, v)| (k.trim().to_string(), v.clone())));
+        for (key, value) in &settings.env {
+            let key = key.trim();
+            if key.is_empty() || (local.is_some() && env.iter().any(|(k, _)| k.eq_ignore_ascii_case(key))) {
+                continue;
+            }
+            env.push((key.to_string(), value.clone()));
+        }
         if opencode2 && let Some(model) = model {
             env.extend(opencode_model_config(&env, &model));
         }
@@ -374,7 +407,9 @@ impl AgentKind {
             PromptMode::Joined(flag) => args.push(format!("{flag}{prompt_line}")),
             PromptMode::Type => typed = Some(prompt_line.to_string()),
         }
-        env.extend(api_key_env(self, settings));
+        if local.is_none() {
+            env.extend(api_key_env(self, settings));
+        }
         Launch { program: resolve_command(settings), args, env, typed }
     }
 }
@@ -558,6 +593,12 @@ fn api_key_env(kind: AgentKind, settings: &ProviderSettings) -> Vec<(String, Str
 /// The executable to start: the configured command, or an alias of the
 /// agent that is installed when the configured default is not.
 pub fn resolve_command(settings: &ProviderSettings) -> String {
+    if settings.kind == AgentKind::OLLAMA {
+        #[cfg(feature = "terminal")]
+        return crate::orchestrator::cosmo_cli_path().display().to_string();
+        #[cfg(not(feature = "terminal"))]
+        return "cosmo".into();
+    }
     let spec = settings.kind.spec();
     if settings.command != spec.command || crate::process::which(&settings.command).is_some() {
         return settings.command.clone();
@@ -747,6 +788,15 @@ pub fn complete(settings: &ProviderSettings, model: &str, prompt: &str, cwd: &st
     let kind = settings.kind;
     // "default" = this agent's default model from Settings.
     let model = if model.is_empty() || model == "default" { settings.default_model.as_str() } else { model };
+    if kind == AgentKind::OLLAMA {
+        let tag = models::local_default(settings, model)?;
+        return crate::session::ollama::complete(settings.local_port(), &tag, prompt);
+    }
+    if matches!(kind.id(), "codex" | "aider")
+        && let Some(tag) = model.strip_prefix("ollama:")
+    {
+        return crate::session::ollama::complete(settings.local_port(), tag, prompt);
+    }
     if settings.auth == AuthMode::ApiKey
         && let (Some(api), Some(key)) = (kind.spec().api, secrets::get(kind)) {
             return api_complete(api, &key, model, prompt);
@@ -918,6 +968,7 @@ mod tests {
     fn catalogue_is_consistent() {
         // The constants point at the entries they name.
         assert_eq!(AgentKind::CLAUDE_CODE.id(), "claude_code");
+        assert_eq!(AgentKind::OLLAMA.id(), "ollama");
         assert_eq!(AgentKind::CODEX.id(), "codex");
         assert_eq!(AgentKind::ANTIGRAVITY.id(), "antigravity");
         let mut ids: Vec<&str> = AgentKind::all().map(|k| k.id()).collect();
@@ -930,6 +981,63 @@ mod tests {
             let s = k.spec();
             assert!(!s.command.is_empty() && !s.name.is_empty() && !s.homepage.is_empty(), "{}", s.id);
             assert_eq!(s.key_env.is_some(), s.key_slot.is_some(), "{}", s.id);
+        }
+    }
+
+    #[test]
+    fn catalogue_delivers_each_prompt_exactly_once() {
+        for kind in AgentKind::all() {
+            let mut s = settings(kind);
+            // Avoid probing real CLIs during the catalogue test.
+            if kind.id() == "opencode" {
+                s.command = "cosmo-test-opencode-v1".into();
+                seed_opencode_major(&s.command, 1);
+            }
+            for prompt in ["", "Read /tmp/space here/ö.md"] {
+                let l = kind.launch(&s, "default", Effort::Default, Permission::Cli, prompt);
+                assert!(!l.program.is_empty(), "{}", kind.id());
+                if prompt.is_empty() {
+                    assert!(l.typed.is_none() && !l.args.iter().any(String::is_empty), "{}", kind.id());
+                } else {
+                    let copies = l.args.iter().chain(l.typed.iter()).filter(|a| a.contains(prompt)).count();
+                    assert_eq!(copies, 1, "{}", kind.id());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn local_sessions_use_the_bundled_cli() {
+        let k = AgentKind::OLLAMA;
+        let mut s = settings(k);
+        s.ollama_port = std::num::NonZeroU16::new(12345);
+        let l = k.launch_with(&s, "qwen3:1.7b", Effort::Default, Permission::Plan, "hello", &[], Some("r1"));
+        assert!(l.program.ends_with("cosmo") || l.program.ends_with("cosmo.exe"));
+        assert_eq!(l.args, ["ollama", "--resume", "r1", "--read-only", "--port", "12345", "--model", "qwen3:1.7b", "--", "hello"]);
+        assert_eq!(crate::session::ChatSource::of(k), crate::session::ChatSource::Ollama);
+        // Auto writes without asking, Full also runs commands; the CLI's own mode asks for both.
+        let mode = |p| k.launch(&s, "qwen3:1.7b", Effort::Default, p, "").args;
+        assert!(mode(Permission::Auto).contains(&"--auto-edit".to_string()));
+        assert!(mode(Permission::Full).contains(&"--allow-all".to_string()));
+        assert!(!mode(Permission::Cli).iter().any(|a| a.starts_with("--auto") || a.starts_with("--allow") || a == "--read-only"));
+    }
+
+    #[test]
+    fn local_models_are_optional_in_external_agents() {
+        let mut cfg = crate::config::AppConfig::default();
+        let p = cfg.provider_mut(AgentKind::OLLAMA);
+        p.listed = Some(models::ListedModels { at: 0, models: vec![models::ModelEntry::new("qwen:7b", "Qwen")] });
+        p.ollama_port = std::num::NonZeroU16::new(12345);
+        for id in ["codex", "aider"] {
+            let k = AgentKind::from_id(id).unwrap();
+            let s = cfg.provider(k);
+            let m = s.model_choices().pop().unwrap();
+            assert_eq!(m.id, "ollama:qwen:7b");
+            let l = k.launch(&s, &m.id, Effort::Default, Permission::Cli, "hello");
+            assert!(l.env.iter().any(|(_, v)| v.contains("127.0.0.1:12345")));
+            assert!(l.args.iter().any(|a| a == if id == "codex" { "--oss" } else { "ollama_chat/qwen:7b" }));
+            let normal = k.launch(&s, "default", Effort::Default, Permission::Cli, "hello");
+            assert!(!normal.args.iter().any(|a| a == "--oss"));
         }
     }
 
@@ -954,10 +1062,10 @@ mod tests {
         assert_eq!(codex.args[..6], ["-a", "on-request", "-s", "read-only", "-c", "approvals_reviewer=user"]);
         assert!(codex.args.windows(2).any(|w| w[0] == "-c" && w[1] == "model_reasoning_effort=low"));
 
-        // A mode the CLI lacks adds nothing; typed prompts stay out of argv.
+        // Aider takes its model on argv and its prompt in the terminal.
         let aider = AgentKind::from_id("aider").unwrap();
         let l = aider.launch(&settings(aider), "x", Effort::High, Permission::Auto, "go");
-        assert!(l.args.is_empty());
+        assert_eq!(l.args, ["--model", "x"]);
         assert_eq!(l.typed.as_deref(), Some("go"));
 
         // Goose bypasses through the environment; Hermes joins its flag.

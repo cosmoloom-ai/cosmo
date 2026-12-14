@@ -76,8 +76,13 @@ impl<L: Layout> SourceReader for JsonlReader<L> {
         if self.file.is_none()
             && let Some(f) = self.discover()
         {
-            if let Ok(mut c) = self.ctx.claimed.lock() {
-                c.insert(f.clone());
+            // Discovery and claiming are separate. A concurrent reader may
+            // already have taken this file while we checked its metadata.
+            if let Ok(mut c) = self.ctx.claimed.lock()
+                && !c.insert(f.clone())
+                && self.ctx.session.is_none()
+            {
+                return (vec![], signals);
             }
             if let (Some(id), _) = self.layout.meta(&f)
                 && self.session.as_deref() != Some(id.as_str())

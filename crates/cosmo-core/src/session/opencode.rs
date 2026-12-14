@@ -57,13 +57,23 @@ impl OpenCodeReader {
         crate::process::run_limited(&self.program, args, &self.cwd, &[], LIMIT).ok()
     }
 
+    fn export(&self, id: &str) -> Option<Value> {
+        // OpenCode 1 used a top-level export command. In v2 a top-level
+        // positional argument opens a directory, so never probe it there.
+        let args = if crate::providers::opencode_major(&self.program) == Some(1) { vec!["export", id] } else { vec!["session", "export", id] };
+        let out = self.cli(&args)?;
+        serde_json::from_str(out.trim_start_matches(|c| c != '{')).ok()
+    }
+
     /// The run's session: the newest in its folder that started with it or
     /// later and no other run follows.
     fn find_session(&self) -> Option<String> {
         let out = self.cli(&["session", "list", "--format", "json", "-n", "20"])?;
         let list: Vec<Value> = serde_json::from_str(out.trim_start_matches(|c| c != '[')).ok()?;
-        let claimed = self.claimed.lock().ok()?;
-        pick_session(&list, &self.cwd, self.started_ms, |id| claimed.contains(&claim_key(id)))
+        let mut claimed = self.claimed.lock().ok()?;
+        let id = pick_session(&list, &self.cwd, self.started_ms, |id| claimed.contains(&claim_key(id)))?;
+        claimed.insert(claim_key(&id));
+        Some(id)
     }
 }
 
@@ -97,7 +107,9 @@ fn pick_session(list: &[Value], cwd: &Path, started_ms: i64, taken: impl Fn(&str
 fn read_export(v: &Value, shown: &mut HashMap<String, String>, seen: &mut HashSet<String>, ops: &mut Vec<ChatOp>, signals: &mut Vec<Signal>) {
     let Some(messages) = v["messages"].as_array() else { return };
     for m in messages {
-        let Some(id) = m["id"].as_str() else { continue };
+        let legacy = m["info"].is_object();
+        let info = if legacy { &m["info"] } else { m };
+        let Some(id) = info["id"].as_str() else { continue };
         let new = seen.insert(id.to_string());
         let mut show = |key: String, text: &str, op: &dyn Fn(String, String) -> ChatOp| {
             let text = text.trim();
@@ -107,6 +119,26 @@ fn read_export(v: &Value, shown: &mut HashMap<String, String>, seen: &mut HashSe
             shown.insert(key.clone(), text.to_string());
             ops.push(op(key, text.to_string()));
         };
+        if legacy {
+            let parts = m["parts"].as_array().into_iter().flatten().filter(|p| p["type"] == "text" && p["synthetic"] != true).filter_map(|p| p["text"].as_str()).collect::<Vec<_>>();
+            let key = format!("k:{id}");
+            match info["role"].as_str() {
+                Some("user") => {
+                    show(key, &parts.join("\n"), &|key, text| ChatOp::UserSeen { key: Some(key), text });
+                    if new {
+                        signals.push(Signal::TurnStarted);
+                    }
+                }
+                Some("assistant") => {
+                    show(key, &parts.join("\n"), &|key, text| ChatOp::Upsert(Some(key), ChatItem::AgentText { text }));
+                    if matches!(info["finish"].as_str(), Some("stop" | "length")) && seen.insert(format!("end:{id}")) {
+                        signals.push(Signal::TurnEnded);
+                    }
+                }
+                _ => {}
+            }
+            continue;
+        }
         match m["type"].as_str() {
             Some("user") => {
                 if let Some(text) = m["text"].as_str() {
@@ -140,14 +172,11 @@ impl SourceReader for OpenCodeReader {
         if self.session.is_none() {
             self.session = self.find_session();
             if let Some(id) = &self.session {
-                if let Ok(mut c) = self.claimed.lock() {
-                    c.insert(claim_key(id));
-                }
                 signals.push(Signal::SessionId(id.clone()));
             }
         }
         let changed = match self.session.clone() {
-            Some(id) => match self.cli(&["session", "export", &id]).and_then(|out| serde_json::from_str::<Value>(out.trim_start_matches(|c| c != '{')).ok()) {
+            Some(id) => match self.export(&id) {
                 Some(v) => {
                     read_export(&v, &mut self.shown, &mut self.seen, &mut ops, &mut signals);
                     !ops.is_empty() || !signals.is_empty()
@@ -186,6 +215,24 @@ mod tests {
                 { "id": "msg_i1", "type": "idle", "outcome": "succeeded" }
             ]
         })
+    }
+
+    #[test]
+    fn legacy_export_updates_an_incomplete_reply() {
+        let mut v = json!({"messages":[
+            {"info":{"id":"u","role":"user"},"parts":[{"type":"text","text":"hi"}]},
+            {"info":{"id":"a","role":"assistant"},"parts":[{"type":"text","text":"hel"}]}
+        ]});
+        let (mut shown, mut seen, mut ops, mut signals) = Default::default();
+        read_export(&v, &mut shown, &mut seen, &mut ops, &mut signals);
+        v["messages"][1]["info"]["finish"] = json!("stop");
+        v["messages"][1]["parts"][0]["text"] = json!("hello");
+        read_export(&v, &mut shown, &mut seen, &mut ops, &mut signals);
+        let mut chat = crate::session::Chat::new();
+        chat.apply(ops);
+        assert_eq!(chat.entries().len(), 2);
+        assert!(matches!(&chat.entries()[1].item, ChatItem::AgentText { text } if text == "hello"));
+        assert_eq!(signals, [Signal::TurnStarted, Signal::TurnEnded]);
     }
 
     #[test]

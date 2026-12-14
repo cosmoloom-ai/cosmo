@@ -504,6 +504,9 @@ struct Handle {
     /// The saved account the agent runs under (`None`: System default);
     /// chosen when a conversation starts, kept while it resumes.
     account: Option<String>,
+    /// The user picked the account in the chat: a new conversation keeps
+    /// it instead of taking the provider's active one.
+    account_chosen: bool,
     /// A fork of an agent that cannot fork itself: the earlier conversation
     /// its first message points at ([`Orchestrator::fork`]).
     carry: Option<PathBuf>,
@@ -596,6 +599,7 @@ impl Handle {
             limit_skipped: false,
             command: Arc::new(Mutex::new(Vec::new())),
             account: None,
+            account_chosen: false,
             carry: None,
             checkpointed: None,
             saved: SaveKey::default(),
@@ -890,7 +894,7 @@ impl Orchestrator {
             claimed,
             home,
         };
-        h.follower = session::reader_for(h.info.agent, ctx).map(|r| Follower::start(r, h.chat.clone()));
+        h.follower = session::reader_with_settings(&self.config.provider(h.info.agent), ctx).map(|r| Follower::start(r, h.chat.clone()));
         h.mark_ready();
         h.opens_turn = false;
         h.hooked = h.info.agent == AgentKind::CLAUDE_CODE;
@@ -2798,7 +2802,7 @@ impl Orchestrator {
         let (account_home, account_env) = self.launch_account(ix, !matches!(mode, LaunchMode::Resume { .. }));
         let trust = agent.spec().trust.filter(|_| self.config.trust_workspaces);
         let settings = self.config.provider(agent);
-        let seat = spec.seat.clone();
+        let mut seat = spec.seat.clone();
         let mut env: Vec<(String, String)> = vec![
             ("COSMO_WORKSPACE".into(), self.ws.root.display().to_string()),
             ("COSMO_RUN_ID".into(), id.clone()),
@@ -2839,7 +2843,7 @@ impl Orchestrator {
             {
                 c.expect_echo(&prompt_line);
             }
-            h.follower = session::reader_for(agent, ctx).map(|r| Follower::start(r, h.chat.clone()));
+            h.follower = session::reader_with_settings(&settings, ctx).map(|r| Follower::start(r, h.chat.clone()));
             h.info.resumable = h.conversation_exists();
             // Agents without a structured source have no start signal: they
             // take input as soon as their terminal is up.
@@ -2897,6 +2901,15 @@ impl Orchestrator {
             if let Some(s) = resume.as_deref().filter(|s| !valid_session_id(s)) {
                 push(format!("✕ Not resuming: {s:?} is not a session id"));
                 return fail(&exit);
+            }
+            if agent == AgentKind::OLLAMA && !extra.iter().any(|arg| matches!(arg.as_str(), "--model" | "-m")) {
+                match crate::providers::models::local_default(&settings, &seat.model) {
+                    Ok(model) => seat.model = model,
+                    Err(e) => {
+                        push(format!("✕ Ollama: {e:#}"));
+                        return fail(&exit);
+                    }
+                }
             }
             // Project variables and secrets, resolved at spawn time
             // (`project_env`), here: a keychain read or a 1Password / AWS

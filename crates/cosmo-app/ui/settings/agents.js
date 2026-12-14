@@ -40,9 +40,16 @@ export function render(ctx) {
 function provider(view, pr, th, act) {
   const p = th.colors;
   const id = pr.id;
-  // Save: the command, models, environment and a new key as typed.
+  // Save: the command, models, environment and a new key as typed (Ollama:
+  // its port and default model, or the model clicked in the list).
   const text = (name) => fieldText(view, `prov-${id}-${name}`);
-  const save = () => act("save", { agent: id, key: text("key"), command: text("command"), models: text("models"), env: text("env") });
+  const save = (model) =>
+    act(
+      "save",
+      id === "ollama"
+        ? { agent: id, local_model: model ?? text("local-model"), local_port: text("local-port") }
+        : { agent: id, key: text("key"), command: text("command"), models: text("models"), env: text("env") },
+    );
   const status = { yes: tag(t("settings.cli_found"), "ok", p), no: tag(t("settings.cli_missing"), "neutral", p) }[pr.installed] ?? tag(t("settings.cli_checking"), "neutral", p);
   const head = row()
     .gap(10)
@@ -77,7 +84,32 @@ function provider(view, pr, th, act) {
     );
     if (pr.key_hint) box = box.child(div().text_size(11).line_height("16px").text_color(p.fg3).whitespace_normal().child(pr.key_hint));
   }
-  if (pr.fields) {
+  if (id === "ollama") {
+    box = box.child(div().text_size(12).line_height("18px").text_color(p.fg3).whitespace_normal().child(t("settings.ollama_hint")));
+    if (pr.fields) {
+      box = box.child(labeled(t("settings.ollama_port"), textField(view, "prov-ollama-local-port", { value: pr.local_port, rev: pr.rev, placeholder: "11434", onEnter: () => save() }), p));
+      box = box.child(
+        row()
+          .gap(12)
+          .items_end()
+          .child(
+            div()
+              .flex_1()
+              .min_w_0()
+              .child(labeled(t("settings.ollama_model"), textField(view, "prov-ollama-local-model", { value: pr.local_model, rev: pr.rev, placeholder: t("settings.ollama_auto"), onEnter: () => save() }), p)),
+          )
+          .child(btn("save-prov-ollama", t("common.save"), "secondary", false, th).on_click(() => save())),
+      );
+      if (pr.local_tags.length) {
+        box = box.child(
+          row()
+            .flex_wrap()
+            .gap(6)
+            .children(pr.local_tags.map((name, i) => btn(`ollama-tag-${i}`, name, name === pr.local_model ? "primary" : "secondary", true, th).on_click(() => save(name)))),
+        );
+      }
+    }
+  } else if (pr.fields) {
     box = box.child(
       row()
         .gap(12)
@@ -95,7 +127,7 @@ function provider(view, pr, th, act) {
         .gap(8)
         .text_size(12)
         .child(div().flex_none().text_color(p.fg3).child(l.text))
-        .child(cut(l.names, div().text_color(p.fg4)))
+        .when(id !== "ollama", (d) => d.child(cut(l.names, div().text_color(p.fg4))))
         .when(l.refresh, (d) => d.child(div().when(l.busy, (b) => b.opacity(0.5)).child(iconButton(`models-${id}`, "refresh-cw", t("models.refresh"), 24, 13, p, () => act("models", { agent: id }))))),
     );
   }
@@ -135,7 +167,7 @@ function integration(id, g, th, act) {
 /** Settings › Agents › Accounts. */
 function accounts(ctx, a) {
   const { view, th, p, q } = ctx;
-  const words = [t("accounts.section"), t("accounts.auto_switch"), "claude codex account", ctx.title];
+  const words = [t("accounts.section"), t("accounts.auto_switch"), "claude codex antigravity account", ctx.title];
   if (q.trim() && !words.some((w) => matches(w, q))) return [];
   const act = (op, args) => view.act("set.accounts", { op, ...args });
   const out = [

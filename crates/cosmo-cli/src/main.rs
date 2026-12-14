@@ -225,6 +225,9 @@ fn main() {
 
 fn run() -> Result<()> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "ollama") {
+        return cosmo_core::session::ollama::run(&args[1..]);
+    }
     // `--machine <label|id>`: the whole command runs on that machine.
     if let Some(routed) = machine_cmd::route(&args) {
         return routed;

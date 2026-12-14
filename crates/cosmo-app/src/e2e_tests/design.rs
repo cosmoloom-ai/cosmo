@@ -189,7 +189,7 @@ fn a_blank_canvas_takes_shapes_and_logos() {
     assert!(ui.bounds("sel-logo").is_some(), "the new box is selected and its logo picker shows");
     ui.click("sel-logo");
     assert!(ui.bounds("logo-group-languages").is_some(), "the picker lists groups");
-    ui.click("logo-group-database");
+    ui.click("logo-group-sql");
     assert!(ui.bounds("logo-postgresql").is_some(), "a group opens to its logos");
     ui.type_text("mongo");
     assert!(ui.bounds("logo-mongodb").is_some(), "the search finds a logo");
