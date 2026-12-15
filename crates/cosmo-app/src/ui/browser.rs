@@ -193,6 +193,13 @@ pub struct BrowserView {
     url: String,
     title: String,
     loading: bool,
+    /// There is a page back / forward in the tab's history.
+    can_back: bool,
+    can_forward: bool,
+    /// A page's ask to open an app is on screen (one at a time).
+    asking: bool,
+    /// The last download said (Chromium tells of a finished one more than once).
+    downloaded: String,
     /// The page's icon (its site's), for the tab.
     favicon: Option<Arc<Image>>,
     /// Where it came from (asked again only when the page names another).
@@ -225,7 +232,7 @@ impl BrowserView {
             }
         })
         .detach();
-        Self { url, title: String::new(), loading: false, favicon: None, favicon_url: String::new(), address, pane: None, making: false, failed: false, events, focus: cx.focus_handle(), _subs: subs }
+        Self { url, title: String::new(), loading: false, can_back: false, can_forward: false, asking: false, downloaded: String::new(), favicon: None, favicon_url: String::new(), address, pane: None, making: false, failed: false, events, focus: cx.focus_handle(), _subs: subs }
     }
 
     /// What the tab shows as its name.
@@ -316,6 +323,24 @@ impl BrowserView {
             }
             WebEvent::Icon(href) => self.fetch_favicon(href, cx),
             WebEvent::External(url) => cx.open_url(&url),
+            WebEvent::Launch(url) => self.ask_launch(url, window, cx),
+            WebEvent::Loading { loading, back, forward } => {
+                self.loading = loading;
+                (self.can_back, self.can_forward) = (back, forward);
+                cx.emit(BrowserEvent::Changed);
+            }
+            WebEvent::Crashed => {
+                self.loading = false;
+                toast(t("browser.crashed"), true, cx);
+                cx.emit(BrowserEvent::Changed);
+            }
+            WebEvent::Downloaded(path) => {
+                if path != self.downloaded {
+                    let name = std::path::Path::new(&path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    toast(crate::i18n::tf("browser.downloaded", &[("name", &name)]), false, cx);
+                    self.downloaded = path;
+                }
+            }
             // A link to a new window: a tab of its own, as browsers do.
             WebEvent::Popup(url) if webview::web_page(&url) => open(&url, cx),
             WebEvent::Popup(url) => cx.open_url(&url),
@@ -331,16 +356,44 @@ impl BrowserView {
         cx.notify();
     }
 
+    /// A page sent itself to an app's address without a click: open it
+    /// only if the user says so.
+    fn ask_launch(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.asking {
+            return;
+        }
+        self.asking = true;
+        let scheme = url.split(':').next().unwrap_or_default().to_string();
+        let open = t("browser.launch_open");
+        let cancel = t("nb.cancel");
+        let answer = window.prompt(gpui_kit::PromptLevel::Info, &crate::i18n::tf("browser.launch", &[("app", &scheme)]), Some(&url), &[open.as_str(), cancel.as_str()], cx);
+        cx.spawn(async move |this, cx| {
+            let yes = answer.await.ok() == Some(0);
+            let _ = this.update(cx, |this, cx| {
+                this.asking = false;
+                if yes {
+                    cx.open_url(&url);
+                }
+            });
+        })
+        .detach();
+    }
+
     /// Fetch the page's icon (off the UI thread) and show it in the tab.
     fn fetch_favicon(&mut self, href: String, cx: &mut Context<Self>) {
         if href == self.favicon_url {
             return;
         }
         self.favicon_url = href.clone();
+        let asked = href.clone();
         let fetch = cx.background_spawn(async move { fetch_image(&href) });
         cx.spawn(async move |this, cx| {
             let Some(image) = fetch.await else { return };
             let _ = this.update(cx, |this, cx| {
+                // Another page's icon was asked for since: this one is old.
+                if this.favicon_url != asked {
+                    return;
+                }
                 this.favicon = Some(Arc::new(image));
                 cx.emit(BrowserEvent::Changed);
                 cx.notify();
@@ -432,8 +485,8 @@ impl BrowserView {
             .border_b_1()
             .border_color(p.line)
             .bg(p.sheet)
-            .child(button("br-back", IconName::ArrowLeft, t("browser.back"), live, cx).on_click(cx.listener(|this, _, _, _| this.back(-1))))
-            .child(button("br-forward", IconName::ArrowRight, t("browser.forward"), live, cx).on_click(cx.listener(|this, _, _, _| this.back(1))))
+            .child(button("br-back", IconName::ArrowLeft, t("browser.back"), live && self.can_back, cx).on_click(cx.listener(|this, _, _, _| this.back(-1))))
+            .child(button("br-forward", IconName::ArrowRight, t("browser.forward"), live && self.can_forward, cx).on_click(cx.listener(|this, _, _, _| this.back(1))))
             .child(if self.loading && live {
                 button("br-stop", IconName::X, t("browser.stop"), true, cx).on_click(cx.listener(|this, _, window, cx| this.reload(window, cx)))
             } else {
@@ -529,6 +582,16 @@ impl Render for BrowserView {
             }))
             .child(self.toolbar(window, cx))
             .child(body)
+    }
+}
+
+/// A note in the app's toasts.
+fn toast(text: String, error: bool, cx: &mut App) {
+    if let Some(state) = crate::places::tabs::app_state(cx) {
+        state.update(cx, |s, cx| {
+            s.toast(text, error);
+            cx.notify();
+        });
     }
 }
 

@@ -6,10 +6,9 @@
 //! Chromium's other processes run `cosmo-web-helper` (`bin/`). Where CEF's
 //! files are:
 //! - macOS: `Cosmo.app/Contents/Frameworks/` holds `Chromium Embedded
-//!   Framework.framework` and the helper bundles. A debug build run from
-//!   `target/` has no bundle: the first start lays the same out in
-//!   `target/<profile>/cef-mac/` (the framework from `CEF_PATH`, the helper
-//!   copied into each bundle).
+//!   Framework.framework` and the helper bundles. A build run from
+//!   `target/` lays the same out in `target/<profile>/Cosmo Dev.app` and
+//!   runs from there ([`run_from_dev_bundle`]).
 //! - Windows and Linux: `libcef` and its files next to `cosmo-desktop` (the
 //!   cef build copies them into `target/<profile>/`).
 
@@ -40,8 +39,14 @@ pub struct Route {
 #[derive(Default)]
 struct Routes {
     by_browser: HashMap<i32, Route>,
+    /// Browsers with no route (web pages): never the pending one's.
+    others: std::collections::HashSet<i32>,
     pending: Option<Route>,
 }
+
+/// How many browsers are alive (made, not yet closed): with none, the pump
+/// rests ([`ensure_pump`]).
+static LIVE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 fn routes() -> &'static Mutex<Routes> {
     static ROUTES: OnceLock<Mutex<Routes>> = OnceLock::new();
@@ -55,20 +60,35 @@ pub fn route_pending(route: Option<Route>) {
 
 /// The browser `id` was made: its requests go to the pending route.
 pub fn route_made(id: i32) {
+    LIVE.fetch_add(1, Ordering::SeqCst);
     let mut r = routes().lock().unwrap_or_else(|e| e.into_inner());
-    if let Some(route) = r.pending.take() {
-        r.by_browser.insert(id, route);
+    match r.pending.take() {
+        Some(route) => {
+            r.by_browser.insert(id, route);
+        }
+        None => {
+            r.others.insert(id);
+        }
     }
 }
 
 /// The browser `id` is gone.
 pub fn route_gone(id: i32) {
-    routes().lock().unwrap_or_else(|e| e.into_inner()).by_browser.remove(&id);
+    let _ = LIVE.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+    let mut r = routes().lock().unwrap_or_else(|e| e.into_inner());
+    r.by_browser.remove(&id);
+    r.others.remove(&id);
 }
 
+/// The files `id`'s requests get: its route; the pending one only for a
+/// browser not known yet (the one being made), never a web page's.
 fn route_of(id: Option<i32>) -> Option<Route> {
     let r = routes().lock().unwrap_or_else(|e| e.into_inner());
-    id.and_then(|id| r.by_browser.get(&id).cloned()).or_else(|| r.pending.clone())
+    match id {
+        Some(id) if r.others.contains(&id) => None,
+        Some(id) => r.by_browser.get(&id).cloned().or_else(|| r.pending.clone()),
+        None => r.pending.clone(),
+    }
 }
 
 /// How starting went: once tried, the answer stays.
@@ -88,6 +108,13 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
             READY.store(true, Ordering::SeqCst);
+        }
+
+        // Another Cosmo started with the same profile folder: it gets no
+        // Chromium (its pages stay off) and this one opens nothing for it.
+        // Left to Chromium, a browser window of its own would open here.
+        fn on_already_running_app_relaunch(&self, _command_line: Option<&mut CommandLine>, _current_directory: Option<&CefString>) -> ::std::os::raw::c_int {
+            1
         }
 
         fn on_schedule_message_pump_work(&self, delay_ms: i64) {
@@ -149,9 +176,12 @@ pub const HELPER_KINDS: [&str; 5] = ["", " (Alerts)", " (GPU)", " (Plugin)", " (
 #[cfg(target_os = "macos")]
 fn files() -> Option<Files> {
     let exe = exe_dir()?;
-    // Cosmo.app/Contents/MacOS → Contents/Frameworks; else the debug layout.
-    let bundled = exe.join("../Frameworks");
-    let dir = if bundled.join(FRAMEWORK).exists() { bundled } else { dev_layout(&exe)? };
+    // Cosmo.app/Contents/MacOS → Contents/Frameworks (a build run from
+    // target/ runs from such a bundle too, see `run_from_dev_bundle`).
+    let dir = exe.join("../Frameworks");
+    if !dir.join(FRAMEWORK).exists() {
+        return None;
+    }
     let helper = dir.join(format!("{HELPER}.app/Contents/MacOS/{HELPER}"));
     helper.exists().then(|| Files { framework: dir.join(FRAMEWORK), helper })
 }
@@ -170,52 +200,126 @@ fn files() -> Option<Files> {
         .map(|dir| Files { helper: dir.join(helper), dir })
 }
 
-/// macOS debug builds: `target/<profile>/cef-mac/` laid out like
-/// `Contents/Frameworks` (made, or brought up to date, here).
+/// The app bundle a macOS build run from `target/` (`cargo run`, `cargo
+/// build --release`) runs from: `target/<profile>/Cosmo Dev.app`.
+///
+/// Chromium's helpers find the app by its bundle (the bundle around their
+/// own names the app's process): run outside one, every helper quits as it
+/// starts and Chromium starts it again, without end (a full CPU core, and
+/// no page ever loads). So such a build lays the bundle out (the program
+/// linked in, Chromium's framework and helpers beside it, as in Cosmo.app)
+/// and starts itself again from it, with the same arguments. Call first
+/// thing in `main`, before any thread starts. Without Chromium's files
+/// (built without CEF) or with the bundle not made, it carries on as it is
+/// and web views stay off.
 #[cfg(target_os = "macos")]
-fn dev_layout(exe: &Path) -> Option<PathBuf> {
-    let cef_dir = option_env!("COSMO_CEF_DIR")?;
-    let helper_bin = exe.join("cosmo-web-helper");
-    let dir = exe.join("cef-mac");
-    let made = (|| -> std::io::Result<()> {
-        std::fs::create_dir_all(&dir)?;
-        let fw = dir.join(FRAMEWORK);
-        if !fw.exists() {
-            // CEF's own layout (packaging/cef/fetch) has it in Release/; the
-            // cef crate's download moves Release/'s contents up.
-            let release = Path::new(cef_dir).join("Release").join(FRAMEWORK);
-            let target = if release.exists() { release } else { Path::new(cef_dir).join(FRAMEWORK) };
-            std::os::unix::fs::symlink(target, &fw)?;
+pub fn run_from_dev_bundle() {
+    use std::os::unix::process::CommandExt;
+    const AGAIN: &str = "COSMO_DEV_BUNDLE";
+    let Some(cef_dir) = option_env!("COSMO_CEF_DIR") else { return };
+    let Ok(exe) = std::env::current_exe() else { return };
+    // In a bundle already (Cosmo.app, or this one), or started from it once.
+    if exe.parent().is_some_and(|d| d.ends_with("Contents/MacOS")) || std::env::var_os(AGAIN).is_some() {
+        return;
+    }
+    match dev_bundle(&exe, Path::new(cef_dir)) {
+        Ok(program) => {
+            let err = std::process::Command::new(program).args(std::env::args_os().skip(1)).env(AGAIN, "1").exec();
+            cosmo_core::store::log_warn(&format!("web: could not start from the dev bundle: {err}"));
         }
-        for kind in HELPER_KINDS {
-            let name = format!("{HELPER}{kind}");
-            let contents = dir.join(format!("{name}.app/Contents"));
-            std::fs::create_dir_all(contents.join("MacOS"))?;
-            std::fs::write(contents.join("Info.plist"), helper_plist(&name, "dev.cosmo.desktop.dev"))?;
-            let bin = contents.join("MacOS").join(&name);
-            // A fresh copy when the helper was rebuilt.
-            let stale = match (std::fs::metadata(&helper_bin), std::fs::metadata(&bin)) {
-                (Ok(a), Ok(b)) => a.modified()? > b.modified()? || a.len() != b.len(),
-                (Ok(_), Err(_)) => true,
-                _ => false,
-            };
-            if stale {
-                std::fs::copy(&helper_bin, &bin)?;
-            }
-        }
-        Ok(())
-    })();
-    match made {
-        Ok(()) => Some(dir),
-        Err(e) => {
-            cosmo_core::store::log_warn(&format!("web: no CEF layout in {}: {e}", dir.display()));
-            None
-        }
+        Err(e) => cosmo_core::store::log_warn(&format!("web: no dev bundle: {e}")),
     }
 }
 
-/// The `Info.plist` of a helper bundle (`packaging/package` writes the same
-/// for Cosmo.app).
+/// Lay out (or bring up to date) `Cosmo Dev.app` beside `exe`; its program.
+#[cfg(target_os = "macos")]
+fn dev_bundle(exe: &Path, cef_dir: &Path) -> std::io::Result<PathBuf> {
+    const ID: &str = "dev.cosmo.desktop.dev";
+    let dir = exe.parent().ok_or_else(|| std::io::Error::other("no folder"))?;
+    let name = exe.file_name().ok_or_else(|| std::io::Error::other("no name"))?;
+    let contents = dir.join("Cosmo Dev.app/Contents");
+    let frameworks = contents.join("Frameworks");
+    std::fs::create_dir_all(contents.join("MacOS"))?;
+    std::fs::create_dir_all(&frameworks)?;
+    write_if_changed(&contents.join("Info.plist"), &app_plist(&name.to_string_lossy(), ID))?;
+    let program = contents.join("MacOS").join(name);
+    link_fresh(exe, &program)?;
+    let fw = frameworks.join(FRAMEWORK);
+    if std::fs::symlink_metadata(&fw).is_err() {
+        // CEF's own layout (packaging/cef/fetch) has it in Release/; the
+        // cef crate's download moves Release/'s contents up.
+        let release = cef_dir.join("Release").join(FRAMEWORK);
+        std::os::unix::fs::symlink(if release.exists() { release } else { cef_dir.join(FRAMEWORK) }, &fw)?;
+    }
+    let helper_bin = dir.join("cosmo-web-helper");
+    for kind in HELPER_KINDS {
+        let helper = format!("{HELPER}{kind}");
+        let hc = frameworks.join(format!("{helper}.app/Contents"));
+        std::fs::create_dir_all(hc.join("MacOS"))?;
+        write_if_changed(&hc.join("Info.plist"), &helper_plist(&helper, ID))?;
+        if helper_bin.exists() {
+            link_fresh(&helper_bin, &hc.join("MacOS").join(&helper))?;
+        }
+    }
+    Ok(program)
+}
+
+/// `to` the same file as `from` (a hard link, else a copy) unless it is.
+#[cfg(target_os = "macos")]
+fn link_fresh(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::MetadataExt;
+    let a = std::fs::metadata(from)?;
+    if let Ok(b) = std::fs::metadata(to)
+        && ((a.dev(), a.ino()) == (b.dev(), b.ino()) || (a.len() == b.len() && a.modified()? <= b.modified()?))
+    {
+        return Ok(());
+    }
+    let _ = std::fs::remove_file(to);
+    std::fs::hard_link(from, to).or_else(|_| std::fs::copy(from, to).map(|_| ()))
+}
+
+#[cfg(target_os = "macos")]
+fn write_if_changed(path: &Path, text: &str) -> std::io::Result<()> {
+    if std::fs::read_to_string(path).is_ok_and(|t| t == text) {
+        return Ok(());
+    }
+    std::fs::write(path, text)
+}
+
+/// The dev bundle's `Info.plist`: as Cosmo.app's (packaging/macos/Info.plist)
+/// where it matters to a run (the screen's resolution, the permission
+/// prompts a tool in a terminal causes), under its own id.
+#[cfg(target_os = "macos")]
+fn app_plist(program: &str, id: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>Cosmo Dev</string>
+  <key>CFBundleExecutable</key><string>{program}</string>
+  <key>CFBundleIdentifier</key><string>{id}</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>Cosmo Dev</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>{version}</string>
+  <key>CFBundleVersion</key><string>{version}</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSMicrophoneUsageDescription</key><string>A tool you started in a Cosmo terminal wants to record audio, for example to take voice input.</string>
+  <key>NSCameraUsageDescription</key><string>A tool you started in a Cosmo terminal wants to use the camera.</string>
+  <key>NSAppleEventsUsageDescription</key><string>A tool you started in a Cosmo terminal wants to control another app with Apple Events (AppleScript).</string>
+</dict>
+</plist>
+"#,
+        version = env!("CARGO_PKG_VERSION"),
+    )
+}
+
+/// The `Info.plist` of a helper bundle (`packaging/cef/mac-helpers` writes
+/// the same for Cosmo.app).
 #[cfg(target_os = "macos")]
 pub fn helper_plist(name: &str, app_id: &str) -> String {
     let id = name.trim_start_matches(HELPER).trim().trim_matches(['(', ')']).to_lowercase();
@@ -271,7 +375,7 @@ fn start_now() -> anyhow::Result<()> {
     }
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
 
-    let dir = cosmo_core::config::AppConfig::dir().join("web");
+    let dir = cosmo_core::config::AppConfig::dir().join(if from_target() { "web-dev" } else { "web" });
     let _ = std::fs::create_dir_all(&dir);
     let s = |p: &Path| CefString::from(p.to_string_lossy().as_ref());
     let mut settings = Settings {
@@ -324,6 +428,14 @@ fn start_now() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// A build run from cargo's `target/` (cargo marks the folder with
+/// `CACHEDIR.TAG`): its Chromium profile is its own, so it runs beside an
+/// installed Cosmo (one profile is for one app at a time) and their
+/// sign-ins stay apart.
+fn from_target() -> bool {
+    std::env::current_exe().is_ok_and(|exe| exe.ancestors().skip(1).take(6).any(|d| d.join("CACHEDIR.TAG").is_file()))
+}
+
 /// The app's language for Chromium's own texts (a context menu, a form's
 /// messages): the one the app shows.
 fn sys_locale() -> Option<String> {
@@ -365,16 +477,24 @@ pub fn ensure_pump(cx: &mut gpui_kit::App) {
     let timers = cx.background_executor().clone();
     cx.spawn(async move |cx| {
         let mut cx = cx.clone();
-        let most = Duration::from_millis(33);
         let mut due = Some(Instant::now());
         loop {
+            // CEF asks for its work when it has some; the timer is the
+            // fallback it wants (30 times a second) while browsers live.
+            // With none, a rare one is enough.
+            let most = if LIVE.load(Ordering::SeqCst) > 0 { Duration::from_millis(33) } else { Duration::from_secs(2) };
             let wait = due.map_or(most, |d| d.saturating_duration_since(Instant::now())).min(most);
             futures::select_biased! {
                 ask = rx.next() => {
                     let Some(ms) = ask else { return };
-                    let at = Instant::now() + Duration::from_millis(ms.max(0) as u64);
+                    // All asks waiting now in one go: the soonest counts.
+                    let mut soonest = ms.max(0);
+                    while let Ok(more) = rx.try_recv() {
+                        soonest = soonest.min(more.max(0));
+                    }
+                    let at = Instant::now() + Duration::from_millis(soonest as u64);
                     due = Some(due.map_or(at, |d| d.min(at)));
-                    if ms > 0 {
+                    if soonest > 0 {
                         continue;
                     }
                 }
@@ -397,12 +517,33 @@ pub fn ensure_pump(cx: &mut gpui_kit::App) {
 /// the app.
 pub fn on_quit() {
     if STARTED.get().is_some_and(Result::is_ok) {
+        let done = Arc::new(AtomicBool::new(false));
         if let Some(cookies) = cef::cookie_manager_get_global_manager(None) {
             use cef::ImplCookieManager;
-            cookies.flush_store(None);
+            let mut callback = Flushed::new(done.clone());
+            cookies.flush_store(Some(&mut callback));
+        } else {
+            done.store(true, Ordering::SeqCst);
         }
-        for _ in 0..10 {
+        // Written on Chromium's own thread: its loop runs until it says so
+        // (a second at most).
+        let until = Instant::now() + Duration::from_secs(1);
+        while !done.load(Ordering::SeqCst) && Instant::now() < until {
             do_message_loop_work();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        do_message_loop_work();
+    }
+}
+
+wrap_completion_callback! {
+    struct Flushed {
+        done: Arc<AtomicBool>,
+    }
+
+    impl CompletionCallback {
+        fn on_complete(&self) {
+            self.done.store(true, Ordering::SeqCst);
         }
     }
 }
