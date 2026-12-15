@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# Lays out Chromium's helper apps in a macOS bundle's Frameworks folder:
+# `Cosmo Helper.app`, `Cosmo Helper (GPU).app`, … each holding a copy of
+# cosmo-web-helper under the bundle's name (Chromium starts them by these
+# names). `ui::web_engine::helper_plist` writes the same Info.plist for debug
+# builds run from target/.
+#
+#   bash packaging/cef/mac-helpers <Contents/Frameworks> <cosmo-web-helper> <app bundle id> <version>
+set -euo pipefail
+dir=$1 helper=$2 app_id=$3 version=$4
+for kind in "" " (Alerts)" " (GPU)" " (Plugin)" " (Renderer)"; do
+  name="Cosmo Helper$kind"
+  suffix=$(printf '%s' "$kind" | tr -d ' ()' | tr '[:upper:]' '[:lower:]')
+  id="$app_id.helper${suffix:+.$suffix}"
+  contents="$dir/$name.app/Contents"
+  rm -rf "$dir/$name.app"
+  mkdir -p "$contents/MacOS"
+  cp "$helper" "$contents/MacOS/$name"
+  cat > "$contents/Info.plist" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleDisplayName</key><string>$name</string>
+  <key>CFBundleExecutable</key><string>$name</string>
+  <key>CFBundleIdentifier</key><string>$id</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleName</key><string>$name</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
+  <key>CFBundleVersion</key><string>$version</string>
+  <key>LSEnvironment</key><dict><key>MallocNanoZone</key><string>0</string></dict>
+  <key>LSFileQuarantineEnabled</key><true/>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSUIElement</key><string>1</string>
+  <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
+</dict>
+</plist>
+EOF
+done

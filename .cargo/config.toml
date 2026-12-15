@@ -1,0 +1,8 @@
+# Chromium (CEF) for a plain `cargo build`: the `cef` crate's build script
+# downloads the CEF build it needs into .cef/ (once), from Cosmo's own GitHub
+# release rather than CEF's CDN, checking its SHA-1. A CEF_PATH already set
+# (packaging/cef/fetch, CI, packaging/package) wins over these.
+# See docs/development.md, "Chromium (CEF)".
+[env]
+CEF_PATH = { value = ".cef", relative = true }
+CEF_DOWNLOAD_URL = "https://github.com/cosmoloom-ai/cosmo/releases/download/cef-158.0.7"

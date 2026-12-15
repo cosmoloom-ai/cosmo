@@ -13,6 +13,7 @@ path = "src/main.rs"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+ureq.workspace = true
 cosmo-core.workspace = true
 gpui-kit.workspace = true
 # The UI scripts runtime (QuickJS + GPUI elements), no web view.
@@ -36,15 +37,26 @@ futures = "0.3"
 # version, already in the lock file).
 raw-window-handle = "0.6"
 
-# The screens canvas: the platform's own web view inside the window
-# (WebView2 on Windows, WKWebView on macOS). Linux has none that fits a
-# GPUI window (WebKitGTK needs GTK), so the canvas opens in a browser there.
-[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-wry = { version = "0.58", default-features = false }
+# Web pages inside the window (the screens canvas, the browser tab):
+# Chromium through CEF on every platform. The CEF build comes from Cosmo's
+# own GitHub release (packaging/cef: `CEF_PATH`), not from the build script.
+cef = "=158.1.1"
+# Only for the folder its build script found CEF in (DEP_CEF_DLL_WRAPPER_CEF_DIR, build.rs).
+cef-dll-sys = "=158.1.1"
+
+# CEF asks the app's NSApplication about the event it is handling; GPUI's
+# application class is taught to answer (`ui::web_engine::mac`).
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
 
 # Notice sounds from memory (winmm's PlaySound) and own files through MCI.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Media_Audio", "Win32_Media_Multimedia"] }
+windows-sys = { workspace = true, features = ["Win32_Media_Audio", "Win32_Media_Multimedia", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse"] }
+
+# The web view's X11 child window is moved and shown through X11 (GPUI's
+# own version of x11rb, already in the lock file).
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = "0.13"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"

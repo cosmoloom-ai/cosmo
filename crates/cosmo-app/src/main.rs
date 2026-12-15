@@ -121,6 +121,14 @@ fn main() {
     // macOS/Linux launchers give a bare PATH: take the login shell's, so
     // agent CLIs (Homebrew, npm, nvm…) are found. Before any thread starts.
     cosmo_core::shells::import_login_shell_path();
+    // Linux, COSMO_X11 set: the window goes through X11 (XWayland on a
+    // Wayland desktop), where Chromium's web views have a window to sit in
+    // (`ui::web_engine::wayland`). GPUI takes Wayland whenever it is set.
+    #[cfg(target_os = "linux")]
+    if std::env::var_os("COSMO_X11").is_some() && std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) {
+        // SAFETY: no other thread is running yet.
+        unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
+    }
     log_panics();
     gpui_kit::application().with_assets(assets::AppAssets).run(|cx| {
         cosmo_core::perf::mark_ui_thread();

@@ -1,7 +1,11 @@
-//! A native web view inside a GPUI window: WebView2 on Windows, WKWebView
-//! on macOS (through `wry`), placed as a child of the window over an area a
-//! page lays out. Linux has no web view that fits a GPUI window, so
-//! [`supported`] is false there and callers show something else.
+//! A web page inside a GPUI window: Chromium (CEF, [`web_engine`]) on every
+//! platform, its native view placed as a child of the window over an area a
+//! page lays out (an NSView on macOS, a child HWND on Windows, an X11 child
+//! window on Linux). A Linux Wayland session has no child windows: there
+//! Chromium draws off-screen and the area paints its picture ([`web_osr`];
+//! the rest of this module's hiding is for native views only). Where
+//! Chromium cannot run ([`supported`] is false: the headless tests, a copy
+//! without it) callers show something else.
 //!
 //! A native view is always drawn above GPUI's content, so it must not show
 //! while anything is meant to be on top of it: each window's root decides
@@ -16,18 +20,19 @@
 //! feature tip, the pet — tell where they are ([`note_float`]) and a web
 //! view under them gives up that strip, so they stay visible.
 
+use super::{web_engine, web_osr};
 use gpui_kit::*;
 use std::rc::{Rc, Weak};
 
-/// Whether this platform can embed a web view (not in the headless UI
-/// tests, which have no real window to put one in).
-pub const fn supported() -> bool {
-    cfg!(any(windows, target_os = "macos")) && !cfg!(test)
+/// Whether a web view can be made here (not in the headless UI tests,
+/// which have no real window to put one in).
+pub fn supported() -> bool {
+    web_engine::available()
 }
 
 /// What a web view loads: a page from the `cosmo://localhost/` scheme,
 /// whose files `serve` returns (body and content type; `None` is 404).
-pub type Serve = Box<dyn Fn(&str) -> Option<(Vec<u8>, &'static str)> + Send + Sync>;
+pub use web_engine::Serve;
 
 /// The web views of the app, to hide them when they may not show.
 #[derive(Default)]
@@ -110,6 +115,7 @@ fn covered() -> bool {
 pub fn begin_frame(allowed: bool, window: &Window, cx: &mut App) {
     let id = window.window_handle().window_id();
     DRAWING.with(|d| d.set(Some(id)));
+    SCALE.with(|s| s.set(window.scale_factor()));
     COVERED.with(|c| c.set(false));
     COVERS.with(|c| c.set((0, c.get().0)));
     MENUS.with(|m| m.borrow_mut().clear());
@@ -189,8 +195,11 @@ fn clear_of_one(area: Bounds<Pixels>, t: Bounds<Pixels>) -> Bounds<Pixels> {
 }
 
 pub struct WebPane {
-    #[cfg(any(windows, target_os = "macos"))]
-    view: wry::WebView,
+    browser: cef::Browser,
+    /// The browser's own native view (an NSView, HWND or X11 window).
+    view: native::Handle,
+    /// The window's view it is a child of.
+    parent: native::Handle,
     shown: std::cell::Cell<bool>,
     /// The window it was last placed in, and whether it was this frame.
     window: std::cell::Cell<Option<WindowId>>,
@@ -198,98 +207,411 @@ pub struct WebPane {
     /// Where the page laid it out, and where it is now (clear of floats).
     area: std::cell::Cell<Option<Bounds<Pixels>>>,
     bounds: std::cell::Cell<Option<Bounds<Pixels>>>,
+    /// Drawn off-screen into the area instead ([`web_osr`]): no native view.
+    osr: Option<web_osr::OffScreen>,
 }
 
 /// The window a web view goes into, taken while the window is at hand
-/// ([`parent_of`]) and used after: making a WebView2 runs the Windows message
-/// loop until it is ready, so it must happen outside any GPUI update (the
-/// app is borrowed there and the loop calls back into it).
+/// ([`parent_of`]) and used after: starting Chromium runs its loop until it
+/// is up, so the first web view must be made outside any GPUI update (the
+/// app is borrowed there).
 #[derive(Clone, Copy)]
 pub struct Parent(raw_window_handle::RawWindowHandle);
-
-impl raw_window_handle::HasWindowHandle for Parent {
-    fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, raw_window_handle::HandleError> {
-        // SAFETY: the handle is the GPUI window's own, and the web view is
-        // made while that window is open (right after it was taken).
-        Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(self.0) })
-    }
-}
 
 /// The parent handle of `window`.
 pub fn parent_of(window: &Window) -> Option<Parent> {
     raw_window_handle::HasWindowHandle::window_handle(window).ok().map(|h| Parent(h.as_raw()))
 }
 
+/// What happens in a browsing web view ([`WebPane::browse`]); comes on the
+/// app's main thread, inside Chromium's loop: only pass it on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum WebEvent {
+    /// A page started loading (its address).
+    Started(String),
+    /// A page finished loading.
+    Finished(String),
+    Title(String),
+    /// A link the web view does not load (not a web page): the system opens it.
+    External(String),
+    /// A page asked for a new window with this address.
+    Popup(String),
+    /// The page's icon is at this address.
+    Icon(String),
+}
+
+/// Whether the browser pane loads `url` itself: web pages and `about:`.
+pub fn web_page(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("about:")
+}
+
+/// Whether an app page (the screens canvas) may go to `url`: only its own.
+fn own_page(url: &str) -> bool {
+    url.trim().to_ascii_lowercase().starts_with(&format!("{}://localhost", web_engine::SCHEME))
+}
+
+type OnEvent = std::sync::Arc<dyn Fn(WebEvent) + Send + Sync>;
+
+/// What a web view is for: the app's own page (no web pages, nothing to
+/// report but links out) or browsing the web.
+#[derive(Clone)]
+struct Mode {
+    browse: bool,
+    on: OnEvent,
+    /// Where the app's own pages post (`window.ipc.postMessage`).
+    ipc: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
+    /// Drawn off-screen: what it paints goes here ([`web_osr`]).
+    surface: Option<std::sync::Arc<web_osr::Surface>>,
+}
+
+impl Mode {
+    fn allows(&self, url: &str) -> bool {
+        if self.browse { web_page(url) } else { own_page(url) }
+    }
+}
+
+/// Chromium's callbacks for a web view (on the app's main thread).
+mod handlers {
+    use super::{Mode, WebEvent, web_engine, web_page};
+    use cef::*;
+
+    wrap_client! {
+        pub struct PaneClient {
+            mode: Mode,
+        }
+
+        impl Client {
+            fn life_span_handler(&self) -> Option<cef::LifeSpanHandler> {
+                Some(LifeSpan::new(self.mode.clone()))
+            }
+
+            fn request_handler(&self) -> Option<cef::RequestHandler> {
+                Some(Requests::new(self.mode.clone()))
+            }
+
+            fn display_handler(&self) -> Option<cef::DisplayHandler> {
+                (self.mode.browse || self.mode.surface.is_some()).then(|| Display::new(self.mode.clone()))
+            }
+
+            fn render_handler(&self) -> Option<cef::RenderHandler> {
+                self.mode.surface.clone().map(super::web_osr::OffScreenRender::new)
+            }
+
+            fn load_handler(&self) -> Option<cef::LoadHandler> {
+                self.mode.browse.then(|| Loads::new(self.mode.clone()))
+            }
+        }
+    }
+
+    fn text(s: Option<&cef::CefString>) -> String {
+        s.map(ToString::to_string).unwrap_or_default()
+    }
+
+    fn frame_url(frame: &cef::Frame) -> String {
+        use cef::ImplFrame;
+        cef::CefString::from(&frame.url()).to_string()
+    }
+
+    fn is_main(frame: Option<&mut cef::Frame>) -> Option<cef::Frame> {
+        use cef::ImplFrame;
+        frame.filter(|f| f.is_main() == 1).map(|f| f.clone())
+    }
+
+    wrap_life_span_handler! {
+        struct LifeSpan {
+            mode: Mode,
+        }
+
+        impl LifeSpanHandler {
+            // No new windows: a page asking for one says where to (the browser
+            // pane loads it in place, the app opens it).
+            fn on_before_popup(
+                &self,
+                _browser: Option<&mut cef::Browser>,
+                _frame: Option<&mut cef::Frame>,
+                _popup_id: ::std::os::raw::c_int,
+                target_url: Option<&cef::CefString>,
+                _target_frame_name: Option<&cef::CefString>,
+                _target_disposition: cef::WindowOpenDisposition,
+                _user_gesture: ::std::os::raw::c_int,
+                _popup_features: Option<&cef::PopupFeatures>,
+                _window_info: Option<&mut cef::WindowInfo>,
+                _client: Option<&mut Option<cef::Client>>,
+                _settings: Option<&mut cef::BrowserSettings>,
+                _extra_info: Option<&mut Option<cef::DictionaryValue>>,
+                _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
+            ) -> ::std::os::raw::c_int {
+                let url = text(target_url);
+                (self.mode.on)(if self.mode.browse && web_page(&url) { WebEvent::Popup(url) } else { WebEvent::External(url) });
+                1
+            }
+
+            fn on_before_close(&self, browser: Option<&mut cef::Browser>) {
+                use cef::ImplBrowser;
+                if let Some(b) = browser {
+                    web_engine::route_gone(b.identifier());
+                }
+            }
+        }
+    }
+
+    wrap_request_handler! {
+        struct Requests {
+            mode: Mode,
+        }
+
+        impl RequestHandler {
+            // Only what the view is for loads in it; any other link goes to the
+            // system (`mailto:`, an app's scheme, a web page from the canvas).
+            fn on_before_browse(
+                &self,
+                _browser: Option<&mut cef::Browser>,
+                frame: Option<&mut cef::Frame>,
+                request: Option<&mut cef::Request>,
+                _user_gesture: ::std::os::raw::c_int,
+                _is_redirect: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int {
+                use cef::ImplRequest;
+                let Some(request) = request else { return 0 };
+                let url = cef::CefString::from(&request.url()).to_string();
+                if self.mode.allows(&url) || is_main(frame).is_none() {
+                    return 0;
+                }
+                (self.mode.on)(WebEvent::External(url));
+                1
+            }
+        }
+    }
+
+    wrap_display_handler! {
+        struct Display {
+            mode: Mode,
+        }
+
+        impl DisplayHandler {
+            fn on_title_change(&self, _browser: Option<&mut cef::Browser>, title: Option<&cef::CefString>) {
+                (self.mode.on)(WebEvent::Title(text(title)));
+            }
+
+            // Off-screen pages say which pointer to show; the app shows it.
+            fn on_cursor_change(
+                &self,
+                _browser: Option<&mut cef::Browser>,
+                _cursor: *mut u8,
+                type_: cef::CursorType,
+                _custom_cursor_info: Option<&cef::CursorInfo>,
+            ) -> ::std::os::raw::c_int {
+                match &self.mode.surface {
+                    Some(surface) => {
+                        surface.set_cursor(type_);
+                        1
+                    }
+                    None => 0,
+                }
+            }
+
+            // A page's console line that starts with the mark is a message
+            // to the app (`window.ipc.postMessage`, see `web_engine`).
+            fn on_console_message(
+                &self,
+                _browser: Option<&mut cef::Browser>,
+                _level: cef::LogSeverity,
+                message: Option<&cef::CefString>,
+                _source: Option<&cef::CefString>,
+                _line: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int {
+                let Some(ipc) = &self.mode.ipc else { return 0 };
+                let message = text(message);
+                match message.strip_prefix(web_engine::IPC_MARK) {
+                    Some(body) => {
+                        ipc(body.to_string());
+                        1
+                    }
+                    None => 0,
+                }
+            }
+
+            fn on_favicon_urlchange(&self, _browser: Option<&mut cef::Browser>, icon_urls: Option<&mut cef::CefStringList>) {
+                let first = icon_urls.and_then(|l| l.clone().into_iter().next()).filter(|u| web_page(u));
+                if let Some(url) = first {
+                    (self.mode.on)(WebEvent::Icon(url));
+                }
+            }
+        }
+    }
+
+    wrap_load_handler! {
+        struct Loads {
+            mode: Mode,
+        }
+
+        impl LoadHandler {
+            fn on_load_start(&self, _browser: Option<&mut cef::Browser>, frame: Option<&mut cef::Frame>, _transition_type: cef::TransitionType) {
+                if let Some(f) = is_main(frame) {
+                    (self.mode.on)(WebEvent::Started(frame_url(&f)));
+                }
+            }
+
+            fn on_load_end(&self, _browser: Option<&mut cef::Browser>, frame: Option<&mut cef::Frame>, _http_status_code: ::std::os::raw::c_int) {
+                if let Some(f) = is_main(frame) {
+                    (self.mode.on)(WebEvent::Finished(frame_url(&f)));
+                }
+            }
+        }
+    }
+}
+
+use handlers::PaneClient;
+
+/// `c` as CEF's ARGB colour.
+fn argb(c: Hsla) -> u32 {
+    let rgba = c.to_rgb();
+    let byte = |v: f32| u32::from((v.clamp(0., 1.) * 255.).round() as u8);
+    0xff00_0000 | byte(rgba.r) << 16 | byte(rgba.g) << 8 | byte(rgba.b)
+}
+
 impl WebPane {
     /// A web view in `parent` that loads `cosmo://localhost/<page>`;
-    /// messages the page posts (`window.ipc.postMessage`) go to `ipc`.
-    /// Starts hidden. Call outside GPUI updates (see [`Parent`]), then
-    /// [`register`](Self::register) it.
-    #[cfg(any(windows, target_os = "macos"))]
-    pub fn new(parent: Parent, page: &str, serve: Serve, ipc: impl Fn(String) + 'static, background: Hsla) -> anyhow::Result<Rc<Self>> {
-        use std::borrow::Cow;
-        use wry::http::{Response, StatusCode, header::CONTENT_TYPE};
-        let rgba = background.to_rgb();
-        let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
-        let view = wry::WebViewBuilder::new()
-            .with_custom_protocol("cosmo".into(), move |_, request| {
-                let found = serve(request.uri().path());
-                let (status, body, kind) = match found {
-                    Some((body, kind)) => (StatusCode::OK, body, kind),
-                    None => (StatusCode::NOT_FOUND, Vec::new(), "text/plain"),
-                };
-                Response::builder().status(status).header(CONTENT_TYPE, kind).body(Cow::Owned(body)).unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
-            })
-            .with_ipc_handler(move |req| ipc(req.into_body()))
-            .with_background_color((byte(rgba.r), byte(rgba.g), byte(rgba.b), 255))
-            .with_visible(false)
-            .with_url(format!("cosmo://localhost/{page}"))
-            .build_as_child(&parent)?;
-        Ok(Rc::new(Self::wrap(view)))
+    /// messages the page posts (`window.ipc.postMessage`) go to `ipc`
+    /// (on another thread). Starts hidden. Call outside GPUI updates (see
+    /// [`Parent`]), then [`register`](Self::register) it.
+    pub fn new(parent: Parent, page: &str, serve: Serve, ipc: impl Fn(String) + Send + Sync + 'static, background: Hsla) -> anyhow::Result<Rc<Self>> {
+        let route = web_engine::Route { serve: std::sync::Arc::new(serve) };
+        let on: OnEvent = std::sync::Arc::new(|ev| {
+            if let WebEvent::External(url) = ev {
+                open_outside(&url);
+            }
+        });
+        let mode = Mode { browse: false, on, ipc: Some(std::sync::Arc::new(ipc)), surface: None };
+        Self::make(parent, &format!("{}://localhost/{page}", web_engine::SCHEME), Some(argb(background)), mode, Some(route))
     }
 
-    #[cfg(not(any(windows, target_os = "macos")))]
-    pub fn new(_: Parent, _: &str, _: Serve, _: impl Fn(String) + 'static, _: Hsla) -> anyhow::Result<Rc<Self>> {
-        anyhow::bail!("no web view on this platform")
+    /// A web view in `parent` that browses the web from `url` (the browser
+    /// pane). What happens in it comes to `on` ([`WebEvent`]): pages
+    /// starting and finishing (their address), titles, icons, links to open
+    /// elsewhere. Only `http`, `https` and `about:` pages load in it; any
+    /// other link (`mailto:`, `file:`, an app's scheme) goes to `on` as
+    /// [`WebEvent::External`] and the page stays. A page asking for a new
+    /// window (`target="_blank"`) comes as [`WebEvent::Popup`]. Starts
+    /// hidden; call outside GPUI updates (see [`Parent`]), then
+    /// [`register`](Self::register) it. Pages stay white underneath, as in
+    /// any browser.
+    pub fn browse(parent: Parent, url: &str, on: impl Fn(WebEvent) + Send + Sync + 'static) -> anyhow::Result<Rc<Self>> {
+        let mode = Mode { browse: true, on: std::sync::Arc::new(on), ipc: None, surface: None };
+        Self::make(parent, url, None, mode, None)
     }
 
-    #[cfg(any(windows, target_os = "macos"))]
-    fn wrap(view: wry::WebView) -> Self {
-        Self { view, shown: Default::default(), window: Default::default(), placed: Default::default(), area: Default::default(), bounds: Default::default() }
+    fn make(parent: Parent, url: &str, background: Option<u32>, mut mode: Mode, route: Option<web_engine::Route>) -> anyhow::Result<Rc<Self>> {
+        use cef::{ImplBrowser, ImplBrowserHost};
+        web_engine::start()?;
+        let osr = web_osr::enabled().then(web_osr::OffScreen::new);
+        let info = match &osr {
+            // Off-screen: no window of its own (Wayland has none to give).
+            Some(o) => {
+                mode.surface = Some(o.surface.clone());
+                cef::WindowInfo::default().set_as_windowless(native::handle_of(parent).unwrap_or_default().cef())
+            }
+            None => {
+                let parent = native::handle_of(parent).ok_or_else(|| anyhow::anyhow!("no window to put a web view in"))?;
+                #[allow(unused_mut)]
+                let mut info = cef::WindowInfo { runtime_style: cef::RuntimeStyle::ALLOY, ..Default::default() }.set_as_child(parent.cef(), &cef::Rect { x: 0, y: 0, width: 1, height: 1 });
+                #[cfg(target_os = "macos")]
+                {
+                    info.hidden = 1;
+                }
+                info
+            }
+        };
+        let parent = native::handle_of(parent).unwrap_or_default();
+        let settings = cef::BrowserSettings {
+            background_color: background.unwrap_or(0xffff_ffff),
+            windowless_frame_rate: 60,
+            ..Default::default()
+        };
+        let mut client = PaneClient::new(mode);
+        web_engine::route_pending(route);
+        let browser = cef::browser_host_create_browser_sync(Some(&info), Some(&mut client), Some(&cef::CefString::from(url)), Some(&settings), None, None);
+        let Some(browser) = browser else {
+            web_engine::route_pending(None);
+            anyhow::bail!("Chromium could not make a page");
+        };
+        web_engine::route_made(browser.identifier());
+        let view = if osr.is_some() {
+            native::Handle::default()
+        } else {
+            let view = browser.host().map(|h| native::Handle::from_cef(h.window_handle())).filter(|h| !h.is_null()).ok_or_else(|| anyhow::anyhow!("the page has no view"))?;
+            native::show(view, false);
+            view
+        };
+        Ok(Rc::new(Self {
+            browser,
+            view,
+            parent,
+            shown: Default::default(),
+            window: Default::default(),
+            placed: Default::default(),
+            area: Default::default(),
+            bounds: Default::default(),
+            osr,
+        }))
     }
 
-    /// Let the root hide it when it may not show ([`begin_frame`]).
+    /// Let the root hide it when it may not show ([`begin_frame`]), and keep
+    /// Chromium's loop going.
     pub fn register(self: &Rc<Self>, cx: &mut App) {
+        web_engine::ensure_pump(cx);
+        if let Some(o) = &self.osr {
+            o.set_focus_handle(cx.focus_handle());
+        }
         cx.default_global::<Registry>().panes.push(Rc::downgrade(self));
     }
 
     /// The page laid the web view out at `bounds` (window coordinates) this
     /// frame: move it there and show it, if web views may show now.
-    pub fn place(&self, area: Bounds<Pixels>, cx: &App) {
+    ///
+    /// Call it in the prepaint of the area's element, and [`paint`](Self::paint)
+    /// in its paint.
+    pub fn place(&self, area: Bounds<Pixels>, window: &mut Window, cx: &App) {
         let (allowed, floats) = registry(cx);
         if let Some(id) = DRAWING.with(std::cell::Cell::get) {
             self.window.set(Some(id));
         }
         self.placed.set(true);
         self.area.set(Some(area));
+        if let Some(o) = &self.osr {
+            // Part of the frame: whatever is drawn over it simply covers it.
+            o.place(&self.browser, area, window, cx);
+            self.show(true);
+            return;
+        }
         self.apply(&floats);
         self.show(allowed && !covered());
     }
 
+    /// Draw the page in its area (the paint of the element whose prepaint
+    /// placed it): only a page drawn off-screen needs this.
+    pub fn paint(&self, window: &mut Window, cx: &mut App) {
+        if let Some(o) = &self.osr
+            && self.placed.get()
+        {
+            o.paint(&self.browser, window, cx);
+        }
+    }
+
     /// Move it to its area, clear of the floating things.
     fn apply(&self, floats: &[Bounds<Pixels>]) {
+        if self.osr.is_some() {
+            return;
+        }
         let Some(area) = self.area.get() else { return };
         let bounds = clear_of(area, floats);
         if self.bounds.get() != Some(bounds) {
             self.bounds.set(Some(bounds));
-            #[cfg(any(windows, target_os = "macos"))]
-            {
-                use wry::dpi::{LogicalPosition, LogicalSize};
-                let rect = wry::Rect {
-                    position: LogicalPosition::new(f64::from(f32::from(bounds.origin.x)), f64::from(f32::from(bounds.origin.y))).into(),
-                    size: LogicalSize::new(f64::from(f32::from(bounds.size.width)), f64::from(f32::from(bounds.size.height))).into(),
-                };
-                let _ = self.view.set_bounds(rect);
+            native::place(self.view, self.parent, bounds, SCALE.with(std::cell::Cell::get));
+            use cef::{ImplBrowser, ImplBrowserHost};
+            if let Some(host) = self.browser.host() {
+                host.was_resized();
             }
         }
     }
@@ -300,12 +622,22 @@ impl WebPane {
             return;
         }
         self.shown.set(on);
-        #[cfg(any(windows, target_os = "macos"))]
-        {
-            let _ = self.view.set_visible(on);
+        if let Some(o) = &self.osr {
+            if !on {
+                o.reset();
+            }
+        } else {
+            native::show(self.view, on);
+        }
+        use cef::{ImplBrowser, ImplBrowserHost};
+        if let Some(host) = self.browser.host() {
+            host.was_hidden(i32::from(!on));
             if !on {
                 // Keys go back to the app once it is gone.
-                let _ = self.view.focus_parent();
+                host.set_focus(0);
+                if self.osr.is_none() {
+                    native::focus_parent(self.parent);
+                }
             }
         }
     }
@@ -314,11 +646,286 @@ impl WebPane {
     /// in them serialised as JSON (`serde_json`), never text from elsewhere
     /// spliced in as code.
     pub fn run_script(&self, js: &str) {
-        #[cfg(any(windows, target_os = "macos"))]
-        let _ = self.view.evaluate_script(js);
-        #[cfg(not(any(windows, target_os = "macos")))]
-        let _ = js;
+        use cef::{ImplBrowser, ImplFrame};
+        if let Some(frame) = self.browser.main_frame() {
+            frame.execute_java_script(Some(&cef::CefString::from(js)), Some(&cef::CefString::from("")), 0);
+        }
     }
+
+    /// Load `url` (the browser pane's address bar).
+    pub fn load(&self, url: &str) {
+        use cef::{ImplBrowser, ImplFrame};
+        if let Some(frame) = self.browser.main_frame() {
+            frame.load_url(Some(&cef::CefString::from(url)));
+        }
+    }
+
+    /// Load the page again.
+    pub fn reload(&self) {
+        use cef::ImplBrowser;
+        self.browser.reload();
+    }
+
+    /// One step back (`-1`) or forward (`1`) in the page's history.
+    pub fn go(&self, step: i32) {
+        use cef::ImplBrowser;
+        if step < 0 { self.browser.go_back() } else { self.browser.go_forward() }
+    }
+
+    /// Stop loading the page.
+    pub fn stop(&self) {
+        use cef::ImplBrowser;
+        self.browser.stop_load();
+    }
+}
+
+impl Drop for WebPane {
+    fn drop(&mut self) {
+        use cef::{ImplBrowser, ImplBrowserHost};
+        if self.osr.is_none() {
+            native::show(self.view, false);
+        }
+        if let Some(host) = self.browser.host() {
+            host.close_browser(1);
+        }
+    }
+}
+
+/// A link out of an app page: the system's browser or app opens it.
+fn open_outside(url: &str) {
+    if url.is_empty() || own_page(url) {
+        return;
+    }
+    web_engine::open_outside(url);
+}
+
+thread_local! {
+    /// The scale of the window being drawn (pixels per point), for the
+    /// platforms whose child windows are placed in pixels.
+    static SCALE: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) };
+}
+
+/// Placing, showing and focusing the browser's native view.
+mod native {
+    use gpui_kit::{Bounds, Pixels};
+
+    #[derive(Clone, Copy, PartialEq, Eq, Default)]
+    pub struct Handle(usize);
+
+    impl Handle {
+        pub fn is_null(self) -> bool {
+            self.0 == 0
+        }
+
+        #[cfg(target_os = "macos")]
+        pub fn cef(self) -> cef::sys::cef_window_handle_t {
+            self.0 as _
+        }
+        #[cfg(target_os = "macos")]
+        pub fn from_cef(h: cef::sys::cef_window_handle_t) -> Self {
+            Self(h as usize)
+        }
+
+        #[cfg(windows)]
+        pub fn cef(self) -> cef::sys::cef_window_handle_t {
+            cef::sys::HWND(self.0 as _)
+        }
+        #[cfg(windows)]
+        pub fn from_cef(h: cef::sys::cef_window_handle_t) -> Self {
+            Self(h.0 as usize)
+        }
+
+        #[cfg(target_os = "linux")]
+        pub fn cef(self) -> cef::sys::cef_window_handle_t {
+            self.0 as _
+        }
+        #[cfg(target_os = "linux")]
+        pub fn from_cef(h: cef::sys::cef_window_handle_t) -> Self {
+            Self(h as usize)
+        }
+    }
+
+    /// The native parent of a GPUI window.
+    pub fn handle_of(parent: super::Parent) -> Option<Handle> {
+        use raw_window_handle::RawWindowHandle as R;
+        let h = match parent.0 {
+            #[cfg(target_os = "macos")]
+            R::AppKit(h) => h.ns_view.as_ptr() as usize,
+            #[cfg(windows)]
+            R::Win32(h) => h.hwnd.get() as usize,
+            #[cfg(target_os = "linux")]
+            R::Xcb(h) => h.window.get() as usize,
+            #[cfg(target_os = "linux")]
+            R::Xlib(h) => h.window as usize,
+            _ => return None,
+        };
+        (h != 0).then_some(Handle(h))
+    }
+
+    #[cfg(target_os = "macos")]
+    mod mac {
+        use objc2::encode::{Encode, Encoding};
+        use objc2::msg_send;
+        use objc2::runtime::{AnyObject, Bool};
+
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct Point {
+            pub x: f64,
+            pub y: f64,
+        }
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct Size {
+            pub width: f64,
+            pub height: f64,
+        }
+        #[repr(C)]
+        #[derive(Clone, Copy)]
+        pub struct Rect {
+            pub origin: Point,
+            pub size: Size,
+        }
+        // SAFETY: laid out as CoreGraphics' CGPoint, CGSize and CGRect.
+        unsafe impl Encode for Point {
+            const ENCODING: Encoding = Encoding::Struct("CGPoint", &[f64::ENCODING, f64::ENCODING]);
+        }
+        unsafe impl Encode for Size {
+            const ENCODING: Encoding = Encoding::Struct("CGSize", &[f64::ENCODING, f64::ENCODING]);
+        }
+        unsafe impl Encode for Rect {
+            const ENCODING: Encoding = Encoding::Struct("CGRect", &[Point::ENCODING, Size::ENCODING]);
+        }
+
+        pub fn obj(h: super::Handle) -> *mut AnyObject {
+            h.0 as *mut AnyObject
+        }
+
+        pub fn flipped(view: *mut AnyObject) -> bool {
+            // SAFETY: a live NSView.
+            let f: Bool = unsafe { msg_send![view, isFlipped] };
+            f.as_bool()
+        }
+
+        pub fn bounds(view: *mut AnyObject) -> Rect {
+            // SAFETY: a live NSView.
+            unsafe { msg_send![view, bounds] }
+        }
+
+        pub fn set_frame(view: *mut AnyObject, r: Rect) {
+            // SAFETY: a live NSView.
+            unsafe {
+                let _: () = msg_send![view, setFrame: r];
+            }
+        }
+
+        pub fn set_hidden(view: *mut AnyObject, hidden: bool) {
+            // SAFETY: a live NSView.
+            unsafe {
+                let _: () = msg_send![view, setHidden: Bool::new(hidden)];
+            }
+        }
+
+        pub fn focus(view: *mut AnyObject) {
+            // SAFETY: a live NSView; its window may be gone (nil).
+            unsafe {
+                let window: *mut AnyObject = msg_send![view, window];
+                if !window.is_null() {
+                    let _: Bool = msg_send![window, makeFirstResponder: view];
+                }
+            }
+        }
+    }
+
+    /// Put `view` at `b` (points, window coordinates from the top left).
+    #[cfg(target_os = "macos")]
+    pub fn place(view: Handle, parent: Handle, b: Bounds<Pixels>, _scale: f32) {
+        let (x, y, w, h) = (f64::from(f32::from(b.origin.x)), f64::from(f32::from(b.origin.y)), f64::from(f32::from(b.size.width)), f64::from(f32::from(b.size.height)));
+        let p = mac::obj(parent);
+        let y = if mac::flipped(p) { y } else { mac::bounds(p).size.height - y - h };
+        mac::set_frame(mac::obj(view), mac::Rect { origin: mac::Point { x, y }, size: mac::Size { width: w, height: h } });
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn show(view: Handle, on: bool) {
+        mac::set_hidden(mac::obj(view), !on);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn focus_parent(parent: Handle) {
+        mac::focus(mac::obj(parent));
+    }
+
+    #[cfg(windows)]
+    pub fn place(view: Handle, _parent: Handle, b: Bounds<Pixels>, scale: f32) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
+        let px = |v: Pixels| (f32::from(v) * scale).round() as i32;
+        // SAFETY: the browser's own child window.
+        unsafe {
+            SetWindowPos(view.0 as _, std::ptr::null_mut(), px(b.origin.x), px(b.origin.y), px(b.size.width), px(b.size.height), SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn show(view: Handle, on: bool) {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOWNA, ShowWindow};
+        // SAFETY: the browser's own child window.
+        unsafe {
+            ShowWindow(view.0 as _, if on { SW_SHOWNA } else { SW_HIDE });
+        }
+    }
+
+    #[cfg(windows)]
+    pub fn focus_parent(parent: Handle) {
+        // SAFETY: the app's own window.
+        unsafe {
+            windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(parent.0 as _);
+        }
+    }
+
+    /// Linux (X11): the browser's window is moved through a connection of
+    /// our own (it is CEF's, a child of the app's window).
+    #[cfg(target_os = "linux")]
+    mod x11 {
+        use x11rb::connection::Connection;
+        use x11rb::protocol::xproto::ConnectionExt as _;
+
+        thread_local! {
+            static CONN: Option<x11rb::rust_connection::RustConnection> = x11rb::connect(None).ok().map(|(c, _)| c);
+        }
+
+        pub fn with(f: impl FnOnce(&x11rb::rust_connection::RustConnection)) {
+            CONN.with(|c| {
+                if let Some(c) = c {
+                    f(c);
+                    let _ = c.flush();
+                }
+            });
+        }
+
+        pub fn configure(c: &x11rb::rust_connection::RustConnection, window: u32, x: i32, y: i32, w: u32, h: u32) {
+            let aux = x11rb::protocol::xproto::ConfigureWindowAux::new().x(x).y(y).width(w.max(1)).height(h.max(1));
+            let _ = c.configure_window(window, &aux);
+        }
+
+        pub fn map(c: &x11rb::rust_connection::RustConnection, window: u32, on: bool) {
+            let _ = if on { c.map_window(window) } else { c.unmap_window(window) };
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn place(view: Handle, _parent: Handle, b: Bounds<Pixels>, scale: f32) {
+        let px = |v: Pixels| (f32::from(v) * scale).round() as i32;
+        x11::with(|c| x11::configure(c, view.0 as u32, px(b.origin.x), px(b.origin.y), px(b.size.width).max(1) as u32, px(b.size.height).max(1) as u32));
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn show(view: Handle, on: bool) {
+        x11::with(|c| x11::map(c, view.0 as u32, on));
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn focus_parent(_parent: Handle) {}
 }
 
 /// A colour as CSS (`hsla(…)`).
@@ -328,7 +935,18 @@ pub fn css(c: Hsla) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::clear_of;
+    use super::{clear_of, web_page};
+
+    #[test]
+    fn the_browser_loads_web_pages_only() {
+        assert!(web_page("https://example.com/a?b"));
+        assert!(web_page("HTTP://localhost:3000"));
+        assert!(web_page("about:blank"));
+        assert!(!web_page("file:///etc/passwd"));
+        assert!(!web_page("mailto:someone@example.com"));
+        assert!(!web_page("cosmo://localhost/canvas.html"));
+        assert!(!web_page("javascript:alert(1)"));
+    }
     use gpui_kit::{Bounds, point, px, size};
 
     #[test]

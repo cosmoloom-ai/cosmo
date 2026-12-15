@@ -78,6 +78,12 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: ${{ env.ZIG_VERSION }}
+      # Chromium (CEF), which cosmo-app links: the official build for this
+      # platform from Cosmo's own GitHub release, SHA-1 checked.
+      - name: Chromium
+        run: |
+          eval "$(bash packaging/cef/fetch)"
+          echo "CEF_PATH=$CEF_PATH" >> "$GITHUB_ENV"
       - name: Restore build cache
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

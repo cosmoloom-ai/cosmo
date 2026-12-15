@@ -10,8 +10,10 @@
 # Ad hoc: without the certificate an app gets an ad hoc signature (Apple
 # Silicon runs nothing unsigned) and a DMG stays unsigned.
 #
-# Nested code is signed before the bundle around it: the `cosmo` CLI in
-# Contents/MacOS first, then Cosmo.app (whose seal covers cosmo-desktop).
+# Nested code is signed before the bundle around it: Chromium in
+# Contents/Frameworks (the framework's libraries, the framework, then each
+# `Cosmo Helper*.app`, with helper-entitlements.plist), the `cosmo` CLI in
+# Contents/MacOS, then Cosmo.app (whose seal covers cosmo-desktop).
 #
 # cargo-packager calls this before each format (packaging/package sets it as
 # beforeEachPackageCommand); only the DMG step needs the app signed, so other
@@ -20,13 +22,32 @@ set -euo pipefail
 
 subject=${1:?usage: sign-app <Cosmo.app | cosmo.dmg>}
 case ${CARGO_PACKAGER_FORMAT:-dmg} in dmg) ;; *) exit 0 ;; esac
-entitlements="$(cd "$(dirname "$0")" && pwd)/entitlements.plist"
+here="$(cd "$(dirname "$0")" && pwd)"
+entitlements="$here/entitlements.plist"
+helper_entitlements="$here/helper-entitlements.plist"
 
 is_app() { [[ $subject == *.app ]]; }
 
+# Signs what is nested in the app, inside out, with `sign <args> <path>`:
+# $1 the plain signing command, $2 the same for the helpers.
+sign_nested() {
+  local plain=$1 helper=$2 fw="$subject/Contents/Frameworks" f
+  if [[ -d $fw ]]; then
+    for f in "$fw/Chromium Embedded Framework.framework/Libraries/"*.dylib; do
+      [[ -f $f ]] && $plain "$f"
+    done
+    [[ -d "$fw/Chromium Embedded Framework.framework" ]] && $plain "$fw/Chromium Embedded Framework.framework"
+    for f in "$fw/"*.app; do
+      [[ -d $f ]] && $helper "$f"
+    done
+  fi
+  $plain "$subject/Contents/MacOS/cosmo"
+}
+
 if [[ -z ${APPLE_CERTIFICATE_P12:-} ]]; then
   if is_app; then
-    codesign --force --sign - "$subject/Contents/MacOS/cosmo"
+    adhoc() { codesign --force --sign - "$1"; }
+    sign_nested adhoc adhoc
     codesign --force --sign - "$subject"
     codesign --verify --strict "$subject"
   fi
@@ -65,7 +86,9 @@ identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *[
 
 developer_id() { codesign --force --timestamp --keychain "$keychain" --sign "$identity" "$@"; }
 if is_app; then
-  developer_id --options runtime "$subject/Contents/MacOS/cosmo"
+  plain_id() { developer_id --options runtime "$1"; }
+  helper_id() { developer_id --options runtime --entitlements "$helper_entitlements" "$1"; }
+  sign_nested plain_id helper_id
   developer_id --options runtime --entitlements "$entitlements" "$subject"
 else
   developer_id "$subject"

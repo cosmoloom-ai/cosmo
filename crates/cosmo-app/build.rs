@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon/cosmo.ico");
     bundle_ui_scripts();
+    cef_paths();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         #[cfg(windows)]
         {
@@ -17,6 +18,31 @@ fn main() {
             res.set("FileDescription", "Cosmo");
             res.compile().expect("embed Windows resources");
         }
+    }
+}
+
+/// Where CEF is, for macOS debug builds to lay out its framework next to the
+/// program (`ui::web_engine`): the folder the `cef` crate's build script used
+/// (`CEF_PATH`, or the one it downloaded into, .cargo/config.toml). Linux: the
+/// program finds `libcef.so` next to itself (and the tests one folder up).
+fn cef_paths() {
+    println!("cargo:rerun-if-env-changed=CEF_PATH");
+    println!("cargo:rerun-if-env-changed=DEP_CEF_DLL_WRAPPER_CEF_DIR");
+    if let Ok(dir) = std::env::var("DEP_CEF_DLL_WRAPPER_CEF_DIR").or_else(|_| std::env::var("CEF_PATH")) {
+        println!("cargo:rustc-env=COSMO_CEF_DIR={dir}");
+    }
+    // Windows: libcef.dll loads when Chromium is first used, so a program
+    // that never uses it (the tests in target/*/deps, a copy without
+    // Chromium beside it) starts without it.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg=/DELAYLOAD:libcef.dll");
+        println!("cargo:rustc-link-lib=delayimp");
+    }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        // libcef.so beside the program (a folder install, target/), one up
+        // (cargo's test programs in target/*/deps) or in a package's
+        // lib/cosmo-desktop (bin/ beside it).
+        println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN:$ORIGIN/..:$ORIGIN/../lib/cosmo-desktop");
     }
 }
 
