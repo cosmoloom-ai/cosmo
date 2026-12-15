@@ -1826,6 +1826,8 @@
   "browser.forward": "İleri",
   "browser.reload": "Yeniden yükle",
   "browser.stop": "Durdur",
+  "browser.open_in_tab": "Bağlantıyı yeni sekmede aç",
+  "browser.inspect": "İncele",
   "browser.open_external": "Sistem tarayıcısında aç",
   "browser.empty": "Yukarıya bir adres yazın (localhost:3000, example.com) ya da Portlar panelinden bir port açın.",
   "browser.unsupported": "Bu sistemde Cosmo'nun sayfa gösterebileceği bir web görünümü yok. Sayfayı tarayıcınızda açın.",

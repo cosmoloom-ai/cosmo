@@ -1826,6 +1826,8 @@
   "browser.forward": "Forward",
   "browser.reload": "Reload",
   "browser.stop": "Stop",
+  "browser.open_in_tab": "Open link in new tab",
+  "browser.inspect": "Inspect",
   "browser.open_external": "Open in system browser",
   "browser.empty": "Type an address above (localhost:3000, example.com), or open a port from the Ports panel.",
   "browser.unsupported": "This system has no web view Cosmo can show pages in. Open the page in your browser instead.",
