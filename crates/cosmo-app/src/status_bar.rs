@@ -237,6 +237,7 @@ fn register(bar: &Entity<StatusBar>, state: &Entity<AppState>, cx: &mut App) {
     bridge::topic(cx, "ports", move |cx| ports_snapshot(b.read(cx), st.read(cx)));
     bridge::watch(cx, "ports", bar);
     bridge::action(cx, "ports.open", |o: OpenUrl, _, cx| cx.open_url(&o.url));
+    bridge::action(cx, "ports.browse", |o: OpenUrl, _, cx| crate::ui::browser::open(&o.url, cx));
     let (b, st) = (bar.clone(), state.clone());
     bridge::action(cx, "ports.stop", move |o: Stop, _, cx| {
         let res = cosmo_core::ports::stop(o.pid);

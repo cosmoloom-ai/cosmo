@@ -330,6 +330,7 @@ impl CosmoApp {
         // In-app updates; a ready one goes in place as the app quits.
         crate::updater::install(this.state.clone(), cx);
         this._subs.push(cx.on_app_quit(|_, cx| {
+            crate::ui::web_engine::on_quit();
             crate::updater::on_quit(cx);
             async {}
         }));
@@ -1462,6 +1463,7 @@ impl CosmoApp {
                 }
             }
             Command::PluginAction(id) => crate::plugin_host::invoke(&self.state, &id, "palette", None, cx),
+            Command::Browse(url) => crate::ui::browser::open(url.as_deref().unwrap_or_default(), cx),
             Command::PluginPane(plugin, entrypoint) => {
                 if let Err(e) = crate::plugin_host::open_pane(&self.state, &plugin, &entrypoint, None, cx) {
                     self.state.update(cx, |s, cx| {
@@ -2063,7 +2065,7 @@ impl Render for CosmoApp {
         // Native web views (the screens canvas) are drawn above everything:
         // they show only while their page is on screen with nothing over it.
         // Each page places its own; one not placed this frame hides (the
-        // Screens canvas).
+        // Screens canvas, a browser tab).
         let web_ok = self.overlay.is_none()
             && !self.inbox
             && self.bell.is_none()

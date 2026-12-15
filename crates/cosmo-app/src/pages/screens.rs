@@ -92,14 +92,18 @@ impl ScreensPage {
         let me = cx.weak_entity();
         // The web view's area: placed by the script, laid out here.
         crate::jsui::bridge::native(cx, "screens_canvas", move |_, _, _, _| {
-            let me = me.clone();
+            let (me, painter) = (me.clone(), me.clone());
             canvas(
                 move |bounds, window, cx| {
                     if let Some(me) = me.upgrade() {
                         me.update(cx, |this, cx| this.place_pane(bounds, window, cx));
                     }
                 },
-                |_, _, _, _| {},
+                move |_, _, window, cx| {
+                    if let Some(pane) = painter.upgrade().and_then(|v| v.read(cx).pane.clone()) {
+                        pane.paint(window, cx);
+                    }
+                },
             )
             .size_full()
             .into_any_element()
@@ -295,7 +299,7 @@ impl ScreensPage {
             self.make_pane(window, cx);
         }
         if let Some(pane) = &self.pane {
-            pane.place(bounds, cx);
+            pane.place(bounds, window, cx);
         }
     }
 

@@ -4,9 +4,9 @@
   Cosmo.app's entitlements under the hardened runtime (sign-app, Developer ID
   only). Everything started in Cosmo's terminals is Cosmo's child process and
   runs with these, so they cover what command-line tools there commonly use:
-  a microphone (voice input), a camera, and Apple Events (osascript). Cosmo
-  itself runs no JIT and loads no unsigned libraries, so it asks for nothing
-  more.
+  a microphone (voice input), a camera, and Apple Events (osascript). The
+  embedded Chromium (its browser side, in this process) runs V8, which needs
+  the JIT; its pages run in the helper apps (helper-entitlements.plist).
 -->
 <plist version="1.0">
 <dict>
@@ -15,6 +15,8 @@
 	<key>com.apple.security.device.audio-input</key>
 	<true/>
 	<key>com.apple.security.device.camera</key>
+	<true/>
+	<key>com.apple.security.cs.allow-jit</key>
 	<true/>
 </dict>
 </plist>
