@@ -254,8 +254,10 @@ impl BrowserView {
         if let Some(pane) = &self.pane {
             pane.load(&url);
         }
-        // The page takes the keys once it is there (a click into it).
+        // The page takes the keys once it is there (a click into it); the
+        // bar shows the address as loaded, not as typed.
         window.focus(&self.focus, cx);
+        self.address.update(cx, |a, cx| a.set_value(url, window, cx));
         cx.notify();
     }
 
@@ -271,6 +273,20 @@ impl BrowserView {
             self.address.update(cx, |a, cx| a.set_value(url.clone(), window, cx));
         }
         cx.emit(BrowserEvent::Navigated(url));
+    }
+
+    /// The address bar takes the keys (⌘L, Ctrl+L), its text selected. The
+    /// page lets go of the window's keys first: else what is typed would
+    /// still go to it.
+    fn focus_address(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = &self.pane {
+            pane.release_keys();
+        }
+        self.address.update(cx, |a, cx| {
+            a.focus(window, cx);
+            a.select_all(window, cx);
+        });
+        cx.notify();
     }
 
     fn on_web(&mut self, ev: WebEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -290,6 +306,10 @@ impl BrowserView {
                 self.set_url(url, window, cx);
                 cx.emit(BrowserEvent::Changed);
             }
+            WebEvent::Address(url) => {
+                self.set_url(url, window, cx);
+                cx.emit(BrowserEvent::Changed);
+            }
             WebEvent::Title(title) => {
                 self.title = title;
                 cx.emit(BrowserEvent::Changed);
@@ -299,6 +319,14 @@ impl BrowserView {
             // A link to a new window: a tab of its own, as browsers do.
             WebEvent::Popup(url) if webview::web_page(&url) => open(&url, cx),
             WebEvent::Popup(url) => cx.open_url(&url),
+            WebEvent::ToAddress => self.focus_address(window, cx),
+            // A click into the page: the address bar lets go.
+            WebEvent::Focused => {
+                window.focus(&self.focus, cx);
+                if let Some(pane) = &self.pane {
+                    pane.took_focus();
+                }
+            }
         }
         cx.notify();
     }
@@ -375,6 +403,7 @@ impl BrowserView {
                 match made {
                     Ok(pane) => {
                         pane.register(cx);
+                        pane.set_focus_handle(this.focus.clone());
                         this.pane = Some(pane);
                     }
                     Err(e) => {
@@ -494,10 +523,7 @@ impl Render for BrowserView {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, window, cx| {
                 let m = ev.keystroke.modifiers;
                 if ev.keystroke.key == "l" && (if cfg!(target_os = "macos") { m.platform } else { m.control }) {
-                    this.address.update(cx, |a, cx| {
-                        a.focus(window, cx);
-                        a.select_all(window, cx);
-                    });
+                    this.focus_address(window, cx);
                     cx.stop_propagation();
                 }
             }))

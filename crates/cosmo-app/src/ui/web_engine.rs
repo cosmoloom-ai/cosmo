@@ -383,6 +383,9 @@ pub fn ensure_pump(cx: &mut gpui_kit::App) {
             due = None;
             do_message_loop_work();
             super::web_osr::redraw(&mut cx);
+            // Also between frames: keys typed into a window whose keys
+            // went nowhere draw no frame that would take them back.
+            cx.update(super::webview::guard_keys);
         }
     })
     .detach();

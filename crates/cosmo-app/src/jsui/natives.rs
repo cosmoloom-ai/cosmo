@@ -84,6 +84,7 @@ fn color(p: &HostValue, key: &str) -> Option<Hsla> {
 /// A hover label that shows nothing (one that would cover an open menu).
 struct NoTip;
 
+
 impl Render for NoTip {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         Empty
@@ -183,7 +184,9 @@ pub fn register(cx: &mut App) {
                         return cx.new(|_| NoTip).into();
                     }
                     let tip = tip.clone();
-                    gpui_kit::component::tooltip::Tooltip::element(move |_, _| div().debug_selector(|| "jsui-tooltip".into()).child(tip.clone())).build(window, cx)
+                    let el = here.get();
+                    let view = gpui_kit::component::tooltip::Tooltip::element(move |_, _| div().debug_selector(|| "jsui-tooltip".into()).child(tip.clone())).build(window, cx);
+                    crate::ui::webview::clear_tip(view, el, window, cx)
                 })
             })
             .into_any_element()

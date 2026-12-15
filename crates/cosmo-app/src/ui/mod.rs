@@ -150,7 +150,14 @@ pub fn icon_button_sized(id: impl Into<ElementId>, name: IconName, tip: impl Int
         .cursor_pointer()
         .text_color(p.fg2)
         .hover(|s| s.bg(p.hover).text_color(p.fg))
-        .when(!tip.is_empty(), |d| d.tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx)))
+        .when(!tip.is_empty(), |d| {
+            // Where the button is: its label moves beside it when it would
+            // land on a web page (`webview::clear_tip`).
+            let here: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>> = Default::default();
+            let seen = here.clone();
+            d.child(canvas(move |bounds, _, _| seen.set(Some(bounds)), |_, _, _, _| {}).absolute().inset_0())
+                .tooltip(move |window, cx| crate::ui::webview::clear_tip(gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx), here.get(), window, cx))
+        })
         .child(icon(name).size(px(icon_size)))
 }
 

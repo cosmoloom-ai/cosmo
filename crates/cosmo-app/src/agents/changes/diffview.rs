@@ -88,7 +88,7 @@ fn ai_mark(i: usize, notes: Option<&Notes>, cx: &App) -> AnyElement {
                 .h(px(20.))
                 .flex_none()
                 .bg(pal(cx).t_violet)
-                .tooltip(move |window, cx| gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx))
+                .tooltip(move |window, cx| crate::ui::webview::clear_tip(gpui_kit::component::tooltip::Tooltip::new(tip.clone()).build(window, cx), None, window, cx))
                 .into_any_element()
         }
         None => div().w(px(3.)).h(px(20.)).flex_none().into_any_element(),
