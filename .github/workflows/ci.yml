@@ -51,8 +51,12 @@ defaults:
   run:
     shell: bash
 
+# A release's version commit ("Sürüm x.y.z", pushed with its tag) builds
+# nothing here: release.yml builds that commit on every platform, and the
+# commit before it already passed. Every job is skipped for it.
 jobs:
   platform-tests:
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Sürüm ') }}
     strategy:
       fail-fast: false
       matrix:
@@ -133,6 +137,7 @@ jobs:
   # Every crate's licence must be on about.toml's list (cargo-about --fail);
   # release.yml ships the generated THIRD_PARTY_CRATES.txt.
   licenses:
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Sürüm ') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -158,8 +163,9 @@ jobs:
   ci:
     needs: [platform-tests, licenses]
     # Always, so the required check never passes by being skipped: a
-    # cancelled or failed platform job fails it.
-    if: always()
+    # cancelled or failed platform job fails it. Not for a release's
+    # version commit, where the jobs above are skipped.
+    if: ${{ always() && (github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Sürüm ')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
