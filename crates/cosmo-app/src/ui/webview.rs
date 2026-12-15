@@ -276,6 +276,15 @@ mod handlers {
     use super::{Mode, WebEvent, web_engine, web_page};
     use cef::*;
 
+    /// The native cursor `on_cursor_change` hands over, as the cef crate
+    /// types it on each platform.
+    #[cfg(target_os = "macos")]
+    type CursorHandle = *mut u8;
+    #[cfg(windows)]
+    type CursorHandle = *mut cef::cef_dll_sys::HICON__;
+    #[cfg(target_os = "linux")]
+    type CursorHandle = std::os::raw::c_ulong;
+
     wrap_client! {
         pub struct PaneClient {
             mode: Mode,
@@ -398,7 +407,7 @@ mod handlers {
             fn on_cursor_change(
                 &self,
                 _browser: Option<&mut cef::Browser>,
-                _cursor: *mut u8,
+                _cursor: CursorHandle,
                 type_: cef::CursorType,
                 _custom_cursor_info: Option<&cef::CursorInfo>,
             ) -> ::std::os::raw::c_int {

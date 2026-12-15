@@ -29,10 +29,16 @@ EOF
 repo=${COSMO_REPO:-cosmoloom-ai/cosmo}
 cache=${COSMO_CEF_CACHE:-$HOME/.cache/cosmo-cef}
 dir="$cache/$version/$triple"
-if [[ ! -f $dir/archive.json ]]; then
+# Laid out as the cef crate lays out the build it downloads itself
+# (download-cef): Release/'s files at the top, with Resources/'s beside them
+# except on macOS, and the headers and wrapper sources it builds from. A
+# folder in CEF's own layout (Release/ still there) is made again.
+if [[ ! -f $dir/archive.json || -d $dir/Release ]]; then
   mkdir -p "$cache/dl"
   archive="$cache/dl/$name"
-  sum() { if command -v sha1sum >/dev/null; then sha1sum "$1"; else shasum -a 1 "$1"; fi | cut -d' ' -f1; }
+  # From stdin: GNU sha1sum puts a `\` before the line when the path has one
+  # (Windows homes).
+  sum() { if command -v sha1sum >/dev/null; then sha1sum <"$1"; else shasum -a 1 <"$1"; fi | cut -d' ' -f1; }
   if [[ ! -f $archive ]] || [[ $(sum "$archive") != "$sha1" ]]; then
     printf 'cef: downloading %s from github.com/%s (%s)\n' "$name" "$repo" "$release" >&2
     curl -fL --retry 3 --progress-bar -o "$archive.part" "https://github.com/$repo/releases/download/$release/$name"
@@ -43,8 +49,16 @@ if [[ ! -f $dir/archive.json ]]; then
   rm -rf "$tmp" && mkdir -p "$tmp"
   printf 'cef: unpacking %s\n' "$name" >&2
   tar -xjf "$archive" -C "$tmp"
+  src="$tmp/${name%.tar.bz2}"
   rm -rf "$dir"
-  mv "$tmp/${name%.tar.bz2}" "$dir"
+  mv "$src/Release" "$dir"
+  case $triple in
+    *-apple-darwin) ;;
+    *) mv "$src"/Resources/* "$dir/" ;;
+  esac
+  for f in CMakeLists.txt cmake include libcef_dll CREDITS.html; do
+    mv "$src/$f" "$dir/"
+  done
   rm -rf "$tmp"
   # What the cef crate's build script checks (download-cef's archive.json).
   printf '{\n  "type": "minimal",\n  "name": "%s",\n  "sha1": "%s"\n}' "$name" "$sha1" > "$dir/archive.json"

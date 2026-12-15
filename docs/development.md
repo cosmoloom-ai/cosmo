@@ -81,7 +81,7 @@ naming them) and at `.cef/` (git-ignored): the first build downloads the build f
 there, checks its SHA-1 and unpacks it; later builds reuse it. Programs built this way run with
 Chromium straight from `target/<profile>/`.
 
-`packaging/cef/fetch` gets the same build with CEF's own folder layout into `~/.cache/cosmo-cef`
+`packaging/cef/fetch` gets the same build, laid out the same way, into `~/.cache/cosmo-cef`
 and prints `CEF_PATH`; the packages and CI use it (`eval "$(bash packaging/cef/fetch)"`), and a
 `CEF_PATH` set in the environment wins over `.cargo/config.toml`. To move to a new CEF, bump the
 `cef` crate (its version names the CEF it wants), upload the four `minimal` archives (under their
@@ -89,7 +89,7 @@ CEF names) and a new `index.json` to a new release, and update `builds.json` and
 `.cargo/config.toml`. Chromium's subprocesses run `cosmo-web-helper` (a second
 program of cosmo-app), never `cosmo-desktop`, whose first argument is a folder to open.
 
-- macOS: a debug build lays out the framework (a link to `CEF_PATH`) and the five
+- macOS: a program built in `target/` lays out the framework (a link into the CEF folder) and the five
   `Cosmo Helper*.app` bundles in `target/<profile>/cef-mac/`. GPUI's application class gets the
   methods Chromium asks of `NSApp` (`isHandlingSendEvent`, …) when Chromium starts. Debug builds
   use a mock keychain, so Chromium never asks for the login keychain.

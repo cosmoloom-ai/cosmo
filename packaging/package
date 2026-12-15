@@ -197,17 +197,19 @@ chromium() {
   rm -rf "$chromium" && mkdir -p "$chromium"
   case $os in
     macos)
-      cp -R "$CEF_PATH/Release/Chromium Embedded Framework.framework" "$chromium/"
+      cp -R "$CEF_PATH/Chromium Embedded Framework.framework" "$chromium/"
       bash packaging/cef/mac-helpers "$chromium" "$programs/cosmo-web-helper" dev.cosmo.desktop "$version"
       ;;
     *)
       local f
-      for f in "$CEF_PATH"/Release/*; do
+      # packaging/cef/fetch's layout: CEF's Release/ and Resources/ in one.
+      for f in "$CEF_PATH"/*; do
         case ${f##*/} in
-          *.dll | *.so | *.so.* | *.bin | *.json) cp "$f" "$chromium/" ;;
+          archive.json) ;;
+          *.dll | *.so | *.so.* | *.bin | *.json | *.pak | *.dat) cp "$f" "$chromium/" ;;
         esac
       done
-      cp -R "$CEF_PATH"/Resources/* "$chromium/"
+      cp -R "$CEF_PATH/locales" "$chromium/"
       cp "$programs/cosmo-web-helper$ext" "$chromium/"
       # CEF's Linux libraries come with their debug info (libcef.so: 1.5 GB).
       if [[ $os == linux ]]; then
@@ -215,8 +217,8 @@ chromium() {
           [[ -f $f ]] && "$(objcopy_for)" --strip-debug "$f"
         done
       fi
-      [[ -f $chromium/libcef$([[ $os == windows ]] && echo .dll || echo .so) ]] || die "no libcef in $CEF_PATH/Release"
-      [[ -d $chromium/locales ]] || die "no locales/ in $CEF_PATH/Resources"
+      [[ -f $chromium/libcef$([[ $os == windows ]] && echo .dll || echo .so) ]] || die "no libcef in $CEF_PATH"
+      [[ -d $chromium/locales ]] || die "no locales/ in $CEF_PATH"
       ;;
   esac
 }

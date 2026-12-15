@@ -82,7 +82,8 @@ jobs:
       # platform from Cosmo's own GitHub release, SHA-1 checked.
       - name: Chromium
         run: |
-          eval "$(bash packaging/cef/fetch)"
+          cef=$(bash packaging/cef/fetch)
+          eval "$cef"
           echo "CEF_PATH=$CEF_PATH" >> "$GITHUB_ENV"
       - name: Restore build cache
         id: cache
