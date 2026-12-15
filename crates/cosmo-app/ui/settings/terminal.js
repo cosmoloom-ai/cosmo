@@ -42,7 +42,32 @@ export function render(ctx) {
   const addQuick = () => act("qc_add", { label: fieldText(view, "tset-qc-label"), command: fieldText(view, "tset-qc-command") });
   const step = (id, what, value) => stepper(id, value, th, t("tset.less"), t("tset.more"), (up) => act("step", { what, up }));
 
-  add("tset.font", text("font", t("tset.font_bundled"), 220));
+  // The font family: a select and its menu of the installed monospaced
+  // families, each row in its own font (listed when the menu first opens).
+  const fontOpen = view.menu === "tset-font";
+  const pickFont = (name) => (_e, cx) => {
+    view.menu = null;
+    act("font", { name });
+    cx.notify();
+  };
+  const fontRows = [menuRow("tset-font-bundled", null, t("tset.font_bundled"), p, { selected: !s.font_custom }).on_click(pickFont(""))];
+  if (!s.fonts) fontRows.push(menuRow("tset-font-loading", null, t("tset.font_loading"), p, { check: false }));
+  else
+    s.fonts.forEach((f, i) =>
+      fontRows.push(menuRow(`tset-font-${i}`, null, div().font_family(f.name).child(f.name), p, { selected: f.on }).on_click(pickFont(f.name))),
+    );
+  add(
+    "tset.font",
+    col()
+      .w(220)
+      .child(
+        selectBox("tset-font", s.font, ico("type", 14, th.colors.fg3), fontOpen, th).on_click((_e, cx) => {
+          if (!fontOpen) act("fonts");
+          view.toggleMenu("tset-font", cx);
+        }),
+      )
+      .when(fontOpen, (d) => d.child(floatMenu(view, cx, "tset-font", fontRows, 300, th, (cx) => view.closeMenu(cx), { maxH: 360 }))),
+  );
   add("tset.font_size", step("tset-size", "size", s.size));
   add("tset.line_height", step("tset-line", "line", s.line));
   add("tset.zoom", step("tset-zoom", "zoom", s.zoom));

@@ -29,6 +29,10 @@ pub struct TerminalSettingsPane {
     /// Quick Commands: the workspace's own list instead of the global one.
     project_scope: bool,
     elevated: Option<bool>,
+    /// The installed monospaced font families (the font menu), found once
+    /// when the menu first opens.
+    fonts: Option<Vec<String>>,
+    fonts_loading: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -68,6 +72,10 @@ pub enum TermOp {
     QcCopy { i: usize },
     QcDel { i: usize },
     QcAdd { label: String, command: String },
+    /// The font menu opened: list the installed monospaced families.
+    Fonts,
+    /// A font family from the menu (empty: the bundled one).
+    Font { name: String },
     /// A text setting, saved on Enter and when its field is left:
     /// font | custom_shell | shell_args | cwd_path | floating_cwd | scrollback.
     Text { what: String, text: String },
@@ -76,7 +84,7 @@ pub enum TermOp {
 impl TerminalSettingsPane {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let subs = vec![cx.observe(&state, |_, _, cx| cx.notify())];
-        Self { state, rev: 0, qc_rev: 0, project_scope: false, elevated: cosmo_core::shells::is_elevated(), _subs: subs }
+        Self { state, rev: 0, qc_rev: 0, project_scope: false, elevated: cosmo_core::shells::is_elevated(), fonts: None, fonts_loading: false, _subs: subs }
     }
 
     fn set(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&mut TerminalSettings)) {
@@ -128,6 +136,25 @@ impl TerminalSettingsPane {
                     s.toast(msg.0, msg.1);
                     cx.notify();
                 });
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// The monospaced families, looked up off the main thread (once).
+    fn load_fonts(&mut self, cx: &mut Context<Self>) {
+        if self.fonts.is_some() || self.fonts_loading {
+            return;
+        }
+        self.fonts_loading = true;
+        let ts = cx.text_system().clone();
+        let job = blocking(cx, move || monospaced_families(&ts));
+        cx.spawn(async move |this, cx| {
+            let found = job.await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.fonts = Some(found);
+                this.fonts_loading = false;
                 cx.notify();
             });
         })
@@ -282,6 +309,9 @@ impl TerminalSettingsPane {
         json!({
             "rev": self.rev,
             "qc_rev": self.qc_rev,
+            "font": if s.font_family.trim().is_empty() { t("tset.font_bundled") } else { s.font_family.trim().to_string() },
+            "font_custom": !s.font_family.trim().is_empty(),
+            "fonts": self.fonts.as_ref().map(|f| f.iter().map(|n| json!({ "name": n, "on": n == s.font_family.trim() })).collect::<Vec<_>>()),
             "text": {
                 "font": s.font_family,
                 "custom_shell": s.custom_shell,
@@ -379,6 +409,8 @@ impl TerminalSettingsPane {
                 self.save_quick(list, cx);
             }
             TermOp::QcAdd { label, command } => self.add_quick_command(label, command, cx),
+            TermOp::Fonts => self.load_fonts(cx),
+            TermOp::Font { name } => self.set(cx, |s| s.font_family = name.trim().to_string()),
             TermOp::Text { what, text } => {
                 let field = match what.as_str() {
                     "font" => Field::Font,
@@ -394,6 +426,26 @@ impl TerminalSettingsPane {
         }
         cx.notify();
     }
+}
+
+/// The installed font families whose letters are all one width (a
+/// terminal needs a grid), by name; the bundled fonts are left out (the
+/// menu's first row is the bundled one).
+fn monospaced_families(ts: &TextSystem) -> Vec<String> {
+    let size = px(16.);
+    ts.all_font_names()
+        .into_iter()
+        .filter(|name| !name.starts_with('.') && name != crate::fonts::SYMBOLS && name != crate::fonts::MONO)
+        .filter(|name| {
+            let id = ts.resolve_font(&font(SharedString::from(name.clone())));
+            // A family that doesn't load resolves to another one.
+            if !ts.get_font_for_id(id).is_some_and(|f| f.family.as_ref() == name) {
+                return false;
+            }
+            let w = |c| ts.advance(id, size, c).map(|a| a.width).ok();
+            matches!((w('i'), w('M'), w('W'), w('.')), (Some(a), Some(b), Some(c), Some(d)) if a > px(0.) && a == b && b == c && c == d)
+        })
+        .collect()
 }
 
 /// Imported themes join the list (a theme of the same name is replaced).

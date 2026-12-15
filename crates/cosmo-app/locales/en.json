@@ -2193,5 +2193,6 @@
   "jot.send_hint": "Send the selected text (or the whole note) to an agent or a crew",
   "jot.empty": "Nothing to send: write something or select part of the note",
   "project.fold": "Close the Plan",
-  "project.unfold": "Open the Plan"
+  "project.unfold": "Open the Plan",
+  "tset.font_loading": "Finding installed fonts…"
 }
