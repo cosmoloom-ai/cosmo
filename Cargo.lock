@@ -1770,6 +1770,7 @@ dependencies = [
  "cef",
  "cef-dll-sys",
  "cosmo-core",
+ "dirs 6.0.0",
  "flate2",
  "futures",
  "gpui-kit",
