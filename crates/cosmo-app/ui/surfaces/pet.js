@@ -1,17 +1,21 @@
 // The pet companion (Settings › Appearance › Pet; off by default): a small
 // creature in the window's corner whose animation follows the agents of
 // every open workspace — waiting when one needs you (or failed), running
-// while any works, a "review" hop when one finished out of sight, idle
-// otherwise — and that jumps under the pointer. Drawn from shapes.
+// while any works, a "review" hop when one finished out of sight, still
+// when idle — and that jumps under the pointer. Over its head: a terminal
+// while one is in front, the agent's logo while a session is. A click
+// opens the command palette. Drawn from shapes.
 //
 // Placed by `pet::overlay` while the setting is on. Props:
 //   mood: "idle" | "running" | "waiting" | "review"
 //   show: bool (false while a dialog is over the page: it draws nothing)
+//   hat: null | { kind: "terminal" } | { kind: "agent", agent }
+// Callbacks: click().
 
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { col, probe, row, withAlpha } from "../lib/kit.js";
+import { agentGlyph, col, ico, probe, row, withAlpha } from "../lib/kit.js";
 import { BLACK, WHITE } from "../lib/shell.js";
 
 /** Per animation: the loop (ms), the hop's height and the side shake (px). */
@@ -58,7 +62,7 @@ export default class Pet extends Surface {
   render(cx) {
     const th = this.theme();
     const p = th.colors;
-    const { mood = "idle", show = true } = this.props();
+    const { mood = "idle", show = true, hat = null } = this.props();
     if (!show) {
       // Hidden under a dialog: no timer runs.
       this.hovering = false;
@@ -66,7 +70,8 @@ export default class Pet extends Surface {
       return div();
     }
     const anim = this.hovering ? "jump" : { running: "run", waiting: "wait", review: "review" }[mood] ?? "idle";
-    this.play(anim, th.reduce_motion, cx);
+    // Idle, it stays still (no timer runs).
+    this.play(anim, th.reduce_motion || anim === "idle", cx);
     const m = MOTION[anim];
     const quarter = m.period / 4;
     // Up during the first half of the loop, back down in the second.
@@ -101,6 +106,30 @@ export default class Pet extends Surface {
       .transition("left", { duration: quarter, easing: "ease-in-out" })
       .child(body)
       .child(feet)
+      // What is in front: a terminal, or the session's agent.
+      .when(!!hat, (d) =>
+        d.child(
+          div()
+            .absolute()
+            .top(-24)
+            .left(0)
+            .right(0)
+            .flex()
+            .justify_center()
+            .child(
+              probe(div().id("pet-hat"), "pet-hat")
+                .size(22)
+                .rounded(6)
+                .bg(p.raised)
+                .border_1()
+                .border_color(p.line_strong)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(hat.kind === "agent" ? agentGlyph(hat.agent, 14, "pet-hat") : ico("square-terminal", 13, p.fg2)),
+            ),
+        ),
+      )
       .when(!!bubble, (d) =>
         d.child(
           div()
@@ -140,7 +169,9 @@ export default class Pet extends Surface {
           .h(64)
           .items_center()
           .justify_end()
+          .cursor_pointer()
           .tooltip(t(`pet.${mood}`))
+          .on_click(() => this.emit("click"))
           .child(creature)
           .child(div().mt(2).w(36).h(4).rounded_full().bg(withAlpha(BLACK, 0.18))),
       )

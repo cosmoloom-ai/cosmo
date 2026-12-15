@@ -58,6 +58,11 @@ pub fn open_plugin_pane(launch: PaneLaunch, cx: &mut App) {
 
 impl Global for Floating {}
 
+/// Whether the panel shows (with a shell in it).
+pub fn shown(cx: &App) -> bool {
+    cx.try_global::<Floating>().is_some_and(|f| f.shown && f.panel.as_ref().is_some_and(|p| !p.read(cx).tabs.is_empty()))
+}
+
 /// The shells kept running while the panel is hidden (the status bar
 /// shows them, a click brings the panel back); 0 while it shows.
 pub fn hidden_shells(cx: &App) -> usize {

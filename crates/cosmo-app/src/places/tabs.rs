@@ -114,6 +114,8 @@ struct Shared {
     state: Option<WeakEntity<AppState>>,
     main: Option<AnyWindowHandle>,
     registered: bool,
+    /// The layout the main window's Tabs place drew last.
+    shown: Option<String>,
 }
 
 impl Global for Shared {}
@@ -164,6 +166,14 @@ fn shared_state(cx: &App) -> Option<Entity<AppState>> {
 /// menu's Send to Agent, the browser's links).
 pub fn app_state(cx: &App) -> Option<Entity<AppState>> {
     shared_state(cx)
+}
+
+/// What the focused tab of the main window's Tabs place shows (the
+/// place drawn last), if it has one.
+pub fn active_kind(cx: &App) -> Option<TabKind> {
+    let g = cx.try_global::<Shared>()?;
+    let l = g.layouts.get(g.shown.as_ref()?)?;
+    l.tab(l.active_tab()?).map(|t| t.kind.clone())
 }
 
 /// The main window (pop-outs close with it).
@@ -1284,6 +1294,10 @@ impl Render for TabsPlace {
         }
         if !cx.has_active_drag() && self.hover.is_some() {
             self.hover = None;
+        }
+        if !self.popout {
+            let key = self.key();
+            cx.default_global::<Shared>().shown = Some(key);
         }
         let (props, focus) = self.props(window, cx);
         if self.want_focus && self.renaming.is_none() {
