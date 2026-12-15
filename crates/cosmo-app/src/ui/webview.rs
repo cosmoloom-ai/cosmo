@@ -356,6 +356,26 @@ mod handlers {
                 1
             }
 
+            // A closing page's view is ours to take down. Left to Chromium, it
+            // sends the close to the view's top-level window: the app's
+            // (macOS `performClose:`, Windows WM_CLOSE), which would close
+            // the app with a browser tab. Linux (X11) closes only its own
+            // window; an off-screen page has none.
+            fn do_close(&self, browser: Option<&mut cef::Browser>) -> ::std::os::raw::c_int {
+                if self.mode.surface.is_some() || cfg!(target_os = "linux") {
+                    return 0;
+                }
+                use cef::{ImplBrowser, ImplBrowserHost};
+                let view = browser.and_then(|b| b.host()).map(|h| super::native::Handle::from_cef(h.window_handle()));
+                match view {
+                    Some(v) if !v.is_null() => {
+                        super::native::destroy(v);
+                        1
+                    }
+                    _ => 0,
+                }
+            }
+
             fn on_before_close(&self, browser: Option<&mut cef::Browser>) {
                 use cef::ImplBrowser;
                 if let Some(b) = browser {
@@ -860,6 +880,16 @@ mod native {
         mac::set_hidden(mac::obj(view), !on);
     }
 
+    /// Take the browser's view out of the window: Chromium then ends the
+    /// browser (its view going is its cue), with no close sent to the window.
+    #[cfg(target_os = "macos")]
+    pub fn destroy(view: Handle) {
+        // SAFETY: the browser's own NSView, held by its superview.
+        unsafe {
+            let _: () = objc2::msg_send![mac::obj(view), removeFromSuperview];
+        }
+    }
+
     #[cfg(target_os = "macos")]
     pub fn focus_parent(parent: Handle) {
         mac::focus(mac::obj(parent));
@@ -883,6 +913,17 @@ mod native {
             ShowWindow(view.0 as _, if on { SW_SHOWNA } else { SW_HIDE });
         }
     }
+
+    #[cfg(windows)]
+    pub fn destroy(view: Handle) {
+        // SAFETY: the browser's own child window.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(view.0 as _);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn destroy(_view: Handle) {}
 
     #[cfg(windows)]
     pub fn focus_parent(parent: Handle) {
