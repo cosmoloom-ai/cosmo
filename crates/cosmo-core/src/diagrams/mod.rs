@@ -327,7 +327,12 @@ impl Diagram {
         let mut seen = HashSet::new();
         for (i, n) in self.nodes.iter_mut().enumerate() {
             if n.id.trim().is_empty() || !seen.insert(n.id.clone()) {
-                n.id = format!("n{}", i + 1);
+                // `n<i>`, or the next free one: another node may be called that.
+                let mut k = i + 1;
+                while seen.contains(&format!("n{k}")) {
+                    k += 1;
+                }
+                n.id = format!("n{k}");
                 seen.insert(n.id.clone());
             }
             if !node_types.contains(&n.node_type.as_str()) {
@@ -692,7 +697,8 @@ pub fn from_value_lenient(v: serde_json::Value) -> Result<Diagram> {
 /// Parse an agent's reply into a valid diagram of `kind`.
 pub fn parse_reply(reply: &str, kind: Kind) -> Result<Diagram> {
     let start = reply.find('{').ok_or_else(|| anyhow!("no JSON object in the reply"))?;
-    let end = reply.rfind('}').ok_or_else(|| anyhow!("no JSON object in the reply"))?;
+    // The last `}` after the first `{` (prose before the object may hold one).
+    let end = reply[start..].rfind('}').map(|i| start + i).ok_or_else(|| anyhow!("no JSON object in the reply"))?;
     let v: serde_json::Value = serde_json::from_str(&reply[start..=end]).map_err(|e| anyhow!("the reply is not valid JSON: {e}"))?;
     let mut d = from_value_lenient(v)?;
     d.kind = kind.id().into();

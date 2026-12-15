@@ -367,7 +367,8 @@ Then set its `updated` in `.cosmo/ui/screens.json` to the current Unix time (kee
 pub fn extract_html(reply: &str) -> Result<String> {
     let lower = reply.to_ascii_lowercase();
     let start = lower.find("<!doctype").or_else(|| lower.find("<html")).ok_or_else(|| anyhow!("no HTML document in the reply"))?;
-    let end = lower.rfind("</html>").map(|i| i + "</html>".len()).unwrap_or(reply.len());
+    // The document's own end: a `</html>` before its start (in prose) is not it.
+    let end = lower[start..].rfind("</html>").map(|i| start + i + "</html>".len()).unwrap_or(reply.len());
     Ok(reply[start..end].to_string())
 }
 

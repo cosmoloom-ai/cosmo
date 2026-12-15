@@ -213,10 +213,12 @@ pub fn build(d: &Diagram, opts: &Opts) -> Scene {
     // edges
     let crossings = hw::cdc_crossings(d);
     let styles: Vec<EdgeStyle> = d.edges.iter().map(|e| edge_style(d, e, crossings.get(&e.id))).collect();
-    let specs: Vec<EdgeSpec> = d.edges.iter().zip(&styles).map(|(e, s)| spec_of(d, e, s)).collect();
+    let by_id: HashMap<&str, &Node> = d.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
+    // Each part's pins laid out once, not at every edge end.
+    let mut pins: HashMap<&str, hw::PinBox> = HashMap::new();
+    let specs: Vec<EdgeSpec> = d.edges.iter().zip(&styles).map(|(e, s)| spec_of(&by_id, &mut pins, e, s)).collect();
     let rnodes: Vec<(String, Rect, bool)> = boxes.iter().map(|(id, r, f, _)| (id.clone(), *r, *f)).collect();
     let mut routes = route::route_edges(&rnodes, &specs, opts.fast);
-    let by_id: HashMap<&str, &Node> = d.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
     route::attach_to_outlines(&mut routes, &specs, &|id| by_id.get(id).map(|n| (box_of(n), outline(n))));
     for (i, e) in d.edges.iter().enumerate() {
         draw_edge(&mut b, e, &styles[i], &routes[i]);
@@ -399,23 +401,24 @@ pub fn edge_style(_d: &Diagram, e: &Edge, crossing: Option<&hw::Crossing>) -> Ed
     st
 }
 
-fn spec_of(d: &Diagram, e: &Edge, st: &EdgeStyle) -> EdgeSpec {
-    let pin = |id: &str, name: Option<&str>| -> Option<(Side, P)> {
-        let n = d.node(id)?;
+fn spec_of<'a>(by_id: &HashMap<&str, &'a Node>, pins: &mut HashMap<&'a str, hw::PinBox>, e: &Edge, st: &EdgeStyle) -> EdgeSpec {
+    let mut pin = |id: &str, name: Option<&str>| -> Option<(Side, P)> {
+        let name = name?;
+        let n = *by_id.get(id)?;
         if !matches!(n.node_type.as_str(), "part" | "ip") {
             return None;
         }
-        let name = name?;
-        let pb = hw::pin_box(n);
+        let pb = pins.entry(n.id.as_str()).or_insert_with(|| hw::pin_box(n));
         let p = pb.pins.iter().find(|p| p.name == name)?;
         let at = n.position.unwrap_or_default();
         Some((p.side, (at.x + p.x, at.y + p.y)))
     };
+    let (src_pin, tgt_pin) = (pin(&e.source, e.data.source_pin.as_deref()), pin(&e.target, e.data.target_pin.as_deref()));
     EdgeSpec {
         source: e.source.clone(),
         target: e.target.clone(),
-        src_pin: pin(&e.source, e.data.source_pin.as_deref()),
-        tgt_pin: pin(&e.target, e.data.target_pin.as_deref()),
+        src_pin,
+        tgt_pin,
         curve: st.curve,
         label: st.label.clone(),
         downward: e.edge_type == "forward",

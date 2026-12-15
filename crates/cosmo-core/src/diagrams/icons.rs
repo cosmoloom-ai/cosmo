@@ -25,7 +25,7 @@ use super::icon_aliases::ALIASES;
 use super::{Node, is_container};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -1201,6 +1201,27 @@ pub fn match_tech(name: &str) -> Option<&'static str> {
     if name.trim().is_empty() {
         return None;
     }
+    let by_key = &*TECH_KEYS;
+    let (exact, loose) = service_candidates(name);
+    let find = |n: &str| expand_keys("tech", n).into_iter().find_map(|k| by_key.get(&k).copied());
+    for c in exact.iter().chain(loose.iter()) {
+        if let Some(s) = find(c) {
+            return Some(s);
+        }
+    }
+    for c in &exact {
+        let ws: Vec<&str> = c.split_whitespace().collect();
+        for n in (1..ws.len()).rev() {
+            if let Some(s) = find(&ws[..n].join(" ")) {
+                return Some(s);
+            }
+        }
+    }
+    None
+}
+
+/// Every technology's names as keys ([`match_tech`]): made once.
+static TECH_KEYS: std::sync::LazyLock<HashMap<String, &'static str>> = std::sync::LazyLock::new(|| {
     let mut by_key: HashMap<String, &'static str> = HashMap::new();
     for (slug, title, _) in crate::tech::TECH {
         // "Oracle Database" without its vendor is just "database": not a name of its own.
@@ -1219,24 +1240,8 @@ pub fn match_tech(name: &str) -> Option<&'static str> {
             }
         }
     }
-    let (exact, loose) = service_candidates(name);
-    let find = |n: &str| expand_keys("tech", n).into_iter().find_map(|k| by_key.get(&k).copied());
-    for c in exact.iter().chain(loose.iter()) {
-        if let Some(s) = find(c) {
-            return Some(s);
-        }
-    }
-    for c in &exact {
-        let ws: Vec<&str> = c.split_whitespace().collect();
-        for n in (1..ws.len()).rev() {
-            if let Some(s) = find(&ws[..n].join(" ")) {
-                return Some(s);
-            }
-        }
-    }
-    let _: HashSet<()> = HashSet::new();
-    None
-}
+    by_key
+});
 
 #[cfg(test)]
 mod tests {
