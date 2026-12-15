@@ -8,7 +8,8 @@
 //   usage: number | null (percent)   limit: string | null (clock time)
 //   pill: string | null   update: string | null   resources: string | null
 //   ports: number   awake: { text, on }
-// Callbacks: awake(), ports(), resources(), update().
+//   floating: number (shells of the hidden floating terminal)
+// Callbacks: awake(), ports(), resources(), update(), floating().
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
@@ -53,6 +54,8 @@ export default class StatusBar extends Surface {
       // "Restart to update" once an update is ready (`updater`).
       .when(!!s.update, (d) => d.child(pill("sb-update", "download", s.update).on_click(() => this.emit("update"))))
       .when(!!s.resources, (d) => d.child(this.segment("sb-resources", "cpu", s.resources, false, p).on_click(() => this.emit("resources"))))
+      // The hidden floating terminal's shells still run: a click brings it back.
+      .when(s.floating > 0, (d) => d.child(this.segment("sb-floating", "square-terminal", t("status.floating", { n: s.floating }), true, p).on_click(() => this.emit("floating"))))
       .child(this.segment("sb-ports", "plug", s.ports === 0 ? t("status.no_ports") : s.ports === 1 ? t("status.port_one") : t("status.ports", { n: s.ports }), s.ports > 0, p).on_click(() => this.emit("ports")))
       .child(this.segment("sb-awake", "coffee", s.awake?.text ?? "", !!s.awake?.on, p).on_click(() => this.emit("awake")));
   }

@@ -243,8 +243,12 @@ pub enum WebEvent {
 /// Whether the browser pane loads `url` itself: web pages and `about:`.
 pub fn web_page(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
+    let lower = lower.strip_prefix(VIEW_SOURCE).unwrap_or(&lower);
     lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("about:")
 }
+
+/// The prefix of a page's source shown as a page (`view-source:https://…`).
+pub const VIEW_SOURCE: &str = "view-source:";
 
 /// Whether an app page (the screens canvas) may go to `url`: only its own.
 fn own_page(url: &str) -> bool {
@@ -310,6 +314,165 @@ mod handlers {
             fn load_handler(&self) -> Option<cef::LoadHandler> {
                 self.mode.browse.then(|| Loads::new(self.mode.clone()))
             }
+
+            fn context_menu_handler(&self) -> Option<cef::ContextMenuHandler> {
+                Some(Menus::new(self.mode.clone()))
+            }
+
+            fn keyboard_handler(&self) -> Option<cef::KeyboardHandler> {
+                self.mode.browse.then(|| Keys::new(self.mode.clone()))
+            }
+        }
+    }
+
+    /// The OS key event `on_pre_key_event` hands over, as the cef crate
+    /// types it on each platform.
+    #[cfg(target_os = "macos")]
+    type OsEvent<'a> = *mut u8;
+    #[cfg(windows)]
+    type OsEvent<'a> = Option<&'a mut cef_dll_sys::MSG>;
+    #[cfg(target_os = "linux")]
+    type OsEvent<'a> = Option<&'a mut cef_dll_sys::XEvent>;
+
+    /// Our own items in a page's context menu.
+    const OPEN_IN_TAB: i32 = cef_dll_sys::cef_menu_id_t::MENU_ID_USER_FIRST as i32;
+    const INSPECT: i32 = OPEN_IN_TAB + 1;
+    const VIEW_SOURCE: i32 = cef_dll_sys::cef_menu_id_t::MENU_ID_VIEW_SOURCE as i32;
+
+    /// DevTools for `browser`, in a window of their own; at `at` (the
+    /// page's coordinates), the element there is shown.
+    fn dev_tools(browser: &cef::Browser, at: Option<cef::Point>) {
+        use cef::{ImplBrowser, ImplBrowserHost};
+        if let Some(host) = browser.host() {
+            let info = dev_tools_window();
+            let settings = cef::BrowserSettings::default();
+            host.show_dev_tools(Some(&info), None, Some(&settings), at.as_ref());
+        }
+    }
+
+    /// A window of its own for DevTools, a browser's usual size for them.
+    #[cfg(windows)]
+    fn dev_tools_window() -> cef::WindowInfo {
+        cef::WindowInfo::default().set_as_popup(cef::sys::HWND(std::ptr::null_mut()), "DevTools")
+    }
+    #[cfg(not(windows))]
+    fn dev_tools_window() -> cef::WindowInfo {
+        cef::WindowInfo { window_name: cef::CefString::from("DevTools"), bounds: cef::Rect { x: 80, y: 80, width: 1100, height: 760 }, ..Default::default() }
+    }
+
+    fn toggle_dev_tools(browser: &cef::Browser) {
+        use cef::{ImplBrowser, ImplBrowserHost};
+        match browser.host() {
+            Some(host) if host.has_dev_tools() == 1 => host.close_dev_tools(),
+            Some(_) => dev_tools(browser, None),
+            None => {}
+        }
+    }
+
+    fn userfree(s: &cef::CefStringUserfree) -> String {
+        cef::CefString::from(s).to_string()
+    }
+
+    wrap_context_menu_handler! {
+        struct Menus {
+            mode: Mode,
+        }
+
+        impl ContextMenuHandler {
+            // A web page's menu gets "open link in new tab" and "inspect";
+            // the app's own pages have no source or DevTools to show.
+            fn on_before_context_menu(
+                &self,
+                _browser: Option<&mut cef::Browser>,
+                _frame: Option<&mut cef::Frame>,
+                params: Option<&mut cef::ContextMenuParams>,
+                model: Option<&mut cef::MenuModel>,
+            ) {
+                use cef::{ImplContextMenuParams, ImplMenuModel};
+                let (Some(params), Some(model)) = (params, model) else { return };
+                if !self.mode.browse {
+                    model.remove(VIEW_SOURCE);
+                    return;
+                }
+                let link = userfree(&params.link_url());
+                if web_page(&link) {
+                    model.insert_item_at(0, OPEN_IN_TAB, Some(&cef::CefString::from(crate::i18n::t("browser.open_in_tab").as_str())));
+                    model.insert_separator_at(1);
+                }
+                if model.count() > 0 {
+                    model.add_separator();
+                }
+                model.add_item(INSPECT, Some(&cef::CefString::from(crate::i18n::t("browser.inspect").as_str())));
+            }
+
+            fn on_context_menu_command(
+                &self,
+                browser: Option<&mut cef::Browser>,
+                _frame: Option<&mut cef::Frame>,
+                params: Option<&mut cef::ContextMenuParams>,
+                command_id: ::std::os::raw::c_int,
+                _event_flags: cef::EventFlags,
+            ) -> ::std::os::raw::c_int {
+                use cef::ImplContextMenuParams;
+                let (Some(browser), Some(params)) = (browser, params) else { return 0 };
+                match command_id {
+                    OPEN_IN_TAB => (self.mode.on)(WebEvent::Popup(userfree(&params.link_url()))),
+                    INSPECT => dev_tools(browser, Some(cef::Point { x: params.xcoord(), y: params.ycoord() })),
+                    // Chromium's own goes to a window of its own, which an
+                    // embedded page has not: a tab of the app's shows it.
+                    VIEW_SOURCE if self.mode.browse => {
+                        let page = userfree(&params.page_url());
+                        (self.mode.on)(WebEvent::Popup(format!("{}{page}", super::VIEW_SOURCE)));
+                    }
+                    VIEW_SOURCE => {}
+                    _ => return 0,
+                }
+                1
+            }
+        }
+    }
+
+    wrap_keyboard_handler! {
+        struct Keys {
+            mode: Mode,
+        }
+
+        impl KeyboardHandler {
+            // A browser's keys: DevTools (F12, Ctrl+Shift+I / ⌥⌘I), reload
+            // (F5, Ctrl/⌘+R), zoom (Ctrl/⌘ with + - 0), back and forward
+            // (Alt+arrows / ⌘[ ⌘]).
+            fn on_pre_key_event(
+                &self,
+                browser: Option<&mut cef::Browser>,
+                event: Option<&cef::KeyEvent>,
+                _os_event: OsEvent<'_>,
+                _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
+            ) -> ::std::os::raw::c_int {
+                use cef::{ImplBrowser, ImplBrowserHost};
+                let (Some(browser), Some(event)) = (browser, event) else { return 0 };
+                if event.type_ != cef::KeyEventType::RAWKEYDOWN {
+                    return 0;
+                }
+                let Some(action) = super::key_action(event.windows_key_code, event.modifiers) else { return 0 };
+                let host = browser.host();
+                match action {
+                    super::KeyAction::DevTools => toggle_dev_tools(browser),
+                    super::KeyAction::Reload => browser.reload(),
+                    super::KeyAction::Back => browser.go_back(),
+                    super::KeyAction::Forward => browser.go_forward(),
+                    super::KeyAction::Zoom(z) => {
+                        let command = match z {
+                            std::cmp::Ordering::Greater => cef::ZoomCommand::IN,
+                            std::cmp::Ordering::Less => cef::ZoomCommand::OUT,
+                            std::cmp::Ordering::Equal => cef::ZoomCommand::RESET,
+                        };
+                        if let Some(h) = host {
+                            h.zoom(command);
+                        }
+                    }
+                }
+                1
+            }
         }
     }
 
@@ -356,6 +519,26 @@ mod handlers {
                 1
             }
 
+            // A closing page's view is ours to take down. Left to Chromium, it
+            // sends the close to the view's top-level window: the app's
+            // (macOS `performClose:`, Windows WM_CLOSE), which would close
+            // the app with a browser tab. Linux (X11) closes only its own
+            // window; an off-screen page has none.
+            fn do_close(&self, browser: Option<&mut cef::Browser>) -> ::std::os::raw::c_int {
+                if self.mode.surface.is_some() || cfg!(target_os = "linux") {
+                    return 0;
+                }
+                use cef::{ImplBrowser, ImplBrowserHost};
+                let view = browser.and_then(|b| b.host()).map(|h| super::native::Handle::from_cef(h.window_handle()));
+                match view {
+                    Some(v) if !v.is_null() => {
+                        super::native::destroy(v);
+                        1
+                    }
+                    _ => 0,
+                }
+            }
+
             fn on_before_close(&self, browser: Option<&mut cef::Browser>) {
                 use cef::ImplBrowser;
                 if let Some(b) = browser {
@@ -388,6 +571,26 @@ mod handlers {
                     return 0;
                 }
                 (self.mode.on)(WebEvent::External(url));
+                1
+            }
+
+            // A link opened another way (middle click, Ctrl/⌘+click): in a
+            // new tab, as browsers do.
+            fn on_open_urlfrom_tab(
+                &self,
+                _browser: Option<&mut cef::Browser>,
+                _frame: Option<&mut cef::Frame>,
+                target_url: Option<&cef::CefString>,
+                target_disposition: cef::WindowOpenDisposition,
+                _user_gesture: ::std::os::raw::c_int,
+            ) -> ::std::os::raw::c_int {
+                use cef::WindowOpenDisposition as D;
+                let url = text(target_url);
+                let new_tab = [D::NEW_FOREGROUND_TAB, D::NEW_BACKGROUND_TAB, D::NEW_WINDOW, D::NEW_POPUP].contains(&target_disposition);
+                if !self.mode.browse || !new_tab || !web_page(&url) {
+                    return 0;
+                }
+                (self.mode.on)(WebEvent::Popup(url));
                 1
             }
         }
@@ -472,6 +675,44 @@ mod handlers {
 }
 
 use handlers::PaneClient;
+
+/// What a key does in a browser tab, as browsers have it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum KeyAction {
+    DevTools,
+    Reload,
+    Back,
+    Forward,
+    /// In (greater), out (less) or back to 100% (equal).
+    Zoom(std::cmp::Ordering),
+}
+
+/// The browser key for `code` (Windows virtual key) with `modifiers`
+/// (CEF's event flags), if it is one.
+fn key_action(code: i32, modifiers: u32) -> Option<KeyAction> {
+    const SHIFT: u32 = 1 << 1;
+    const CONTROL: u32 = 1 << 2;
+    const ALT: u32 = 1 << 3;
+    const COMMAND: u32 = 1 << 7;
+    let mods = modifiers & (SHIFT | CONTROL | ALT | COMMAND);
+    // ⌘ on macOS, Ctrl elsewhere.
+    let primary = if cfg!(target_os = "macos") { COMMAND } else { CONTROL };
+    use std::cmp::Ordering::*;
+    Some(match (code, mods) {
+        (0x7B, 0) => KeyAction::DevTools,
+        (0x49, m) if m == primary | SHIFT || (cfg!(target_os = "macos") && m == COMMAND | ALT) => KeyAction::DevTools,
+        (0x74, 0) => KeyAction::Reload,
+        (0x52, m) if m == primary => KeyAction::Reload,
+        (0x25, ALT) if !cfg!(target_os = "macos") => KeyAction::Back,
+        (0x27, ALT) if !cfg!(target_os = "macos") => KeyAction::Forward,
+        (0xDB, m) if m == primary && cfg!(target_os = "macos") => KeyAction::Back,
+        (0xDD, m) if m == primary && cfg!(target_os = "macos") => KeyAction::Forward,
+        (0xBB | 0x6B, m) if m == primary || m == primary | SHIFT => KeyAction::Zoom(Greater),
+        (0xBD | 0x6D, m) if m == primary => KeyAction::Zoom(Less),
+        (0x30 | 0x60, m) if m == primary => KeyAction::Zoom(Equal),
+        _ => return None,
+    })
+}
 
 /// `c` as CEF's ARGB colour.
 fn argb(c: Hsla) -> u32 {
@@ -860,6 +1101,16 @@ mod native {
         mac::set_hidden(mac::obj(view), !on);
     }
 
+    /// Take the browser's view out of the window: Chromium then ends the
+    /// browser (its view going is its cue), with no close sent to the window.
+    #[cfg(target_os = "macos")]
+    pub fn destroy(view: Handle) {
+        // SAFETY: the browser's own NSView, held by its superview.
+        unsafe {
+            let _: () = objc2::msg_send![mac::obj(view), removeFromSuperview];
+        }
+    }
+
     #[cfg(target_os = "macos")]
     pub fn focus_parent(parent: Handle) {
         mac::focus(mac::obj(parent));
@@ -883,6 +1134,17 @@ mod native {
             ShowWindow(view.0 as _, if on { SW_SHOWNA } else { SW_HIDE });
         }
     }
+
+    #[cfg(windows)]
+    pub fn destroy(view: Handle) {
+        // SAFETY: the browser's own child window.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::DestroyWindow(view.0 as _);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn destroy(_view: Handle) {}
 
     #[cfg(windows)]
     pub fn focus_parent(parent: Handle) {
@@ -944,7 +1206,7 @@ pub fn css(c: Hsla) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{clear_of, web_page};
+    use super::{KeyAction, clear_of, key_action, web_page};
 
     #[test]
     fn the_browser_loads_web_pages_only() {
@@ -955,6 +1217,26 @@ mod tests {
         assert!(!web_page("mailto:someone@example.com"));
         assert!(!web_page("cosmo://localhost/canvas.html"));
         assert!(!web_page("javascript:alert(1)"));
+        // A web page's source, as a page of its own; nothing else's.
+        assert!(web_page("view-source:https://example.com/"));
+        assert!(!web_page("view-source:file:///etc/passwd"));
+    }
+
+    #[test]
+    fn browser_keys_do_what_browsers_do() {
+        const SHIFT: u32 = 2;
+        const CONTROL: u32 = 4;
+        const COMMAND: u32 = 128;
+        let primary = if cfg!(target_os = "macos") { COMMAND } else { CONTROL };
+        assert_eq!(key_action(0x7B, 0), Some(KeyAction::DevTools));
+        assert_eq!(key_action(0x49, primary | SHIFT), Some(KeyAction::DevTools));
+        assert_eq!(key_action(0x74, 0), Some(KeyAction::Reload));
+        assert_eq!(key_action(0x52, primary), Some(KeyAction::Reload));
+        assert_eq!(key_action(0xBB, primary), Some(KeyAction::Zoom(std::cmp::Ordering::Greater)));
+        assert_eq!(key_action(0x30, primary), Some(KeyAction::Zoom(std::cmp::Ordering::Equal)));
+        // Typing goes to the page.
+        assert_eq!(key_action(0x52, 0), None);
+        assert_eq!(key_action(0x49, SHIFT), None);
     }
     use gpui_kit::{Bounds, point, px, size};
 

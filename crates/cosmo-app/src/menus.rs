@@ -52,6 +52,7 @@ pub fn app_menus() -> Vec<Menu> {
             MenuItem::action(t("shortcut.notifications"), ToggleNotifications),
             MenuItem::action(t("shortcut.changes"), ToggleChanges),
             MenuItem::action(t("shortcut.ports"), ShowPorts),
+            MenuItem::action(t("shortcut.floating_terminal"), crate::ui::floating_terminal::ToggleFloatingTerminal),
         ]),
         Menu::new(t("menu.window")).items([
             MenuItem::action(t("shortcut.minimize"), MinimizeWindow),

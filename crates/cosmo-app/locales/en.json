@@ -1348,6 +1348,7 @@
   "status.awake_agent": "Awake while working",
   "status.awake_agent_now": "Awake (agent working)",
   "status.awake_off": "Sleep allowed",
+  "status.floating": "Floating terminal ({n})",
   "status.no_ports": "No ports",
   "status.ports": "{n} ports",
   "status.context": "Context {pct}%",
@@ -1826,6 +1827,8 @@
   "browser.forward": "Forward",
   "browser.reload": "Reload",
   "browser.stop": "Stop",
+  "browser.open_in_tab": "Open link in new tab",
+  "browser.inspect": "Inspect",
   "browser.open_external": "Open in system browser",
   "browser.empty": "Type an address above (localhost:3000, example.com), or open a port from the Ports panel.",
   "browser.unsupported": "This system has no web view Cosmo can show pages in. Open the page in your browser instead.",
@@ -2180,5 +2183,15 @@
   "status.port_one": "1 port",
   "settings.no_match": "No setting matches.",
   "inbox.answered_in_terminal": "Answered in the terminal",
-  "side.hidden_one": "1 hidden worktree"
+  "side.hidden_one": "1 hidden worktree",
+  "project.notes": "Notes",
+  "jot.new": "New note",
+  "jot.title": "Title",
+  "jot.body_placeholder": "Ideas, to-dos, anything…",
+  "jot.saved": "Note saved",
+  "jot.send": "Send to…",
+  "jot.send_hint": "Send the selected text (or the whole note) to an agent or a crew",
+  "jot.empty": "Nothing to send: write something or select part of the note",
+  "project.fold": "Close the Plan",
+  "project.unfold": "Open the Plan"
 }

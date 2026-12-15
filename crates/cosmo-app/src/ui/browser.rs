@@ -72,7 +72,7 @@ pub fn normalize(text: &str) -> Option<String> {
         return None;
     }
     let lower = text.to_ascii_lowercase();
-    if lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("about:") {
+    if webview::web_page(text) {
         return Some(text.to_string());
     }
     let host = lower.split(['/', '?', '#']).next().unwrap_or_default();
@@ -260,7 +260,9 @@ impl BrowserView {
     }
 
     fn set_url(&mut self, url: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.url == url {
+        // A page's source says it is at the page's own address: the tab
+        // still shows the source.
+        if self.url == url || self.url.strip_prefix(webview::VIEW_SOURCE) == Some(url.as_str()) {
             return;
         }
         self.url = url.clone();
@@ -520,6 +522,7 @@ mod tests {
         assert_eq!(normalize("rust borrow checker").as_deref(), Some("https://duckduckgo.com/?q=rust+borrow+checker"));
         assert_eq!(normalize("c++ & go").as_deref(), Some("https://duckduckgo.com/?q=c%2B%2B+%26+go"));
         assert_eq!(normalize("readme").as_deref(), Some("https://duckduckgo.com/?q=readme"));
+        assert_eq!(normalize("view-source:https://example.com/").as_deref(), Some("view-source:https://example.com/"));
     }
 
     #[test]

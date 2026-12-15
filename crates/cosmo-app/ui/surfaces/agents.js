@@ -8,13 +8,13 @@
 // Props: see `places/agents.rs` (`Props`). Callbacks: tab({ tab }),
 // open({ id }), sleep(), broadcast({ text }), target({ crew }), new_crew(),
 // crew({ id }), start_crew({ id }), toggle_agent({ id }),
-// new_session({ agent }), install({ id }), recheck(), new_task(),
+// new_session({ agent }), stop_all(), install({ id }), recheck(), new_task(),
 // new_automation().
 
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, agentGlyph, btnIcon, col, crewGlyph, cutText, empty, enter, field, fieldText, hit, ico, menuRow, probe, row, sectionLabel, seg, statusDot, toggle, withTip } from "../lib/kit.js";
+import { BASE, agentGlyph, btnIcon, iconButton, col, crewGlyph, cutText, empty, enter, field, fieldText, hit, ico, menuRow, probe, row, sectionLabel, seg, statusDot, toggle, withTip } from "../lib/kit.js";
 import { count, pick, tabStrip, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 const TABS = [
@@ -69,7 +69,16 @@ export default class Agents extends Surface {
       .border_color(p.sheet_line)
       // The tabs scroll sideways in a narrow window; the chosen one stays in sight.
       .child(tabs)
-      .child(row().flex_none().gap(8).child(action));
+      .child(
+        row()
+          .flex_none()
+          .gap(8)
+          // Sessions: stop every running one (as in settings), beside "New
+          // session", while any runs; an icon only, so the tabs keep their
+          // room in a narrow window.
+          .when(s.tab === "sessions" && s.n_live > 0, (d) => d.child(iconButton("hub-stop-all", "square", t("settings.stop_agents"), 28, 14, p, () => this.emit("stop_all"))))
+          .child(action),
+      );
 
     let body;
     switch (s.tab) {

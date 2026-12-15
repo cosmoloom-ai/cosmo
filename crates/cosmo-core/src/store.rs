@@ -30,6 +30,10 @@ impl Store {
     pub fn memory_dir(&self) -> PathBuf {
         self.path("memory")
     }
+    /// The user's own notes (Project › Notes); agents do not read them.
+    pub fn notes_dir(&self) -> PathBuf {
+        self.path("notes")
+    }
     pub fn bus_dir(&self) -> PathBuf {
         self.path("bus")
     }

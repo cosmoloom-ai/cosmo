@@ -611,31 +611,14 @@ impl PlanView {
     /// Give the ticked tasks to the default agent (`default`), an agent
     /// (`agent:<id>`) or a crew (`crew:<id>`).
     fn assign(&mut self, key: &str, cx: &mut Context<Self>) {
+        let ids = self.checked.clone();
+        self.assign_ids(&ids, key, cx);
+    }
+
+    /// Give tasks `ids` to `key`'s agent or crew (`default`: the default agent).
+    fn assign_ids(&mut self, ids: &[String], key: &str, cx: &mut Context<Self>) {
         let Some(w) = self.state.read(cx).ws.clone() else { return };
-        let config = &self.state.read(cx).config;
-        let (crew, agent) = match key.split_once(':') {
-            Some(("crew", id)) => (Some(id.to_string()), None),
-            Some(("agent", id)) => match AgentKind::from_id(id) {
-                Some(k) => {
-                    let p = config.provider(k);
-                    (
-                        None,
-                        Some(cosmo_core::crew::Seat {
-                            role: "agent".into(),
-                            agent: k,
-                            model: p.default_model,
-                            effort: p.default_effort,
-                            permission: p.default_permission,
-                            instructions: String::new(),
-                        }),
-                    )
-                }
-                None => return,
-            },
-            _ => (None, None),
-        };
-        let res = tasks::assign(&w.store, &self.checked, crew, agent);
-        if let Err(e) = res {
+        if let Err(e) = assign_tasks(&w.store, ids, key, &self.state.read(cx).config) {
             self.toast(Err(e), cx);
         }
         self.reload(cx);
@@ -656,14 +639,7 @@ impl PlanView {
 
     /// The picker's entries: the default agent, the installed agents, the crews.
     fn assign_snap(&self, cx: &App) -> AssignSnap {
-        let config = &self.state.read(cx).config;
-        let mut agents = vec![AssignItem { key: "default".into(), label: tf("plan.assign_default", &[("agent", config.default_agent.label())]), agent: Some(config.default_agent.id().to_string()) }];
-        agents.extend(crate::ui::agent_picker::enabled_agents(config).into_iter().map(|k| AssignItem {
-            key: format!("agent:{}", k.id()),
-            label: k.label().to_string(),
-            agent: Some(k.id().to_string()),
-        }));
-        let crews = self.crews.iter().map(|c| AssignItem { key: format!("crew:{}", c.id), label: c.name.clone(), agent: None }).collect();
+        let (agents, crews) = assign_items(&self.state.read(cx).config, &self.crews);
         AssignSnap { n: self.checked.len(), agents, crews }
     }
 
@@ -1562,11 +1538,42 @@ struct TaskSnap {
     restart: bool,
 }
 
+/// One entry of a "who does it" picker (the ticked tasks', a task's Run).
 #[derive(Serialize)]
-struct AssignItem {
+pub(crate) struct AssignItem {
     key: String,
     label: String,
     agent: Option<String>,
+    /// A crew's id: the menu shows the crew's own mark.
+    crew: Option<String>,
+}
+
+/// A task picker's entries: the default agent and the installed agents,
+/// then the crews.
+pub(crate) fn assign_items(config: &cosmo_core::config::AppConfig, crews: &[cosmo_core::crew::Crew]) -> (Vec<AssignItem>, Vec<AssignItem>) {
+    let mut agents = vec![AssignItem { key: "default".into(), label: tf("plan.assign_default", &[("agent", config.default_agent.label())]), agent: Some(config.default_agent.id().to_string()), crew: None }];
+    agents.extend(crate::ui::agent_picker::enabled_agents(config).into_iter().map(|k| AssignItem { key: format!("agent:{}", k.id()), label: k.label().to_string(), agent: Some(k.id().to_string()), crew: None }));
+    let crews = crews
+        .iter()
+        .map(|c| AssignItem { key: format!("crew:{}", c.id), label: if c.name.is_empty() { t("crew.new_name") } else { c.name.clone() }, agent: None, crew: Some(c.id.clone()) })
+        .collect();
+    (agents, crews)
+}
+
+/// Give tasks `ids` to the picker entry `key`: the default agent
+/// (`default`), an agent (`agent:<id>`, its default settings) or a crew
+/// (`crew:<id>`).
+pub(crate) fn assign_tasks(store: &cosmo_core::store::Store, ids: &[String], key: &str, config: &cosmo_core::config::AppConfig) -> anyhow::Result<()> {
+    let (crew, agent) = match key.split_once(':') {
+        Some(("crew", id)) => (Some(id.to_string()), None),
+        Some(("agent", id)) => {
+            let Some(k) = AgentKind::from_id(id) else { anyhow::bail!("unknown agent {id}") };
+            let p = config.provider(k);
+            (None, Some(cosmo_core::crew::Seat { role: "agent".into(), agent: k, model: p.default_model, effort: p.default_effort, permission: p.default_permission, instructions: String::new() }))
+        }
+        _ => (None, None),
+    };
+    tasks::assign(store, ids, crew, agent)
 }
 
 /// The bar over the list while tasks are ticked.
@@ -1742,6 +1749,12 @@ struct IdOpt {
 #[derive(Deserialize)]
 struct Id {
     id: String,
+}
+
+#[derive(Deserialize)]
+struct RunTask {
+    id: String,
+    key: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1942,7 +1955,13 @@ impl Render for PlanView {
                 this.selected_task = if this.selected_task.as_deref() == Some(p.id.as_str()) { None } else { Some(p.id) };
                 cx.notify();
             }))
-            .on("run_task", on(&me, |this, p: Id, _, cx| this.run_tasks(vec![p.id], cx)))
+            // From its Run menu: by whom first (as the ticked tasks' picker).
+            .on("run_task", on(&me, |this, p: RunTask, _, cx| {
+                if let Some(key) = &p.key {
+                    this.assign_ids(std::slice::from_ref(&p.id), key, cx);
+                }
+                this.run_tasks(vec![p.id], cx);
+            }))
             .on("open_run", on(&me, |this, p: Id, _, cx| this.open_run(p.id, cx)))
             .on("restart_task", on(&me, |this, p: Id, _, cx| this.restart_task(&p.id, cx)))
             .on("check_task", on(&me, |this, p: Id, _, cx| this.check_task(p.id, cx)))
@@ -2019,5 +2038,42 @@ impl Render for PlanView {
         });
         // The asking dialog is the app's confirm (a script surface too).
         div().size_full().child(surface).children(confirm).children(many)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{assign_items, assign_tasks};
+    use cosmo_core::config::AppConfig;
+    use cosmo_core::providers::AgentKind;
+    use cosmo_core::store::Store;
+    use cosmo_core::tasks::{self, Task};
+
+    /// The pickers' keys give a task to an agent, a crew or back to the default agent.
+    #[test]
+    fn a_picker_key_gives_tasks_their_agent_or_crew() {
+        let dir = std::env::temp_dir().join(format!("cosmo-assign-{}", std::process::id()));
+        let store = Store::new(&dir);
+        store.ensure().unwrap();
+        let config = AppConfig::default();
+        let a = tasks::add(&store, Task::new("one", "")).unwrap();
+        let ids = [a.id.clone()];
+        let get = || tasks::load(&store).into_iter().find(|t| t.id == a.id).unwrap();
+
+        assign_tasks(&store, &ids, &format!("agent:{}", AgentKind::CODEX.id()), &config).unwrap();
+        assert_eq!(get().agent.map(|s| s.agent), Some(AgentKind::CODEX));
+        assign_tasks(&store, &ids, "crew:c-1", &config).unwrap();
+        assert_eq!((get().crew.as_deref(), get().agent.is_none()), (Some("c-1"), true));
+        assign_tasks(&store, &ids, "default", &config).unwrap();
+        assert!(get().crew.is_none() && get().agent.is_none());
+        assert!(assign_tasks(&store, &ids, "agent:nope", &config).is_err());
+
+        // The default agent leads the list; a crew without a name is called as in its list.
+        let crew = cosmo_core::crew::Crew { id: "c-1".into(), ..Default::default() };
+        let (agents, crews) = assign_items(&config, &[crew]);
+        assert_eq!(agents[0].key, "default");
+        assert_eq!((crews[0].key.as_str(), crews[0].crew.as_deref()), ("crew:c-1", Some("c-1")));
+        assert_eq!(crews[0].label, crate::i18n::t("crew.new_name"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

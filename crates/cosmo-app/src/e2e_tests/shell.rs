@@ -139,6 +139,34 @@ fn the_pet_and_the_crash_report() {
         })
     });
     assert!(ui.bounds("pet").is_some(), "Settings › Appearance › Pet shows it");
+    assert!(ui.bounds("pet-hat").is_none(), "nothing over its head on the home page");
+    // In a session: its agent's logo over its head.
+    ui.cx.update(|_, cx| {
+        st.update(cx, |s, cx| {
+            let mut run = cosmo_core::orchestrator::RunInfo::bare("pet-run", cosmo_core::orchestrator::RunState::Done, false);
+            run.agent = cosmo_core::providers::AgentKind::CODEX;
+            s.runs.push(run);
+            s.selected_run = Some("pet-run".into());
+            s.place = crate::state::Place::Agents;
+            cx.notify();
+        })
+    });
+    ui.pump(50);
+    assert!(ui.bounds("pet-hat").is_some(), "a session: the agent over its head");
+    ui.cx.update(|_, cx| {
+        st.update(cx, |s, cx| {
+            s.selected_run = None;
+            s.runs.retain(|r| r.id != "pet-run");
+            s.place = crate::state::Place::Terminal;
+            cx.notify();
+        })
+    });
+    ui.pump(50);
+    assert!(ui.bounds("pet-hat").is_some(), "a terminal: a terminal over its head");
+    // A click opens the command palette.
+    ui.click("pet");
+    ui.wait("the palette", 15, |ui| ui.bounds("palette").is_some());
+    ui.keys("escape");
 
     // A crash report from the last run is offered; Copy says so; Dismiss
     // (or Escape) puts it away.

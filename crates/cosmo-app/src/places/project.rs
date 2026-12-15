@@ -1,7 +1,9 @@
-//! Project: the optional design artefacts — Plan (its pages listed under
-//! it: Manifest, Intent, Requirements, the design steps, Tasks), Diagrams
-//! (listed under the nav item), API Contracts (likewise), Screens, Code (the workspace's files in the
-//! code viewer), Memory, Skills — in a secondary column inside the sheet.
+//! Project: the optional design artefacts, as a tree in a secondary column
+//! inside the sheet — Plan (it opens and closes) with its pages (Manifest,
+//! Intent, Requirements, the design steps, Tasks) and Diagrams (listed
+//! under their item), API Contracts (likewise) and Screens under it; then
+//! Memory, Skills and Notes (the user's own). Code (the workspace's files in
+//! the code viewer) has its own sidebar item.
 //! `ProjectView::Manifest` (the palette, `cosmo open manifest`) opens the
 //! Plan's Manifest page.
 //!
@@ -28,6 +30,8 @@ struct NavItem {
     on: bool,
     active: bool,
     count: usize,
+    /// Drawn in the Plan's branch of the tree.
+    under_plan: bool,
 }
 
 #[derive(Serialize)]
@@ -63,7 +67,7 @@ struct Props {
 }
 
 /// The Project list (Manifest is a page of Plan; Code has its own sidebar item).
-const NAV: [ProjectView; 6] = [ProjectView::Plan, ProjectView::Diagrams, ProjectView::Contracts, ProjectView::Screens, ProjectView::Memory, ProjectView::Skills];
+const NAV: [ProjectView; 7] = [ProjectView::Plan, ProjectView::Diagrams, ProjectView::Contracts, ProjectView::Screens, ProjectView::Memory, ProjectView::Skills, ProjectView::Notes];
 
 #[derive(Deserialize)]
 struct Go {
@@ -95,6 +99,7 @@ fn view_icon(v: ProjectView) -> &'static str {
         ProjectView::Manifest => "file-text",
         ProjectView::Memory => "book-open",
         ProjectView::Skills => "puzzle",
+        ProjectView::Notes => "notebook-pen",
     }
 }
 
@@ -263,6 +268,7 @@ impl ProjectPlace {
             ProjectView::Screens => cx.new(|cx| ScreensPage::new(s, window, cx)).into(),
             ProjectView::Memory => cx.new(|cx| MemoryPage::new(s, window, cx)).into(),
             ProjectView::Skills => cx.new(|cx| SkillsPage::new(s, window, cx)).into(),
+            ProjectView::Notes => cx.new(|cx| MemoryPage::notes(s, window, cx)).into(),
             ProjectView::Plan | ProjectView::Diagrams | ProjectView::Contracts | ProjectView::Code | ProjectView::Manifest => unreachable!("handled above"),
         };
         self.views.insert(v, view.clone());
@@ -297,6 +303,7 @@ impl ProjectPlace {
                     ProjectView::Contracts => c.list.len(),
                     _ => 0,
                 },
+                under_plan: matches!(v, ProjectView::Diagrams | ProjectView::Contracts | ProjectView::Screens),
             })
             .collect();
         let files = if current == ProjectView::Contracts {

@@ -425,12 +425,13 @@ impl CosmoApp {
                     self.open_toast(root, run, item, cx);
                 }
             }
-            "status.awake" | "status.ports" | "status.resources" | "status.update" => {
+            "status.awake" | "status.ports" | "status.resources" | "status.update" | "status.floating" => {
                 use crate::status_bar::BarClick;
                 let what = match op.op.as_str() {
                     "status.awake" => BarClick::Awake,
                     "status.ports" => BarClick::Ports,
                     "status.resources" => BarClick::Resources,
+                    "status.floating" => BarClick::Floating,
                     _ => BarClick::Update,
                 };
                 self.status.update(cx, |b, cx| b.click(what, window, cx));

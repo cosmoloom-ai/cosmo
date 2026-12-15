@@ -39,13 +39,15 @@ pub enum ProjectView {
     Manifest,
     Memory,
     Skills,
+    /// The user's own notes (`.cosmo/notes`).
+    Notes,
 }
 
 impl ProjectView {
     /// Every Project view, for the palette. Code is not in it: it has its
     /// own item in the sidebar. Manifest opens as the Plan's first page
     /// (`places::project`).
-    pub const ALL: [ProjectView; 7] = [ProjectView::Plan, ProjectView::Diagrams, ProjectView::Contracts, ProjectView::Screens, ProjectView::Manifest, ProjectView::Memory, ProjectView::Skills];
+    pub const ALL: [ProjectView; 8] = [ProjectView::Plan, ProjectView::Diagrams, ProjectView::Contracts, ProjectView::Screens, ProjectView::Manifest, ProjectView::Memory, ProjectView::Skills, ProjectView::Notes];
 
     pub fn key(self) -> &'static str {
         match self {
@@ -57,6 +59,7 @@ impl ProjectView {
             ProjectView::Manifest => "project.manifest",
             ProjectView::Memory => "project.memory",
             ProjectView::Skills => "project.skills",
+            ProjectView::Notes => "project.notes",
         }
     }
 

@@ -15,7 +15,7 @@
 
 pub mod bridge;
 pub mod bundle;
-mod field;
+pub mod field;
 mod natives;
 mod reload;
 mod surface;

@@ -53,6 +53,35 @@ pub fn mood(levels: impl IntoIterator<Item = Level>) -> Mood {
     }
 }
 
+/// What the pet wears over its head: a terminal while one is in front
+/// (the Terminal place, the floating terminal, a terminal tab), the
+/// agent's logo while a session is (`claude`, `codex`…).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Hat {
+    Terminal,
+    Agent(&'static str),
+}
+
+/// The hat for what the window shows now.
+fn hat(s: &AppState, cx: &App) -> Option<Hat> {
+    use crate::state::Place;
+    use cosmo_core::tabs::TabKind;
+    if crate::ui::floating_terminal::shown(cx) {
+        return Some(Hat::Terminal);
+    }
+    let agent_of = |id: &str| s.run(id).map(|r| Hat::Agent(r.agent.id()));
+    match &s.place {
+        Place::Terminal => Some(Hat::Terminal),
+        Place::Agents => s.selected_run.as_deref().and_then(agent_of),
+        Place::Tabs => match crate::places::tabs::active_kind(cx)? {
+            TabKind::Terminal { .. } => Some(Hat::Terminal),
+            TabKind::Agent { run } => agent_of(&run),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 /// The pet over the window, when Settings › Appearance › Pet is on
 /// (`ui/surfaces/pet.js`; it places itself bottom right). Placed while the
 /// setting is on and drawn while `show` (nothing is over the page), so a
@@ -63,7 +92,18 @@ pub fn overlay(state: &Entity<AppState>, show: bool, cx: &App) -> Option<AnyElem
         return None;
     }
     let mood = mood(s.open_list().iter().flat_map(|w| w.runs.iter().map(Level::of)).collect::<Vec<_>>());
-    Some(crate::jsui::surface("pet", "pet").props(serde_json::json!({ "mood": mood.name(), "show": show })).into_any_element())
+    let hat = match hat(s, cx) {
+        Some(Hat::Terminal) => serde_json::json!({ "kind": "terminal" }),
+        Some(Hat::Agent(id)) => serde_json::json!({ "kind": "agent", "agent": id }),
+        None => serde_json::Value::Null,
+    };
+    Some(
+        crate::jsui::surface("pet", "pet")
+            .props(serde_json::json!({ "mood": mood.name(), "show": show, "hat": hat }))
+            // A click opens the command palette (as Ctrl+K).
+            .on("click", |_, window, cx| window.dispatch_action(Box::new(crate::TogglePalette), cx))
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]

@@ -1321,6 +1321,27 @@ fn manifest_memory_and_skills_pages() {
         std::fs::read_to_string(&file).unwrap_or_default().contains("Postgres")
     });
 
+    // Notes: the user's own, in .cosmo/notes (not the agents' memory).
+    go(&mut ui, ProjectView::Notes);
+    ui.click("new-note");
+    ui.click_text("note-name");
+    ui.type_text("Ideas");
+    ui.click_at("note-body", 60., 12.);
+    ui.type_text("Login screen");
+    ui.click("save-note");
+    let note = store.notes_dir().join("ideas.md");
+    assert!(std::fs::read_to_string(&note).unwrap_or_default().contains("Login screen"), "saved: toast {:?}", ui.read(|s| s.toast.clone()));
+    assert!(!store.memory_dir().join("ideas.md").exists(), "not in the memory");
+    assert!(ui.bounds("jot-send").is_some(), "Send to…");
+
+    // The Project tree: Diagrams hang under the Plan, which closes.
+    assert!(ui.bounds("project.diagrams").is_some());
+    ui.click("plan-fold");
+    assert!(ui.bounds("project.diagrams").is_none(), "closed with the Plan");
+    assert!(ui.bounds("project.notes").is_some(), "Notes stays");
+    ui.click("plan-fold");
+    assert!(ui.bounds("project.diagrams").is_some(), "open again");
+
     // Skills: Sync to project shows the plan first (review), writes
     // nothing until Apply, then one copy in .agents/skills linked from
     // Claude's folder, and the agents' files.
