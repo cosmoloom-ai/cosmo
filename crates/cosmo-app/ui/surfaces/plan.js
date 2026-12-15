@@ -23,7 +23,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, checkBox, chip, code, col, dialog, dot, field, hit, ico, iconButton, menuLabel, menuRow, menuSep, muted, probe, row, sectionLabel, seg, segmented, segs, statusDot, withTip } from "../lib/kit.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, checkBox, chip, code, col, crewGlyph, dialog, dot, field, hit, ico, iconButton, menuLabel, menuRow, menuSep, muted, probe, row, sectionLabel, seg, segmented, segs, statusDot, withTip } from "../lib/kit.js";
 import { badge, grid, marker, pick, select, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 export default class Plan extends Surface {
@@ -250,23 +250,42 @@ export default class Plan extends Surface {
     if (!s.busy && s.tasks.update) actions.push(this.updateChip("tasks-update", "generate", p));
     if (s.assign.n > 0) actions.push(...this.assignActions(s.assign, th, cx));
     else if (!s.busy && s.tasks.count > 0) actions.push(btnIcon("regen", "sparkles", t("plan.regenerate"), "ghost", true, th).on_click(() => this.emit("generate")));
-    return this.pageFrame("tasks", t("flow.step_tasks"), s.tasks.count, actions, this.tasks(s, th), s, th);
+    return this.pageFrame("tasks", t("flow.step_tasks"), s.tasks.count, actions, this.tasks(s, th, cx), s, th);
+  }
+
+  /** A task's Run: who does it, as for ticked tasks (an agent or a crew), then it starts. */
+  runWith(r, key, a, th, cx) {
+    const p = th.colors;
+    let c = col().child(
+      btnIcon(`run-task-${r.i}`, "play", t("tasks.run"), "secondary", true, th).on_click((_e, cx) => {
+        cx.stop_propagation();
+        toggleMenu(this, key, cx);
+      }),
+    );
+    if (this.menu === key) {
+      const entry = (id, it) =>
+        menuRow(id, null, it.label, p, { lead: it.crew ? crewGlyph(it.crew, 14, id) : it.agent ? agentGlyph(it.agent, 14, id) : null }).on_click(pick(this, () => this.emit("run_task", { id: r.id, key: it.key })));
+      const rows = [menuLabel(t("plan.assign_agents"), p)].concat(a.agents.map((it, i) => entry(`rw-a-${i}`, it)));
+      if (a.crews.length > 0) rows.push(menuSep(p), menuLabel(t("plan.assign_crews"), p), ...a.crews.map((it, i) => entry(`rw-c-${i}`, it)));
+      c = c.child(viewMenu(this, cx, key, rows, 240, th));
+    }
+    return c;
   }
 
   /** In the title row while tasks are ticked (the list does not move): give them to an agent or a crew, run them. */
   assignActions(a, th, cx) {
     const p = th.colors;
     const entry = (id, it, icon) =>
-      menuRow(id, icon, it.label, p, { lead: it.agent ? agentGlyph(it.agent, 14, id) : null }).on_click(pick(this, () => this.emit("assign", { key: it.key })));
+      menuRow(id, icon, it.label, p, { lead: it.crew ? crewGlyph(it.crew, 14, id) : it.agent ? agentGlyph(it.agent, 14, id) : null }).on_click(pick(this, () => this.emit("assign", { key: it.key })));
     const items = () => {
       const rows = [menuLabel(t("plan.assign_agents"), p)].concat(a.agents.map((it, i) => entry(`as-a-${i}`, it, null)));
-      if (a.crews.length > 0) rows.push(menuSep(p), menuLabel(t("plan.assign_crews"), p), ...a.crews.map((it, i) => entry(`as-c-${i}`, it, "users")));
+      if (a.crews.length > 0) rows.push(menuSep(p), menuLabel(t("plan.assign_crews"), p), ...a.crews.map((it, i) => entry(`as-c-${i}`, it, null)));
       return rows;
     };
     return [
       div().flex_shrink(1).min_w_0().truncate().pr(4).text_size(13).text_color(p.fg2).child(t("plan.n_checked", { n: a.n })),
       div().w(180).flex_none().child(select(this, cx, "assign", t("plan.assign"), ico("user-round-plus", 13, p.fg3), 240, th, items)),
-      btnIcon("run-checked", "play", t("plan.run_checked", { n: a.n }), "primary", true, th).flex_none().on_click(() => this.emit("run_checked")),
+      btnIcon("run-checked", "play", t("plan.run_checked", { n: a.n }), "primary", true, th).flex_none().ml(8).on_click(() => this.emit("run_checked")),
       iconButton("uncheck-all", "x", t("plan.clear_checked"), 24, 13, p).on_click(() => this.emit("uncheck_all")),
     ];
   }
@@ -539,7 +558,7 @@ export default class Plan extends Surface {
       );
   }
 
-  tasks(s, th) {
+  tasks(s, th, cx) {
     const p = th.colors;
     const tk = s.tasks;
     if (tk.count === 0) {
@@ -566,7 +585,7 @@ export default class Plan extends Surface {
     }
     for (const g of tk.groups) {
       list = list.child(div().px(12).pt(8).pb(4).child(sectionLabel(g.label, p)));
-      for (const r of g.rows) list = list.child(this.taskRow(r, th));
+      for (const r of g.rows) list = list.child(this.taskRow(r, th, s.assign, cx));
     }
     return div().id("tasks").child(list);
   }
@@ -589,9 +608,9 @@ export default class Plan extends Surface {
       .child(iconButton("clear-filter", "x", t("plan.clear_marks"), 22, 12, p).on_click(() => this.emit("clear_filter")));
   }
 
-  taskRow(r, th) {
+  taskRow(r, th, assign, cx) {
     const p = th.colors;
-    const row_ = this.taskLine(r, th);
+    const row_ = this.taskLine(r, th, assign, cx);
     if (!r.sel || r.reqs.length === 0) return row_;
     // A selected task links to its requirements on their page.
     const links = r.reqs.map((id, k) => withTip(chip(`task-req-${k}`, id, "link-2", true, p), t("plan.show_req")).on_click(() => this.emit("show_req", { id })));
@@ -600,9 +619,10 @@ export default class Plan extends Surface {
       .child(row().pl(40).pr(12).pt(4).pb(8).gap(6).flex_wrap().child(div().text_size(12).text_color(p.fg3).child(t("plan.traces_to"))).children(links));
   }
 
-  taskLine(r, th) {
+  taskLine(r, th, assign, cx) {
     const p = th.colors;
     const group = `task-${r.i}`;
+    const runMenu = `run-${r.id}`;
     return hit(`task-${r.i}`)
       .h(40)
       .px(12)
@@ -641,13 +661,9 @@ export default class Plan extends Surface {
             .flex_none()
             // Shown on hover over the row's end, it takes no room from the
             // title meanwhile (a narrow column).
-            .when(!r.sel, (x) => x.absolute().right(12).invisible().group_hover(group, (y) => y.visible()))
-            .child(
-              btnIcon(`run-task-${r.i}`, "play", t("tasks.run"), "secondary", true, th).on_click((_e, cx) => {
-                cx.stop_propagation();
-                this.emit("run_task", { id: r.id });
-              }),
-            ),
+            // (and while its menu is open).
+            .when(!r.sel, (x) => x.absolute().right(12).when(this.menu !== runMenu, (y) => y.invisible().group_hover(group, (z) => z.visible())))
+            .child(this.runWith(r, runMenu, assign, th, cx)),
         ),
       )
       // A task in progress whose agent stopped starts again here.

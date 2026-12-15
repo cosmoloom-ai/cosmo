@@ -84,6 +84,9 @@ struct Group {
 #[derive(Serialize)]
 struct Props {
     groups: Vec<Group>,
+    /// Who can take a task (its Start menu).
+    agents: Vec<super::plan::AssignItem>,
+    crews: Vec<super::plan::AssignItem>,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +97,8 @@ struct Open {
 #[derive(Deserialize)]
 struct Start {
     task: Option<String>,
+    /// The Start menu's choice: given the task first.
+    key: Option<String>,
 }
 
 pub struct TasksView {
@@ -209,8 +214,14 @@ impl TasksView {
         });
     }
 
-    fn start(&mut self, task: String, cx: &mut Context<Self>) {
+    fn start(&mut self, task: String, key: Option<String>, cx: &mut Context<Self>) {
         self.state.update(cx, |s, cx| {
+            if let (Some(key), Some(w)) = (&key, &s.ws)
+                && let Err(e) = super::plan::assign_tasks(&w.store, std::slice::from_ref(&task), key, &s.config)
+            {
+                s.toast(e.to_string(), true);
+                return;
+            }
             match s.orch.as_mut().map(|o| o.start_task(&task)) {
                 Some(Ok(run)) => {
                     s.selected_run = Some(run);
@@ -265,11 +276,14 @@ impl Render for TasksView {
             .collect();
         let me = cx.entity().downgrade();
         jsui::surface("tasks", "tasks-view")
-            .props(Props { groups })
+            .props({
+                let (agents, crews) = super::plan::assign_items(&self.state.read(cx).config, &self.crews);
+                Props { groups, agents, crews }
+            })
             .on("open", on(&me, |this, p: Open, _, cx| this.open_run(p.id, cx)))
             .on("start", on(&me, |this, p: Start, _, cx| {
                 if let Some(task) = p.task {
-                    this.start(task, cx);
+                    this.start(task, p.key, cx);
                 }
             }))
     }
