@@ -8,7 +8,7 @@
 // Props: see `places/agents.rs` (`Props`). Callbacks: tab({ tab }),
 // open({ id }), sleep(), broadcast({ text }), target({ crew }), new_crew(),
 // crew({ id }), start_crew({ id }), toggle_agent({ id }),
-// new_session({ agent }), install({ id }), recheck(), new_task(),
+// new_session({ agent }), stop_all(), install({ id }), recheck(), new_task(),
 // new_automation().
 
 import { div } from "gpui-kit";
@@ -69,7 +69,14 @@ export default class Agents extends Surface {
       .border_color(p.sheet_line)
       // The tabs scroll sideways in a narrow window; the chosen one stays in sight.
       .child(tabs)
-      .child(row().flex_none().gap(8).child(action));
+      .child(
+        row()
+          .flex_none()
+          .gap(8)
+          // Sessions: stop every running one (as in settings), beside "New session".
+          .when(s.tab === "sessions", (d) => d.child(btnIcon("hub-stop-all", "square", t("settings.stop_agents"), "secondary", true, th).on_click(() => this.emit("stop_all"))))
+          .child(action),
+      );
 
     let body;
     switch (s.tab) {

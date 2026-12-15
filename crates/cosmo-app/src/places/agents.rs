@@ -463,6 +463,8 @@ impl Render for AgentsPlace {
                 let agent = p.agent.as_deref().and_then(AgentKind::from_id);
                 this.request(UiRequest::Launch(LaunchOpts { session: true, agent, ..Default::default() }), cx);
             }))
+            // The same as settings' "Stop all agents": asks first.
+            .on("stop_all", on(&me, |_, _: Value, window, cx| window.dispatch_action(Box::new(crate::StopAllAgents), cx)))
             .on("install", on(&me, |this, p: Id, _, cx| {
                 if let Some(k) = AgentKind::from_id(&p.id) {
                     this.install(k, cx);
