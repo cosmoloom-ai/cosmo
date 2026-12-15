@@ -58,6 +58,15 @@ pub fn open_plugin_pane(launch: PaneLaunch, cx: &mut App) {
 
 impl Global for Floating {}
 
+/// The shells kept running while the panel is hidden (the status bar
+/// shows them, a click brings the panel back); 0 while it shows.
+pub fn hidden_shells(cx: &App) -> usize {
+    match cx.try_global::<Floating>() {
+        Some(f) if !f.shown => f.panel.as_ref().map_or(0, |p| p.read(cx).tabs.len()),
+        _ => 0,
+    }
+}
+
 /// The panel for the app's root view, when it shows.
 pub fn render(window: &mut Window, cx: &mut App) -> Option<AnyElement> {
     let pending = std::mem::take(&mut cx.default_global::<Floating>().pending);

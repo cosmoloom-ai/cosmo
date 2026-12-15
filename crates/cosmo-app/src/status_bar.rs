@@ -106,6 +106,8 @@ pub struct BarProps {
     resources: Option<String>,
     ports: usize,
     awake: Awake,
+    /// Shells of the hidden floating terminal (0: none, or it shows).
+    floating: usize,
 }
 
 #[derive(Serialize)]
@@ -121,6 +123,7 @@ pub enum BarClick {
     Ports,
     Resources,
     Update,
+    Floating,
 }
 
 impl StatusBar {
@@ -150,6 +153,7 @@ impl StatusBar {
             resources: crate::overlays::resources::last_reading().map(|(cpu, mem)| format!("{cpu:.0}% \u{b7} {}", cosmo_core::resources::human_memory(mem))),
             ports: self.ports.len(),
             awake: Awake { text: awake_text, on: held },
+            floating: crate::ui::floating_terminal::hidden_shells(cx),
         }
     }
 
@@ -163,6 +167,7 @@ impl StatusBar {
             }),
             BarClick::Ports => cx.emit(StatusEvent::OpenPorts),
             BarClick::Resources => window.dispatch_action(Box::new(crate::overlays::resources::ShowResources), cx),
+            BarClick::Floating => window.dispatch_action(Box::new(crate::ui::floating_terminal::ToggleFloatingTerminal), cx),
             BarClick::Update => {
                 if let Some((_, a)) = crate::updater::get(cx).and_then(|u| u.read(cx).pill()) {
                     crate::updater::pill_click(a, window, cx);

@@ -1348,6 +1348,7 @@
   "status.awake_agent": "Çalışırken uyanık",
   "status.awake_agent_now": "Uyanık (ajan çalışıyor)",
   "status.awake_off": "Uykuya izin var",
+  "status.floating": "Yüzen terminal ({n})",
   "status.no_ports": "Port yok",
   "status.ports": "{n} port",
   "status.context": "Bağlam %{pct}",

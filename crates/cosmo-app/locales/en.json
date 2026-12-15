@@ -1348,6 +1348,7 @@
   "status.awake_agent": "Awake while working",
   "status.awake_agent_now": "Awake (agent working)",
   "status.awake_off": "Sleep allowed",
+  "status.floating": "Floating terminal ({n})",
   "status.no_ports": "No ports",
   "status.ports": "{n} ports",
   "status.context": "Context {pct}%",
