@@ -1295,9 +1295,13 @@ impl Render for TabsPlace {
         if !cx.has_active_drag() && self.hover.is_some() {
             self.hover = None;
         }
+        // Only when it changes: writing the global redraws its observers
+        // (this place among them), every frame otherwise.
         if !self.popout {
             let key = self.key();
-            cx.default_global::<Shared>().shown = Some(key);
+            if cx.try_global::<Shared>().is_some_and(|g| g.shown.as_deref() != Some(key.as_str())) {
+                cx.default_global::<Shared>().shown = Some(key);
+            }
         }
         let (props, focus) = self.props(window, cx);
         if self.want_focus && self.renaming.is_none() {
