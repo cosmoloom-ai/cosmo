@@ -475,6 +475,7 @@ impl CosmoApp {
                 "manifest" => Some(Place::Project(ProjectView::Manifest)),
                 "memory" => Some(Place::Project(ProjectView::Memory)),
                 "skills" => Some(Place::Project(ProjectView::Skills)),
+                "notes" => Some(Place::Project(ProjectView::Notes)),
                 "git" | "changes" => Some(Place::Git(GitView::Changes)),
                 "history" => Some(Place::Git(GitView::History)),
                 "pulls" => Some(Place::Git(GitView::Pulls)),

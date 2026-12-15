@@ -30,7 +30,13 @@ pub fn ensure_readme(store: &Store) -> Result<()> {
 }
 
 pub fn list(store: &Store) -> Vec<Note> {
-    let mut notes: Vec<Note> = fs::read_dir(store.memory_dir())
+    list_in(&store.memory_dir())
+}
+
+/// The Markdown notes in `dir` (README first, then the newest): the
+/// memory, or the user's own notes ([`Store::notes_dir`]).
+pub fn list_in(dir: &std::path::Path) -> Vec<Note> {
+    let mut notes: Vec<Note> = fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
@@ -61,8 +67,8 @@ pub fn note_name(topic: &str) -> String {
     file_slug(topic)
 }
 
-fn note_path(store: &Store, name: &str) -> PathBuf {
-    store.memory_dir().join(format!("{name}.md"))
+fn note_path(dir: &std::path::Path, name: &str) -> PathBuf {
+    dir.join(format!("{name}.md"))
 }
 
 /// Why the editor's save was refused; nothing was written. The message is
@@ -101,15 +107,20 @@ pub struct Opened<'a> {
 /// holds the text the editor loaded ([`SaveError::ChangedOnDisk`]). A rename
 /// writes the new file first and only then removes the old one.
 pub fn save(store: &Store, name: &str, body: &str, opened: Option<Opened>) -> Result<String> {
+    save_in(&store.memory_dir(), name, body, opened)
+}
+
+/// [`save`] for the notes in `dir`.
+pub fn save_in(dir: &std::path::Path, name: &str, body: &str, opened: Option<Opened>) -> Result<String> {
     let typed = name.trim();
     let wanted = note_name(typed);
     // Keep the open note's file when the name is unchanged; also when only the case differs, which on
     // Windows and macOS is the same file (removing the "old" one would delete the note).
     let same = opened.filter(|o| typed == o.name || wanted == o.name || wanted.to_lowercase() == o.name.to_lowercase());
     let target = same.map(|o| o.name.to_string()).unwrap_or(wanted);
-    let path = note_path(store, &target);
+    let path = note_path(dir, &target);
     // `cosmo memory add` takes the same locks; take them in one order so two savers never wait on each other.
-    let old = opened.filter(|_| same.is_none()).map(|o| note_path(store, o.name));
+    let old = opened.filter(|_| same.is_none()).map(|o| note_path(dir, o.name));
     let mut paths: Vec<&PathBuf> = std::iter::once(&path).chain(old.as_ref()).collect();
     paths.sort();
     let _locks: Vec<FileLock> = paths.into_iter().map(|p| FileLock::acquire(p)).collect();
@@ -117,12 +128,12 @@ pub fn save(store: &Store, name: &str, body: &str, opened: Option<Opened>) -> Re
         return Err(SaveError::Exists(target).into());
     }
     if let Some(o) = opened {
-        match fs::read(note_path(store, o.name)) {
+        match fs::read(note_path(dir, o.name)) {
             Ok(disk) if disk != o.loaded.as_bytes() => return Err(SaveError::ChangedOnDisk(o.name.to_string()).into()),
             Ok(_) => {}
             // Deleted since it was opened: saving brings it back, nothing is lost.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e).with_context(|| format!("could not read {}", note_path(store, o.name).display())),
+            Err(e) => return Err(e).with_context(|| format!("could not read {}", note_path(dir, o.name).display())),
         }
     }
     write_atomic(&path, body.as_bytes())?;
@@ -137,7 +148,12 @@ pub fn save(store: &Store, name: &str, body: &str, opened: Option<Opened>) -> Re
 }
 
 pub fn delete(store: &Store, name: &str) -> Result<()> {
-    fs::remove_file(store.memory_dir().join(format!("{name}.md")))?;
+    delete_in(&store.memory_dir(), name)
+}
+
+/// [`delete`] for the notes in `dir`.
+pub fn delete_in(dir: &std::path::Path, name: &str) -> Result<()> {
+    fs::remove_file(note_path(dir, name))?;
     Ok(())
 }
 
@@ -146,7 +162,7 @@ pub fn delete(store: &Store, name: &str) -> Result<()> {
 /// replaced by a fresh one.
 pub fn append(store: &Store, topic: &str, author: &str, text: &str) -> Result<String> {
     let name = note_name(topic);
-    let path = note_path(store, &name);
+    let path = note_path(&store.memory_dir(), &name);
     // Several agents may add to one topic at once.
     let _lock = FileLock::acquire(&path);
     let mut body = match fs::read_to_string(&path) {
@@ -239,7 +255,7 @@ mod tests {
     }
 
     fn read(store: &Store, name: &str) -> String {
-        fs::read_to_string(note_path(store, name)).unwrap()
+        fs::read_to_string(note_path(&store.memory_dir(), name)).unwrap()
     }
 
     fn is(err: anyhow::Error, want: SaveError) -> bool {
@@ -282,7 +298,7 @@ mod tests {
         let name = save(&store, "Plan ş", "body 2", Some(Opened { name: "draft", loaded: "body" })).unwrap();
         assert_eq!(name, "plan-ş");
         assert_eq!(read(&store, "plan-ş"), "body 2");
-        assert!(!note_path(&store, "draft").exists());
+        assert!(!note_path(&store.memory_dir(), "draft").exists());
         let _ = fs::remove_dir_all(dir);
     }
 
@@ -308,7 +324,7 @@ mod tests {
         assert!(read(&store, "decisions").contains("use tabs"), "the agent's line is kept");
         // A rename is refused the same way, and leaves no new file behind.
         assert!(save(&store, "renamed", "mine", Some(Opened { name: "decisions", loaded: "# decisions\n" })).is_err());
-        assert!(!note_path(&store, "renamed").exists());
+        assert!(!note_path(&store.memory_dir(), "renamed").exists());
         // Opened again (the current text loaded), it saves.
         let now = read(&store, "decisions");
         save(&store, "decisions", "rewritten", Some(Opened { name: "decisions", loaded: &now })).unwrap();
@@ -319,7 +335,7 @@ mod tests {
     #[test]
     fn an_unchanged_name_keeps_the_file_even_if_it_is_not_a_slug() {
         let (dir, store) = temp_store();
-        fs::write(note_path(&store, "Notes"), "x").unwrap();
+        fs::write(note_path(&store.memory_dir(), "Notes"), "x").unwrap();
         for typed in ["Notes", "notes", "NOTES"] {
             let loaded = read(&store, "Notes");
             assert_eq!(save(&store, typed, &format!("{loaded}y"), Some(Opened { name: "Notes", loaded: &loaded })).unwrap(), "Notes");
@@ -331,9 +347,9 @@ mod tests {
     #[test]
     fn append_refuses_a_note_it_cannot_read() {
         let (dir, store) = temp_store();
-        fs::write(note_path(&store, "bin"), [0xff, 0xfe, 0x00, 0x41]).unwrap();
+        fs::write(note_path(&store.memory_dir(), "bin"), [0xff, 0xfe, 0x00, 0x41]).unwrap();
         assert!(append(&store, "bin", "agent", "text").is_err());
-        assert_eq!(fs::read(note_path(&store, "bin")).unwrap(), vec![0xff, 0xfe, 0x00, 0x41], "left as it was");
+        assert_eq!(fs::read(note_path(&store.memory_dir(), "bin")).unwrap(), vec![0xff, 0xfe, 0x00, 0x41], "left as it was");
         let _ = fs::remove_dir_all(dir);
     }
 }

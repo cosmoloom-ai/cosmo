@@ -2183,5 +2183,15 @@
   "status.port_one": "1 port",
   "settings.no_match": "Eşleşen ayar yok.",
   "inbox.answered_in_terminal": "Terminalde yanıtlandı",
-  "side.hidden_one": "1 gizli worktree"
+  "side.hidden_one": "1 gizli worktree",
+  "project.notes": "Notlar",
+  "jot.new": "Yeni not",
+  "jot.title": "Başlık",
+  "jot.body_placeholder": "Fikirler, yapılacaklar, ne olursa…",
+  "jot.saved": "Not kaydedildi",
+  "jot.send": "Gönder…",
+  "jot.send_hint": "Seçili metni (ya da tüm notu) bir ajana veya ekibe gönder",
+  "jot.empty": "Gönderilecek bir şey yok: bir şey yazın ya da notun bir kısmını seçin",
+  "project.fold": "Planı kapat",
+  "project.unfold": "Planı aç"
 }

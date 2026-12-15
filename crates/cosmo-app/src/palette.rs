@@ -503,6 +503,7 @@ fn project_icon(v: ProjectView) -> &'static str {
         ProjectView::Manifest => "file-text",
         ProjectView::Memory => "book-open",
         ProjectView::Skills => "puzzle",
+        ProjectView::Notes => "notebook-pen",
     }
 }
 

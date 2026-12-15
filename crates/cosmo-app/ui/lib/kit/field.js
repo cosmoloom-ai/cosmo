@@ -24,7 +24,9 @@ import { probe } from "./base.js";
  *   takes the keyboard whenever this changes; or use `focusField`);
  * - handlers, each `(text, cx, event)`: `onChange`, `onEnter` (event has
  *   `secondary`, `shift`), `onEscape` (then Escape goes no further),
- *   `onFocus`, `onBlur`. They run as tasks: `cx.notify()`, `act()` work.
+ *   `onFocus`, `onBlur`. They run as tasks: `cx.notify()`, `act()` work;
+ * - `share`: a name the host reads the selection by; `send`: the
+ *   right-click menu also sends the selected text to an agent or a crew.
  * The text so far: `fieldText(view, key)`.
  */
 export function field(view, key, opts = {}) {
@@ -59,6 +61,8 @@ export function field(view, key, opts = {}) {
     weight: opts.weight ?? 0,
     line_height: opts.line_height ?? 0,
     prefix: opts.prefix ?? "",
+    share: opts.share ?? "",
+    send: !!opts.send,
   });
   return opts.id ? probe(div().w_full().relative(), opts.id).child(el) : el;
 }

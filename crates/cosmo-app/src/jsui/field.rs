@@ -17,12 +17,17 @@
 //! * `look` "bare" — text only (`size` "large" / "small", or `text_size`
 //!   and `weight` for a title; several lines also take `line_height`: a
 //!   document-like editor, the Plan's intent); `prefix` — a leading icon in
-//!   the framed look ("search", "pencil").
+//!   the framed look ("search", "pencil"); `look` "code" with `multiline`
+//!   — the code viewer's editor (line numbers, Markdown colours, the mono
+//!   font), filling its box;
+//! * `share` — a name the host reads the field's selection by
+//!   ([`selection`]); `send` — the right-click menu also sends the selected
+//!   text to an agent or a crew.
 
 use super::bridge;
 use super::values::{to_host, to_json};
 use gpui_kit::component::Sizable as _;
-use gpui_kit::component::input::{InputEvent, InputState, Textarea, TextareaState};
+use gpui_kit::component::input::{Editor, EditorState, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::*;
 use gpui_shell::HostValue;
 use serde_json::{Value, json};
@@ -43,11 +48,35 @@ fn prop(p: &HostValue, key: &str) -> Value {
     p.get(key).map(to_json).unwrap_or(Value::Null)
 }
 
+thread_local! {
+    /// The fields drawn with a `share` name.
+    static SHARED: std::cell::RefCell<std::collections::HashMap<String, WeakEntity<Field>>> = Default::default();
+}
+
+/// The text selected in the field shared as `name` (empty: nothing is).
+pub fn selection(name: &str, cx: &App) -> Option<String> {
+    let field = SHARED.with(|m| m.borrow().get(name).and_then(|w| w.upgrade()))?;
+    let text = match &field.read(cx).edit {
+        Edit::Line(s) => s.read(cx).selected_value().to_string(),
+        Edit::Area(s) => s.read(cx).selected_value().to_string(),
+        Edit::Code(s) => s.read(cx).selected_value().to_string(),
+    };
+    Some(text)
+}
+
+/// The rows a `send` field's right-click menu adds: send the selection.
+fn send_rows(selected: String, cx: &App) -> (Vec<crate::ui::context_menu::Entry>, Vec<crate::ui::context_menu::Entry>) {
+    let Some(state) = crate::places::tabs::app_state(cx).filter(|_| !selected.trim().is_empty()) else { return (vec![], vec![]) };
+    (crate::ui::context_menu::send_text_entries(&state, selected, cx), vec![])
+}
+
 /// The input behind a field: one line or several.
 #[derive(Clone)]
 enum Edit {
     Line(Entity<InputState>),
     Area(Entity<TextareaState>),
+    /// The code viewer's editor (`look` "code").
+    Code(Entity<EditorState>),
 }
 
 impl Edit {
@@ -55,6 +84,7 @@ impl Edit {
         match self {
             Edit::Line(s) => s.read(cx).focus_handle(cx),
             Edit::Area(s) => s.read(cx).focus_handle(cx),
+            Edit::Code(s) => s.read(cx).focus_handle(cx),
         }
     }
 
@@ -72,6 +102,12 @@ impl Edit {
                     s.select_all(window, cx);
                 }
             }),
+            Edit::Code(s) => s.update(cx, |s, cx| {
+                s.focus(window, cx);
+                if select_all {
+                    s.select_all(window, cx);
+                }
+            }),
         }
     }
 
@@ -79,6 +115,7 @@ impl Edit {
         match self {
             Edit::Line(s) => s.update(cx, |s, cx| s.set_value(value, window, cx)),
             Edit::Area(s) => s.update(cx, |s, cx| s.set_value(value, window, cx)),
+            Edit::Code(s) => s.update(cx, |s, cx| s.set_value(value, window, cx)),
         }
     }
 
@@ -86,6 +123,7 @@ impl Edit {
         match self {
             Edit::Line(s) => s.update(cx, |s, cx| s.set_placeholder(text, window, cx)),
             Edit::Area(s) => s.update(cx, |s, cx| s.set_placeholder(text, window, cx)),
+            Edit::Code(s) => s.update(cx, |s, cx| s.set_placeholder(text, window, cx)),
         }
     }
 
@@ -94,6 +132,7 @@ impl Edit {
         match self {
             Edit::Line(s) => s.read(cx).presentation().placeholder().to_string(),
             Edit::Area(s) => s.read(cx).presentation().placeholder().to_string(),
+            Edit::Code(s) => s.read(cx).presentation().placeholder().to_string(),
         }
     }
 }
@@ -118,7 +157,15 @@ impl Field {
         let key0 = key.clone();
         let placeholder = text(p, "placeholder");
         let value = text(p, "value");
-        let edit = if flag(p, "multiline") {
+        let edit = if flag(p, "multiline") && text(p, "look") == "code" {
+            let colors = crate::editor::highlighter::Colors::of(&crate::theme::pal(cx));
+            Edit::Code(cx.new(|cx| {
+                let mut s = EditorState::new(window, cx).folding(false).soft_wrap(true).line_number(true).placeholder(placeholder).default_value(value);
+                s.set_highlighter_factory(crate::editor::highlighter::factory(colors), cx);
+                s.set_highlighter("md", cx);
+                s
+            }))
+        } else if flag(p, "multiline") {
             let rows = num(p, "rows").unwrap_or(3.).max(1.) as usize;
             let max = (num(p, "max_rows").unwrap_or(rows as f32) as usize).max(rows);
             let submit = flag(p, "submit_on_enter");
@@ -144,6 +191,10 @@ impl Field {
                 this.send(cx, sid, &key, ev, value);
             }),
             Edit::Area(s) => cx.subscribe(s, move |this, s, ev: &InputEvent, cx| {
+                let value = s.read(cx).value().to_string();
+                this.send(cx, sid, &key, ev, value);
+            }),
+            Edit::Code(s) => cx.subscribe(s, move |this, s, ev: &InputEvent, cx| {
                 let value = s.read(cx).value().to_string();
                 this.send(cx, sid, &key, ev, value);
             }),
@@ -190,6 +241,25 @@ impl Field {
     }
 }
 
+/// A text area's right-click menu: the edit rows, and with `send` the
+/// send rows for its selection.
+fn area_menu(s: &Entity<TextareaState>, send: bool) -> impl Fn(gpui_kit::component::native_menu::NativeMenu, &mut Window, &mut App) -> gpui_kit::component::native_menu::NativeMenu + 'static {
+    let weak = s.downgrade();
+    crate::ui::context_menu::text_menu_with(s, move |_, cx| {
+        let selected = weak.upgrade().filter(|_| send).map(|s| s.read(cx).selected_value().to_string()).unwrap_or_default();
+        send_rows(selected, cx)
+    })
+}
+
+/// The code look's right-click menu (as [`area_menu`]).
+fn code_menu(s: &Entity<EditorState>, send: bool) -> impl Fn(gpui_kit::component::native_menu::NativeMenu, &mut Window, &mut App) -> gpui_kit::component::native_menu::NativeMenu + 'static {
+    let weak = s.downgrade();
+    crate::ui::context_menu::text_menu_with(s, move |_, cx| {
+        let selected = weak.upgrade().filter(|_| send).map(|s| s.read(cx).selected_value().to_string()).unwrap_or_default();
+        send_rows(selected, cx)
+    })
+}
+
 /// The icons a field may lead with (`prefix`).
 fn icon_named(name: &str) -> Option<gpui_kit::assets::IconName> {
     use gpui_kit::assets::IconName as I;
@@ -210,6 +280,11 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
     let (value, placeholder, masked) = (text(p, "value"), text(p, "placeholder"), flag(p, "masked"));
     #[cfg(test)]
     tests::note(&key, &state);
+    let share = text(p, "share");
+    if !share.is_empty() {
+        SHARED.with(|m| m.borrow_mut().insert(share, state.downgrade()));
+    }
+    let send = flag(p, "send");
     let (edit, set, refocus, relabel, remask) = state.update(cx, |f, _| {
         let set = f.rev != rev;
         let refocus = f.focus != focus;
@@ -286,11 +361,20 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
                 None => crate::ui::text_field(s, focused, cx).h(h),
             }
         }
+        // The code viewer's editor, filling the field's box.
+        Edit::Code(s) => div().size_full().min_h_0().child(
+            Editor::new(s)
+                .bordered(false)
+                .font_family(crate::fonts::MONO)
+                .text_size(px(12.5))
+                .size_full()
+                .context_menu(code_menu(s, send)),
+        ),
         // Several lines, text only: `text_size` (13) and `line_height` (20).
         Edit::Area(s) if text(p, "look") == "bare" => {
             let size = px(num(p, "text_size").filter(|n| *n > 0.).unwrap_or(13.));
             let line = px(num(p, "line_height").filter(|n| *n > 0.).unwrap_or(20.));
-            div().w_full().min_w_0().text_size(size).line_height(line).child(Textarea::new(s).appearance(false).text_size(size).context_menu(crate::ui::context_menu::text_menu(s)))
+            div().w_full().min_w_0().text_size(size).line_height(line).child(Textarea::new(s).appearance(false).text_size(size).context_menu(area_menu(s, send)))
         }
         Edit::Area(s) => div()
             .flex()
@@ -300,11 +384,12 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
             .rounded(px(6.))
             .bg(if pal.dark { pal.bg_sunk } else { pal.sheet })
             .shadow(if focused { pal.focus_ring() } else { pal.ring(pal.line_strong) })
-            .child(Textarea::new(s).appearance(false).text_size(px(13.)).context_menu(crate::ui::context_menu::text_menu(s))),
+            .child(Textarea::new(s).appearance(false).text_size(px(13.)).context_menu(area_menu(s, send))),
     };
     let stop = flag(p, "escape");
-    div()
-        .w_full()
+    let fill = matches!(edit, Edit::Code(_));
+    let outer = if fill { div().w_full().h_full().min_h_0() } else { div().w_full() };
+    outer
         .on_key_down(move |ev: &KeyDownEvent, _, cx| {
             if ev.keystroke.key != "escape" {
                 return;
@@ -312,6 +397,7 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
             let value = match &edit {
                 Edit::Line(s) => s.read(cx).value().to_string(),
                 Edit::Area(s) => s.read(cx).value().to_string(),
+                Edit::Code(s) => s.read(cx).value().to_string(),
             };
             bridge::post(cx, sid, to_host(&json!({ "kind": "field", "key": key, "type": "escape", "value": value })));
             if stop {

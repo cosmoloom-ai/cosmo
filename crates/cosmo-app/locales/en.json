@@ -2183,5 +2183,15 @@
   "status.port_one": "1 port",
   "settings.no_match": "No setting matches.",
   "inbox.answered_in_terminal": "Answered in the terminal",
-  "side.hidden_one": "1 hidden worktree"
+  "side.hidden_one": "1 hidden worktree",
+  "project.notes": "Notes",
+  "jot.new": "New note",
+  "jot.title": "Title",
+  "jot.body_placeholder": "Ideas, to-dos, anything…",
+  "jot.saved": "Note saved",
+  "jot.send": "Send to…",
+  "jot.send_hint": "Send the selected text (or the whole note) to an agent or a crew",
+  "jot.empty": "Nothing to send: write something or select part of the note",
+  "project.fold": "Close the Plan",
+  "project.unfold": "Open the Plan"
 }
