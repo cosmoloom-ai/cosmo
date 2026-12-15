@@ -36,6 +36,9 @@ fn cef_paths() {
     // Chromium beside it) starts without it.
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg=/DELAYLOAD:libcef.dll");
+        // Programs that call nothing in it (cosmo-web-helper's tests, the
+        // examples) would warn that the delay-load is ignored (LNK4199).
+        println!("cargo:rustc-link-arg=/IGNORE:4199");
         println!("cargo:rustc-link-lib=delayimp");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {

@@ -281,7 +281,7 @@ mod handlers {
     #[cfg(target_os = "macos")]
     type CursorHandle = *mut u8;
     #[cfg(windows)]
-    type CursorHandle = *mut cef::cef_dll_sys::HICON__;
+    type CursorHandle = cef_dll_sys::HCURSOR;
     #[cfg(target_os = "linux")]
     type CursorHandle = std::os::raw::c_ulong;
 
