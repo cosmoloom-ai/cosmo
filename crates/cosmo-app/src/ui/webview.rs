@@ -41,6 +41,10 @@ struct Registry {
     allowed: bool,
     /// Where floating things (toasts, a tip, the pet) are this frame.
     floats: Vec<Bounds<Pixels>>,
+    /// Those laid out after the window's frame ended (in a layer drawn
+    /// last), and those of the frame before: they count this frame too.
+    late: Vec<Bounds<Pixels>>,
+    late_before: Vec<Bounds<Pixels>>,
 }
 
 impl Global for Registry {}
@@ -122,6 +126,7 @@ pub fn begin_frame(allowed: bool, window: &Window, cx: &mut App) {
     let reg = cx.default_global::<Registry>();
     reg.allowed = allowed;
     reg.floats.clear();
+    reg.late_before = std::mem::take(&mut reg.late);
     reg.panes.retain(|p| p.strong_count() > 0);
     for p in reg.panes.iter().filter_map(Weak::upgrade).filter(|p| p.window.get() == Some(id)) {
         p.placed.set(false);
@@ -132,16 +137,26 @@ pub fn begin_frame(allowed: bool, window: &Window, cx: &mut App) {
 }
 
 /// Called by the root's last element, after every page placed its web
-/// view: a web view of the window that was not placed this frame hides,
-/// and when something was drawn over the window, every one does.
+/// view: each web view of the window moves to where its page laid it out,
+/// clear of the floating things, and shows. One that was not placed this
+/// frame hides, and when something was drawn over the window, every one
+/// does.
+///
+/// Moving them here, once a frame, and not as each page and floating thing
+/// is laid out keeps a page from being sized twice a frame (its whole area,
+/// then clear of the pet laid out after it), which made it flicker.
 pub fn end_frame(window: &Window, cx: &App) {
     let id = window.window_handle().window_id();
     DRAWING.with(|d| d.set(None));
     let covered = covered();
     if let Some(reg) = cx.try_global::<Registry>() {
+        let floats: Vec<_> = reg.floats.iter().chain(&reg.late_before).copied().collect();
         for p in reg.panes.iter().filter_map(Weak::upgrade).filter(|p| p.window.get() == Some(id)) {
             if covered || !p.placed.get() {
                 p.show(false);
+            } else if p.osr.is_none() {
+                p.apply(&floats);
+                p.show(reg.allowed);
             }
         }
     }
@@ -150,17 +165,58 @@ pub fn end_frame(window: &Window, cx: &App) {
     if !covered && covered_last_frame() {
         window.request_animation_frame();
     }
+    keep_keys(window, cx);
+}
+
+/// The window's keys go to the app unless a page that shows has them and
+/// the app's focus is on that page. A web view's native view that took the
+/// keys (a click into the page) and was then hidden, closed or left (the
+/// app's focus moved: the address bar, the palette) keeps them otherwise,
+/// and nothing typed reaches the app.
+fn keep_keys(window: &Window, cx: &App) {
+    let Some(parent) = parent_of(window).and_then(native::handle_of) else { return };
+    let id = window.window_handle().window_id();
+    if let Some(reg) = cx.try_global::<Registry>() {
+        for p in reg.panes.iter().filter_map(Weak::upgrade).filter(|p| p.window.get() == Some(id) && p.osr.is_none()) {
+            if p.shown.get() && native::holds_keys(p.view) && p.left_by_app(window) {
+                p.release_keys();
+            }
+        }
+    }
+    native::keys_to_app(parent);
+}
+
+/// The keys of every window with a web view go somewhere: when the view
+/// that had them was hidden or taken out (a page's fullscreen ending, a
+/// web view closing), the window's own view takes them. Chromium's loop
+/// calls it, frames or not.
+pub fn guard_keys(cx: &mut App) {
+    let Some(reg) = cx.try_global::<Registry>() else { return };
+    let mut seen = Vec::new();
+    // Only those that show: they are in a window that is open.
+    for p in reg.panes.iter().filter_map(Weak::upgrade).filter(|p| p.osr.is_none() && p.shown.get()) {
+        if !seen.contains(&p.parent) {
+            seen.push(p.parent);
+            native::keys_to_app(p.parent);
+        }
+    }
 }
 
 /// Something floating over the page (toasts, a tip, the pet) was laid out
 /// at `bounds` this frame: web views under it make room. Use as the
 /// prepaint of a `canvas` filling the floating thing.
 pub fn note_float(bounds: Bounds<Pixels>, cx: &mut App) {
+    let drawing = DRAWING.with(std::cell::Cell::get).is_some();
     let reg = cx.default_global::<Registry>();
     reg.floats.push(bounds);
-    let floats = reg.floats.clone();
-    for p in reg.panes.iter().filter_map(Weak::upgrade) {
-        p.apply(&floats);
+    if !drawing {
+        // After the frame ended: the web views make room now, and in the
+        // next frame (see `end_frame`).
+        reg.late.push(bounds);
+        let floats: Vec<_> = reg.floats.iter().chain(&reg.late_before).copied().collect();
+        for p in reg.panes.iter().filter_map(Weak::upgrade).filter(|p| p.shown.get()) {
+            p.apply(&floats);
+        }
     }
 }
 
@@ -170,8 +226,53 @@ pub fn float_marker() -> impl IntoElement {
     canvas(|bounds, _, cx| note_float(bounds, cx), |_, _, _, _| {}).absolute().inset_0()
 }
 
-fn registry(cx: &App) -> (bool, Vec<Bounds<Pixels>>) {
-    cx.try_global::<Registry>().map(|r| (r.allowed, r.floats.clone())).unwrap_or_default()
+/// A hover label that would land on a page in a native view (the page
+/// hides anything the app draws there, as under the browser pane's
+/// toolbar) goes beside what it labels instead: left of it, or over it when
+/// there is no room on the left. `el` is where that element is; without
+/// it, the pointer stands for it.
+pub fn clear_tip(view: AnyView, el: Option<Bounds<Pixels>>, window: &Window, cx: &mut App) -> AnyView {
+    let mouse = window.mouse_position();
+    if !over_native_page(Bounds::new(mouse, size(px(240.), px(36.))), cx) {
+        return view;
+    }
+    let el = el.unwrap_or_else(|| Bounds::new(mouse - point(px(4.), px(12.)), size(px(8.), px(24.))));
+    // The label sits at the pointer (1 px off it) in a box with a 12 px
+    // margin round it, some 24 px tall.
+    let origin = mouse + point(px(1.), px(1.));
+    let (right, top) = if el.left() > px(260.) {
+        (Some(origin.x - el.left() - px(8.)), el.top() + (el.size.height - px(24.)) / 2. - px(12.) - origin.y)
+    } else {
+        (None, el.top() - px(40.) - origin.y)
+    };
+    cx.new(|_| Beside { view, right, top }).into()
+}
+
+/// A hover label moved off the pointer: its right edge `right` left of the
+/// pointer (or, without it, from the pointer on), `top` down from it.
+struct Beside {
+    view: AnyView,
+    right: Option<Pixels>,
+    top: Pixels,
+}
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let label = div().absolute().top(self.top).child(self.view.clone());
+        let label = match self.right {
+            Some(r) => label.right(r),
+            None => label.left_0(),
+        };
+        div().relative().size_0().child(label)
+    }
+}
+
+/// `b` (window coordinates) would be under a page in its own native view
+/// that shows now: anything the app draws there is hidden by the page.
+pub fn over_native_page(b: Bounds<Pixels>, cx: &App) -> bool {
+    cx.try_global::<Registry>().is_some_and(|reg| {
+        reg.panes.iter().filter_map(Weak::upgrade).any(|p| p.osr.is_none() && p.shown.get() && p.bounds.get().is_some_and(|pb| pb.intersects(&b)))
+    })
 }
 
 /// `area` without the strips `floats` cover (above or below each, whichever
@@ -209,6 +310,11 @@ pub struct WebPane {
     bounds: std::cell::Cell<Option<Bounds<Pixels>>>,
     /// Drawn off-screen into the area instead ([`web_osr`]): no native view.
     osr: Option<web_osr::OffScreen>,
+    /// The app's focus while the page has the keys ([`Self::set_focus_handle`]).
+    focus: std::cell::RefCell<Option<FocusHandle>>,
+    /// The page took the keys and the app has not moved its focus to the
+    /// page yet ([`WebEvent::Focused`]).
+    taking: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 /// The window a web view goes into, taken while the window is at hand
@@ -232,12 +338,20 @@ pub enum WebEvent {
     /// A page finished loading.
     Finished(String),
     Title(String),
+    /// The page is at this address now (a link, or the site moving on by
+    /// itself without loading a page).
+    Address(String),
     /// A link the web view does not load (not a web page): the system opens it.
     External(String),
     /// A page asked for a new window with this address.
     Popup(String),
     /// The page's icon is at this address.
     Icon(String),
+    /// ⌘L (Ctrl+L) in the page: the address bar takes the keys.
+    ToAddress,
+    /// The page took the keys (a click into it): the app's focus goes to it
+    /// ([`WebPane::took_focus`]).
+    Focused,
 }
 
 /// Whether the browser pane loads `url` itself: web pages and `about:`.
@@ -267,6 +381,8 @@ struct Mode {
     ipc: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
     /// Drawn off-screen: what it paints goes here ([`web_osr`]).
     surface: Option<std::sync::Arc<web_osr::Surface>>,
+    /// Set when the page takes the keys ([`WebPane`]'s `taking`).
+    taking: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Mode {
@@ -321,6 +437,25 @@ mod handlers {
 
             fn keyboard_handler(&self) -> Option<cef::KeyboardHandler> {
                 self.mode.browse.then(|| Keys::new(self.mode.clone()))
+            }
+
+            fn focus_handler(&self) -> Option<cef::FocusHandler> {
+                self.mode.browse.then(|| Focus::new(self.mode.clone()))
+            }
+        }
+    }
+
+    wrap_focus_handler! {
+        struct Focus {
+            mode: Mode,
+        }
+
+        impl FocusHandler {
+            // The page took the keys: the app's focus follows (the address
+            // bar lets go), and until it has, the keys stay with the page.
+            fn on_got_focus(&self, _browser: Option<&mut cef::Browser>) {
+                self.mode.taking.store(true, std::sync::atomic::Ordering::Relaxed);
+                (self.mode.on)(WebEvent::Focused);
             }
         }
     }
@@ -460,6 +595,7 @@ mod handlers {
                     super::KeyAction::Reload => browser.reload(),
                     super::KeyAction::Back => browser.go_back(),
                     super::KeyAction::Forward => browser.go_forward(),
+                    super::KeyAction::Address => (self.mode.on)(WebEvent::ToAddress),
                     super::KeyAction::Zoom(z) => {
                         let command = match z {
                             std::cmp::Ordering::Greater => cef::ZoomCommand::IN,
@@ -644,6 +780,14 @@ mod handlers {
                 }
             }
 
+            // The page's address changed, also without a load (a site
+            // moving on by itself, as YouTube does): the address bar follows.
+            fn on_address_change(&self, _browser: Option<&mut cef::Browser>, frame: Option<&mut cef::Frame>, url: Option<&cef::CefString>) {
+                if is_main(frame).is_some() {
+                    (self.mode.on)(WebEvent::Address(text(url)));
+                }
+            }
+
             fn on_favicon_urlchange(&self, _browser: Option<&mut cef::Browser>, icon_urls: Option<&mut cef::CefStringList>) {
                 let first = icon_urls.and_then(|l| l.clone().into_iter().next()).filter(|u| web_page(u));
                 if let Some(url) = first {
@@ -685,6 +829,8 @@ enum KeyAction {
     Forward,
     /// In (greater), out (less) or back to 100% (equal).
     Zoom(std::cmp::Ordering),
+    /// The address bar (⌘L, Ctrl+L elsewhere).
+    Address,
 }
 
 /// The browser key for `code` (Windows virtual key) with `modifiers`
@@ -710,6 +856,7 @@ fn key_action(code: i32, modifiers: u32) -> Option<KeyAction> {
         (0xBB | 0x6B, m) if m == primary || m == primary | SHIFT => KeyAction::Zoom(Greater),
         (0xBD | 0x6D, m) if m == primary => KeyAction::Zoom(Less),
         (0x30 | 0x60, m) if m == primary => KeyAction::Zoom(Equal),
+        (0x4C, m) if m == primary => KeyAction::Address,
         _ => return None,
     })
 }
@@ -733,7 +880,7 @@ impl WebPane {
                 open_outside(&url);
             }
         });
-        let mode = Mode { browse: false, on, ipc: Some(std::sync::Arc::new(ipc)), surface: None };
+        let mode = Mode { browse: false, on, ipc: Some(std::sync::Arc::new(ipc)), surface: None, taking: Default::default() };
         Self::make(parent, &format!("{}://localhost/{page}", web_engine::SCHEME), Some(argb(background)), mode, Some(route))
     }
 
@@ -748,7 +895,7 @@ impl WebPane {
     /// [`register`](Self::register) it. Pages stay white underneath, as in
     /// any browser.
     pub fn browse(parent: Parent, url: &str, on: impl Fn(WebEvent) + Send + Sync + 'static) -> anyhow::Result<Rc<Self>> {
-        let mode = Mode { browse: true, on: std::sync::Arc::new(on), ipc: None, surface: None };
+        let mode = Mode { browse: true, on: std::sync::Arc::new(on), ipc: None, surface: None, taking: Default::default() };
         Self::make(parent, url, None, mode, None)
     }
 
@@ -774,6 +921,7 @@ impl WebPane {
             }
         };
         let parent = native::handle_of(parent).unwrap_or_default();
+        let taking = mode.taking.clone();
         let settings = cef::BrowserSettings {
             background_color: background.unwrap_or(0xffff_ffff),
             windowless_frame_rate: 60,
@@ -804,7 +952,36 @@ impl WebPane {
             area: Default::default(),
             bounds: Default::default(),
             osr,
+            focus: Default::default(),
+            taking,
         }))
+    }
+
+    /// The app's focus that stands for the page (the browser pane's): while
+    /// it is elsewhere, the page does not keep the window's keys.
+    pub fn set_focus_handle(&self, focus: FocusHandle) {
+        *self.focus.borrow_mut() = Some(focus);
+    }
+
+    /// The app's focus went to the page ([`WebEvent::Focused`]).
+    pub fn took_focus(&self) {
+        self.taking.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// The app's focus is somewhere else than the page, and not because the
+    /// page has just taken the keys.
+    fn left_by_app(&self, window: &Window) -> bool {
+        let Some(focus) = self.focus.borrow().clone() else { return false };
+        !focus.is_focused(window) && !self.taking.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The window's keys go back to the app.
+    pub fn release_keys(&self) {
+        use cef::{ImplBrowser, ImplBrowserHost};
+        if let Some(host) = self.browser.host() {
+            host.set_focus(0);
+        }
+        native::focus_parent(self.parent);
     }
 
     /// Let the root hide it when it may not show ([`begin_frame`]), and keep
@@ -823,20 +1000,18 @@ impl WebPane {
     /// Call it in the prepaint of the area's element, and [`paint`](Self::paint)
     /// in its paint.
     pub fn place(&self, area: Bounds<Pixels>, window: &mut Window, cx: &App) {
-        let (allowed, floats) = registry(cx);
         if let Some(id) = DRAWING.with(std::cell::Cell::get) {
             self.window.set(Some(id));
         }
         self.placed.set(true);
         self.area.set(Some(area));
+        // A page in a native view is moved and shown at the frame's end
+        // (`end_frame`), clear of what floats over it.
         if let Some(o) = &self.osr {
             // Part of the frame: whatever is drawn over it simply covers it.
             o.place(&self.browser, area, window, cx);
             self.show(true);
-            return;
         }
-        self.apply(&floats);
-        self.show(allowed && !covered());
     }
 
     /// Draw the page in its area (the paint of the element whose prepaint
@@ -933,7 +1108,12 @@ impl Drop for WebPane {
     fn drop(&mut self) {
         use cef::{ImplBrowser, ImplBrowserHost};
         if self.osr.is_none() {
+            // Keys it had go back to the app (a hidden or closed view keeps them).
+            let had_keys = native::holds_keys(self.view);
             native::show(self.view, false);
+            if had_keys {
+                native::focus_parent(self.parent);
+            }
         }
         if let Some(host) = self.browser.host() {
             host.close_browser(1);
@@ -1076,6 +1256,62 @@ mod native {
             }
         }
 
+        /// The first responder of `view`'s window (null when none, or no window).
+        pub fn first_responder(view: *mut AnyObject) -> *mut AnyObject {
+            // SAFETY: a live NSView; its window may be gone (nil).
+            unsafe {
+                let window: *mut AnyObject = msg_send![view, window];
+                if window.is_null() {
+                    return std::ptr::null_mut();
+                }
+                msg_send![window, firstResponder]
+            }
+        }
+
+        /// `r` is `view` or a view inside it.
+        pub fn within(r: *mut AnyObject, view: *mut AnyObject) -> bool {
+            if r.is_null() || view.is_null() {
+                return false;
+            }
+            // SAFETY: live objects; only an NSView is asked whether it is in another.
+            unsafe {
+                let is_view: Bool = msg_send![r, isKindOfClass: objc2::class!(NSView)];
+                if !is_view.as_bool() {
+                    return false;
+                }
+                let inside: Bool = msg_send![r, isDescendantOf: view];
+                inside.as_bool()
+            }
+        }
+
+        /// The keys go nowhere from `r`: no responder, the window itself, or
+        /// a view that is hidden or out of the window.
+        pub fn lost(r: *mut AnyObject, window_of: *mut AnyObject) -> bool {
+            // SAFETY: live objects.
+            unsafe {
+                let window: *mut AnyObject = msg_send![window_of, window];
+                if r.is_null() || r == window {
+                    return true;
+                }
+                let is_view: Bool = msg_send![r, isKindOfClass: objc2::class!(NSView)];
+                if !is_view.as_bool() {
+                    return false;
+                }
+                let in_window: *mut AnyObject = msg_send![r, window];
+                let hidden: Bool = msg_send![r, isHiddenOrHasHiddenAncestor];
+                in_window.is_null() || hidden.as_bool()
+            }
+        }
+
+        /// The class of `r`, for the log.
+        pub fn class_name(r: *mut AnyObject) -> String {
+            if r.is_null() {
+                return "nil".into();
+            }
+            // SAFETY: a live object.
+            unsafe { (*r).class().name().to_string_lossy().into_owned() }
+        }
+
         pub fn focus(view: *mut AnyObject) {
             // SAFETY: a live NSView; its window may be gone (nil).
             unsafe {
@@ -1116,6 +1352,30 @@ mod native {
         mac::focus(mac::obj(parent));
     }
 
+    /// The browser's view (or one inside it) has the window's keys.
+    #[cfg(target_os = "macos")]
+    pub fn holds_keys(view: Handle) -> bool {
+        let v = mac::obj(view);
+        !view.is_null() && mac::within(mac::first_responder(v), v)
+    }
+
+    /// When the window's keys go nowhere (the view that had them was hidden
+    /// or taken out), the app's view takes them.
+    #[cfg(target_os = "macos")]
+    pub fn keys_to_app(parent: Handle) {
+        let p = mac::obj(parent);
+        // SAFETY: the app's live view.
+        let window: *mut objc2::runtime::AnyObject = unsafe { objc2::msg_send![p, window] };
+        if window.is_null() {
+            return;
+        }
+        let r = mac::first_responder(p);
+        if r != p && mac::lost(r, p) {
+            eprintln!("cosmo: the window's keys were lost ({}); the app takes them back", mac::class_name(r));
+            mac::focus(p);
+        }
+    }
+
     #[cfg(windows)]
     pub fn place(view: Handle, _parent: Handle, b: Bounds<Pixels>, scale: f32) {
         use windows_sys::Win32::UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos};
@@ -1151,6 +1411,34 @@ mod native {
         // SAFETY: the app's own window.
         unsafe {
             windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus(parent.0 as _);
+        }
+    }
+
+    /// The browser's window (or one inside it) has the keys.
+    #[cfg(windows)]
+    pub fn holds_keys(view: Handle) -> bool {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+        use windows_sys::Win32::UI::WindowsAndMessaging::IsChild;
+        // SAFETY: plain window queries.
+        unsafe {
+            let f = GetFocus();
+            !view.is_null() && !f.is_null() && (f as usize == view.0 || IsChild(view.0 as _, f) != 0)
+        }
+    }
+
+    /// When the keys are with a hidden window of the app's (a web view that
+    /// had them and was hidden), the app's window takes them.
+    #[cfg(windows)]
+    pub fn keys_to_app(parent: Handle) {
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetFocus;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{IsChild, IsWindowVisible};
+        // SAFETY: plain window queries on the app's own windows.
+        unsafe {
+            let f = GetFocus();
+            if !f.is_null() && f as usize != parent.0 && IsChild(parent.0 as _, f) != 0 && IsWindowVisible(f) == 0 {
+                eprintln!("cosmo: the window's keys were with a hidden window; the app takes them back");
+                focus_parent(parent);
+            }
         }
     }
 
@@ -1197,6 +1485,14 @@ mod native {
 
     #[cfg(target_os = "linux")]
     pub fn focus_parent(_parent: Handle) {}
+
+    #[cfg(target_os = "linux")]
+    pub fn holds_keys(_view: Handle) -> bool {
+        false
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn keys_to_app(_parent: Handle) {}
 }
 
 /// A colour as CSS (`hsla(…)`).
@@ -1234,6 +1530,7 @@ mod tests {
         assert_eq!(key_action(0x52, primary), Some(KeyAction::Reload));
         assert_eq!(key_action(0xBB, primary), Some(KeyAction::Zoom(std::cmp::Ordering::Greater)));
         assert_eq!(key_action(0x30, primary), Some(KeyAction::Zoom(std::cmp::Ordering::Equal)));
+        assert_eq!(key_action(0x4C, primary), Some(KeyAction::Address), "⌘L / Ctrl+L: the address bar");
         // Typing goes to the page.
         assert_eq!(key_action(0x52, 0), None);
         assert_eq!(key_action(0x49, SHIFT), None);
