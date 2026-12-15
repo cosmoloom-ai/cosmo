@@ -1763,7 +1763,7 @@ dependencies = [
 
 [[package]]
 name = "cosmo-app"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1789,7 +1789,7 @@ dependencies = [
 
 [[package]]
 name = "cosmo-cli"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "cosmo-core",
@@ -1798,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "cosmo-core"
-version = "0.1.6"
+version = "0.1.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
