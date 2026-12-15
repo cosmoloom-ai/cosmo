@@ -11,6 +11,7 @@
 mod web_shared;
 
 fn main() {
+    quiet_stderr();
     // macOS: the framework is loaded by hand, from the folder the helper
     // bundles are in (`Contents/Frameworks`, three folders up).
     #[cfg(target_os = "macos")]
@@ -26,4 +27,23 @@ fn main() {
     let args = cef::args::Args::new();
     let mut app = web_shared::app(None);
     std::process::exit(cef::execute_process(Some(args.as_main_args()), Some(&mut app), std::ptr::null_mut()));
+}
+
+/// Chromium's processes write what they log to the app's `chromium.log`
+/// and to the terminal: release builds keep the terminal for the app's own
+/// lines (`COSMO_WEB_LOG` set: both, as debug builds do).
+fn quiet_stderr() {
+    #[cfg(unix)]
+    if !cfg!(debug_assertions) && std::env::var_os("COSMO_WEB_LOG").is_none() {
+        use std::os::fd::AsRawFd;
+        unsafe extern "C" {
+            fn dup2(from: i32, to: i32) -> i32;
+        }
+        if let Ok(null) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
+            // SAFETY: both are open descriptors; nothing has started yet.
+            unsafe {
+                dup2(null.as_raw_fd(), 2);
+            }
+        }
+    }
 }

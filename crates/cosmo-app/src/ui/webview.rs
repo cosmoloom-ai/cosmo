@@ -1562,7 +1562,9 @@ mod native {
         }
         let r = mac::first_responder(p);
         if r != p && mac::lost(r, p) {
-            eprintln!("cosmo: the window's keys were lost ({}); the app takes them back", mac::class_name(r));
+            if cfg!(debug_assertions) {
+                eprintln!("cosmo: the window's keys were lost ({}); the app takes them back", mac::class_name(r));
+            }
             mac::focus(p);
         }
     }
