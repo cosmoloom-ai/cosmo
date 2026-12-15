@@ -2193,5 +2193,6 @@
   "jot.send_hint": "Seçili metni (ya da tüm notu) bir ajana veya ekibe gönder",
   "jot.empty": "Gönderilecek bir şey yok: bir şey yazın ya da notun bir kısmını seçin",
   "project.fold": "Planı kapat",
-  "project.unfold": "Planı aç"
+  "project.unfold": "Planı aç",
+  "tset.font_loading": "Kurulu yazı tipleri aranıyor…"
 }

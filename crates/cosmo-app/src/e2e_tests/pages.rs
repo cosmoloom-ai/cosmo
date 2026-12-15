@@ -3,7 +3,7 @@
 //! and closes, and the app's shortcuts work afterwards. In a window of the
 //! smallest size a select near the bottom opens its menu over its trigger
 //! instead of covering it, and the chosen section stays in sight in the
-//! sections' column. Only fake agents run.
+//! sections' column. Terminal's font menu sets the family. Only fake agents run.
 
 use super::*;
 use gpui_kit::{px, size};
@@ -84,6 +84,21 @@ fn settings_panes_open_their_controls_and_close() {
     ui.click("tset-theme");
     ui.click("tset-theme-0");
     assert_eq!(cosmo_core::term_settings::get().theme, before, "back to the app's colours");
+
+    // Terminal › Font family: the menu lists the installed monospaced
+    // families (each a font that loads); a pick sets the family, the
+    // bundled row clears it.
+    ui.click("tset-font");
+    ui.wait("the installed fonts", 30, |ui| ui.bounds("tset-font-loading").is_none());
+    assert!(ui.bounds("tset-font-bundled").is_some(), "the bundled font heads the menu");
+    if ui.bounds("tset-font-0").is_some() {
+        ui.click("tset-font-0");
+        assert!(ui.bounds("menu").is_none(), "a pick closes the menu");
+        assert!(!cosmo_core::term_settings::get().font_family.is_empty(), "a family was picked");
+        ui.click("tset-font");
+    }
+    ui.click("tset-font-bundled");
+    assert!(cosmo_core::term_settings::get().font_family.is_empty(), "back to the bundled font");
 
     // Shortcuts: Escape cancels a recording and leaves Settings open.
     ui.click("settings.shortcuts");

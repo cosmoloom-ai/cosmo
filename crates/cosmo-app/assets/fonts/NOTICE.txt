@@ -8,7 +8,9 @@ The static files were made from the variable fonts with fontTools' instancer; gl
 Terminal symbols (MIT License):
 
 - `SymbolsNerdFontMono-Regular.ttf`: "Symbols Nerd Font Mono" from Nerd Fonts v3.5.1
-  (https://github.com/ryanoasis/nerd-fonts, release asset `NerdFontsSymbolsOnly.zip`), unchanged.
+  (https://github.com/ryanoasis/nerd-fonts, release asset `NerdFontsSymbolsOnly.zip`), with one
+  change: its cmap also maps `m` to the empty glyph 1 (no glyph or outline was changed). macOS'
+  text system skips fonts without an `m`, so without it the font did not load there.
   Copyright (c) 2014 Ryan L McIntyre. Licence: `SymbolsNerdFont-LICENSE.txt`.
   The terminal draws icons from it (prompt themes such as oh-my-posh, Terminal-Icons, file
   managers), the way Ghostty embeds it. The icon sets it collects keep their own licences, as
