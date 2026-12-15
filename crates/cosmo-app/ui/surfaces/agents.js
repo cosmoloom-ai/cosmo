@@ -14,7 +14,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, agentGlyph, btnIcon, col, crewGlyph, cutText, empty, enter, field, fieldText, hit, ico, menuRow, probe, row, sectionLabel, seg, statusDot, toggle, withTip } from "../lib/kit.js";
+import { BASE, agentGlyph, btnIcon, iconButton, col, crewGlyph, cutText, empty, enter, field, fieldText, hit, ico, menuRow, probe, row, sectionLabel, seg, statusDot, toggle, withTip } from "../lib/kit.js";
 import { count, pick, tabStrip, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 const TABS = [
@@ -73,8 +73,10 @@ export default class Agents extends Surface {
         row()
           .flex_none()
           .gap(8)
-          // Sessions: stop every running one (as in settings), beside "New session".
-          .when(s.tab === "sessions", (d) => d.child(btnIcon("hub-stop-all", "square", t("settings.stop_agents"), "secondary", true, th).on_click(() => this.emit("stop_all"))))
+          // Sessions: stop every running one (as in settings), beside "New
+          // session", while any runs; an icon only, so the tabs keep their
+          // room in a narrow window.
+          .when(s.tab === "sessions" && s.n_live > 0, (d) => d.child(iconButton("hub-stop-all", "square", t("settings.stop_agents"), 28, 14, p, () => this.emit("stop_all"))))
           .child(action),
       );
 
