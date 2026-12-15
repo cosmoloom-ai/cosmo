@@ -25,6 +25,8 @@ if not b:
 print(d["cef_version"], d["release"], b["name"], b["sha1"])
 EOF
 )
+# Python on Windows ends the line with \r\n: drop the \r from the last field.
+sha1=${sha1%$'\r'}
 
 repo=${COSMO_REPO:-cosmoloom-ai/cosmo}
 cache=${COSMO_CEF_CACHE:-$HOME/.cache/cosmo-cef}
