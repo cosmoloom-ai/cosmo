@@ -118,7 +118,11 @@ fn main() {
         }
         return;
     }
-    // macOS/Linux launchers give a bare PATH: take the login shell's, so
+    // macOS, a build run from target/: from an app bundle, where
+    // Chromium's helpers find it (`ui::web_engine::run_from_dev_bundle`).
+    #[cfg(target_os = "macos")]
+    ui::web_engine::run_from_dev_bundle();
+        // macOS/Linux launchers give a bare PATH: take the login shell's, so
     // agent CLIs (Homebrew, npm, nvm…) are found. Before any thread starts.
     cosmo_core::shells::import_login_shell_path();
     // Linux, COSMO_X11 set: the window goes through X11 (XWayland on a

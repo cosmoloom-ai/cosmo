@@ -178,7 +178,7 @@ fn keep_keys(window: &Window, cx: &App) {
     let id = window.window_handle().window_id();
     if let Some(reg) = cx.try_global::<Registry>() {
         for p in reg.panes.iter().filter_map(Weak::upgrade).filter(|p| p.window.get() == Some(id) && p.osr.is_none()) {
-            if p.shown.get() && native::holds_keys(p.view) && p.left_by_app(window) {
+            if p.shown.get() && native::holds_keys(p.view) && p.left_by_app(window, cx) {
                 p.release_keys();
             }
         }
@@ -192,9 +192,11 @@ fn keep_keys(window: &Window, cx: &App) {
 /// calls it, frames or not.
 pub fn guard_keys(cx: &mut App) {
     let Some(reg) = cx.try_global::<Registry>() else { return };
-    let mut seen = Vec::new();
     // Only those that show: they are in a window that is open.
-    for p in reg.panes.iter().filter_map(Weak::upgrade).filter(|p| p.osr.is_none() && p.shown.get()) {
+    let shown: Vec<_> = reg.panes.iter().filter_map(Weak::upgrade).filter(|p| p.osr.is_none() && p.shown.get()).collect();
+    let mut seen = Vec::new();
+    for p in &shown {
+        p.note_anchor(cx);
         if !seen.contains(&p.parent) {
             seen.push(p.parent);
             native::keys_to_app(p.parent);
@@ -315,6 +317,12 @@ pub struct WebPane {
     /// The page took the keys and the app has not moved its focus to the
     /// page yet ([`WebEvent::Focused`]).
     taking: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// A page with no focus of its own in the app (the screens canvas):
+    /// where the app's focus was when the page took the keys. The keys
+    /// stay with the page until the app's focus moves from there.
+    anchor: std::cell::RefCell<Option<Option<FocusHandle>>>,
+    /// The scale it was placed at (a window moved to another screen).
+    scale: std::cell::Cell<f32>,
 }
 
 /// The window a web view goes into, taken while the window is at hand
@@ -352,6 +360,45 @@ pub enum WebEvent {
     /// The page took the keys (a click into it): the app's focus goes to it
     /// ([`WebPane::took_focus`]).
     Focused,
+    /// The page sent itself to an app's address (`zoommtg:`, `vscode:`)
+    /// without a click: open it only if the user says so.
+    Launch(String),
+    /// Whether a page is loading, and whether there is a page back and
+    /// forward in its history.
+    Loading { loading: bool, back: bool, forward: bool },
+    /// The page's process ended and keeps ending: the page is gone until
+    /// it is loaded again.
+    Crashed,
+    /// A download was saved here.
+    Downloaded(String),
+}
+
+/// Whether the system may be asked to open `url` for a page: an app's
+/// address or `mailto:`, never a local file, script, page data or
+/// Chromium's own pages.
+fn may_go_out(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    let Some((scheme, _)) = lower.split_once(':') else { return false };
+    !scheme.is_empty()
+        && !["file", "data", "blob", "javascript", "filesystem", "chrome", "chrome-extension", "chrome-untrusted", "devtools", "view-source", "about", web_engine::SCHEME]
+            .contains(&scheme)
+}
+
+/// Where a download named `name` (as the site suggests it) is saved: the
+/// Downloads folder, under a name not yet taken there.
+fn download_path(name: &str) -> std::path::PathBuf {
+    let dir = dirs::download_dir().or_else(|| dirs::home_dir().map(|h| h.join("Downloads"))).unwrap_or_else(std::env::temp_dir);
+    let _ = std::fs::create_dir_all(&dir);
+    let name = std::path::Path::new(name).file_name().and_then(|n| n.to_str()).map(|n| n.trim_start_matches('.').trim()).filter(|n| !n.is_empty()).unwrap_or("download");
+    let path = std::path::Path::new(name);
+    let (stem, ext) = (path.file_stem().and_then(|s| s.to_str()).unwrap_or(name), path.extension().and_then(|e| e.to_str()));
+    (0..1000)
+        .map(|i| {
+            let n = if i == 0 { name.to_string() } else { format!("{stem} ({i})") + &ext.map(|e| format!(".{e}")).unwrap_or_default() };
+            dir.join(n)
+        })
+        .find(|p| !p.exists())
+        .unwrap_or_else(|| dir.join(name))
 }
 
 /// Whether the browser pane loads `url` itself: web pages and `about:`.
@@ -383,6 +430,9 @@ struct Mode {
     surface: Option<std::sync::Arc<web_osr::Surface>>,
     /// Set when the page takes the keys ([`WebPane`]'s `taking`).
     taking: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// When the page's process last ended by itself (see
+    /// `on_render_process_terminated`).
+    crashes: std::sync::Arc<std::sync::Mutex<Vec<std::time::Instant>>>,
 }
 
 impl Mode {
@@ -393,7 +443,7 @@ impl Mode {
 
 /// Chromium's callbacks for a web view (on the app's main thread).
 mod handlers {
-    use super::{Mode, WebEvent, web_engine, web_page};
+    use super::{Mode, WebEvent, may_go_out, web_engine, web_page};
     use cef::*;
 
     /// The native cursor `on_cursor_change` hands over, as the cef crate
@@ -419,8 +469,9 @@ mod handlers {
                 Some(Requests::new(self.mode.clone()))
             }
 
+            // Every page: an app page's messages come as console lines.
             fn display_handler(&self) -> Option<cef::DisplayHandler> {
-                (self.mode.browse || self.mode.surface.is_some()).then(|| Display::new(self.mode.clone()))
+                Some(Display::new(self.mode.clone()))
             }
 
             fn render_handler(&self) -> Option<cef::RenderHandler> {
@@ -440,7 +491,11 @@ mod handlers {
             }
 
             fn focus_handler(&self) -> Option<cef::FocusHandler> {
-                self.mode.browse.then(|| Focus::new(self.mode.clone()))
+                Some(Focus::new(self.mode.clone()))
+            }
+
+            fn download_handler(&self) -> Option<cef::DownloadHandler> {
+                self.mode.browse.then(|| Downloads::new(self.mode.clone()))
             }
         }
     }
@@ -453,9 +508,50 @@ mod handlers {
         impl FocusHandler {
             // The page took the keys: the app's focus follows (the address
             // bar lets go), and until it has, the keys stay with the page.
+            // An app page has no focus of its own in the app: `keep_keys`
+            // notes where the app's was when the page took the keys.
             fn on_got_focus(&self, _browser: Option<&mut cef::Browser>) {
                 self.mode.taking.store(true, std::sync::atomic::Ordering::Relaxed);
-                (self.mode.on)(WebEvent::Focused);
+                if self.mode.browse {
+                    (self.mode.on)(WebEvent::Focused);
+                }
+            }
+        }
+    }
+
+    wrap_download_handler! {
+        struct Downloads {
+            mode: Mode,
+        }
+
+        impl DownloadHandler {
+            fn can_download(&self, _browser: Option<&mut cef::Browser>, _url: Option<&cef::CefString>, _request_method: Option<&cef::CefString>) -> ::std::os::raw::c_int {
+                1
+            }
+
+            // Saved to the Downloads folder, as browsers do (left alone,
+            // Chromium here drops every download).
+            fn on_before_download(
+                &self,
+                _browser: Option<&mut cef::Browser>,
+                _download_item: Option<&mut cef::DownloadItem>,
+                suggested_name: Option<&cef::CefString>,
+                callback: Option<&mut cef::BeforeDownloadCallback>,
+            ) -> ::std::os::raw::c_int {
+                use cef::ImplBeforeDownloadCallback;
+                let Some(callback) = callback else { return 0 };
+                let path = super::download_path(&text(suggested_name));
+                callback.cont(Some(&cef::CefString::from(path.to_string_lossy().as_ref())), 0);
+                1
+            }
+
+            fn on_download_updated(&self, _browser: Option<&mut cef::Browser>, download_item: Option<&mut cef::DownloadItem>, _callback: Option<&mut cef::DownloadItemCallback>) {
+                use cef::ImplDownloadItem;
+                if let Some(item) = download_item
+                    && item.is_complete() == 1
+                {
+                    (self.mode.on)(WebEvent::Downloaded(cef::CefString::from(&item.full_path()).to_string()));
+                }
             }
         }
     }
@@ -642,7 +738,7 @@ mod handlers {
                 target_url: Option<&cef::CefString>,
                 _target_frame_name: Option<&cef::CefString>,
                 _target_disposition: cef::WindowOpenDisposition,
-                _user_gesture: ::std::os::raw::c_int,
+                user_gesture: ::std::os::raw::c_int,
                 _popup_features: Option<&cef::PopupFeatures>,
                 _window_info: Option<&mut cef::WindowInfo>,
                 _client: Option<&mut Option<cef::Client>>,
@@ -650,8 +746,17 @@ mod handlers {
                 _extra_info: Option<&mut Option<cef::DictionaryValue>>,
                 _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
             ) -> ::std::os::raw::c_int {
+                // Only on a click: a page opening windows by itself (an ad,
+                // a loop) would fill the tab strip or start apps.
                 let url = text(target_url);
-                (self.mode.on)(if self.mode.browse && web_page(&url) { WebEvent::Popup(url) } else { WebEvent::External(url) });
+                if user_gesture == 0 {
+                    return 1;
+                }
+                if self.mode.browse && web_page(&url) {
+                    (self.mode.on)(WebEvent::Popup(url));
+                } else if may_go_out(&url) {
+                    (self.mode.on)(WebEvent::External(url));
+                }
                 1
             }
 
@@ -697,7 +802,7 @@ mod handlers {
                 _browser: Option<&mut cef::Browser>,
                 frame: Option<&mut cef::Frame>,
                 request: Option<&mut cef::Request>,
-                _user_gesture: ::std::os::raw::c_int,
+                user_gesture: ::std::os::raw::c_int,
                 _is_redirect: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
                 use cef::ImplRequest;
@@ -706,8 +811,45 @@ mod handlers {
                 if self.mode.allows(&url) || is_main(frame).is_none() {
                     return 0;
                 }
-                (self.mode.on)(WebEvent::External(url));
+                // A page may hand an app's address to the system on a
+                // click; without one (a script, a redirect) the browser
+                // asks first, and an app page does not get to.
+                if may_go_out(&url) {
+                    if user_gesture != 0 {
+                        (self.mode.on)(WebEvent::External(url));
+                    } else if self.mode.browse {
+                        (self.mode.on)(WebEvent::Launch(url));
+                    }
+                }
                 1
+            }
+
+            // The page's process ended (a crash, out of memory, killed): it
+            // is loaded again, up to three times a minute; past that a web
+            // page says so, and an app page stays blank.
+            fn on_render_process_terminated(
+                &self,
+                browser: Option<&mut cef::Browser>,
+                status: cef::TerminationStatus,
+                error_code: ::std::os::raw::c_int,
+                _error_string: Option<&cef::CefString>,
+            ) {
+                use cef::ImplBrowser;
+                let now = std::time::Instant::now();
+                let again = {
+                    let mut times = self.mode.crashes.lock().unwrap_or_else(|e| e.into_inner());
+                    times.retain(|t| now.duration_since(*t) < std::time::Duration::from_secs(60));
+                    times.push(now);
+                    times.len() <= 3
+                };
+                cosmo_core::store::log_warn(&format!("web: a page's process ended ({status:?}, {error_code}){}", if again { ", loading it again" } else { "" }));
+                if again {
+                    if let Some(b) = browser {
+                        b.reload();
+                    }
+                } else if self.mode.browse {
+                    (self.mode.on)(WebEvent::Crashed);
+                }
             }
 
             // A link opened another way (middle click, Ctrl/⌘+click): in a
@@ -770,6 +912,11 @@ mod handlers {
                 _line: ::std::os::raw::c_int,
             ) -> ::std::os::raw::c_int {
                 let Some(ipc) = &self.mode.ipc else { return 0 };
+                // Messages are small (a screen's name, places): a huge line
+                // is not one, and would only cost the app.
+                if message.is_some_and(|m| m.as_slice().is_some_and(|s| s.len() > 1 << 20)) {
+                    return 1;
+                }
                 let message = text(message);
                 match message.strip_prefix(web_engine::IPC_MARK) {
                     Some(body) => {
@@ -813,6 +960,10 @@ mod handlers {
                 if let Some(f) = is_main(frame) {
                     (self.mode.on)(WebEvent::Finished(frame_url(&f)));
                 }
+            }
+
+            fn on_loading_state_change(&self, _browser: Option<&mut cef::Browser>, is_loading: ::std::os::raw::c_int, can_go_back: ::std::os::raw::c_int, can_go_forward: ::std::os::raw::c_int) {
+                (self.mode.on)(WebEvent::Loading { loading: is_loading != 0, back: can_go_back != 0, forward: can_go_forward != 0 });
             }
         }
     }
@@ -880,7 +1031,7 @@ impl WebPane {
                 open_outside(&url);
             }
         });
-        let mode = Mode { browse: false, on, ipc: Some(std::sync::Arc::new(ipc)), surface: None, taking: Default::default() };
+        let mode = Mode { browse: false, on, ipc: Some(std::sync::Arc::new(ipc)), surface: None, taking: Default::default(), crashes: Default::default() };
         Self::make(parent, &format!("{}://localhost/{page}", web_engine::SCHEME), Some(argb(background)), mode, Some(route))
     }
 
@@ -895,7 +1046,7 @@ impl WebPane {
     /// [`register`](Self::register) it. Pages stay white underneath, as in
     /// any browser.
     pub fn browse(parent: Parent, url: &str, on: impl Fn(WebEvent) + Send + Sync + 'static) -> anyhow::Result<Rc<Self>> {
-        let mode = Mode { browse: true, on: std::sync::Arc::new(on), ipc: None, surface: None, taking: Default::default() };
+        let mode = Mode { browse: true, on: std::sync::Arc::new(on), ipc: None, surface: None, taking: Default::default(), crashes: Default::default() };
         Self::make(parent, url, None, mode, None)
     }
 
@@ -940,6 +1091,8 @@ impl WebPane {
         } else {
             let view = browser.host().map(|h| native::Handle::from_cef(h.window_handle())).filter(|h| !h.is_null()).ok_or_else(|| anyhow::anyhow!("the page has no view"))?;
             native::show(view, false);
+            native::retain(view);
+            native::retain(parent);
             view
         };
         Ok(Rc::new(Self {
@@ -954,6 +1107,8 @@ impl WebPane {
             osr,
             focus: Default::default(),
             taking,
+            anchor: Default::default(),
+            scale: std::cell::Cell::new(0.),
         }))
     }
 
@@ -970,9 +1125,39 @@ impl WebPane {
 
     /// The app's focus is somewhere else than the page, and not because the
     /// page has just taken the keys.
-    fn left_by_app(&self, window: &Window) -> bool {
-        let Some(focus) = self.focus.borrow().clone() else { return false };
-        !focus.is_focused(window) && !self.taking.load(std::sync::atomic::Ordering::Relaxed)
+    fn left_by_app(&self, window: &Window, cx: &App) -> bool {
+        use std::sync::atomic::Ordering::Relaxed;
+        if let Some(focus) = self.focus.borrow().clone() {
+            return !focus.is_focused(window) && !self.taking.load(Relaxed);
+        }
+        let now = window.focused(cx);
+        if self.taking.swap(false, Relaxed) {
+            *self.anchor.borrow_mut() = Some(now);
+            return false;
+        }
+        let mut anchor = self.anchor.borrow_mut();
+        match &*anchor {
+            Some(was) if *was != now => {
+                *anchor = None;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// A page with no focus of its own that has just taken the keys: note
+    /// where the app's focus is now (see `anchor`), between frames too.
+    fn note_anchor(&self, cx: &mut App) {
+        use std::sync::atomic::Ordering::Relaxed;
+        if self.focus.borrow().is_some() || !self.taking.load(Relaxed) {
+            return;
+        }
+        let Some(id) = self.window.get() else { return };
+        let Some(handle) = cx.windows().into_iter().find(|w| w.window_id() == id) else { return };
+        if let Ok(now) = handle.update(cx, |_, window, cx| window.focused(cx)) {
+            self.taking.store(false, Relaxed);
+            *self.anchor.borrow_mut() = Some(now);
+        }
     }
 
     /// The window's keys go back to the app.
@@ -1031,9 +1216,11 @@ impl WebPane {
         }
         let Some(area) = self.area.get() else { return };
         let bounds = clear_of(area, floats);
-        if self.bounds.get() != Some(bounds) {
+        let scale = SCALE.with(std::cell::Cell::get);
+        if self.bounds.get() != Some(bounds) || self.scale.get() != scale {
             self.bounds.set(Some(bounds));
-            native::place(self.view, self.parent, bounds, SCALE.with(std::cell::Cell::get));
+            self.scale.set(scale);
+            native::place(self.view, self.parent, bounds, scale);
             use cef::{ImplBrowser, ImplBrowserHost};
             if let Some(host) = self.browser.host() {
                 host.was_resized();
@@ -1117,6 +1304,10 @@ impl Drop for WebPane {
         }
         if let Some(host) = self.browser.host() {
             host.close_browser(1);
+        }
+        if self.osr.is_none() {
+            native::release(self.view);
+            native::release(self.parent);
         }
     }
 }
@@ -1493,6 +1684,34 @@ mod native {
 
     #[cfg(target_os = "linux")]
     pub fn keys_to_app(_parent: Handle) {}
+
+    /// Keep `h` alive while a pane uses it: the window it is in can close
+    /// (a popout) before the pane is dropped, and the pane still messages
+    /// its views then. [`release`] when done. A window handle elsewhere is
+    /// checked by the system on each call.
+    #[cfg(target_os = "macos")]
+    pub fn retain(h: Handle) {
+        if !h.is_null() {
+            // SAFETY: a live NSView.
+            unsafe {
+                objc2::ffi::objc_retain(mac::obj(h));
+            }
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn release(h: Handle) {
+        if !h.is_null() {
+            // SAFETY: retained by `retain`.
+            unsafe { objc2::ffi::objc_release(mac::obj(h)) }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn retain(_h: Handle) {}
+
+    #[cfg(not(target_os = "macos"))]
+    pub fn release(_h: Handle) {}
 }
 
 /// A colour as CSS (`hsla(…)`).
