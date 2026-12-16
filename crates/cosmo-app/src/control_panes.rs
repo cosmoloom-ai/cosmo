@@ -143,6 +143,8 @@ struct TermView {
     name: String,
     restore_error: Option<String>,
     session: Option<Arc<TermSession>>,
+    /// Its shell is being started (`Shells::starting`): it counts as running.
+    starting: bool,
     /// An agent found in it (started by hand, or reporting): label, status, session id.
     agent: Option<(String, &'static str, Option<String>)>,
 }
@@ -222,6 +224,7 @@ fn rooms(s: &mut AppState, b: &mut Book) -> Vec<Room> {
                         name: crate::places::terminal::shell_name(&x.entry),
                         restore_error: x.error.clone(),
                         session: x.session.clone(),
+                        starting: sh.starting(x.id()),
                         agent: sh.agents.get(x.id()).map(|a| (a.label.clone(), api::status(a.state, sh.agents.is_unseen(x.id())), a.session_id.clone())),
                     })
                     .collect::<Vec<_>>();
@@ -318,7 +321,8 @@ fn tab_rec(r: &Room, t: &TabView) -> Value {
 }
 
 fn term_rec(b: &Book, r: &Room, t: &TermView) -> Value {
-    let running = t.session.as_ref().is_some_and(|s| s.try_wait().is_none());
+    // A shell being started counts as running (what is sent to it waits).
+    let running = t.starting || t.session.as_ref().is_some_and(|s| s.try_wait().is_none());
     let (title, shell_cwd, revision) = t.session.as_ref().map(|s| (s.title(), s.with(|vt| vt.pwd()).flatten(), s.generation())).unwrap_or_default();
     let mut v = json!({
         "handle": r.term_handle(t),
@@ -512,6 +516,20 @@ fn session(s: &mut AppState, t: &Term) -> Option<Arc<TermSession>> {
     match t {
         Term::Shell { root, id } => s.shells_at(root)?.get(id)?.session.clone(),
         Term::Run { root, run } => s.orch_at(root)?.terminal(run),
+    }
+}
+
+/// A shell terminal whose shell is still being started
+/// (`Shells::starting`): its workspace and id. One that waits for its
+/// workspace to be shown (`Shells::waiting`) starts now: it is needed.
+fn starting_shell(s: &mut AppState, t: &Term) -> Option<(PathBuf, String)> {
+    match t {
+        Term::Shell { root, id } => {
+            let sh = s.shells_at(root)?;
+            sh.wake(id);
+            sh.starting(id).then(|| (root.clone(), id.clone()))
+        }
+        _ => None,
     }
 }
 
@@ -936,23 +954,43 @@ fn pane_method(s: &mut AppState, b: &mut Book, rs: Vec<Room>, req: &Request, ver
         "read" | "input" | "wait" => {
             let named = param_str(p, "terminal")?;
             let term = find_term(&rs, named).ok_or_else(|| gone(&format!("terminal {named}")))?;
-            let ts = session(s, &term).ok_or_else(|| fail("failed", "the terminal is not running"))?;
+            // A shell still starting (off the window's thread) has no screen
+            // yet: input waits for it, a read finds nothing, a wait goes on.
+            let starting = starting_shell(s, &term);
+            let ts = session(s, &term);
+            if ts.is_none() && starting.is_none() {
+                return Err(fail("failed", "the terminal is not running"));
+            }
             match verb {
                 "read" => {
                     let source = ReadSource::parse(p["source"].as_str())?;
                     let ansi = p["format"].as_str() == Some("ansi");
+                    let Some(ts) = ts else {
+                        return value(json!({ "terminal": term_handle(&rs, &term), "source": source.name(), "format": if ansi { "ansi" } else { "text" }, "text": "", "revision": 0, "truncated": false }));
+                    };
                     value(read_rec(&rs, &term, &ts, source, u32_param(&p["lines"]), ansi))
                 }
                 "input" => {
                     let names = api::keys_param(&p["keys"]);
                     let keys = if names.is_empty() { Vec::new() } else { api::parse_keys(&names)? };
-                    let text = p["text"].as_str().unwrap_or_default();
+                    let text = p["text"].as_str().unwrap_or_default().to_string();
                     if text.is_empty() && keys.is_empty() {
                         return Err(fail("invalid_params", "give `text`, `keys` or both"));
                     }
-                    let mut bytes = if text.is_empty() { Vec::new() } else { ts.with(|vt| vt.encode_paste(text)).unwrap_or_default() };
-                    bytes.extend(ts.with(|vt| api::encode_keys(vt, &keys)).unwrap_or_default());
-                    ts.input(&bytes);
+                    let send = move |ts: &Arc<TermSession>| {
+                        let mut bytes = if text.is_empty() { Vec::new() } else { ts.with(|vt| vt.encode_paste(&text)).unwrap_or_default() };
+                        bytes.extend(ts.with(|vt| api::encode_keys(vt, &keys)).unwrap_or_default());
+                        ts.input(&bytes);
+                    };
+                    match (ts, starting) {
+                        (Some(ts), _) => send(&ts),
+                        (None, Some((root, id))) => {
+                            if let Some(sh) = s.shells_at(&root) {
+                                sh.with_session(&id, send);
+                            }
+                        }
+                        (None, None) => {}
+                    }
                     value(json!({}))
                 }
                 _ => {
@@ -1014,13 +1052,9 @@ fn layout_method(s: &mut AppState, b: &mut Book, rs: Vec<Room>, req: &Request, v
                 if let Some(name) = &t.name {
                     sh.rename(id, Some(name));
                 }
-                if let (Some(cmd), Some(ts)) = (&t.command, sh.get(id).and_then(|x| x.session.clone())) {
-                    let line = api::command_line(cmd);
-                    std::thread::spawn(move || {
-                        // Let the shell print its prompt; typed input waits in the pty meanwhile.
-                        std::thread::sleep(Duration::from_millis(400));
-                        ts.input(format!("{line}\r").as_bytes());
-                    });
+                if let Some(cmd) = &t.command {
+                    // Typed once its shell (started off this thread) has printed its prompt.
+                    sh.run_line(id, &api::command_line(cmd));
                 }
             }
             sh.save();
@@ -1316,7 +1350,13 @@ fn settle(s: &mut AppState, b: &mut Book, rs: &mut Shared, w: &mut Parked) -> Op
             Some(Ok(json!({ "workspace": workspace_rec(b, r), "tab": tab.map(|t| tab_rec(r, t)), "terminal": term.map(|t| term_rec(b, r, t)) })))
         }
         Waiting::Output { term, matcher, source, lines } => {
-            let Some(ts) = session(s, term) else { return Some(Err(fail("failed", "the terminal closed"))) };
+            let Some(ts) = session(s, term) else {
+                // A shell still starting has no output yet.
+                if starting_shell(s, term).is_some() {
+                    return timeout("no matching output in time");
+                }
+                return Some(Err(fail("failed", "the terminal closed")));
+            };
             let rec = read_rec(rooms_once(s, b, rs), term, &ts, *source, Some(lines.unwrap_or(api::RECENT_ROWS)), false);
             if let Some(line) = matcher.find(rec["text"].as_str().unwrap_or_default()) {
                 return Some(Ok(json!({ "terminal": rec["terminal"], "line": line, "revision": ts.generation(), "text": rec["text"] })));

@@ -279,8 +279,9 @@ fn resume_known(orch: &mut Orchestrator, root: &Path) -> usize {
     ids.iter().filter(|id| orch.wants_reopen(id) && orch.reopen(id)).count()
 }
 
+/// Running terminals; one whose shell is being started counts.
 fn live_shells(shells: &Shells) -> usize {
-    shells.list().iter().filter(|s| s.session.as_ref().is_some_and(|t| t.try_wait().is_none())).count()
+    shells.list().iter().filter(|s| shells.live(s.id())).count()
 }
 
 /// Chats [`AppState::chat`] keeps copies of.
@@ -413,7 +414,10 @@ impl AppState {
         // only the ones this Cosmo started, in a trusted workspace.
         resume_known(&mut orch, &ws.root);
         self.orch = Some(orch);
-        self.shells = Some(Shells::restore(&ws.store));
+        // At startup the workspaces open one after the other and only one
+        // is shown: the others attach the shells the background core still
+        // runs, and start new ones when first shown ([`Self::unpark`]).
+        self.shells = Some(if self.starting { Shells::restore_waiting(&ws.store) } else { Shells::restore(&ws.store) });
         cosmo_core::perf::phase("open: terminals restored");
         self.selected_shell = None;
         self.inbox = inbox::load(&ws.store);
@@ -491,7 +495,7 @@ impl AppState {
         let list = self.open_list();
         let Some(w) = list.iter().find(|w| same_path(w.root(), root)) else { return (vec![], 0) };
         let agents = w.runs.iter().filter(|r| r.state.is_live() && cosmo_core::git::inside(&r.cwd, folder)).map(|r| r.title.clone()).collect();
-        let shells = w.shells.map(|s| s.list().iter().filter(|t| cosmo_core::git::inside(&t.entry.cwd, folder) && t.session.as_ref().is_some_and(|x| x.try_wait().is_none())).count()).unwrap_or_default();
+        let shells = w.shells.map(|s| s.list().iter().filter(|t| cosmo_core::git::inside(&t.entry.cwd, folder) && s.live(t.id())).count()).unwrap_or_default();
         (agents, shells)
     }
 
@@ -593,6 +597,10 @@ impl AppState {
         self.ws = Some(p.ws);
         self.orch = Some(p.orch);
         self.shells = Some(p.shells);
+        // Shown: its terminals' new shells start ([`Shells::restore_waiting`]).
+        if let Some(s) = self.shells.as_mut() {
+            s.wake_all();
+        }
         self.runs = p.runs;
         self.inbox = p.inbox;
         self.inbox_open = p.inbox_open;
@@ -633,6 +641,10 @@ impl AppState {
 
     pub fn end_startup(&mut self) {
         self.starting = false;
+        // The workspace shown: its terminals' new shells start.
+        if let Some(s) = self.shells.as_mut() {
+            s.wake_all();
+        }
         if std::mem::take(&mut self.recent_dirty) {
             self.save_recent();
         }
@@ -760,25 +772,20 @@ impl AppState {
     pub fn open_shell_in(&mut self, root: &Path, cwd: &Path, command: Option<String>) -> Option<String> {
         let opened = {
             let shells = if self.is_active(root) { self.shells.as_mut()? } else { &mut self.parked.iter_mut().find(|p| same_path(&p.ws.root, root))?.shells };
-            shells.open(cwd).map(|id| {
-                let session = shells.get(&id).and_then(|s| s.session.clone());
-                (id, session)
+            shells.open(cwd).inspect(|id| {
+                // Typed once its shell (started off this thread) has printed its prompt.
+                if let Some(cmd) = command.filter(|c| !c.trim().is_empty()) {
+                    shells.run_line(id, &cmd);
+                }
             })
         };
-        let (id, session) = match opened {
-            Ok(x) => x,
+        let id = match opened {
+            Ok(id) => id,
             Err(e) => {
                 self.toast(format!("{e:#}"), true);
                 return None;
             }
         };
-        if let (Some(cmd), Some(session)) = (command.filter(|c| !c.trim().is_empty()), session) {
-            std::thread::spawn(move || {
-                // The shell prints its prompt first; typed input waits in the pty meanwhile.
-                std::thread::sleep(std::time::Duration::from_millis(400));
-                session.input(format!("{cmd}\r").as_bytes());
-            });
-        }
         self.revision += 1;
         Some(id)
     }
@@ -820,6 +827,11 @@ impl AppState {
         // them are followed like sessions (the terminal on screen is seen).
         let shell_on_screen = self.selected_shell.clone().filter(|_| self.place == Place::Terminal);
         changed |= self.shells.as_mut().is_some_and(|t| t.agents.set_viewing(shell_on_screen.as_deref(), focused));
+        // The workspace shown has no shell waiting (`unpark` started them;
+        // this is for any other way it came to the front).
+        if let Some(t) = self.shells.as_mut() {
+            t.wake_all();
+        }
         changed |= self.shells.as_mut().is_some_and(|t| t.tick());
         if let (Some(t), Some(ws)) = (self.shells.as_mut(), self.ws.as_ref()) {
             self.notices.extend(t.agents.take_notices().into_iter().map(|n| (ws.root.clone(), n)));
@@ -846,7 +858,12 @@ impl AppState {
     }
 
     pub fn save_config(&mut self) {
-        let _ = self.config.save();
+        // The settings file's lock can refuse (another write holds it): the
+        // change then holds only until Cosmo quits, so it is said.
+        if let Err(e) = self.config.save() {
+            cosmo_core::store::log_warn(&format!("settings not saved: {e:#}"));
+            self.toast(crate::i18n::tf("config.not_saved", &[("error", &format!("{e:#}"))]), true);
+        }
         cosmo_core::term::set_background(self.config.keep_running_in_background && !cfg!(test), None);
         cosmo_core::shells::set_history(self.config.terminal_history);
         if let Some(o) = self.orch.as_mut() {

@@ -694,7 +694,7 @@ fn meta_print(record: &mut RunRecord) -> u64 {
     h.finish()
 }
 
-/// Saved sessions loaded when a workspace opens (newest first).
+/// Saved sessions loaded when a workspace opens (the ones written last).
 pub const MAX_LOADED_SESSIONS: usize = 200;
 
 /// How long `cosmo wait` / `cosmo ask --wait` block before returning "no
@@ -826,21 +826,49 @@ impl Orchestrator {
     /// Sessions saved by an earlier Cosmo: they come back stopped (their
     /// processes ended with the app) and can be resumed.
     fn load_sessions(&mut self) {
+        /// The session records in `files` (those that are records). They
+        /// hold whole conversations (megabytes each): read on several
+        /// threads, as the workspace opens on the UI thread.
+        fn read_records(files: &[PathBuf]) -> Vec<RunRecord> {
+            if files.is_empty() {
+                return vec![];
+            }
+            let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
+            let mut records: Vec<RunRecord> = std::thread::scope(|s| {
+                let jobs: Vec<_> = files.chunks(files.len().div_ceil(threads).max(1)).map(|part| s.spawn(move || part.iter().map(|p| crate::store::read_json::<RunRecord>(p)).collect::<Vec<_>>())).collect();
+                jobs.into_iter().flat_map(|j| j.join().unwrap_or_default()).collect()
+            });
+            records.retain(|r| !r.id.is_empty());
+            records
+        }
         let Ok(rd) = std::fs::read_dir(self.ws.store.runs_dir()) else { return };
-        let files: Vec<PathBuf> = rd.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".run.json")).map(|e| e.path()).collect();
-        // Records hold whole conversations (megabytes each): read on
-        // several threads, as the workspace opens on the UI thread.
-        let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8);
-        let mut records: Vec<RunRecord> = std::thread::scope(|s| {
-            let jobs: Vec<_> = files.chunks(files.len().div_ceil(threads).max(1)).map(|part| s.spawn(move || part.iter().map(|p| crate::store::read_json::<RunRecord>(p)).collect::<Vec<_>>())).collect();
-            jobs.into_iter().flat_map(|j| j.join().unwrap_or_default()).collect()
-        });
-        records.retain(|r| !r.id.is_empty());
+        // Only the sessions kept are read (records hold whole conversations,
+        // megabytes each): the ones written last, newest first...
+        let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().ends_with(".run.json"))
+            .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path()))
+            .collect();
+        files.sort_by_key(|f| std::cmp::Reverse(f.0));
+        // ...and, however old, the ones running when Cosmo last quit: they
+        // come back (`resume_known` in the app).
+        let known = crate::config::live_runs::get(&self.ws.root);
+        let (first, rest): (Vec<PathBuf>, Vec<PathBuf>) = files.into_iter().map(|(_, p)| p).partition(|p| known.iter().any(|id| p.file_name().is_some_and(|n| n.to_string_lossy() == format!("{id}.run.json"))));
+        let mut records = read_records(&first);
+        let mut rest = rest.as_slice();
+        // A file that is not a record (cut short, foreign) leaves room for the next.
+        while records.len() < MAX_LOADED_SESSIONS && !rest.is_empty() {
+            let (now, later) = rest.split_at((MAX_LOADED_SESSIONS - records.len()).min(rest.len()));
+            records.extend(read_records(now));
+            rest = later;
+        }
         records.sort_by_key(|r| std::cmp::Reverse(r.started));
-        records.truncate(MAX_LOADED_SESSIONS);
         // The folders a saved session may run in: the workspace and its git
         // worktrees (listed only when a record points elsewhere).
         let mut places: Option<Vec<PathBuf>> = None;
+        // The background core's sessions: listed once for the whole
+        // workspace, and only when a saved session may still run there.
+        let mut listed: Option<Vec<crate::ptyd::SessionInfo>> = None;
         for mut r in records {
             // As it is on disk, before the changes below.
             let print = meta_print(&mut r);
@@ -854,9 +882,14 @@ impl Orchestrator {
             // reaches the agent's arguments.
             r.session = r.session.filter(|s| valid_session_id(s));
             // Still running in the background core (the window closed, the
-            // agent did not): shown again, warm. Otherwise it ended with
+            // agent did not): shown again, warm (attached without waiting:
+            // its screen comes in a moment later). Otherwise it ended with
             // the app (or the computer) and comes back by resuming.
-            let kept = if r.state.is_live() && !foreign { crate::term::attach_kept(&r.id) } else { None };
+            let kept = if r.state.is_live() && !foreign {
+                listed.get_or_insert_with(crate::term::kept_sessions).iter().find(|s| s.key == r.id).and_then(crate::term::attach_kept_listed)
+            } else {
+                None
+            };
             let interrupted = r.state.is_live() && kept.is_none();
             if interrupted {
                 r.state = RunState::Stopped;
@@ -1754,6 +1787,7 @@ impl Orchestrator {
             if let Ok(mut c) = self.runs[ix].chat.lock() {
                 c.restore_queued(at, q);
             }
+            self.ws.events.bump(Domain::Chat);
             anyhow::bail!(crate::i18n::t("chat.not_ready"));
         }
         self.send_to_session(id, &q.text)
@@ -1762,7 +1796,6 @@ impl Orchestrator {
     /// Send all: the queue, in order, as one message; it goes in
     /// when the agent can take it (now, when it is idle or finished).
     pub fn send_all_queued(&mut self, id: &str) -> anyhow::Result<()> {
-            self.ws.events.bump(Domain::Chat);
         let ix = self.ix(id).ok_or_else(|| anyhow::anyhow!("no such session"))?;
         if let Ok(mut c) = self.runs[ix].chat.lock() {
             c.merge_queued();
@@ -4116,6 +4149,38 @@ mod stall_tests {
         std::fs::remove_dir_all(&o.ws.root).ok();
     }
 
+    /// A workspace that opens reads only the sessions it keeps
+    /// ([`MAX_LOADED_SESSIONS`], the ones written last), and always those
+    /// running when Cosmo last quit, however old.
+    #[test]
+    fn opening_reads_only_the_sessions_it_keeps() {
+        let (mut o, first) = one_session();
+        let mut ids = vec![first];
+        for _ in 0..MAX_LOADED_SESSIONS + 2 {
+            ids.push(add_session(&mut o, None, RunState::Stopped));
+        }
+        o.shut_down = false;
+        o.shutdown();
+        // Written in order, the first longest ago; the first ran when Cosmo quit.
+        let base = std::time::SystemTime::now() - std::time::Duration::from_secs(100_000);
+        for (i, id) in ids.iter().enumerate() {
+            let f = std::fs::File::options().write(true).open(o.record_path(id)).unwrap();
+            f.set_modified(base + std::time::Duration::from_secs(i as u64)).unwrap();
+        }
+        crate::config::live_runs::set(&o.ws.root, std::slice::from_ref(&ids[0])).unwrap();
+        // A file that is not a record, written last, leaves room for the next.
+        std::fs::write(o.ws.store.runs_dir().join("broken.run.json"), "{").unwrap();
+
+        let mut next = Orchestrator::new(o.ws.clone(), AppConfig::default());
+        next.shut_down = true;
+        assert_eq!(next.runs().len(), MAX_LOADED_SESSIONS);
+        assert!(next.handle(&ids[0]).is_some_and(|h| h.interrupted), "running when Cosmo quit: back, however old");
+        assert!(ids[1..4].iter().all(|id| next.handle(id).is_none()), "the oldest others stay on disk");
+        assert!(ids[4..].iter().all(|id| next.handle(id).is_some()));
+        crate::config::live_runs::set(&o.ws.root, &[]).unwrap();
+        std::fs::remove_dir_all(&o.ws.root).ok();
+    }
+
     /// A saved session never starts its agent in a folder that is gone, nor
     /// in one outside the workspace and its worktrees (a record can come
     /// with the workspace folder): reopening and messages are refused with
@@ -4380,27 +4445,27 @@ mod stall_tests {
         // Steering with no terminal to type into keeps it queued, in its place.
         assert!(o.steer_queued(&id, third).is_err());
         assert_eq!(o.chat(&id).unwrap().queued, ["third", "second, edited"]);
+        assert_eq!(o.chat(&id).unwrap().queued_ids, [third, second]);
         o.on_signal(0, Signal::TurnFailed("API Error".into()));
         assert!(o.chat(&id).unwrap().queue_paused, "a failure holds the queue");
         o.on_signal(0, Signal::TurnStarted);
         assert!(!o.chat(&id).unwrap().queue_paused, "a new turn lets it go on");
         o.send_all_queued(&id).unwrap();
         assert_eq!(o.chat(&id).unwrap().queued, ["third\n\nsecond, edited"]);
-        std::fs::remove_dir_all(&o.ws.root).ok();
-    }
-        assert_eq!(o.chat(&id).unwrap().queued_ids, [third, second]);
-
-    /// A plain session takes its agent's own title until the user names it.
-    #[test]
-    fn sessions_take_the_agents_title_until_renamed() {
-        let (mut o, id) = one_session();
-        if let Ok(mut c) = o.runs[0].chat.lock() {
         // Controls drawn before the queue changed name messages that are
         // gone (sent, merged): they do nothing to the one now in their place.
         assert!(!o.remove_queued(&id, first) && !o.remove_queued(&id, third));
         assert!(!o.move_queued(&id, second, -1) && !o.edit_queued(&id, second, "late edit"));
         o.steer_queued(&id, third).unwrap();
         assert_eq!(o.chat(&id).unwrap().queued, ["third\n\nsecond, edited"]);
+        std::fs::remove_dir_all(&o.ws.root).ok();
+    }
+
+    /// A plain session takes its agent's own title until the user names it.
+    #[test]
+    fn sessions_take_the_agents_title_until_renamed() {
+        let (mut o, id) = one_session();
+        if let Ok(mut c) = o.runs[0].chat.lock() {
             c.apply(vec![session::ChatOp::Title { text: "Fix the login flow".into(), custom: false }]);
         }
         assert!(o.adopt_titles());

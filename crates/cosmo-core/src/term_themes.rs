@@ -377,6 +377,9 @@ mod tests {
         let mine = NamedTheme { name: "Dracula".into(), bg: "#ffffff".into(), fg: "#000000".into(), ..Default::default() };
         assert_eq!(find("Dracula", std::slice::from_ref(&mine)), Some(mine), "an import wins");
         assert_eq!(find("", &[]), None);
+        // Lookups share one list, made once.
+        assert!(std::ptr::eq(builtin_shared(), builtin_shared()));
+        assert_eq!(builtin_shared(), &builtin()[..]);
     }
 
     #[test]

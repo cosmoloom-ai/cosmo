@@ -197,8 +197,9 @@ pub struct Sidebar {
     /// The Non-Cosmo worktrees dialog of this workspace.
     externals: Option<PathBuf>,
     caches: HashMap<PathBuf, Worktrees>,
-    /// When each workspace's worktrees were last refreshed ([`Sidebar::refresh_due`]).
-    passes: HashMap<PathBuf, Instant>,
+    /// When each workspace's worktrees were last refreshed, and whether
+    /// work its watcher cannot see went on then ([`Sidebar::refresh_due`]).
+    passes: HashMap<PathBuf, Pass>,
     /// Each git workspace's `.cosmo/worktrees/meta.json`.
     meta: HashMap<PathBuf, MetaFile>,
     /// Per workspace (root, worktrees and git revisions, runs) the caches
@@ -371,24 +372,37 @@ impl Sidebar {
     /// Refresh the worktrees of the open Git workspaces in `only` (all of
     /// them when `None`); closed ones go.
     fn refresh_roots(&mut self, only: Option<&[PathBuf]>, cx: &mut Context<Self>) {
-        let roots: Vec<(PathBuf, bool, cosmo_core::store::Store)> = self.state.read(cx).open_list().iter().map(|w| (w.root().to_path_buf(), w.ws.is_git(), w.ws.store.clone())).collect();
-        self.caches.retain(|r, _| roots.iter().any(|(x, _, _)| x == r));
-        self.passes.retain(|r, _| roots.iter().any(|(x, _, _)| x == r));
-        self.meta.retain(|r, _| roots.iter().any(|(x, _, _)| x == r));
-        self.refs.retain(|r, _| roots.iter().any(|(x, _, _)| x == r));
+        struct Open {
+            root: PathBuf,
+            git: bool,
+            store: cosmo_core::store::Store,
+            busy: Vec<PathBuf>,
+            unwatched: bool,
+        }
+        let roots: Vec<Open> = self
+            .state
+            .read(cx)
+            .open_list()
+            .iter()
+            .map(|w| Open { root: w.root().to_path_buf(), git: w.ws.is_git(), store: w.ws.store.clone(), busy: busy_folders(w), unwatched: unwatched_work(w) })
+            .collect();
+        self.caches.retain(|r, _| roots.iter().any(|o| &o.root == r));
+        self.passes.retain(|r, _| roots.iter().any(|o| &o.root == r));
+        self.meta.retain(|r, _| roots.iter().any(|o| &o.root == r));
+        self.refs.retain(|r, _| roots.iter().any(|o| &o.root == r));
         // A closed workspace's question goes with it.
-        if self.delete_ask.as_ref().is_some_and(|a| !roots.iter().any(|(x, _, _)| same_path(x, &a.root))) {
+        if self.delete_ask.as_ref().is_some_and(|a| !roots.iter().any(|o| same_path(&o.root, &a.root))) {
             self.delete_ask = None;
         }
-        for (root, git, store) in roots {
+        for Open { root, git, store, busy, unwatched } in roots {
             if only.is_some_and(|o| !o.contains(&root)) {
                 continue;
             }
             // A multi-repo project lists its task folders as worktrees.
             if git || cosmo_core::task_folders::is_multi_repo(&root) {
                 let c = self.caches.entry(root.clone()).or_insert_with(|| Worktrees { cache: WorktreeCache::new(), seen_gen: 0 });
-                c.cache.refresh(&root);
-                self.passes.insert(root.clone(), Instant::now());
+                c.cache.refresh_busy(&root, busy);
+                self.passes.insert(root.clone(), Pass { at: Instant::now(), unwatched });
                 // The links file read once for all the workspace's cards.
                 let refs = cosmo_core::work_items::all(&store).into_iter().filter(|(_, v)| !v.is_empty()).collect();
                 self.refs.insert(root.clone(), refs);
@@ -397,12 +411,13 @@ impl Sidebar {
         }
     }
 
-    /// The poll's refresh. Each pass runs `git status` in every worktree of
-    /// a workspace (its dirty counts), so only the workspaces where
-    /// something may have changed unseen get one: those where work goes on
-    /// that the workspace's watcher cannot see ([`unwatched_work`]), and the
-    /// others once [`SAFETY_PASS`] went by. A change the watcher sees
-    /// refreshes its workspace at once ([`Sidebar::maybe_refresh`]).
+    /// The poll's refresh. Each pass runs `git` in the worktrees of a
+    /// workspace, so only the workspaces where something may have changed
+    /// unseen get one: those where work goes on that the workspace's
+    /// watcher cannot see ([`unwatched_work`]) and, once, those where it
+    /// just stopped (its last edits), and the others once [`SAFETY_PASS`]
+    /// went by. A change the watcher sees refreshes its workspace at once
+    /// ([`Sidebar::maybe_refresh`]).
     fn refresh_due(&mut self, cx: &mut Context<Self>) {
         let open: Vec<(PathBuf, bool)> = self.state.read(cx).open_list().iter().map(|w| (w.root().to_path_buf(), unwatched_work(w))).collect();
         let due = due_roots(&open, &self.passes, Instant::now());
@@ -1633,15 +1648,35 @@ const SAFETY_PASS: Duration = Duration::from_secs(60);
 /// watcher leaves out), or a terminal runs in a folder outside the
 /// repository.
 fn unwatched_work(w: &OpenWs) -> bool {
-    let outside_terminal = || w.shells.is_some_and(|s| s.list().iter().any(|t| t.session.as_ref().is_some_and(|x| x.try_wait().is_none()) && !cosmo_core::git::inside(&t.entry.cwd, w.root())));
+    let outside_terminal = || w.shells.is_some_and(|s| s.list().iter().any(|t| s.live(t.id()) && !cosmo_core::git::inside(&t.entry.cwd, w.root())));
     w.runs.iter().any(|r| r.state.is_live()) || outside_terminal()
 }
 
+/// A workspace's last worktree refresh ([`Sidebar::passes`]).
+#[derive(Clone, Copy, Debug)]
+struct Pass {
+    at: Instant,
+    /// [`unwatched_work`] went on then.
+    unwatched: bool,
+}
+
 /// The workspaces of `open` (root, [`unwatched_work`]) the poll refreshes:
-/// those with unwatched work, never refreshed, or last refreshed
-/// ([`Sidebar::passes`]) [`SAFETY_PASS`] ago.
-fn due_roots(open: &[(PathBuf, bool)], passes: &HashMap<PathBuf, Instant>, now: Instant) -> Vec<PathBuf> {
-    open.iter().filter(|(root, unwatched)| *unwatched || passes.get(root).is_none_or(|at| now.saturating_duration_since(*at) >= SAFETY_PASS)).map(|(root, _)| root.clone()).collect()
+/// those with unwatched work now or at their last pass (it just stopped:
+/// one more pass sees its last edits), never refreshed, or last refreshed
+/// [`SAFETY_PASS`] ago.
+fn due_roots(open: &[(PathBuf, bool)], passes: &HashMap<PathBuf, Pass>, now: Instant) -> Vec<PathBuf> {
+    let due = |root: &PathBuf, unwatched: bool| unwatched || passes.get(root).is_none_or(|p| p.unwatched || now.saturating_duration_since(p.at) >= SAFETY_PASS);
+    open.iter().filter(|(root, unwatched)| due(root, *unwatched)).map(|(root, _)| root.clone()).collect()
+}
+
+/// The folders where work goes on in `w`: its running agents' and its
+/// live terminals'. The worktrees holding one have their uncommitted files
+/// counted on every pass ([`WorktreeCache::refresh_busy`]); the others'
+/// counts are read again only when their index moved, or after a minute.
+fn busy_folders(w: &OpenWs) -> Vec<PathBuf> {
+    let runs = w.runs.iter().filter(|r| r.state.is_live()).map(|r| r.cwd.clone());
+    let terminals = w.shells.into_iter().flat_map(|s| s.list().iter().filter(move |t| s.live(t.id())).map(|t| t.entry.cwd.clone()));
+    runs.chain(terminals).collect()
 }
 
 /// `programs.json` (in the config folder): entries with `run`
@@ -1690,24 +1725,31 @@ impl Render for Sidebar {
 mod tests {
     // Not `super::*`: it brings gpui's own `test` attribute, which `#[test]`
     // would then name.
-    use super::{SAFETY_PASS, due_roots};
+    use super::{Pass, SAFETY_PASS, due_roots};
     use std::collections::HashMap;
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
     /// The poll refreshes a workspace with work its watcher cannot see on
-    /// every round; the others only once the safety interval went by (a
-    /// change the watcher sees refreshes them at once, elsewhere).
+    /// every round, and once more after that work stopped; the others only
+    /// once the safety interval went by (a change the watcher sees
+    /// refreshes them at once, elsewhere).
     #[test]
     fn the_poll_refreshes_only_unwatched_or_stale_workspaces() {
         let (busy, quiet, fresh_open) = (PathBuf::from("/w/busy"), PathBuf::from("/w/quiet"), PathBuf::from("/w/new"));
         let now = Instant::now() + SAFETY_PASS * 2;
+        let pass = |at: Instant, unwatched: bool| Pass { at, unwatched };
         let open = vec![(busy.clone(), true), (quiet.clone(), false), (fresh_open.clone(), false)];
-        let mut passes = HashMap::from([(busy.clone(), now), (quiet.clone(), now - Duration::from_secs(5))]);
+        let mut passes = HashMap::from([(busy.clone(), pass(now, true)), (quiet.clone(), pass(now - Duration::from_secs(5), false))]);
         assert_eq!(due_roots(&open, &passes, now), vec![busy.clone(), fresh_open.clone()], "never refreshed: due");
-        passes.insert(fresh_open.clone(), now);
+        passes.insert(fresh_open.clone(), pass(now, false));
         assert_eq!(due_roots(&open, &passes, now), vec![busy.clone()], "a quiet workspace waits");
-        assert_eq!(due_roots(&open, &passes, now + SAFETY_PASS), vec![busy, quiet, fresh_open], "until the safety interval");
+        assert_eq!(due_roots(&open, &passes, now + SAFETY_PASS), vec![busy.clone(), quiet.clone(), fresh_open.clone()], "until the safety interval");
+        // The agent finished: one more pass for its last edits, then quiet.
+        let stopped = vec![(busy.clone(), false), (quiet, false), (fresh_open, false)];
+        assert_eq!(due_roots(&stopped, &passes, now), vec![busy.clone()], "work just stopped: once more");
+        passes.insert(busy, pass(now, false));
+        assert!(due_roots(&stopped, &passes, now).is_empty(), "then it waits like the others");
     }
 
     #[test]

@@ -43,6 +43,10 @@ use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+/// How long "Quit Completely" waits for the background core's answer, in
+/// steps of 10 ms (a second).
+const KEPT_ANSWER_STEPS: u32 = 100;
+
 enum Overlay {
     Palette(Entity<Palette>),
     Launcher(Entity<Launcher>),
@@ -1114,15 +1118,42 @@ impl CosmoApp {
         }
     }
 
-    /// "Quit Completely": asks first when anything runs.
+    /// "Quit Completely": asks first when anything runs, here or in the
+    /// background core. The core is asked off this thread: it answers in
+    /// about a millisecond, but one that hangs takes seconds to give up on,
+    /// so no answer within [`KEPT_ANSWER_STEPS`] counts as running (it asks).
     fn quit_completely(&mut self, _: &QuitCompletely, window: &mut Window, cx: &mut Context<Self>) {
-        let running = self.state.read(cx).busy_all().any() || !cosmo_core::term::kept_sessions().iter().all(|s| s.exited.is_some());
-        if running {
+        if self.state.read(cx).busy_all().any() {
             self.quit_all_ask = true;
             cx.notify();
-        } else {
-            self.confirm_quit_completely(window, cx);
+            return;
         }
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = tx.send(cosmo_core::term::kept_sessions().iter().all(|s| s.exited.is_some()));
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let mut idle = false;
+            for _ in 0..KEPT_ANSWER_STEPS {
+                match rx.try_recv() {
+                    Ok(answer) => {
+                        idle = answer;
+                        break;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => cx.background_executor().timer(Duration::from_millis(10)).await,
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break,
+                }
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                if idle {
+                    this.confirm_quit_completely(window, cx);
+                } else {
+                    this.quit_all_ask = true;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     /// Every agent and terminal stops, the background core too; then the
@@ -1879,11 +1910,12 @@ impl CosmoApp {
         let Some(root) = self.state.read(cx).ws.as_ref().map(|w| w.root.clone()) else { return };
         if cmd.in_terminal {
             self.state.update(cx, |s, cx| {
+                // Typed once its shell runs (it starts off this thread).
                 if let Some(id) = s.open_shell(None)
-                    && let Some(t) = s.shells.as_ref().and_then(|x| x.get(&id)).and_then(|x| x.session.clone())
+                    && let Some(shells) = s.shells.as_mut()
                 {
-                    t.paste(&cmd.command);
-                    t.input(b"\r");
+                    shells.paste(&id, &cmd.command);
+                    shells.input(&id, b"\r");
                 }
                 cx.notify();
             });

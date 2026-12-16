@@ -212,6 +212,10 @@ export default class Tabs extends Surface {
           .gap(12)
           .child(div().h(140).child(empty("git-pull-request", `#${c.number}`, t("tabs.pr_hint"), p)))
           .child(btn("tab-pr-open", t("tabs.pr_open"), "secondary", true, th).on_click(() => this.do("pr_open")));
+      case "starting":
+        // Its shell starts off the window's thread: a quiet line where its
+        // prompt comes, not a notice (it is there a moment later).
+        return div().size_full().p(6).bg(p.term_bg).flex().child(div().id(`tab-starting-${g.id}`).flex_1().p(8).text_size(12).text_color(p.fg4).child(t("term.starting")));
       case "failed":
         return div().size_full().child(empty("square-terminal", t("term.failed"), c.error, p));
       case "landing":

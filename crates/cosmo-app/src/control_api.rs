@@ -8,6 +8,7 @@ use crate::places::terminal::shell_name;
 use crate::state::{AppState, Place, UiRequest};
 use cosmo_core::control::{ErrorBody, Request, param_str};
 use cosmo_core::git::same_path;
+use cosmo_core::shells::{Shell, Shells};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 
@@ -54,14 +55,16 @@ fn lines_tail(lines: Vec<String>, limit: Option<u64>) -> Vec<String> {
     }
 }
 
-fn terminal_json(sh: &cosmo_core::shells::Shell) -> Value {
-    let running = sh.session.as_ref().is_some_and(|t| t.try_wait().is_none());
+/// A terminal of `shells`. One whose shell is still starting counts as
+/// running (`starting` says so; what is sent to it waits for it).
+fn terminal_json(shells: &Shells, sh: &Shell) -> Value {
     json!({
         "id": sh.id(),
         "n": sh.entry.n,
         "name": shell_name(&sh.entry),
         "cwd": sh.entry.cwd,
-        "running": running,
+        "running": shells.live(sh.id()),
+        "starting": shells.starting(sh.id()),
         "title": sh.session.as_ref().map(|t| t.title()).unwrap_or_default(),
         "error": sh.error,
     })
@@ -141,7 +144,7 @@ pub fn answer(s: &mut AppState, req: &Request) -> Result<Reply, ErrorBody> {
         }
         "terminal.list" => {
             let root = workspace(s, req, None)?;
-            let list = s.shells_at(&root).map(|x| x.list().iter().map(terminal_json).collect()).unwrap_or_default();
+            let list = s.shells_at(&root).map(|x| x.list().iter().map(|sh| terminal_json(x, sh)).collect()).unwrap_or_default();
             v(Value::Array(list))
         }
         "terminal.show" | "terminal.read" | "terminal.send" => {
@@ -151,7 +154,7 @@ pub fn answer(s: &mut AppState, req: &Request) -> Result<Reply, ErrorBody> {
             let sh = shells.get(&id).ok_or_else(|| err("not_found", format!("no terminal {id}")))?;
             match req.method.as_str() {
                 "terminal.show" => {
-                    let mut j = terminal_json(sh);
+                    let mut j = terminal_json(shells, sh);
                     j["quiet_ms"] = json!(sh.session.as_ref().and_then(|t| t.quiet_for()).map(|d| d.as_millis() as u64).unwrap_or(0));
                     v(j)
                 }
@@ -160,13 +163,16 @@ pub fn answer(s: &mut AppState, req: &Request) -> Result<Reply, ErrorBody> {
                     v(json!({ "lines": lines_tail(lines, p.get("limit").and_then(Value::as_u64)) }))
                 }
                 _ => {
-                    let t = sh.session.clone().ok_or_else(|| err("failed", "the terminal is not running"))?;
+                    // A shell still starting gets it once it runs.
+                    if sh.session.is_none() && !shells.starting(&id) {
+                        return Err(err("failed", "the terminal is not running"));
+                    }
                     let text = p.get("text").and_then(Value::as_str).unwrap_or_default();
                     if !text.is_empty() {
-                        t.paste(text);
+                        shells.paste(&id, text);
                     }
                     if p.get("enter").and_then(Value::as_bool) == Some(true) {
-                        t.input(b"\r");
+                        shells.input(&id, b"\r");
                     }
                     v(json!({}))
                 }

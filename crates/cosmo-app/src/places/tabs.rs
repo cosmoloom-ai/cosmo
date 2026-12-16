@@ -292,6 +292,11 @@ pub struct TabsPlace {
     /// A new agent session asked for from a group: (group, runs before, since).
     waiting_agent: Option<(String, HashSet<String>, Instant)>,
     worktrees: Vec<PathBuf>,
+    /// A terminal tab's shell is being started (it starts off the window's
+    /// thread): looked for more often than the app's tick, and the keys go
+    /// to its view once it runs.
+    starting: bool,
+    polling: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -336,6 +341,8 @@ impl TabsPlace {
             want_focus: true,
             waiting_agent: None,
             worktrees: vec![],
+            starting: false,
+            polling: false,
             _subs: subs,
         };
         this.ensure_loaded(cx);
@@ -345,6 +352,39 @@ impl TabsPlace {
 
     fn key(&self) -> String {
         layout_key(&self.root, &self.folder)
+    }
+
+    /// While a terminal tab's shell starts, look for it every few frames
+    /// rather than at the app's tick, so the tab fills as soon as it runs.
+    fn watch_starting(&mut self, cx: &mut Context<Self>) {
+        if self.polling {
+            return;
+        }
+        self.polling = true;
+        let root = self.root.clone();
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(30)).await;
+                let more = this.update(cx, |this, cx| {
+                    let more = this.state.update(cx, |s, cx| {
+                        let Some(shells) = s.shells_at(&root) else { return false };
+                        let came = shells.poll_started();
+                        let more = shells.any_starting();
+                        if came {
+                            s.revision += 1;
+                            cx.notify();
+                        }
+                        more
+                    });
+                    this.polling = more;
+                    more
+                });
+                if !more.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     fn ensure_loaded(&mut self, cx: &mut App) {
@@ -703,16 +743,24 @@ impl TabsPlace {
                 let found = {
                     let s = self.state.read(cx);
                     let w = s.open_list().into_iter().find(|w| same(w.root(), &self.root));
-                    w.and_then(|w| w.shells?.get(&shell)).map(|x| (x.session.clone(), x.entry.cwd.clone(), x.error.clone()))
+                    w.and_then(|w| w.shells).and_then(|sh| sh.get(&shell).map(|x| (x.session.clone(), x.entry.cwd.clone(), x.error.clone(), sh.starting(&shell))))
                 };
                 match found {
-                    Some((Some(session), cwd, _)) => {
+                    Some((None, _, _, true)) => {
+                        // Its workspace, in the background since startup,
+                        // has not started it yet: shown here, it starts.
+                        let root = self.root.clone();
+                        self.state.update(cx, |s, _| s.shells_at(&root).is_some_and(|x| x.wake(&shell)));
+                        self.starting = true;
+                        (Content::Starting, None)
+                    }
+                    Some((Some(session), cwd, _, _)) => {
                         let view = self.terminal_view(shell.clone(), session, cwd, true, window, cx);
                         let key = format!("tabs-{me}-term-{shell}");
                         crate::ui::terminal::put(key.clone(), &view);
                         (Content::Terminal { key }, Some(view.read(cx).focus_handle(cx)))
                     }
-                    Some((None, _, err)) => (Content::Failed { error: err.unwrap_or_default() }, None),
+                    Some((None, _, err, _)) => (Content::Failed { error: err.unwrap_or_default() }, None),
                     None => (Content::Missing, None),
                 }
             }
@@ -1141,6 +1189,8 @@ enum Content {
     /// A Rust view (a session, a file): `task_view`'s key.
     View { key: String },
     Pr { number: u64 },
+    /// A terminal whose shell is being started.
+    Starting,
     Failed { error: String },
     Missing,
     /// An empty group: new terminal / new agent, then the search.
@@ -1313,11 +1363,16 @@ impl Render for TabsPlace {
                 cx.default_global::<Shared>().shown = Some(key);
             }
         }
+        self.starting = false;
         let (props, focus) = self.props(window, cx);
         if self.want_focus && self.renaming.is_none() {
-            self.want_focus = false;
+            // A shell still starting: the keys go to its view once it runs.
+            self.want_focus = self.starting && focus.is_none();
             let h = focus.unwrap_or_else(|| self.focus.clone());
             window.focus(&h, cx);
+        }
+        if self.starting {
+            self.watch_starting(cx);
         }
         let owner = cx.entity_id().as_u64();
         let mut v = serde_json::to_value(props).unwrap_or_default();

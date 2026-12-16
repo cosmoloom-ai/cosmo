@@ -296,8 +296,9 @@ impl TerminalSettingsPane {
     pub fn snapshot(&self, cx: &App) -> Value {
         let s = term_settings::get();
         let mut names: Vec<String> = vec![String::new()];
-        names.extend(term_themes::builtin().into_iter().map(|t| t.name));
-        names.extend(s.imported_themes.iter().map(|t| t.name.clone()).filter(|n| !term_themes::builtin().iter().any(|b| &b.name == n)));
+        let builtin = term_themes::builtin_shared();
+        names.extend(builtin.iter().map(|t| t.name.clone()));
+        names.extend(s.imported_themes.iter().map(|t| t.name.clone()).filter(|n| !builtin.iter().any(|b| &b.name == n)));
         let themes: Vec<Value> = names.into_iter().map(|n| json!({ "label": if n.is_empty() { t("tset.theme_cosmo") } else { n.clone() }, "on": n == s.theme, "name": n })).collect();
         let shells: Vec<Value> = cosmo_core::shells::shell_choices()
             .into_iter()

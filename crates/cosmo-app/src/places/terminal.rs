@@ -250,6 +250,11 @@ pub struct TerminalPlace {
     /// A pane being dragged is over this pane and drop zone (pane
     /// drag: the middle swaps, an edge docks beside).
     pane_hover: Option<(String, Zone)>,
+    /// Has the keys while the selected pane's shell starts (it has no view
+    /// yet): what is typed waits for the shell ([`Self::starting_key`]).
+    starting_focus: FocusHandle,
+    /// Starting shells are being looked for more often than the app's tick.
+    polling: bool,
     _subs: Vec<Subscription>,
 }
 
@@ -257,10 +262,10 @@ impl TerminalPlace {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&state, |this, state, cx| {
             // Views of closed terminals go, and those of a terminal whose
-            // shell started over (its background core went away).
+            // shell starts over (its background core went away).
             let shells = state.read(cx).shells.as_ref();
             let alive: Vec<String> = shells.map(|s| s.list().iter().map(|x| x.id().to_string()).collect()).unwrap_or_default();
-            let current = |id: &str, view: &Entity<TerminalView>| shells.and_then(|s| s.get(id)?.session.as_ref()).is_none_or(|t| view.read(cx).shows(t));
+            let current = |id: &str, view: &Entity<TerminalView>| !shells.is_some_and(|s| s.starting(id)) && shells.and_then(|s| s.get(id)?.session.as_ref()).is_none_or(|t| view.read(cx).shows(t));
             this.views.retain(|id, (view, _)| alive.contains(id) && current(id, view));
             if this.zoomed.as_ref().is_some_and(|z| !alive.contains(z)) {
                 this.zoomed = None;
@@ -283,7 +288,56 @@ impl TerminalPlace {
             menu: None,
             menu_rows: MenuRows::default(),
             pane_hover: None,
+            starting_focus: cx.focus_handle(),
+            polling: false,
             _subs: vec![sub],
+        }
+    }
+
+    fn starting(&self, id: &str, cx: &App) -> bool {
+        self.state.read(cx).shells.as_ref().is_some_and(|s| s.starting(id))
+    }
+
+    /// While a shell on screen starts, look for it every few frames rather
+    /// than at the app's tick, so its pane fills as soon as it runs.
+    fn watch_starting(&mut self, cx: &mut Context<Self>) {
+        if self.polling {
+            return;
+        }
+        self.polling = true;
+        cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(30)).await;
+                let more = this.update(cx, |this, cx| {
+                    let more = this.state.update(cx, |s, cx| {
+                        let Some(shells) = s.shells.as_mut() else { return false };
+                        if shells.poll_started() {
+                            s.revision += 1;
+                            cx.notify();
+                        }
+                        shells.any_starting()
+                    });
+                    this.polling = more;
+                    more
+                });
+                if !more.unwrap_or(false) {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// A key typed while the selected pane's shell starts: kept as the
+    /// terminal would send it, and typed in once the shell runs.
+    fn starting_key(&mut self, ev: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.starting_focus.is_focused(window) {
+            return;
+        }
+        let (Some(id), Some(bytes)) = (self.selected(cx), key_bytes(&ev.keystroke)) else { return };
+        let queued = self.state.update(cx, |s, _| s.shells.as_mut().is_some_and(|x| x.starting(&id) && x.input(&id, &bytes)));
+        if queued {
+            cx.stop_propagation();
         }
     }
 
@@ -317,6 +371,8 @@ impl TerminalPlace {
         if let Some((view, _)) = self.views.get(&id) {
             let h = view.read(cx).focus_handle(cx);
             window.focus(&h, cx);
+        } else if self.starting(&id, cx) {
+            window.focus(&self.starting_focus, cx);
         }
         self.note_focus(&id);
         self.select(id, cx);
@@ -596,14 +652,16 @@ impl TerminalPlace {
             cx.notify();
         });
         if let (Some(id), Some(q)) = (opened.clone(), command) {
-            let session = self.state.read(cx).shells.as_ref().and_then(|s| s.get(&id)).and_then(|s| s.session.clone());
-            if let Some(session) = session {
-                if q.enter {
-                    session.send_message(&q.command);
-                } else {
-                    session.paste(&q.command);
+            // Typed once its shell runs (it starts off this thread).
+            self.state.update(cx, |s, _| {
+                if let Some(shells) = s.shells.as_mut() {
+                    if q.enter {
+                        shells.send_message(&id, &q.command);
+                    } else {
+                        shells.paste(&id, &q.command);
+                    }
                 }
-            }
+            });
         }
         if let Some(id) = opened {
             self.zoomed = None;
@@ -963,8 +1021,9 @@ impl TerminalPlace {
                 crate::ui::terminal::put(format!("shell-{t}"), v);
             }
             let (name, error) = self.state.read(cx).shells.as_ref().and_then(|s| s.get(t)).map(|s| (shell_name(&s.entry), s.error.clone())).unwrap_or_default();
+            let starting = self.starting(t, cx);
             let alone = zoomed.is_some() || !several;
-            panes.push(PaneProps { id: t.clone(), name, failed: view.is_none(), error: error.unwrap_or_default(), focused: t == id, grip: !alone, veil: !alone && veil && t != id });
+            panes.push(PaneProps { id: t.clone(), name, starting, failed: view.is_none() && !starting, error: error.unwrap_or_default(), focused: t == id, grip: !alone, veil: !alone && veil && t != id });
         }
         let s = self.state.read(cx);
         let entry = s.shells.as_ref().and_then(|x| x.get(id)).map(|x| x.entry.clone());
@@ -1016,6 +1075,8 @@ enum Tree {
 struct PaneProps {
     id: String,
     name: String,
+    /// The shell is being started (the pane is empty until it runs).
+    starting: bool,
     /// The shell could not start (its error is shown).
     failed: bool,
     error: String,
@@ -1100,6 +1161,26 @@ enum Msg {
     OpenImage { path: String },
 }
 
+/// The bytes a shell that just started gets for key `k` (the keyboard
+/// modes a new terminal has); `None` for the app's own shortcuts (Cmd on
+/// macOS) and keys that type nothing.
+fn key_bytes(k: &Keystroke) -> Option<Vec<u8>> {
+    let m = k.modifiers;
+    if cfg!(target_os = "macos") && m.platform {
+        return None;
+    }
+    let key = k.key.as_str();
+    let text = k.key_char.as_deref().filter(|t| !t.is_empty() && !t.chars().any(char::is_control));
+    let named = key.chars().count() > 1 && key != "space";
+    let bytes = if named || m.control || m.alt {
+        let mods = cosmo_core::vt::Mods { shift: m.shift, ctrl: m.control, alt: m.alt, super_key: m.platform };
+        cosmo_core::vt::Vt::new(80, 24).encode_key(key, text, mods)
+    } else {
+        text.map(|t| t.as_bytes().to_vec()).unwrap_or_default()
+    };
+    (!bytes.is_empty()).then_some(bytes)
+}
+
 /// A shell's name in menus and settings.
 pub fn shell_choice_label(c: ShellChoice) -> String {
     t(match c {
@@ -1119,14 +1200,23 @@ impl Render for TerminalPlace {
             self.zoomed = None;
         }
         // The selected terminal gets the keyboard when it comes on screen
-        // (opened, split, picked in the sidebar).
-        if self.focused.as_deref() != Some(id.as_str())
-            && self.renaming.is_none()
-            && let Some(view) = self.view(&id, window, cx)
-        {
-            self.note_focus(&id);
-            let h = view.read(cx).focus_handle(cx);
-            window.focus(&h, cx);
+        // (opened, split, picked in the sidebar). While its shell starts
+        // the keys are kept for it, and the view takes them once it runs.
+        if self.renaming.is_none() {
+            let fresh = self.focused.as_deref() != Some(id.as_str());
+            if let Some(view) = self.view(&id, window, cx) {
+                if fresh || self.starting_focus.is_focused(window) {
+                    self.note_focus(&id);
+                    let h = view.read(cx).focus_handle(cx);
+                    window.focus(&h, cx);
+                }
+            } else if self.starting(&id, cx) && (fresh || window.focused(cx).is_none()) {
+                self.note_focus(&id);
+                window.focus(&self.starting_focus, cx);
+            }
+        }
+        if self.state.read(cx).shells.as_ref().is_some_and(|s| s.any_starting()) {
+            self.watch_starting(cx);
         }
         let props = self.props(&id, window, cx);
         let me = cx.entity().downgrade();
@@ -1185,6 +1275,14 @@ fn register_natives(me: &WeakEntity<TerminalPlace>, cx: &mut App) {
         let id = prop_text(p, "id");
         let me = this.downgrade();
         let dragging = this.read(cx).drag.is_some();
+        // What has the keys while the selected pane's shell starts: no
+        // size, so a click never lands on it; the place's keys still work.
+        let waiting = {
+            let me = me.clone();
+            div().absolute().size_0().track_focus(&this.read(cx).starting_focus).on_key_down(move |ev: &KeyDownEvent, window, cx| {
+                let _ = me.update(cx, |this, cx| this.starting_key(ev, window, cx));
+            })
+        };
         macro_rules! on {
             ($d:expr, $a:ty, |$t:ident, $w:ident, $c:ident| $body:expr) => {{
                 let me = me.clone();
@@ -1252,7 +1350,7 @@ fn register_natives(me: &WeakEntity<TerminalPlace>, cx: &mut App) {
             .absolute()
             .size_full()
         });
-        d.children(children).children(follow).into_any_element()
+        d.children(children).children(follow).child(waiting).into_any_element()
     });
 
     crate::jsui::bridge::native(cx, "term_split", |p, children, _, cx| {
@@ -1373,4 +1471,33 @@ fn register_natives(me: &WeakEntity<TerminalPlace>, cx: &mut App) {
         let name = format!("pane-grip-{id}");
         div().id(SharedString::from(name.clone())).debug_selector(move || name.clone()).cursor_grab().on_drag(drag, |d, _, _, cx| cx.new(|_| d.clone())).children(children).into_any_element()
     });
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: GPUI's `test` macro would shadow Rust's `#[test]`.
+    use super::key_bytes;
+    use gpui_kit::Keystroke;
+
+    fn stroke(s: &'static str, text: Option<&str>) -> Keystroke {
+        let mut k = Keystroke::parse(s).unwrap();
+        k.key_char = text.map(str::to_string);
+        k
+    }
+
+    /// Keys typed while a shell starts are kept as a new terminal sends
+    /// them; the app's own shortcuts are not typed.
+    #[test]
+    fn keys_for_a_starting_shell() {
+        assert_eq!(key_bytes(&stroke("a", Some("a"))), Some(b"a".to_vec()));
+        assert_eq!(key_bytes(&stroke("shift-a", Some("A"))), Some(b"A".to_vec()));
+        assert_eq!(key_bytes(&stroke("space", Some(" "))), Some(b" ".to_vec()));
+        assert_eq!(key_bytes(&stroke("enter", None)), Some(b"\r".to_vec()));
+        assert_eq!(key_bytes(&stroke("ctrl-c", None)), Some(vec![3]));
+        assert_eq!(key_bytes(&stroke("up", None)), Some(b"\x1b[A".to_vec()));
+        assert_eq!(key_bytes(&stroke("shift", None)), None, "a bare modifier types nothing");
+        if cfg!(target_os = "macos") {
+            assert_eq!(key_bytes(&stroke("cmd-d", None)), None, "split right is the app's");
+        }
+    }
 }
