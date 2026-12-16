@@ -172,18 +172,60 @@ fn points_at(link: &Path, target: &Path) -> bool {
     matches!((fs::canonicalize(link), fs::canonicalize(target)), (Ok(a), Ok(b)) if a == b)
 }
 
-fn make_link(link: &Path, target: &Path) -> std::io::Result<()> {
+/// Link `link` to `target`. In a project the link holds the path from its
+/// own folder (`../../.agents/skills/<name>`), so it still works when the
+/// project is moved or cloned elsewhere; a junction (Windows) is always
+/// absolute.
+fn make_link(link: &Path, target: &Path, scope: Scope) -> std::io::Result<()> {
     if let Some(parent) = link.parent() {
         fs::create_dir_all(parent)?;
     }
     #[cfg(windows)]
     {
+        let _ = scope;
         junction::create(target, link)
     }
     #[cfg(unix)]
     {
-        std::os::unix::fs::symlink(target, link)
+        use std::os::unix::fs::symlink;
+        if scope == Scope::Project
+            && let Some(relative) = link.parent().and_then(|from| relative_path(from, target))
+        {
+            symlink(&relative, link)?;
+            // A folder on the way that is itself a link would send `..`
+            // elsewhere: then the absolute path after all.
+            if points_at(link, target) || !target.exists() {
+                return Ok(());
+            }
+            fs::remove_file(link)?;
+        }
+        symlink(target, link)
     }
+}
+
+/// `to` as a path from the folder `from` (`../../x`), when both are
+/// absolute and plain (no `.` or `..` in them).
+#[cfg_attr(not(unix), allow(dead_code))]
+fn relative_path(from: &Path, to: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    let plain = |p: &Path| p.is_absolute() && p.components().all(|c| !matches!(c, Component::CurDir | Component::ParentDir));
+    if !plain(from) || !plain(to) {
+        return None;
+    }
+    let (a, b): (Vec<_>, Vec<_>) = (from.components().collect(), to.components().collect());
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    // Only a shared root (`/`) in common: an absolute link says it better.
+    if common <= 1 {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for _ in common..a.len() {
+        out.push("..");
+    }
+    for c in &b[common..] {
+        out.push(c);
+    }
+    Some(out)
 }
 
 fn remove_link(link: &Path) -> std::io::Result<()> {
@@ -202,13 +244,36 @@ fn remove_link(link: &Path) -> std::io::Result<()> {
 
 // ---- ledger -------------------------------------------------------------------
 
-/// What Cosmo placed: SHA-256 of every file it wrote, and the links it made.
+/// What Cosmo placed: SHA-256 of every file it wrote, and the links it
+/// made. Paths are kept relative to the base (the project or the home
+/// folder, `.agents/skills/x/SKILL.md`), so a moved or cloned project keeps
+/// its ledger; one outside the base (an agent home set by a variable) stays
+/// absolute. Older ledgers held absolute paths: [`Ledger::load`] reads them.
 #[derive(Default, Serialize, Deserialize)]
 struct Ledger {
     #[serde(default)]
     files: BTreeMap<String, String>,
     #[serde(default)]
     links: BTreeSet<String>,
+    #[serde(skip)]
+    base: PathBuf,
+}
+
+impl Ledger {
+    fn load(scope: Scope, base: &Path) -> Ledger {
+        let mut ledger: Ledger = crate::store::read_json(&ledger_path(scope, base));
+        ledger.base = base.to_path_buf();
+        let prefix = format!("{}/", key(base));
+        let relative = |k: String| k.strip_prefix(&prefix).map(str::to_string).unwrap_or(k);
+        ledger.files = std::mem::take(&mut ledger.files).into_iter().map(|(k, v)| (relative(k), v)).collect();
+        ledger.links = std::mem::take(&mut ledger.links).into_iter().map(relative).collect();
+        ledger
+    }
+
+    /// The ledger's key for `path`.
+    fn key(&self, path: &Path) -> String {
+        key(path.strip_prefix(&self.base).unwrap_or(path))
+    }
 }
 
 fn ledger_path(scope: Scope, base: &Path) -> PathBuf {
@@ -277,13 +342,13 @@ enum Copy {
     Changed,
 }
 
-fn classify(dir: &Path, want: &[(String, String)], ledger: &Ledger) -> Copy {
+fn classify(dir: &Path, want: &[(String, Vec<u8>)], ledger: &Ledger) -> Copy {
     let have = tree(dir);
-    let want: BTreeMap<&str, String> = want.iter().map(|(rel, text)| (rel.as_str(), digest(text.as_bytes()))).collect();
+    let want: BTreeMap<&str, String> = want.iter().map(|(rel, bytes)| (rel.as_str(), digest(bytes))).collect();
     if have.len() == want.len() && have.iter().all(|(rel, d)| want.get(rel.as_str()) == Some(d)) {
         return Copy::Same;
     }
-    let ours = have.iter().all(|(rel, d)| want.get(rel.as_str()) == Some(d) || ledger.files.get(&key(&dir.join(rel))) == Some(d));
+    let ours = have.iter().all(|(rel, d)| want.get(rel.as_str()) == Some(d) || ledger.files.get(&ledger.key(&dir.join(rel))) == Some(d));
     if ours { Copy::Ours } else { Copy::Changed }
 }
 
@@ -353,12 +418,16 @@ impl Plan {
 
 /// Work out what installing (or updating) `skills` for `scope` would do
 /// (`base` = the project or the home folder). Reads only.
+/// A skill whose name is not a plain folder name ([`skills::valid_name`])
+/// is never placed: `""` or `..` would make its folder the skills folder
+/// itself or one above it.
 pub fn plan(scope: Scope, base: &Path, skills: &[Skill], mode: Mode) -> Plan {
-    let ledger: Ledger = crate::store::read_json(&ledger_path(scope, base));
+    let ledger = Ledger::load(scope, base);
     let destinations = destinations(scope, base);
     let shared_root = destinations[0].root.clone();
     let mut ops = vec![];
-    for skill in skills {
+    let skills: Vec<Skill> = skills.iter().filter(|s| skills::valid_name(&s.name)).cloned().collect();
+    for skill in &skills {
         let canon = shared_root.join(&skill.name);
         let files = skills::files(skill);
         let anywhere = destinations.iter().any(|d| {
@@ -386,7 +455,7 @@ pub fn plan(scope: Scope, base: &Path, skills: &[Skill], mode: Mode) -> Plan {
         for d in destinations.iter().filter(|d| !d.shared) {
             let at = d.root.join(&skill.name);
             let action = if is_link(&at) {
-                if points_at(&at, &canon) || ledger.links.contains(&key(&at)) { Action::NoChange } else { Action::LeftAlone(Reason::Other) }
+                if points_at(&at, &canon) || ledger.links.contains(&ledger.key(&at)) { Action::NoChange } else { Action::LeftAlone(Reason::Other) }
             } else if !at.exists() {
                 if mode == Mode::Update {
                     continue;
@@ -409,11 +478,14 @@ pub fn plan(scope: Scope, base: &Path, skills: &[Skill], mode: Mode) -> Plan {
         // Agents' links first, then the shared copies they point at (a link
         // whose target is already gone would look changed).
         for d in destinations.iter().rev() {
-            let root = key(&d.root);
+            let root = ledger.key(&d.root);
             let mut names: BTreeSet<String> = BTreeSet::new();
             for k in ledger.files.keys().chain(ledger.links.iter()) {
+                // A project's ledger is a file in the repository: a name
+                // from it is only ever a folder right inside the root.
                 if let Some(rest) = k.strip_prefix(&format!("{root}/"))
                     && let Some(name) = rest.split('/').next()
+                    && skills::valid_name(name)
                     && !offered.contains(name)
                 {
                     names.insert(name.to_string());
@@ -422,10 +494,10 @@ pub fn plan(scope: Scope, base: &Path, skills: &[Skill], mode: Mode) -> Plan {
             for name in names {
                 let at = d.root.join(&name);
                 let action = if is_link(&at) {
-                    if ledger.links.contains(&key(&at)) { Action::Remove } else { continue }
+                    if ledger.links.contains(&ledger.key(&at)) { Action::Remove } else { continue }
                 } else if !at.exists() {
                     continue;
-                } else if tree(&at).iter().all(|(rel, dg)| ledger.files.get(&key(&at.join(rel))) == Some(dg)) {
+                } else if tree(&at).iter().all(|(rel, dg)| ledger.files.get(&ledger.key(&at.join(rel))) == Some(dg)) {
                     Action::Remove
                 } else {
                     Action::LeftAlone(Reason::Changed)
@@ -434,7 +506,7 @@ pub fn plan(scope: Scope, base: &Path, skills: &[Skill], mode: Mode) -> Plan {
             }
         }
     }
-    Plan { scope, base: base.to_path_buf(), destinations, ops, skills: skills.to_vec() }
+    Plan { scope, base: base.to_path_buf(), destinations, ops, skills }
 }
 
 // ---- apply --------------------------------------------------------------------
@@ -460,28 +532,31 @@ pub struct Report {
     pub changed_since_review: Vec<PathBuf>,
 }
 
-fn write_copy(dir: &Path, files: &[(String, String)], ledger: &mut Ledger) -> Result<()> {
+fn write_copy(dir: &Path, files: &[(String, Vec<u8>)], ledger: &mut Ledger) -> Result<()> {
     // Cosmo's files of an older version that this one no longer has.
     for (rel, d) in tree(dir) {
-        if !files.iter().any(|(r, _)| *r == rel) && ledger.files.get(&key(&dir.join(&rel))) == Some(&d) {
+        let k = ledger.key(&dir.join(&rel));
+        if !files.iter().any(|(r, _)| *r == rel) && ledger.files.get(&k) == Some(&d) {
             let _ = fs::remove_file(dir.join(&rel));
-            ledger.files.remove(&key(&dir.join(&rel)));
+            ledger.files.remove(&k);
         }
     }
-    for (rel, text) in files {
+    for (rel, bytes) in files {
         let path = dir.join(rel);
-        if fs::read(&path).map(|b| b != text.as_bytes()).unwrap_or(true) {
-            crate::store::write_atomic(&path, text.as_bytes())?;
+        if fs::read(&path).map(|b| b != *bytes).unwrap_or(true) {
+            crate::store::write_atomic(&path, bytes)?;
         }
-        ledger.files.insert(key(&path), digest(text.as_bytes()));
+        let k = ledger.key(&path);
+        ledger.files.insert(k, digest(bytes));
     }
     Ok(())
 }
 
 fn forget(path: &Path, ledger: &mut Ledger) {
-    let prefix = format!("{}/", key(path));
-    ledger.files.retain(|k, _| !k.starts_with(&prefix));
-    ledger.links.remove(&key(path));
+    let k = ledger.key(path);
+    let prefix = format!("{k}/");
+    ledger.files.retain(|f, _| !f.starts_with(&prefix));
+    ledger.links.remove(&k);
 }
 
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
@@ -500,8 +575,13 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Remove what is at `path` (a link, or a folder Cosmo may replace).
+/// Remove what is at `path` (a link, or a folder Cosmo may replace). A path
+/// whose last part is not a skill name (`..`, nothing) is refused, so a bad
+/// name can never clear the folder above a skill.
 fn clear(path: &Path) -> std::io::Result<()> {
+    if !path.file_name().and_then(|n| n.to_str()).is_some_and(skills::valid_name) {
+        return Err(std::io::Error::other(format!("refusing to remove {}: not a skill folder", path.display())));
+    }
     if is_link(path) {
         remove_link(path)
     } else if path.is_dir() {
@@ -529,7 +609,7 @@ fn prune(path: &Path, roots: &[Destination]) {
 /// to replace (each is moved to the backup folder first).
 pub fn apply(plan: &Plan, replace: &BTreeSet<PathBuf>) -> Result<Report> {
     let ledger_file = ledger_path(plan.scope, &plan.base);
-    let mut ledger: Ledger = crate::store::read_json(&ledger_file);
+    let mut ledger = Ledger::load(plan.scope, &plan.base);
     let stamp = crate::model::now().to_string();
     let mut report = Report { destinations: plan.destinations.clone(), ..Report::default() };
     for op in &plan.ops {
@@ -559,10 +639,12 @@ pub fn apply(plan: &Plan, replace: &BTreeSet<PathBuf>) -> Result<Report> {
             Action::NoChange => {
                 report.unchanged += 1;
                 if is_link(&op.path) {
-                    ledger.links.insert(key(&op.path));
+                    let k = ledger.key(&op.path);
+                    ledger.links.insert(k);
                 } else {
-                    for (rel, text) in &files {
-                        ledger.files.insert(key(&op.path.join(rel)), digest(text.as_bytes()));
+                    for (rel, bytes) in &files {
+                        let k = ledger.key(&op.path.join(rel));
+                        ledger.files.insert(k, digest(bytes));
                     }
                 }
             }
@@ -576,9 +658,10 @@ pub fn apply(plan: &Plan, replace: &BTreeSet<PathBuf>) -> Result<Report> {
                     clear(&op.path)?;
                     forget(&op.path, &mut ledger);
                 }
-                match make_link(&op.path, &op.target) {
+                match make_link(&op.path, &op.target, plan.scope) {
                     Ok(()) => {
-                        ledger.links.insert(key(&op.path));
+                        let k = ledger.key(&op.path);
+                        ledger.links.insert(k);
                     }
                     Err(_) => {
                         // A copy when the link cannot be made.
@@ -664,7 +747,7 @@ mod tests {
     }
 
     fn skill(name: &str, body: &str) -> Skill {
-        Skill { name: name.into(), description: "d".into(), body: body.into(), source: SkillSource::Workspace, references: vec![] }
+        Skill { name: name.into(), description: "d".into(), body: body.into(), source: SkillSource::Workspace, references: vec![], dir: None }
     }
 
     fn shared(base: &Path) -> PathBuf {
@@ -755,6 +838,81 @@ mod tests {
         let r = apply(&p, &BTreeSet::new()).unwrap();
         assert!(r.changed_since_review.contains(&shared(&base).join("one")));
         assert_eq!(fs::read_to_string(shared(&base).join("one").join("SKILL.md")).unwrap(), "someone else");
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_skill_name_that_is_not_a_folder_name_is_never_placed_or_cleared() {
+        let base = tmp();
+        // Something the user keeps in the shared folder and above it.
+        fs::create_dir_all(shared(&base).join("theirs")).unwrap();
+        fs::write(shared(&base).join("theirs").join("SKILL.md"), "user").unwrap();
+        fs::write(base.join("README.md"), "repo").unwrap();
+        let bad: Vec<Skill> = ["", ".", "..", "../..", "a/b"].iter().map(|n| skill(n, "x")).collect();
+        let p = plan(Scope::Project, &base, &bad, Mode::Install);
+        assert!(p.ops.is_empty(), "{:?}", p.ops);
+        // Even a Replace of everything left alone touches nothing.
+        place(Scope::Project, &base, &bad, Mode::Install, true).unwrap();
+        assert!(shared(&base).join("theirs").join("SKILL.md").exists() && base.join("README.md").exists());
+        assert!(clear(&shared(&base).join("..")).is_err() && clear(Path::new("")).is_err());
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_ledger_name_that_is_not_a_folder_name_is_ignored() {
+        let base = tmp();
+        place(Scope::Project, &base, &[skill("one", "v1")], Mode::Install, false).unwrap();
+        // A repository can ship its own ledger: one naming `..` is ignored.
+        let ledger_file = ledger_path(Scope::Project, &base);
+        let mut l: serde_json::Value = serde_json::from_str(&fs::read_to_string(&ledger_file).unwrap()).unwrap();
+        l["links"].as_array_mut().unwrap().push(".claude/skills/..".into());
+        l["files"][".agents/skills/../README.md"] = digest(b"repo").into();
+        fs::write(&ledger_file, l.to_string()).unwrap();
+        fs::write(base.join(".agents").join("README.md"), "repo").unwrap();
+        let p = plan(Scope::Project, &base, &[], Mode::Install);
+        assert!(p.ops.iter().all(|o| o.skill == "one"), "{:?}", p.ops);
+        let _ = fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn project_links_are_relative_and_the_ledger_moves_with_the_project() {
+        assert_eq!(relative_path(Path::new("/w/p/.claude/skills"), Path::new("/w/p/.agents/skills/one")), Some(PathBuf::from("../../.agents/skills/one")));
+        assert_eq!(relative_path(Path::new("/a"), Path::new("/b/c")), None, "only the root in common");
+        assert_eq!(relative_path(Path::new("rel"), Path::new("/b")), None);
+        let base = tmp();
+        place(Scope::Project, &base, &[skill("one", "v1")], Mode::Install, false).unwrap();
+        let link = claude(&base).join("one");
+        #[cfg(unix)]
+        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from("../../.agents/skills/one"));
+        let ledger = fs::read_to_string(ledger_path(Scope::Project, &base)).unwrap();
+        assert!(ledger.contains("\".agents/skills/one/SKILL.md\"") && !ledger.contains(&key(&base)), "{ledger}");
+        // Moved: the link and the ledger still hold, nothing to do.
+        let moved = base.with_file_name(format!("{}-moved", base.file_name().unwrap().to_string_lossy()));
+        fs::rename(&base, &moved).unwrap();
+        assert!(fs::read_to_string(claude(&moved).join("one").join("SKILL.md")).unwrap().contains("v1"));
+        assert_eq!(plan(Scope::Project, &moved, &[skill("one", "v1")], Mode::Install).pending(), 0);
+        // An older ledger with absolute paths is still read.
+        let file = ledger_path(Scope::Project, &moved);
+        let old: Ledger = crate::store::read_json(&file);
+        let absolute = Ledger { files: old.files.iter().map(|(k, v)| (format!("{}/{k}", key(&moved)), v.clone())).collect(), links: old.links.iter().map(|k| format!("{}/{k}", key(&moved))).collect(), base: PathBuf::new() };
+        crate::store::write_json(&file, &absolute).unwrap();
+        let r = place(Scope::Project, &moved, &[], Mode::Install, false).unwrap();
+        assert_eq!(r.removed, 2, "the old ledger's copy and link are Cosmo's");
+        let _ = fs::remove_dir_all(moved);
+    }
+
+    #[test]
+    fn a_workspace_skill_folder_is_placed_with_all_its_files() {
+        let base = tmp();
+        let src = base.join(".cosmo").join("skills").join("mine");
+        fs::create_dir_all(src.join("scripts")).unwrap();
+        fs::write(src.join("SKILL.md"), "---\nname: mine\ndescription: Mine: all of it\nextra: kept\n---\nBody\n").unwrap();
+        fs::write(src.join("scripts").join("go.sh"), "echo hi").unwrap();
+        let mine = skills::read_dir_skills(base.join(".cosmo").join("skills"), SkillSource::Workspace).remove(0);
+        place(Scope::Project, &base, &[mine], Mode::Install, false).unwrap();
+        let copy = shared(&base).join("mine");
+        assert_eq!(fs::read_to_string(copy.join("SKILL.md")).unwrap(), fs::read_to_string(src.join("SKILL.md")).unwrap());
+        assert_eq!(fs::read_to_string(copy.join("scripts").join("go.sh")).unwrap(), "echo hi");
         let _ = fs::remove_dir_all(base);
     }
 

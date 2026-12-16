@@ -5,7 +5,12 @@
 //!   (`initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`,
 //!   `resources/read`; notifications are taken and not answered). Each
 //!   request is answered on its own thread, so a long `agent_wait` does not
-//!   hold up a `ping`.
+//!   hold up a `ping`. `notifications/cancelled` stops an `ask_user` that
+//!   waits, and so does the client going away (stdin closing): it must not
+//!   go on taking the session's messages that nobody will read.
+//! - Access: a session in Plan mode starts the server with `--access plan`
+//!   ([`Access`]); it then lists and accepts only the tools that read, plus
+//!   `ask_user`, `send_message` and `notification_show`.
 //! - Tools about what the window shows (workspaces, terminals, agents, files,
 //!   notices) are calls of the control API ([`crate::control`]); without a
 //!   running app they fail with a sentence that says so.
@@ -24,8 +29,10 @@ use crate::bus::{self, Envelope, Kind};
 use crate::control::{self, CallError};
 use crate::store::Store;
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -50,6 +57,51 @@ const DEFAULT_WAIT_MS: u64 = 50_000;
 /// Calls that answer at once.
 const QUICK: Duration = Duration::from_secs(30);
 
+/// What the session may do through the server.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Access {
+    /// Every tool.
+    #[default]
+    Full,
+    /// Plan mode: tools that read, and asking or telling the user and other
+    /// agents; nothing that types into a terminal, starts an agent, calls
+    /// the app's API or changes the workspace's files.
+    Plan,
+}
+
+impl Access {
+    /// The value of `--access`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Access::Full => "full",
+            Access::Plan => "plan",
+        }
+    }
+
+    /// `--access <value>`; an unknown value is an error, never full access.
+    pub fn parse(value: &str) -> Option<Access> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "full" => Some(Access::Full),
+            "plan" | "read-only" | "readonly" => Some(Access::Plan),
+            _ => None,
+        }
+    }
+
+    /// The access of a session with this permission.
+    pub fn of(permission: crate::providers::Permission) -> Access {
+        if permission == crate::providers::Permission::Plan { Access::Plan } else { Access::Full }
+    }
+
+    /// Whether `tool` is offered.
+    fn allows(self, tool: &Tool) -> bool {
+        self == Access::Full || tool.read_only || PLAN_EXTRAS.contains(&tool.name)
+    }
+}
+
+/// Tools that change something yet stay open in Plan mode: they only ask
+/// or tell.
+const PLAN_EXTRAS: &[&str] = &["ask_user", "send_message", "notification_show"];
+
 /// Where the server works: the workspace, and who is asking.
 #[derive(Clone, Debug)]
 pub struct Serve {
@@ -57,6 +109,12 @@ pub struct Serve {
     /// The session's run id (`COSMO_RUN_ID`): questions are answered to it.
     pub run: Option<String>,
     pub role: String,
+    pub access: Access,
+    /// Requests under way, by id (as JSON text): set when the client
+    /// cancels one (`notifications/cancelled`).
+    cancels: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    /// The client closed stdin: nobody reads an answer any more.
+    closed: Arc<AtomicBool>,
 }
 
 /// One parameter: name, type, required, description. Types: `string`,
@@ -316,7 +374,19 @@ fn status_of(s: &str) -> Result<crate::tasks::TaskStatus, ToolError> {
 
 impl Serve {
     pub fn new(root: PathBuf, run: Option<String>, role: Option<String>) -> Self {
-        Serve { root, run: run.filter(|r| !r.trim().is_empty()), role: role.filter(|r| !r.trim().is_empty()).unwrap_or_else(|| "agent".into()) }
+        Serve {
+            root,
+            run: run.filter(|r| !r.trim().is_empty()),
+            role: role.filter(|r| !r.trim().is_empty()).unwrap_or_else(|| "agent".into()),
+            access: Access::Full,
+            cancels: Arc::default(),
+            closed: Arc::default(),
+        }
+    }
+
+    /// The same server with `access` (`--access`).
+    pub fn with_access(self, access: Access) -> Self {
+        Serve { access, ..self }
     }
 
     fn store(&self) -> Store {
@@ -352,10 +422,28 @@ impl Serve {
             }
             return Some(error(msg.get("id").cloned().unwrap_or(Value::Null), INVALID_REQUEST, "not a JSON-RPC request"));
         };
-        // Notifications (no id) are never answered.
-        let id = msg.get("id").cloned()?;
         let params = msg.get("params").cloned().unwrap_or(Value::Null);
-        Some(match self.request(method, &params) {
+        // Notifications (no id) are never answered.
+        let Some(id) = msg.get("id").cloned() else {
+            if method == "notifications/cancelled"
+                && let Some(request) = params.get("requestId")
+                && let Ok(cancels) = self.cancels.lock()
+                && let Some(flag) = cancels.get(&request.to_string())
+            {
+                flag.store(true, Ordering::Relaxed);
+            }
+            return None;
+        };
+        let key = id.to_string();
+        let cancel = Arc::new(AtomicBool::new(false));
+        if let Ok(mut cancels) = self.cancels.lock() {
+            cancels.insert(key.clone(), cancel.clone());
+        }
+        let answer = self.request(method, &params, &cancel);
+        if let Ok(mut cancels) = self.cancels.lock() {
+            cancels.remove(&key);
+        }
+        Some(match answer {
             Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
             Err((code, message)) => error(id, code, &message),
         })
@@ -372,7 +460,7 @@ impl Serve {
         }
     }
 
-    fn request(&self, method: &str, params: &Value) -> Result<Value, (i64, String)> {
+    fn request(&self, method: &str, params: &Value, cancel: &AtomicBool) -> Result<Value, (i64, String)> {
         match method {
             "initialize" => {
                 let asked = params.get("protocolVersion").and_then(Value::as_str).unwrap_or_default();
@@ -385,18 +473,21 @@ impl Serve {
                 }))
             }
             "ping" => Ok(json!({})),
-            "tools/list" => Ok(json!({ "tools": TOOLS.iter().map(tool_json).collect::<Vec<_>>() })),
+            "tools/list" => Ok(json!({ "tools": TOOLS.iter().filter(|t| self.access.allows(t)).map(tool_json).collect::<Vec<_>>() })),
             "tools/call" => {
                 let name = params.get("name").and_then(Value::as_str).unwrap_or_default();
-                if !TOOLS.iter().any(|t| t.name == name) {
+                let Some(tool) = TOOLS.iter().find(|t| t.name == name) else {
                     return Err((INVALID_PARAMS, format!("unknown tool `{name}`")));
+                };
+                if !self.access.allows(tool) {
+                    return Err((INVALID_PARAMS, format!("`{name}` is not available in Plan mode: this session may only read, ask and tell")));
                 }
                 let args = match params.get("arguments") {
                     None | Some(Value::Null) => json!({}),
                     Some(a @ Value::Object(_)) => a.clone(),
                     Some(_) => return Err((INVALID_PARAMS, "`arguments` is not an object".into())),
                 };
-                Ok(match self.call(name, &args) {
+                Ok(match self.call(name, &args, cancel) {
                     Ok(v) => json!({ "content": [{ "type": "text", "text": text_of(&v) }], "isError": false }),
                     Err(ToolError(msg)) => json!({ "content": [{ "type": "text", "text": msg }], "isError": true }),
                 })
@@ -416,7 +507,7 @@ impl Serve {
 
     // ---- tools ----------------------------------------------------------------
 
-    fn call(&self, name: &str, a: &Value) -> Outcome {
+    fn call(&self, name: &str, a: &Value, cancel: &AtomicBool) -> Outcome {
         match name {
             "app_status" => self.app("app.status", json!({}), QUICK),
             "workspace_list" => self.app("workspace.list", json!({}), QUICK),
@@ -605,7 +696,7 @@ impl Serve {
                 let path = crate::screens::html_path(&self.store(), name);
                 std::fs::read_to_string(&path).map(Value::String).map_err(|e| ToolError(format!("no screen `{name}`: {e}")))
             }
-            "ask_user" => self.ask(need(a, "question")?, flag(a, "approval"), int(a, "wait_seconds").unwrap_or(45).min(600)),
+            "ask_user" => self.ask(need(a, "question")?, flag(a, "approval"), int(a, "wait_seconds").unwrap_or(45).min(600), cancel),
             "send_message" => {
                 let store = self.writable()?;
                 let mut env = Envelope::new(Kind::Send, self.role.clone(), need(a, "text")?);
@@ -638,8 +729,10 @@ impl Serve {
 
     /// `cosmo ask [--approval] --wait`: post the question, then wait for its
     /// answer in this run's mailbox. Other messages that arrive meanwhile come
-    /// back with it (the mailbox is read once).
-    fn ask(&self, question: &str, approval: bool, wait_secs: u64) -> Outcome {
+    /// back with it (the mailbox is read once). Once the call is cancelled or
+    /// the client is gone, the mailbox is no longer read: what is in it stays
+    /// for Cosmo to deliver to the session as new messages.
+    fn ask(&self, question: &str, approval: bool, wait_secs: u64, cancel: &AtomicBool) -> Outcome {
         let store = self.writable()?;
         let mut env = Envelope::new(Kind::Ask, self.role.clone(), question);
         env.from_run = self.run.clone();
@@ -659,7 +752,12 @@ impl Serve {
         let deadline = Instant::now() + Duration::from_secs(wait_secs);
         let mut got: Vec<String> = vec![];
         loop {
-            let msgs = bus::take_mailbox(&store, run);
+            if cancel.load(Ordering::Relaxed) || self.closed.load(Ordering::Relaxed) {
+                status("working".into());
+                return Ok(Value::String("Cancelled.".into()));
+            }
+            // Only take what is there: an empty read leaves the cursor alone.
+            let msgs = if bus::has_unread(&store, run) { bus::take_mailbox(&store, run) } else { vec![] };
             let answered = msgs.iter().any(|m| m.reply_to.as_deref() == Some(env.id.as_str()));
             got.extend(msgs.iter().map(Envelope::render));
             if answered || Instant::now() >= deadline {
@@ -730,13 +828,18 @@ impl Serve {
     // ---- stdio ----------------------------------------------------------------
 
     /// Serve on stdin / stdout until stdin closes. Each request runs on its
-    /// own thread; answers are written whole, one per line.
+    /// own thread; answers are written whole, one per line. When stdin
+    /// closes, a waiting `ask_user` stops at once and calls under way get a
+    /// moment to answer (a client that pipes requests in and reads the
+    /// answers); then the server ends without waiting for long waits
+    /// (`agent_wait` and the like), which nobody would read.
     pub fn run(self) -> anyhow::Result<()> {
         let me = Arc::new(self);
         let out = Arc::new(Mutex::new(std::io::stdout()));
         let mut pending: Vec<std::thread::JoinHandle<()>> = vec![];
-        for line in std::io::stdin().lock().lines() {
-            let line = line?;
+        let lines = std::io::stdin().lock().lines();
+        for line in lines {
+            let Ok(line) = line else { break };
             let (me, out) = (me.clone(), out.clone());
             pending.retain(|h| !h.is_finished());
             pending.push(std::thread::spawn(move || {
@@ -748,9 +851,10 @@ impl Serve {
                 }
             }));
         }
-        // stdin closed: let calls under way answer before the process ends.
-        for h in pending {
-            let _ = h.join();
+        me.closed.store(true, Ordering::Relaxed);
+        let grace = Instant::now() + Duration::from_secs(2);
+        while pending.iter().any(|h| !h.is_finished()) && Instant::now() < grace {
+            std::thread::sleep(Duration::from_millis(20));
         }
         Ok(())
     }
@@ -934,6 +1038,53 @@ mod tests {
         let outside = Serve::new(bare.clone(), None, None);
         assert!(call(&outside, "task_add", json!({ "title": "x" })).0);
         assert!(!bare.join(".cosmo").exists());
+    }
+
+    #[test]
+    fn plan_access_offers_only_tools_that_read_ask_or_tell() {
+        let (s, _) = workspace();
+        let s = s.with_access(Access::Plan);
+        let r = s.handle(req(1, "tools/list", json!({}))).unwrap();
+        let names: Vec<&str> = r["result"]["tools"].as_array().unwrap().iter().map(|t| t["name"].as_str().unwrap()).collect();
+        for open in ["terminal_read", "agent_list", "task_list", "memory_read", "diagram_read", "ask_user", "send_message", "notification_show"] {
+            assert!(names.contains(&open), "{open} stays");
+        }
+        for closed in ["terminal_send", "terminal_create", "agent_start", "agent_prompt", "app_call", "task_add", "task_update", "memory_add", "file_open"] {
+            assert!(!names.contains(&closed), "{closed} is not offered");
+            let r = s.handle(req(2, "tools/call", json!({ "name": closed, "arguments": {} }))).unwrap();
+            assert_eq!(r["error"]["code"], INVALID_PARAMS, "{closed} is refused");
+        }
+        assert!(!call(&s, "task_list", json!({})).0);
+        assert_eq!(Access::parse("plan"), Some(Access::Plan));
+        assert_eq!(Access::parse("Full"), Some(Access::Full));
+        assert_eq!(Access::parse("root"), None, "an unknown access is never full access");
+        assert_eq!(Access::of(crate::providers::Permission::Plan), Access::Plan);
+        assert_eq!(Access::of(crate::providers::Permission::Auto), Access::Full);
+    }
+
+    #[test]
+    fn a_cancelled_or_abandoned_question_stops_reading_the_mailbox() {
+        let (s, dir) = workspace();
+        let store = Store::new(&dir);
+        let s = Arc::new(s);
+        let asking = s.clone();
+        let started = Instant::now();
+        let waiter = std::thread::spawn(move || asking.handle(req(42, "tools/call", json!({ "name": "ask_user", "arguments": { "question": "Which?", "wait_seconds": 60 } }))).unwrap());
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(s.handle(json!({ "jsonrpc": "2.0", "method": "notifications/cancelled", "params": { "requestId": 42, "reason": "user" } })).is_none());
+        let answer = waiter.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(10), "it stopped waiting");
+        assert_eq!(answer["result"]["content"][0]["text"], "Cancelled.");
+        // A reply arriving now stays for Cosmo to deliver.
+        bus::deliver(&store, "run-1", &Envelope::new(Kind::Send, "user", "Postgres")).unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(bus::has_unread(&store, "run-1"));
+
+        // The client gone (stdin closed): the same.
+        s.closed.store(true, Ordering::Relaxed);
+        let (err, text) = call(&s, "ask_user", json!({ "question": "Still there?", "wait_seconds": 60 }));
+        assert!(!err && text == "Cancelled.", "{text}");
+        assert!(bus::has_unread(&store, "run-1"));
     }
 
     #[test]

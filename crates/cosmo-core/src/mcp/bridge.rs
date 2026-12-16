@@ -4,6 +4,12 @@
 //! keychain, starts the real command with them over the agent's own
 //! environment, and passes stdin, stdout and stderr straight through. So the
 //! values never reach the agent's command line, environment or config.
+//!
+//! The agent stops a server by ending the process it started, the bridge:
+//! the server must go with it. On Unix the bridge becomes the server
+//! (`exec`, same process); on Windows the server runs in a kill-on-close
+//! job the bridge holds, so the server (and what it started) ends when the
+//! bridge does.
 
 use super::{Endpoint, McpStore, vault};
 use anyhow::{Result, bail};
@@ -25,7 +31,8 @@ pub fn plan(store: &McpStore, id: &str) -> Result<Plan> {
     Ok((command, args, env))
 }
 
-/// Run the server and return its exit code.
+/// Run the server and return its exit code. On Unix this only returns if
+/// the server could not be started (the bridge process becomes the server).
 pub fn run(store: &McpStore, id: &str) -> Result<i32> {
     let (command, args, env) = plan(store, id)?;
     // npm's `.cmd` shims on Windows, resolved the way agents are started.
@@ -35,8 +42,22 @@ pub fn run(store: &McpStore, id: &str) -> Result<i32> {
     }
     let mut cmd = Command::new(&resolved.exe);
     cmd.args(&resolved.prefix).args(&args).envs(resolved.env.iter().cloned()).envs(env).stdin(Stdio::inherit()).stdout(Stdio::inherit()).stderr(Stdio::inherit());
-    let status = cmd.status()?;
-    Ok(status.code().unwrap_or(1))
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let e = cmd.exec();
+        bail!("could not start {command}: {e}")
+    }
+    #[cfg(not(unix))]
+    {
+        let mut child = cmd.spawn()?;
+        // Held until the server ends; if the bridge is killed first, closing
+        // the job's handle ends the server with it. A process the server
+        // starts before it is in the job is not held (a short moment).
+        let _job = crate::process::ProcessTree::contain(child.id());
+        let status = child.wait()?;
+        Ok(status.code().unwrap_or(1))
+    }
 }
 
 #[cfg(test)]

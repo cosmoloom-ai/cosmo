@@ -275,27 +275,49 @@ impl PluginsSettings {
         this
     }
 
+    /// Read the installed plugins (and their skills' names) again, off the
+    /// UI thread: every manifest and skill folder is read from disk.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.plugins = user_plugins::Home::user()
-            .list()
-            .into_iter()
-            .map(|up| {
-                let names = up.manifest.as_ref().map(|_| skills::read_dir_skills(up.entry.root.join("skills"), SkillSource::Plugin(up.entry.id.clone())).into_iter().map(|s| s.name).collect()).unwrap_or_default();
-                (up, names)
-            })
-            .collect();
-        cx.notify();
+        let job = blocking(cx, || {
+            user_plugins::Home::user()
+                .list()
+                .into_iter()
+                .map(|up| {
+                    let names = up.manifest.as_ref().map(|_| skills::read_dir_skills(up.entry.root.join("skills"), SkillSource::Plugin(up.entry.id.clone())).into_iter().map(|s| s.name).collect()).unwrap_or_default();
+                    (up, names)
+                })
+                .collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            if let Some(plugins) = job.await {
+                let _ = this.update(cx, |this, cx| {
+                    this.plugins = plugins;
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
-    /// The open project's agent instructions follow the plugins' skills.
+    /// The open project's agent instructions follow the plugins' skills
+    /// (written off the UI thread; the app hears of it once they are).
     fn skills_changed(&mut self, cx: &mut Context<Self>) {
-        self.state.update(cx, |s, cx| {
-            if let Some(w) = s.ws.clone() {
-                let _ = skills::write_project_files(&w.store, &w.root, &cosmo_core::plugins::active_skills(&w.store));
+        let open = self.state.read(cx).ws.as_ref().map(|w| (w.store.clone(), w.root.clone()));
+        let job = blocking(cx, move || {
+            if let Some((store, root)) = open {
+                let _ = skills::write_project_files(&store, &root, &cosmo_core::plugins::active_skills(&store));
             }
-            s.changed();
-            cx.notify();
         });
+        let state = self.state.clone();
+        cx.spawn(async move |_, cx| {
+            if job.await.is_some() {
+                state.update(cx, |s, cx| {
+                    s.changed();
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
     }
 
     /// "Add": a folder is linked, anything else is GitHub
@@ -345,12 +367,28 @@ impl PluginsSettings {
         cx.notify();
     }
 
-    /// Back to the catalog this Cosmo was built with.
+    /// Back to the catalog this Cosmo was built with (the fetched ones are
+    /// deleted and the bundled one is read: off the UI thread).
     fn reset_catalog(&mut self, cx: &mut Context<Self>) {
-        let res = cosmo_core::plugin_catalog::reset();
-        let version = cosmo_core::plugin_catalog::current().version.clone();
-        report(&self.state, res, Some(tf("plugins.catalog_reset_done", &[("version", &version)])), cx);
-        self.state.update(cx, |_, cx| cx.notify());
+        if self.catalog_busy {
+            return;
+        }
+        self.catalog_busy = true;
+        let job = blocking(cx, || {
+            let res = cosmo_core::plugin_catalog::reset();
+            (res, cosmo_core::plugin_catalog::current().version.clone())
+        });
+        let state = self.state.clone();
+        cx.spawn(async move |this, cx| {
+            let Some((res, version)) = job.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                this.catalog_busy = false;
+                report(&state, res, Some(tf("plugins.catalog_reset_done", &[("version", &version)])), cx);
+                state.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -438,9 +476,17 @@ impl PluginsSettings {
 
     fn toggle(&mut self, id: String, cx: &mut Context<Self>) {
         let on = !self.plugins.iter().any(|(p, _)| p.entry.id == id && p.entry.enabled);
-        report(&self.state, user_plugins::Home::user().set_enabled(&id, on), None, cx);
-        self.reload(cx);
-        self.skills_changed(cx);
+        let job = blocking(cx, move || user_plugins::Home::user().set_enabled(&id, on));
+        let state = self.state.clone();
+        cx.spawn(async move |this, cx| {
+            let Some(res) = job.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                report(&state, res, None, cx);
+                this.reload(cx);
+                this.skills_changed(cx);
+            });
+        })
+        .detach();
     }
 
     fn remove(&mut self, id: String, cx: &mut Context<Self>) {

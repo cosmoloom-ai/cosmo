@@ -871,16 +871,18 @@ fn workspace_runs(store: &Store, root: &Path, event: Event) -> Vec<HookRun> {
 /// Run every enabled hook for `event`: the workspace plugins' and the
 /// installed plugins' ([`crate::user_plugins::Home::hook_runs`]), one after
 /// another on a thread of their own. Never in a workspace the user hasn't
-/// trusted.
+/// trusted. Everything that reads the disk (manifests, the trust list)
+/// happens on that thread, so the window's tick never waits for it; with
+/// no hook for the event nothing more is read.
 pub fn fire(store: &Store, root: &Path, event: Event, vars: &[(&str, &str)]) {
-    if !crate::config::workspace_trust::is_trusted(root) {
-        return;
-    }
     let (store, root) = (store.clone(), root.to_path_buf());
     let vars: Vec<(String, String)> = vars.iter().map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect();
     let home = crate::user_plugins::Home::user();
     std::thread::spawn(move || {
-        let runs = workspace_runs(&store, &root, event).into_iter().chain(home.hook_runs(event));
+        let runs: Vec<HookRun> = workspace_runs(&store, &root, event).into_iter().chain(home.hook_runs(event)).collect();
+        if runs.is_empty() || !crate::config::workspace_trust::is_trusted(&root) {
+            return;
+        }
         for run in runs {
             let line = run_hook(&run, event, &root, &vars);
             append_log(&run.log, &line);
@@ -959,6 +961,116 @@ pub(crate) fn plugin_env(run: &HookRun, context: &crate::plugin_runtime::Context
 
 /// At most this many plugin commands run at once.
 pub const MAX_IN_FLIGHT: usize = 32;
+
+/// How long an event hook, startup command or action may run before it
+/// (and everything it started in its process group) is killed: a hung one
+/// would otherwise hold one of the [`MAX_IN_FLIGHT`] places for good.
+pub const HOOK_LIMIT: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Of each output stream a plugin command writes, this much (its end) is kept.
+pub(crate) const OUTPUT_KEPT: usize = 256 * 1024;
+
+/// How a plugin command run with a time limit ended ([`run_bounded`]).
+pub(crate) struct Bounded {
+    /// `None` when it was killed at the time limit.
+    pub status: Option<std::process::ExitStatus>,
+    /// The last [`OUTPUT_KEPT`] bytes of each stream.
+    pub stdout: Vec<u8>,
+    pub stderr: Vec<u8>,
+}
+
+impl Bounded {
+    /// `exit N`, `killed` (by a signal) or `timed out after N s`.
+    pub fn status_text(&self, limit: std::time::Duration) -> String {
+        match self.status {
+            Some(s) => s.code().map_or_else(|| "killed".to_owned(), |code| format!("exit {code}")),
+            None => format!("timed out after {} s", limit.as_secs()),
+        }
+    }
+
+    pub fn success(&self) -> bool {
+        self.status.is_some_and(|s| s.success())
+    }
+}
+
+/// Run `cmd` (made by [`crate::process::command`], so on Unix it leads its
+/// own process group) with stdout and stderr captured, at most `limit`.
+/// At the limit the whole process group is killed (Windows: the process
+/// tree, with `taskkill /T`). A command that ends in time is not touched
+/// further: what it started in the background (an editor an action opens)
+/// keeps running, and its pipes are not waited for beyond a moment.
+pub(crate) fn run_bounded(mut cmd: std::process::Command, limit: std::time::Duration) -> std::io::Result<Bounded> {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let mut child = cmd.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
+    let out = keep_tail(child.stdout.take());
+    let err = keep_tail(child.stderr.take());
+    let deadline = Instant::now() + limit;
+    let status = loop {
+        match child.try_wait()? {
+            Some(s) => break Some(s),
+            None if Instant::now() >= deadline => break None,
+            None => std::thread::sleep(Duration::from_millis(20)),
+        }
+    };
+    if status.is_none() {
+        kill_tree(&mut child);
+        let _ = child.wait();
+    }
+    let grace = Duration::from_secs(2);
+    Ok(Bounded { status, stdout: out.recv_timeout(grace).unwrap_or_default(), stderr: err.recv_timeout(grace).unwrap_or_default() })
+}
+
+/// Read a pipe to its end on a thread of its own, keeping its last
+/// [`OUTPUT_KEPT`] bytes; they arrive on the channel when it closes.
+fn keep_tail(pipe: Option<impl std::io::Read + Send + 'static>) -> std::sync::mpsc::Receiver<Vec<u8>> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut kept = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let mut buf = [0u8; 8192];
+            loop {
+                match pipe.read(&mut buf) {
+                    Ok(0) => break,
+                    Ok(n) => {
+                        kept.extend_from_slice(&buf[..n]);
+                        if kept.len() > 2 * OUTPUT_KEPT {
+                            kept.drain(..kept.len() - OUTPUT_KEPT);
+                        }
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+                    Err(_) => break,
+                }
+            }
+        }
+        if kept.len() > OUTPUT_KEPT {
+            kept.drain(..kept.len() - OUTPUT_KEPT);
+        }
+        let _ = tx.send(kept);
+    });
+    rx
+}
+
+/// Kill a command that ran past its limit, with what it started.
+fn kill_tree(child: &mut std::process::Child) {
+    #[cfg(unix)]
+    {
+        // The child leads its own group (`process::command`) and is not
+        // reaped yet, so the group id is still its own.
+        if let Ok(pgid) = i32::try_from(child.id()) {
+            // SAFETY: plain syscall on a process group id we own.
+            unsafe {
+                libc::killpg(pgid, libc::SIGKILL);
+            }
+        }
+    }
+    #[cfg(windows)]
+    {
+        // The process is not waited for yet, so its id still names it.
+        let _ = crate::process::command("taskkill").args(["/T", "/F", "/PID", &child.id().to_string()]).stdin(std::process::Stdio::null()).output();
+    }
+    let _ = child.kill();
+}
 static RUNNING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// A place among the commands running at once, given back when dropped.
@@ -987,8 +1099,8 @@ pub(crate) fn run_logged(run: &HookRun, label: &str, env: &[(String, String)]) -
         let mut cmd = run.command.command(&run.cwd).ok_or("empty command")?;
         let _slot = RunSlot::take().ok_or_else(|| format!("too many plugin commands running at once (at most {MAX_IN_FLIGHT})"))?;
         cmd.stdin(std::process::Stdio::null()).envs(env.iter().map(|(k, v)| (k, v)));
-        let out = cmd.output().map_err(|e| e.to_string())?;
-        let status = out.status.code().map_or_else(|| "killed".to_owned(), |code| format!("exit {code}"));
+        let out = run_bounded(cmd, HOOK_LIMIT).map_err(|e| e.to_string())?;
+        let status = out.status_text(HOOK_LIMIT);
         let stderr = cap_output(&out.stderr);
         let stderr = if stderr.is_empty() { stderr } else { format!(" | stderr: {stderr}") };
         Ok(format!("{status}: {}{stderr}", cap_output(&out.stdout)))
@@ -1230,5 +1342,27 @@ action = "apply"
         let err = check_min_version(Some("999.0.0")).unwrap_err().to_string();
         assert!(err.contains("requires Cosmo 999.0.0"), "{err}");
         assert!(check_min_version(Some("not a version")).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_command_is_killed_at_its_limit_with_what_it_started() {
+        use std::time::{Duration, Instant};
+        // The child of the shell holds the pipes too: only killing the
+        // group lets the reads end.
+        let mut cmd = crate::process::command("sh");
+        cmd.args(["-c", "echo started; sleep 30 & sleep 30"]);
+        let t = Instant::now();
+        let out = run_bounded(cmd, Duration::from_millis(300)).unwrap();
+        assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
+        assert!(out.status.is_none() && !out.success());
+        assert_eq!(out.status_text(Duration::from_secs(60)), "timed out after 60 s");
+
+        let mut cmd = crate::process::command("sh");
+        cmd.args(["-c", "head -c 600000 /dev/zero | tr '\\0' x; echo; echo oops >&2; exit 3"]);
+        let out = run_bounded(cmd, Duration::from_secs(30)).unwrap();
+        assert_eq!(out.status_text(Duration::from_secs(60)), "exit 3");
+        assert_eq!(out.stdout.len(), OUTPUT_KEPT, "only the end is kept");
+        assert_eq!(out.stderr, b"oops\n");
     }
 }

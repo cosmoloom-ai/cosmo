@@ -95,8 +95,58 @@ fn kimi_hooks_live_in_a_removable_block() {
     assert!(!Target::Kimi.main_file(&h).exists());
     // A block written by the first version comes out as well.
     let old = format!("{theirs}\n{}\n[[hooks]]\nevent = \"Stop\"\ncommand = \"x\"\n{}\n", OLD_BLOCK.0, OLD_BLOCK.1);
-    assert_eq!(kimi_without_block(&old), theirs);
-    assert_eq!(kimi_without_block("plain = 1\n"), "plain = 1\n");
+    assert_eq!(kimi_without_block(&old).unwrap(), theirs);
+    assert_eq!(kimi_without_block("plain = 1\n").unwrap(), "plain = 1\n");
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[test]
+fn a_kimi_config_cosmo_cannot_read_or_end_is_left_alone() {
+    let root = scratch_home();
+    let h = Home::at(&root);
+    let dir = root.join(".kimi-code");
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = dir.join("config.toml");
+    // A block whose end line was deleted: removing it would take the rest too.
+    let cut = format!("a = 1\n{BLOCK_START}\n[[hooks]]\nevent = \"Stop\"\n\n[mine]\nkeep = true\n");
+    std::fs::write(&config, &cut).unwrap();
+    assert!(kimi_without_block(&cut).is_err());
+    assert!(uninstall(Target::Kimi, &h).is_err());
+    assert!(install(Target::Kimi, &h).is_err());
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), cut);
+    // Not UTF-8: an error, never taken as an empty file.
+    std::fs::write(&config, b"a = \"\xff\"\n").unwrap();
+    assert!(install(Target::Kimi, &h).is_err());
+    assert_eq!(std::fs::read(&config).unwrap(), b"a = \"\xff\"\n");
+    // Invalid TOML would stay invalid with the block: refused.
+    std::fs::write(&config, "a = [\n").unwrap();
+    assert!(install(Target::Kimi, &h).is_err());
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), "a = [\n");
+    // A config that is a folder can't be read either.
+    std::fs::remove_file(&config).unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    assert!(install(Target::Kimi, &h).is_err());
+    std::fs::remove_dir_all(&root).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_linked_kimi_config_stays_a_link_and_keeps_its_mode() {
+    use std::os::unix::fs::PermissionsExt;
+    let root = scratch_home();
+    let h = Home::at(&root);
+    let dir = root.join(".kimi-code");
+    std::fs::create_dir_all(&dir).unwrap();
+    let real = root.join("dotfiles-kimi.toml");
+    std::fs::write(&real, "default_model = \"k2\"\n").unwrap();
+    std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
+    std::os::unix::fs::symlink(&real, dir.join("config.toml")).unwrap();
+    install(Target::Kimi, &h).unwrap();
+    assert!(std::fs::symlink_metadata(dir.join("config.toml")).unwrap().file_type().is_symlink());
+    assert!(std::fs::read_to_string(&real).unwrap().contains(BLOCK_START));
+    assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o640);
+    uninstall(Target::Kimi, &h).unwrap();
+    assert_eq!(std::fs::read_to_string(&real).unwrap(), "default_model = \"k2\"\n");
     std::fs::remove_dir_all(&root).ok();
 }
 

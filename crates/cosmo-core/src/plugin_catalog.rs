@@ -99,6 +99,10 @@ impl Catalog {
                 bail!("{file}: catalog plugins carry skills only (no commands)");
             }
             for name in &manifest.skills {
+                // Skill names become folder names in every workspace.
+                if !crate::skills::valid_name(name) {
+                    bail!("{id}/cosmo-plugin.toml: `{name}` can't name a skill (lowercase letters, digits, `.`, `_`, `-`)");
+                }
                 let file = format!("{id}/skills/{name}/SKILL.md");
                 let text = files.get(&file).with_context(|| format!("{file} missing"))?;
                 let skill = Skill::parse(text, SkillSource::BuiltIn, name);
@@ -364,6 +368,27 @@ mod tests {
         assert!(c.reference("diagram-format").is_some_and(|t| !t.is_empty()));
     }
 
+    /// Agents read a skill's front matter as YAML: every bundled one must
+    /// be valid (an unquoted `: ` in a description is not), and so must
+    /// what Cosmo writes for it.
+    #[test]
+    fn every_bundled_front_matter_is_valid_yaml() {
+        let files = bundled_files();
+        let skill_files: Vec<_> = files.iter().filter(|(p, _)| p.ends_with("/SKILL.md")).collect();
+        assert_eq!(skill_files.len(), bundled().skills.len());
+        for (path, text) in skill_files {
+            let front = text.strip_prefix("---").and_then(|r| r.split("\n---").next()).unwrap_or_else(|| panic!("{path} has no front matter"));
+            let yaml: serde_yaml::Mapping = serde_yaml::from_str(front).unwrap_or_else(|e| panic!("{path}: front matter is not valid YAML: {e}"));
+            let skill = bundled().skills.iter().find(|s| path.ends_with(&format!("/skills/{}/SKILL.md", s.name))).unwrap();
+            assert_eq!(yaml.get("name").and_then(|v| v.as_str()), Some(skill.name.as_str()), "{path}");
+            assert_eq!(yaml.get("description").and_then(|v| v.as_str()), Some(skill.description.as_str()), "{path}");
+            let written = skill.to_markdown();
+            let front = written.trim_start_matches("---\n").split("\n---").next().unwrap();
+            let yaml: serde_yaml::Mapping = serde_yaml::from_str(front).unwrap_or_else(|e| panic!("{path} as Cosmo writes it: {e}"));
+            assert_eq!(yaml.get("description").and_then(|v| v.as_str()), Some(skill.description.as_str()), "{path}");
+        }
+    }
+
     #[test]
     fn a_broken_catalog_is_refused() {
         let mut missing_skill = bundled_files();
@@ -378,6 +403,13 @@ mod tests {
         let mut hook = bundled_files();
         hook.get_mut("ui-design/cosmo-plugin.toml").unwrap().push_str("\n[[hooks]]\nevent = \"task_done\"\ncommand = \"echo hi\"\n");
         assert!(Catalog::parse(&hook, Origin::Bundled).unwrap_err().to_string().contains("skills only"));
+
+        // A skill name is a folder name in every workspace: `..` never is.
+        let mut dots = bundled_files();
+        let toml = dots.get_mut("ui-design/cosmo-plugin.toml").unwrap();
+        *toml = toml.replace("\"cosmo-ux\"", "\"..\"");
+        dots.insert("ui-design/skills/../SKILL.md".into(), "---\nname: ..\ndescription: d\n---\n".into());
+        assert!(Catalog::parse(&dots, Origin::Bundled).unwrap_err().to_string().contains("can't name a skill"));
     }
 
     #[test]

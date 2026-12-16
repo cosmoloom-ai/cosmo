@@ -14,7 +14,9 @@
 //! off or the workspace is on another machine (where the `cosmo` path here
 //! means nothing): `cosmo mcp serve` with the workspace, run and role as
 //! arguments, since an agent may start servers with few of its own
-//! variables. A server of the user's with the same name takes its place.
+//! variables; a session in Plan mode gets `--access plan` (read-only tools,
+//! [`super::server::Access`]). A server of the user's with the same name
+//! takes its place.
 //!
 //! Saved values never appear on a command line or in a file. A command
 //! server with saved environment starts through `cosmo mcp run <id>`
@@ -23,8 +25,14 @@
 //! agent's configuration names: `${VAR}` for Claude Code, `{env:VAR}` for
 //! OpenCode, `env_http_headers` for Codex. Copilot and Amp cannot name a
 //! variable there, so a URL server with saved headers is left out for them
-//! (and the reason is given).
+//! (and the reason is given). The variables are named after the server's id
+//! and end in `_TOKEN`, which Codex's default filter keeps out of the
+//! commands it runs.
+//!
+//! Files written for a run are named `<run id>.mcp-<agent>.json` in the
+//! runs folder, so deleting a session's `<run id>.*` files takes them too.
 
+use super::server::Access;
 use super::{Endpoint, McpServer, McpStore, Saved, Workspaces, agent_key, same_name, vault};
 use crate::providers::AgentKind;
 use serde_json::{Map, Value, json};
@@ -55,6 +63,14 @@ pub struct Delivery {
 /// (Settings → MCP servers).
 #[allow(clippy::too_many_arguments)]
 pub fn for_launch(agent: AgentKind, opencode_v2: bool, cosmo_server: bool, root: &Path, files_dir: &Path, run_id: &str, cli: &Path, base_env: &[(String, String)]) -> Delivery {
+    for_launch_as(agent, Access::Full, opencode_v2, cosmo_server, root, files_dir, run_id, cli, base_env)
+}
+
+/// [`for_launch`] for a session with `access` (Plan mode: [`Access::Plan`],
+/// see [`Access::of`]): Cosmo's own server then offers only tools that
+/// read, ask or tell.
+#[allow(clippy::too_many_arguments)]
+pub fn for_launch_as(agent: AgentKind, access: Access, opencode_v2: bool, cosmo_server: bool, root: &Path, files_dir: &Path, run_id: &str, cli: &Path, base_env: &[(String, String)]) -> Delivery {
     let Some(key) = agent_key(agent) else { return Delivery::default() };
     let mut ready: Vec<Ready> = McpStore::user()
         .for_launch(key, Some(root))
@@ -66,7 +82,13 @@ pub fn for_launch(agent: AgentKind, opencode_v2: bool, cosmo_server: bool, root:
         .collect();
     if cosmo_server && crate::remote::place_of(root).is_none() && !ready.iter().any(|r| same_name(&r.server.name, super::server::NAME)) {
         let role = base_env.iter().rev().find(|(k, _)| k == "COSMO_ROLE").map(|(_, v)| v.as_str());
-        ready.insert(0, own_server(cli, root, run_id, role));
+        let mut own = own_server(cli, root, run_id, role);
+        if access == Access::Plan
+            && let Endpoint::Command { args, .. } = &mut own.server.endpoint
+        {
+            args.extend(["--access".to_string(), Access::Plan.name().to_string()]);
+        }
+        ready.insert(0, own);
     }
     deliver_as(agent, opencode_v2, &ready, files_dir, run_id, cli, base_env)
 }
@@ -135,10 +157,15 @@ enum Reach {
     Url { url: String, headers: Vec<HeaderVar> },
 }
 
-/// The variable for the `n`th saved header of server `name`.
-fn header_var(name: &str, n: usize) -> String {
-    let upper: String = name.chars().map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_uppercase() } else { '_' }).collect();
-    format!("COSMO_MCP_HEADER_{upper}_{n}")
+/// The variable for the `n`th saved header of the server with id `id`:
+/// `COSMO_MCP_<8 hex of its id's SHA-256>_HEADER_<n>_TOKEN`. Named after the
+/// id, not the name, so two servers (`my-db`, `my_db`) never share one; the
+/// `_TOKEN` ending keeps it out of the shell commands Codex runs (its
+/// default environment filter drops `*TOKEN*`).
+fn header_var(id: &str, n: usize) -> String {
+    use sha2::{Digest, Sha256};
+    let hash: String = Sha256::digest(id.as_bytes()).iter().take(4).map(|b| format!("{b:02X}")).collect();
+    format!("COSMO_MCP_{hash}_HEADER_{n}_TOKEN")
 }
 
 /// How `r` is reached; its saved header values go into `env`.
@@ -151,7 +178,7 @@ fn reach(r: &Ready, cli: &Path, env: &mut Vec<(String, String)>) -> Reach {
                 .iter()
                 .enumerate()
                 .map(|(i, header)| {
-                    let var = header_var(&r.server.name, i + 1);
+                    let var = header_var(&r.server.id, i + 1);
                     env.push((var.clone(), r.saved.headers.get(header).cloned().unwrap_or_default()));
                     HeaderVar { header: header.clone(), var }
                 })
@@ -229,7 +256,7 @@ fn deliver_as(agent: AgentKind, opencode_v2: bool, servers: &[Ready], files_dir:
                 };
                 list.insert(r.server.name.clone(), entry);
             }
-            if let Some(path) = put(files_dir, &format!("{run_id}-mcp-claude.json"), &json!({ "mcpServers": list })) {
+            if let Some(path) = put(files_dir, &format!("{run_id}.mcp-claude.json"), &json!({ "mcpServers": list })) {
                 d.args.push(format!("--mcp-config={}", path.display()));
                 d.files.push(path);
             }
@@ -274,7 +301,7 @@ fn deliver_as(agent: AgentKind, opencode_v2: bool, servers: &[Ready], files_dir:
                 return d;
             }
             let (file, body) = if copilot { ("copilot", json!({ "mcpServers": list })) } else { ("amp", Value::Object(list)) };
-            if let Some(path) = put(files_dir, &format!("{run_id}-mcp-{file}.json"), &body) {
+            if let Some(path) = put(files_dir, &format!("{run_id}.mcp-{file}.json"), &body) {
                 if copilot {
                     d.args.extend(["--additional-mcp-config".to_string(), format!("@{}", path.display())]);
                 } else {
@@ -395,15 +422,16 @@ mod tests {
     fn claude_code_reads_one_file() {
         let dir = test_dir("deliver-claude");
         let d = deliver(AgentKind::CLAUDE_CODE, &four(), &dir, "run7", &cli(), &[]);
-        let file = dir.join("run7-mcp-claude.json");
+        let file = dir.join("run7.mcp-claude.json");
         assert_eq!(d.args, [format!("--mcp-config={}", file.display())]);
         assert_eq!(d.files, std::slice::from_ref(&file));
         let list = &json_file(&file)["mcpServers"];
         assert_eq!(list["files"], json!({"type": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:\\src"]}));
         assert_eq!(list["db"], json!({"type": "stdio", "command": "/usr/local/bin/cosmo", "args": ["mcp", "run", "mcp-db"]}), "saved variables go through the bridge");
-        assert_eq!(list["tracker"], json!({"type": "http", "url": "https://tracker.example/mcp", "headers": {"Authorization": "${COSMO_MCP_HEADER_TRACKER_1}"}}));
+        let var = header_var("mcp-tracker", 1);
+        assert_eq!(list["tracker"], json!({"type": "http", "url": "https://tracker.example/mcp", "headers": {"Authorization": format!("${{{var}}}")}}));
         assert_eq!(list["docs"], json!({"type": "http", "url": "https://docs.example/mcp"}));
-        assert_eq!(d.env, [("COSMO_MCP_HEADER_TRACKER_1".to_string(), HEADER_SECRET.to_string())]);
+        assert_eq!(d.env, [(var, HEADER_SECRET.to_string())]);
         assert!(d.skipped.is_empty());
         no_secret_written(&d);
         let teams = AgentKind::from_id("claude_agent_teams").unwrap();
@@ -413,13 +441,14 @@ mod tests {
     #[test]
     fn codex_gets_overrides() {
         let d = deliver(AgentKind::CODEX, &four(), Path::new("."), "r", &cli(), &[]);
+        let headers = format!("mcp_servers.tracker.env_http_headers={{Authorization='{}'}}", header_var("mcp-tracker", 1));
         let expected = [
             "mcp_servers.files.command='npx'",
             "mcp_servers.files.args=['-y','@modelcontextprotocol/server-filesystem','D:\\src']",
             "mcp_servers.db.command='/usr/local/bin/cosmo'",
             "mcp_servers.db.args=['mcp','run','mcp-db']",
             "mcp_servers.tracker.url='https://tracker.example/mcp'",
-            "mcp_servers.tracker.env_http_headers={Authorization='COSMO_MCP_HEADER_TRACKER_1'}",
+            headers.as_str(),
             "mcp_servers.docs.url='https://docs.example/mcp'",
         ];
         let pairs: Vec<&str> = d.args.chunks(2).map(|c| {
@@ -451,9 +480,10 @@ mod tests {
         assert_eq!(v["model"], "m");
         assert_eq!(v["mcp"]["files"]["command"], json!(["my-files"]), "the user's own server of that name stays");
         assert_eq!(v["mcp"]["db"], json!({"type": "local", "command": ["/usr/local/bin/cosmo", "mcp", "run", "mcp-db"], "enabled": true}));
-        assert_eq!(v["mcp"]["tracker"]["headers"]["Authorization"], "{env:COSMO_MCP_HEADER_TRACKER_1}");
+        let var = header_var("mcp-tracker", 1);
+        assert_eq!(v["mcp"]["tracker"]["headers"]["Authorization"], format!("{{env:{var}}}"));
         assert!(!text.contains("s3cret"));
-        assert!(d.env.iter().any(|(k, v)| k == "COSMO_MCP_HEADER_TRACKER_1" && v == HEADER_SECRET));
+        assert!(d.env.iter().any(|(k, v)| *k == var && v == HEADER_SECRET));
         let v2 = deliver(AgentKind::from_id("opencode2").unwrap(), &four(), Path::new("."), "r", &cli(), &[]);
         let v2: Value = serde_json::from_str(&v2.env.iter().find(|(k, _)| k == "OPENCODE_CONFIG_CONTENT").unwrap().1).unwrap();
         assert_eq!(v2["mcp"]["servers"]["docs"], json!({"type": "remote", "url": "https://docs.example/mcp"}));
@@ -466,7 +496,7 @@ mod tests {
     fn copilot_and_amp_get_files_without_secret_headers() {
         let dir = test_dir("deliver-copilot");
         let c = deliver(AgentKind::from_id("copilot").unwrap(), &four(), &dir, "r", &cli(), &[]);
-        let file = dir.join("r-mcp-copilot.json");
+        let file = dir.join("r.mcp-copilot.json");
         assert_eq!(c.args, ["--additional-mcp-config".to_string(), format!("@{}", file.display())]);
         let v = json_file(&file);
         assert!(v["mcpServers"].get("tracker").is_none());
@@ -476,7 +506,7 @@ mod tests {
         assert!(c.env.is_empty(), "no variable for a server that was left out");
         no_secret_written(&c);
         let a = deliver(AgentKind::from_id("amp").unwrap(), &four(), &dir, "r", &cli(), &[]);
-        let file = dir.join("r-mcp-amp.json");
+        let file = dir.join("r.mcp-amp.json");
         assert_eq!(a.args, ["--mcp-config".to_string(), file.display().to_string()]);
         let v = json_file(&file);
         assert_eq!(v["files"]["command"], "npx");
@@ -493,7 +523,7 @@ mod tests {
         let root = Path::new("/work/app");
         let env = vec![("COSMO_ROLE".to_string(), "lead".to_string())];
         let d = for_launch(AgentKind::CLAUDE_CODE, false, true, root, &dir, "run9", &cli(), &env);
-        let list = &json_file(&dir.join("run9-mcp-claude.json"))["mcpServers"];
+        let list = &json_file(&dir.join("run9.mcp-claude.json"))["mcpServers"];
         assert_eq!(
             list["cosmo"],
             json!({"type": "stdio", "command": "/usr/local/bin/cosmo", "args": ["mcp", "serve", "--workspace", root.display().to_string(), "--run", "run9", "--role", "lead"]})
@@ -503,7 +533,7 @@ mod tests {
         assert!(codex.args.iter().any(|a| a == "mcp_servers.cosmo.command='/usr/local/bin/cosmo'"), "{:?}", codex.args);
         // Turned off in the settings: not there.
         let off = for_launch(AgentKind::CLAUDE_CODE, false, false, root, &dir, "run10", &cli(), &env);
-        let file = dir.join("run10-mcp-claude.json");
+        let file = dir.join("run10.mcp-claude.json");
         assert!(!file.exists() || json_file(&file)["mcpServers"].get("cosmo").is_none(), "{off:?}");
         assert_eq!(own_server(&cli(), root, "r", None).server.detail(), format!("/usr/local/bin/cosmo mcp serve --workspace {} --run r", root.display()));
     }
@@ -512,6 +542,44 @@ mod tests {
     fn other_agents_and_no_servers_get_nothing() {
         assert_eq!(deliver(AgentKind::ANTIGRAVITY, &four(), Path::new("."), "r", &cli(), &[]), Delivery::default());
         assert_eq!(deliver(AgentKind::CLAUDE_CODE, &[], Path::new("."), "r", &cli(), &[]), Delivery::default());
-        assert_eq!(header_var("my-db.x", 2), "COSMO_MCP_HEADER_MY_DB_X_2");
+    }
+
+    #[test]
+    fn header_variables_are_per_server_and_filtered_by_codex() {
+        let (a, b) = (header_var("mcp-1", 2), header_var("mcp-2", 2));
+        assert_ne!(a, b, "two servers never share a variable");
+        assert!(a.starts_with("COSMO_MCP_") && a.ends_with("_HEADER_2_TOKEN"), "{a}");
+        assert!(a.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'), "{a}");
+        // Same names apart from `-` and `_`: their own variables.
+        let mut s1 = four().remove(2);
+        let mut s2 = s1.clone();
+        (s1.server.id, s1.server.name, s2.server.id, s2.server.name) = ("mcp-a".into(), "my-db".into(), "mcp-b".into(), "my_db".into());
+        s2.saved.headers.insert("Authorization".into(), "Bearer other".into());
+        let d = deliver(AgentKind::CLAUDE_CODE, &[s1, s2], &test_dir("deliver-vars"), "r", &cli(), &[]);
+        assert_eq!(d.env.len(), 2);
+        assert_ne!(d.env[0].0, d.env[1].0);
+    }
+
+    #[test]
+    fn run_files_are_named_after_the_run_so_they_go_with_it() {
+        let dir = test_dir("deliver-names");
+        for agent in [AgentKind::CLAUDE_CODE, AgentKind::from_id("copilot").unwrap(), AgentKind::from_id("amp").unwrap()] {
+            let d = deliver(agent, &four(), &dir, "run-5", &cli(), &[]);
+            for f in &d.files {
+                assert!(f.file_name().unwrap().to_string_lossy().starts_with("run-5."), "{f:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_plan_session_gets_the_read_only_server() {
+        let dir = test_dir("deliver-plan");
+        let root = Path::new("/work/app");
+        for_launch_as(AgentKind::CLAUDE_CODE, Access::Plan, false, true, root, &dir, "p1", &cli(), &[]);
+        let args = json_file(&dir.join("p1.mcp-claude.json"))["mcpServers"]["cosmo"]["args"].clone();
+        assert_eq!(args.as_array().unwrap().iter().rev().take(2).collect::<Vec<_>>(), [&json!("plan"), &json!("--access")]);
+        for_launch(AgentKind::CLAUDE_CODE, false, true, root, &dir, "p2", &cli(), &[]);
+        let args = json_file(&dir.join("p2.mcp-claude.json"))["mcpServers"]["cosmo"]["args"].clone();
+        assert!(!args.as_array().unwrap().contains(&json!("--access")));
     }
 }

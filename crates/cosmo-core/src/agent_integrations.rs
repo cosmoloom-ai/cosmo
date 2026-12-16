@@ -271,12 +271,14 @@ fn toml_quote(v: &str) -> String {
     out
 }
 
-/// Kimi's `config.toml` with Cosmo's block (current or old) taken out.
-pub fn kimi_without_block(content: &str) -> String {
+/// Kimi's `config.toml` with Cosmo's block (current or old) taken out. A
+/// block whose end marker is gone (edited by hand) is an error: everything
+/// after its start would go with it.
+pub fn kimi_without_block(content: &str) -> Result<String> {
     let is_start = |l: &str| l.trim() == BLOCK_START || l.trim() == OLD_BLOCK.0;
     let is_end = |l: &str| l.trim() == BLOCK_END || l.trim() == OLD_BLOCK.1;
     if !content.lines().any(is_start) {
-        return content.to_string();
+        return Ok(content.to_string());
     }
     let mut kept: Vec<&str> = Vec::new();
     let mut skipping = false;
@@ -288,6 +290,9 @@ pub fn kimi_without_block(content: &str) -> String {
             (false, false, _) => kept.push(line),
         }
     }
+    if skipping {
+        bail!("Cosmo's block in Kimi's config.toml has no end line (`{BLOCK_END}`); take the block out by hand");
+    }
     while kept.last().is_some_and(|l| l.trim().is_empty()) {
         kept.pop();
     }
@@ -295,12 +300,12 @@ pub fn kimi_without_block(content: &str) -> String {
     if !out.is_empty() && content.ends_with('\n') {
         out.push('\n');
     }
-    out
+    Ok(out)
 }
 
 /// Kimi's `config.toml` with Cosmo's hooks for `script` appended.
-pub fn kimi_with_block(content: &str, script: &Path) -> String {
-    let mut out = kimi_without_block(content).trim_end().to_string();
+pub fn kimi_with_block(content: &str, script: &Path) -> Result<String> {
+    let mut out = kimi_without_block(content)?.trim_end().to_string();
     if !out.is_empty() {
         out.push_str("\n\n");
     }
@@ -316,7 +321,7 @@ pub fn kimi_with_block(content: &str, script: &Path) -> String {
     }
     out.push_str(BLOCK_END);
     out.push('\n');
-    out
+    Ok(out)
 }
 
 /// Grok's hook file: run the script with `session` when a session starts.
@@ -338,15 +343,43 @@ fn put(path: &Path, text: &str) -> Result<()> {
     Ok(())
 }
 
-/// Before Cosmo first changes a user's own file, a copy of it is kept next
-/// to it (`<name>.cosmo-backup`, written once).
-fn keep_original(path: &Path) -> Result<()> {
-    let Some(name) = path.file_name() else { return Ok(()) };
-    let copy = path.with_file_name(format!("{}.cosmo-backup", name.to_string_lossy()));
-    if path.is_file() && !copy.exists() {
-        std::fs::copy(path, &copy).with_context(|| format!("backing up {}", path.display()))?;
+/// Change Kimi's `config.toml` with `edit` (its text, empty when there is
+/// none, to the new text). A file that can't be read is an error, never
+/// taken as empty; the result must be valid TOML; a linked file is changed
+/// where it really is. The new text replaces the file atomically with its
+/// permissions, only if nobody changed it meanwhile (else it is read
+/// again), and the first change keeps the original beside it
+/// (`config.toml.cosmo-backup`). Returns whether the file changed.
+fn edit_kimi_config(config: &Path, edit: impl Fn(&str) -> Result<String>) -> Result<bool> {
+    use crate::trust::Located;
+    let target = match crate::trust::locate(config) {
+        Located::At(target) => target,
+        Located::Absent => config.to_path_buf(),
+        Located::Broken => bail!("cannot read {}", config.display()),
+    };
+    for _ in 0..3 {
+        let before = match std::fs::read(&target) {
+            Ok(bytes) => Some(bytes),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e).with_context(|| format!("reading {}", config.display())),
+        };
+        let text = match &before {
+            Some(bytes) => std::str::from_utf8(bytes).with_context(|| format!("{} is not UTF-8", config.display()))?,
+            None => "",
+        };
+        let after = edit(text)?;
+        if after == text {
+            return Ok(false);
+        }
+        after.parse::<toml_edit::DocumentMut>().with_context(|| format!("{} would not be valid TOML; it was left as it is", config.display()))?;
+        match crate::trust::swap_in(&target, after.as_bytes(), before.as_deref(), 0o600) {
+            Ok(true) => return Ok(true),
+            // Changed under us: read it again.
+            Ok(false) => continue,
+            Err(e) => return Err(e).with_context(|| format!("writing {}", config.display())),
+        }
     }
-    Ok(())
+    bail!("{} keeps changing; try again", config.display())
 }
 
 /// Write (or update) the integration. Returns the files written.
@@ -361,12 +394,7 @@ pub fn install(t: Target, h: &Home) -> Result<Vec<PathBuf>> {
     match t {
         Target::Kimi => {
             let config = t.kimi_config(h);
-            let before = std::fs::read_to_string(&config).unwrap_or_default();
-            let after = kimi_with_block(&before, &main);
-            if after != before {
-                keep_original(&config)?;
-                put(&config, &after)?;
-            }
+            edit_kimi_config(&config, |text| kimi_with_block(text, &main))?;
             written.push(config);
         }
         Target::Grok => {
@@ -383,23 +411,22 @@ pub fn install(t: Target, h: &Home) -> Result<Vec<PathBuf>> {
 /// Take out exactly what [`install`] wrote. Returns the files removed or changed.
 pub fn uninstall(t: Target, h: &Home) -> Result<Vec<PathBuf>> {
     let mut touched = vec![];
+    // Kimi's hooks come out of its config first: if that fails, the script
+    // they run is still there.
+    if t == Target::Kimi {
+        let config = t.kimi_config(h);
+        if edit_kimi_config(&config, kimi_without_block)? {
+            touched.push(config);
+        }
+    }
     let main = t.main_file(h);
     // A file of the same name that Cosmo did not write stays.
     if written_by_cosmo(&main, t).is_some() {
         std::fs::remove_file(&main).with_context(|| format!("removing {}", main.display()))?;
-        touched.push(main);
+        touched.insert(0, main);
     }
     match t {
-        Target::Kimi => {
-            let config = t.kimi_config(h);
-            if let Ok(before) = std::fs::read_to_string(&config) {
-                let after = kimi_without_block(&before);
-                if after != before {
-                    put(&config, &after)?;
-                    touched.push(config);
-                }
-            }
-        }
+        Target::Kimi => {}
         Target::Grok => {
             let file = t.grok_hooks(h);
             if file.is_file() {
