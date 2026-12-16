@@ -1803,7 +1803,9 @@ version = "0.1.7"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
+ "cosmo-update-sign",
  "dirs 6.0.0",
+ "ed25519-dalek",
  "flate2",
  "ghostty-sys",
  "ignore",
@@ -1828,6 +1830,13 @@ dependencies = [
  "ureq 2.12.1",
  "windows 0.62.2",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "cosmo-update-sign"
+version = "0.1.7"
+dependencies = [
+ "ed25519-dalek",
 ]
 
 [[package]]

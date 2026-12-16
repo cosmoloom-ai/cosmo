@@ -8,7 +8,9 @@
 //! show once (What's new, [`WhatsNew`]).
 //!
 //! A manual check never downloads or installs by itself, and nothing here
-//! runs in tests or in a build from source.
+//! runs in tests or in a build from source. A release whose manifest is not
+//! signed with this build's update key is refused (`up::Refused`), and the
+//! reason shows in Settings.
 
 use crate::i18n::{t, tf};
 use crate::state::AppState;
@@ -263,7 +265,10 @@ impl Updater {
             }
             Err(e) => {
                 cosmo_core::store::log_warn(&format!("update check: {e:#}"));
-                self.phase = if self.ready.is_some() { Phase::Ready } else if manual { Phase::Failed(format!("{e:#}")) } else { before };
+                // A release refused for its signature is not a passing network
+                // hiccup: Settings › Updates says so after a background check too.
+                let refused = e.downcast_ref::<up::Refused>().is_some();
+                self.phase = if self.ready.is_some() { Phase::Ready } else if manual || refused { Phase::Failed(format!("{e:#}")) } else { before };
                 if manual {
                     self.toast(tf("update.check_failed", &[("error", &format!("{e:#}"))]), true, cx);
                 }

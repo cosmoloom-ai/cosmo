@@ -1,0 +1,8 @@
+# Cosmo's update keys, built into the app (crates/cosmo-core/src/update.rs).
+# With a key here, the app takes a release's latest.json only when the
+# release's latest.json.sig is a valid signature of it by one of these keys,
+# and the release workflow signs with the COSMO_UPDATE_SIGNING_KEY secret.
+# One Ed25519 public key per line (64 hex digits, as `cosmo-update-sign
+# keygen` prints it), any text after it a note; several while a key is being
+# replaced. No key (only these comments): updates are not signed or checked.
+# How to make one: packaging/README.md, Update signing.

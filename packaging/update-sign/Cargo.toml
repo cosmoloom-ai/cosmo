@@ -1,0 +1,12 @@
+[package]
+name = "cosmo-update-sign"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Signs Cosmo's update manifest (latest.json): keygen, sign, verify (packaging/README.md, Update signing)."
+
+[dependencies]
+# The Ed25519 the app checks the signature with (cosmo-core's `update.rs`),
+# already in the lock file through the script engine.
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"] }
