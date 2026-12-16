@@ -129,10 +129,13 @@ fn next_arrow(s: &str) -> Option<(usize, usize, Option<String>, bool)> {
             depth += 1;
         } else if !quoted && matches!(c, b']' | b')' | b'}') {
             depth -= 1;
-        } else if !quoted && depth <= 0 && (s[i..].starts_with("--") || s[i..].starts_with("==") || s[i..].starts_with("-.")) {
+        } else if !quoted && depth <= 0 && (b[i..].starts_with(b"--") || b[i..].starts_with(b"==") || b[i..].starts_with(b"-.")) {
+            // Compared as bytes: `i` steps through every byte, and slicing the
+            // `str` inside a multi-byte letter (`Başla`, `sınıf`) panics. An
+            // operator is ASCII, so a match always starts on a char boundary.
             // Read the whole operator: -- text --> / -->|text| / -.-> / ==>
             let start = i;
-            let dashed = s[i..].starts_with("-.");
+            let dashed = b[i..].starts_with(b"-.");
             let mut j = i;
             while j < b.len() && matches!(b[j], b'-' | b'=' | b'.' | b'>') {
                 j += 1;
@@ -339,6 +342,19 @@ mod tests {
         assert_eq!(d.edges[1].data.message_type.as_deref(), Some("reply"));
         assert_eq!(d.edges[1].data.fragment.as_deref(), Some("loop every day"));
         assert_eq!(d.edges[0].label.as_deref(), Some("hi"));
+    }
+
+    #[test]
+    fn non_ascii_text_does_not_break_edges() {
+        let d = parse("flowchart TD\n  Başla --> Bitir\n  A:::sınıf --> B[Çıkış]\n  Ölç -- evet ü --> Şu\n  İ -->|ğ| Ö\n").unwrap();
+        let edges: Vec<(&str, &str, Option<&str>)> = d.edges.iter().map(|e| (e.source.as_str(), e.target.as_str(), e.label.as_deref())).collect();
+        assert!(edges.contains(&("Başla", "Bitir", None)));
+        assert!(edges.contains(&("A", "B", None)));
+        assert!(edges.contains(&("Ölç", "Şu", Some("evet ü"))));
+        assert!(edges.contains(&("İ", "Ö", Some("ğ"))));
+        assert_eq!(d.nodes.iter().find(|n| n.id == "B").map(|n| n.label.as_str()), Some("Çıkış"));
+        let seq = parse("sequenceDiagram\n  participant Ş as Şule\n  Ş->>Ü: merhaba dünya\n").unwrap();
+        assert_eq!(seq.edges[0].label.as_deref(), Some("merhaba dünya"));
     }
 
     #[test]

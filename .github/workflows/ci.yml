@@ -22,6 +22,8 @@ on:
       - ".gitmodules"
       - "about.toml"
       - "packaging/about.hbs"
+      - "packaging/cef/**"
+      - "packaging/package"
       - ".github/workflows/ci.yml"
   pull_request:
     paths: *code
@@ -53,10 +55,12 @@ defaults:
 
 # A release's version commit ("Sürüm x.y.z", pushed with its tag) builds
 # nothing here: release.yml builds that commit on every platform, and the
-# commit before it already passed. Every job is skipped for it.
+# commit before it already passed. Every job is skipped for it, but only
+# when it is the push's only commit (`commits[1]` is null): work pushed
+# together with the version commit has not passed yet, so it runs.
 jobs:
   platform-tests:
-    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Sürüm ') }}
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Sürüm ') || github.event.commits[1] != null }}
     strategy:
       fail-fast: false
       matrix:
@@ -137,7 +141,7 @@ jobs:
   # Every crate's licence must be on about.toml's list (cargo-about --fail);
   # release.yml ships the generated THIRD_PARTY_CRATES.txt.
   licenses:
-    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Sürüm ') }}
+    if: ${{ github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Sürüm ') || github.event.commits[1] != null }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -164,8 +168,8 @@ jobs:
     needs: [platform-tests, licenses]
     # Always, so the required check never passes by being skipped: a
     # cancelled or failed platform job fails it. Not for a release's
-    # version commit, where the jobs above are skipped.
-    if: ${{ always() && (github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Sürüm ')) }}
+    # version commit pushed alone, where the jobs above are skipped.
+    if: ${{ always() && (github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'Sürüm ') || github.event.commits[1] != null) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

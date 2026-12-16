@@ -2,12 +2,13 @@
 //! On / while an agent works / Off). While held, the
 //! system does not go to sleep on idle; the screen may still turn off.
 //! Windows: `SetThreadExecutionState` on a thread of its own; macOS:
-//! `caffeinate -i -w <pid>`; Linux: `systemd-inhibit` (idle and sleep).
-//! [`hold`] is idempotent; the hold ends with [`hold`]`(false)` or when the
-//! app exits.
+//! `caffeinate -i -w <pid>`; Linux: `systemd-inhibit` (idle and sleep)
+//! around `tail --pid=<pid>`. [`hold`] is idempotent; the hold ends with
+//! [`hold`]`(false)` or when the app exits, crashes included.
 
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
+use std::time::{Duration, Instant};
 
 /// The setting.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -38,28 +39,68 @@ enum Holder {
     Child(std::process::Child),
 }
 
-fn state() -> &'static Mutex<Option<Holder>> {
-    static S: Mutex<Option<Holder>> = Mutex::new(None);
+struct State {
+    holder: Option<Holder>,
+    /// When holding last failed: the app asks again on every tick while the
+    /// setting wants it, so a failure waits [`RETRY`] before the next try
+    /// instead of starting a process and logging a warning each time.
+    failed: Option<Instant>,
+}
+
+const RETRY: Duration = Duration::from_secs(300);
+
+fn state() -> &'static Mutex<State> {
+    static S: Mutex<State> = Mutex::new(State { holder: None, failed: None });
     &S
 }
 
-/// Is the computer being kept awake?
+impl Holder {
+    /// Whether it stopped holding on its own (its process exited).
+    fn gone(&mut self) -> bool {
+        match self {
+            #[cfg(windows)]
+            Holder::Thread(_) => false,
+            #[cfg(unix)]
+            Holder::Child(c) => !matches!(c.try_wait(), Ok(None)),
+        }
+    }
+}
+
+/// Is the computer being kept awake? A holder process that has exited
+/// (no `systemd-inhibit` service, say) counts as a failed hold.
 pub fn held() -> bool {
-    state().lock().map(|s| s.is_some()).unwrap_or(false)
+    let Ok(mut s) = state().lock() else { return false };
+    if s.holder.as_mut().is_some_and(Holder::gone) {
+        s.holder = None;
+        s.failed = Some(Instant::now());
+        crate::store::log_warn("cannot keep the computer awake: the helper process exited");
+    }
+    s.holder.is_some()
 }
 
 /// Keep the computer awake (`true`) or let it sleep again (`false`).
+/// Call `hold(false)` when the app quits, so the hold ends with it.
 pub fn hold(on: bool) {
     if cfg!(test) {
         return;
     }
     let Ok(mut s) = state().lock() else { return };
-    match (on, s.is_some()) {
-        (true, false) => match start() {
-            Ok(h) => *s = Some(h),
-            Err(e) => crate::store::log_warn(&format!("cannot keep the computer awake: {e}")),
-        },
-        (false, true) => stop(s.take()),
+    match (on, s.holder.is_some()) {
+        (true, false) => {
+            if s.failed.is_some_and(|at| at.elapsed() < RETRY) {
+                return;
+            }
+            match start() {
+                Ok(h) => (s.holder, s.failed) = (Some(h), None),
+                Err(e) => {
+                    s.failed = Some(Instant::now());
+                    crate::store::log_warn(&format!("cannot keep the computer awake: {e}"));
+                }
+            }
+        }
+        (false, true) => stop(s.holder.take()),
+        // Turned off: a later turn-on tries again straight away.
+        (false, false) => s.failed = None,
         _ => {}
     }
 }
@@ -92,10 +133,14 @@ fn start() -> Result<Holder, String> {
         .map_err(|e| e.to_string())
 }
 
+/// The lock lasts as long as the command under `systemd-inhibit` runs:
+/// `tail --pid` ends when Cosmo does, so a crash or a quit without
+/// [`hold`]`(false)` does not leave the computer held awake for good.
 #[cfg(all(unix, not(target_os = "macos")))]
 fn start() -> Result<Holder, String> {
+    let pid = format!("--pid={}", std::process::id());
     std::process::Command::new("systemd-inhibit")
-        .args(["--what=idle:sleep", "--who=Cosmo", "--why=Keep computer awake", "--mode=block", "sleep", "infinity"])
+        .args(["--what=idle:sleep", "--who=Cosmo", "--why=Keep computer awake", "--mode=block", "tail", &pid, "-f", "/dev/null"])
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())

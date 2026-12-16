@@ -1,7 +1,8 @@
 //! Which agent a shell terminal runs in its foreground: an agent the user
 //! started by hand (`claude`, `codex`…) in one of Cosmo's terminals.
 //!
-//! One process snapshot per round serves every terminal. A process is an
+//! One process snapshot serves every terminal of every workspace for
+//! [`SNAPSHOT_FOR`] (see [`snapshot`]). A process is an
 //! agent by its executable name, by the name it was started as (argv[0],
 //! which wrappers keep), or by what a runtime or shell runs for it
 //! (`node …/cli.js`, `pwsh -File claude.ps1`); see [`identify`].
@@ -22,6 +23,11 @@
 //! members (Unix) and the runtimes and shells below a shell (Windows).
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+/// How long one process snapshot answers every probe.
+const SNAPSHOT_FOR: Duration = Duration::from_millis(1000);
 
 /// One process as the detector sees it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -413,13 +419,32 @@ pub fn hint_in_environ(environ: &[u8]) -> Option<String> {
     lookup(value).is_some().then(|| value.to_owned())
 }
 
+/// The system's processes, shared: each workspace with terminals probes on
+/// its own clock, and on macOS a snapshot is a `ps` run, so without sharing
+/// every open workspace started its own `ps` twice a second. A snapshot
+/// younger than [`SNAPSHOT_FOR`] is reused; the lock is held while a new one
+/// is taken, so probes arriving together wait for it instead of each
+/// taking their own. Called on probe threads only.
+fn snapshot() -> Vec<Proc> {
+    static LAST: Mutex<Option<(Instant, Vec<Proc>)>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((at, procs)) = last.as_ref()
+        && at.elapsed() < SNAPSHOT_FOR
+    {
+        return procs.clone();
+    }
+    let procs = os::processes();
+    *last = Some((Instant::now(), procs.clone()));
+    procs
+}
+
 /// What every one of `shells` (pids) runs in its foreground, from one
 /// snapshot of the system's processes.
 pub fn probe(shells: &[u32]) -> HashMap<u32, Foreground> {
     if shells.is_empty() {
         return HashMap::new();
     }
-    let mut procs = os::processes();
+    let mut procs = snapshot();
     let mut out = HashMap::with_capacity(shells.len());
     for &shell in shells {
         // The processes whose command line decides, read once.

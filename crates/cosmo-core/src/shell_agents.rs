@@ -4,7 +4,8 @@
 //!
 //! Each [`ShellAgents::tick`]:
 //! 1. picks up the last process probe if it finished and, every
-//!    [`PROBE_INTERVAL`], starts the next on a worker thread
+//!    [`PROBE_INTERVAL`] (slower while nothing changes, at once when a
+//!    terminal comes or goes), starts the next on a worker thread
 //!    ([`crate::foreground::probe`] over the terminals' shell pids), so the
 //!    UI thread never walks the process table;
 //! 2. decides each terminal's agent: the reporter holding it, else the
@@ -28,8 +29,12 @@ use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-/// How often the process table is read.
+/// How often the process table is read while terminals change.
 const PROBE_INTERVAL: Duration = Duration::from_millis(500);
+/// The slowest pace, reached step by step while probes find nothing new
+/// (an idle or parked workspace): an agent typed at a prompt still shows
+/// within a couple of seconds.
+const PROBE_INTERVAL_MAX: Duration = Duration::from_millis(1500);
 
 /// An agent in a terminal.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -83,6 +88,10 @@ pub struct ShellAgents {
     attention: Attention,
     in_flight: Option<Probe>,
     last_probe: Option<Instant>,
+    /// The terminals (id → shell pid) the last probe covered.
+    probed: HashMap<String, u32>,
+    /// Probes in a row that changed no terminal's foreground.
+    quiet: u32,
     /// Each agent as a bare session ([`ShellAgents::run`]).
     runs: HashMap<String, RunInfo>,
 }
@@ -151,7 +160,9 @@ impl ShellAgents {
         let Some(probe) = &self.in_flight else { return };
         match probe.answer.try_recv() {
             Ok(by_pid) => {
-                self.foreground = probe.shells.iter().filter_map(|(id, pid)| Some((id.clone(), by_pid.get(pid)?.clone()))).collect();
+                let now: HashMap<String, Foreground> = probe.shells.iter().filter_map(|(id, pid)| Some((id.clone(), by_pid.get(pid)?.clone()))).collect();
+                self.quiet = if now == self.foreground { self.quiet.saturating_add(1) } else { 0 };
+                self.foreground = now;
                 self.in_flight = None;
             }
             Err(TryRecvError::Disconnected) => self.in_flight = None,
@@ -159,12 +170,25 @@ impl ShellAgents {
         }
     }
 
-    /// Start the next probe when none runs and one is due.
+    /// The wait before the next probe: [`PROBE_INTERVAL`], growing by that
+    /// much per quiet probe up to [`PROBE_INTERVAL_MAX`].
+    fn interval(&self) -> Duration {
+        (PROBE_INTERVAL * self.quiet.saturating_add(1)).min(PROBE_INTERVAL_MAX)
+    }
+
+    /// Start the next probe when none runs and one is due: a terminal that
+    /// came, went or restarted makes it due at once.
     fn start_probe(&mut self, list: &[Shell]) {
-        if self.in_flight.is_some() || self.last_probe.is_some_and(|at| at.elapsed() < PROBE_INTERVAL) {
+        if self.in_flight.is_some() {
             return;
         }
         let shells: HashMap<String, u32> = list.iter().filter_map(|s| Some((s.id().to_owned(), s.session.as_ref()?.pid()?))).collect();
+        if shells != self.probed {
+            self.quiet = 0;
+        } else if self.last_probe.is_some_and(|at| at.elapsed() < self.interval()) {
+            return;
+        }
+        self.probed = shells.clone();
         let pids: Vec<u32> = shells.values().copied().collect();
         let (send, answer) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -252,6 +276,16 @@ mod tests {
         assert!(!agents.tick(&[]));
         assert!(agents.last_probe == started || agents.in_flight.is_none(), "never two in flight");
         assert!(agents.get("t1").is_none() && agents.level("t1").is_none() && agents.run("t1").is_none());
+    }
+
+    #[test]
+    fn quiet_probes_slow_down_to_a_limit() {
+        let mut agents = ShellAgents::default();
+        assert_eq!(agents.interval(), PROBE_INTERVAL);
+        agents.quiet = 1;
+        assert_eq!(agents.interval(), PROBE_INTERVAL * 2);
+        agents.quiet = u32::MAX;
+        assert_eq!(agents.interval(), PROBE_INTERVAL_MAX);
     }
 
     /// A fake `claude.exe` started from a real shell in a real terminal

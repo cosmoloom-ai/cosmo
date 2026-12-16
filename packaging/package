@@ -19,6 +19,10 @@
 #   cosmo-<os>-<arch>.tar.gz                the bare app for in-app updates:
 #                                           cosmo/ (Windows, Linux) or Cosmo.app (macOS)
 #   cosmo-<os>-<arch>-symbols.tar.gz        split debug info for crash reports
+#   .cosmo-<os>-<arch>.files                the version, then the files above this
+#                                           run made (packaging/release-add checks
+#                                           it); a dot file, so dist/* never ships it
+# This target's files from an earlier run are removed from dist/ first.
 #
 # Every package carries cosmo-desktop, the `cosmo` CLI, LICENSE,
 # THIRD_PARTY_NOTICES.md, THIRD_PARTY_CRATES.txt (cargo-about) and
@@ -49,7 +53,7 @@ want_triple=""
 for arg in "$@"; do
   case "$arg" in
     --dry-run) dry_run=1 ;;
-    -h | --help) sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $arg" ;;
     *) [[ -z $want_triple ]] || die "one target at a time"; want_triple=$arg ;;
   esac
@@ -145,6 +149,39 @@ cross_compile_env() {
 }
 
 # ---- Steps -------------------------------------------------------------------
+
+# This target's files in dist/, under the names installers() and
+# update_archive() give them.
+target_files() {
+  local deb_arch=$arch f
+  case $arch in x86_64) deb_arch=amd64 ;; aarch64) deb_arch=arm64 ;; esac
+  local names=("dist/cosmo-$key.tar.gz" "dist/cosmo-$key-symbols.tar.gz")
+  case $os in
+    windows) names+=("dist/cosmo-windows-$shown-setup.exe") ;;
+    macos) names+=("dist/cosmo-macos-$shown.dmg") ;;
+    linux) names+=("dist/cosmo-linux-$shown.AppImage" dist/cosmo-desktop_*_"$deb_arch".deb dist/cosmo-desktop_*_"$arch".deb) ;;
+  esac
+  for f in "${names[@]}"; do
+    if [[ -f $f ]]; then printf '%s\n' "$f"; fi
+  done
+}
+
+# An earlier run's files for this target go first: a build that fails, or
+# one for another version, must not leave them in dist/ beside the new ones,
+# where packaging/release-add and release-manifest.py would take them.
+clear_dist() {
+  local f
+  mkdir -p dist
+  while IFS= read -r f; do rm -f "$f"; done < <(target_files)
+  rm -f "dist/.cosmo-$key.files"
+}
+
+# What this run left in dist/, under the version it was built as:
+# packaging/release-add uploads a file only when its record names the
+# release's version.
+record_dist() {
+  { printf '%s\n' "$version"; target_files | sed 's|^dist/||'; } >"dist/.cosmo-$key.files"
+}
 
 compile() {
   # Chromium (CEF) for this target: the build links it (CEF_PATH).
@@ -374,6 +411,7 @@ if ((dry_run)); then
   exit 0
 fi
 cross_compile_env
+clear_dist
 compile
 split_debug_info
 gather_notices
@@ -381,4 +419,5 @@ sign_windows "$programs/cosmo-desktop.exe" "$programs/cosmo.exe" "$programs/cosm
 chromium
 installers
 update_archive
+record_dist
 ls -l dist

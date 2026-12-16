@@ -7,7 +7,9 @@
 #
 #   <tag>      the release, e.g. v0.1.2
 #   <dir>      the files to add (default: dist/, as packaging/package left it);
-#              symbols archives are uploaded too but never listed for updates
+#              symbols archives are uploaded too but never listed for updates.
+#              Each file must be named in a .cosmo-<os>-<arch>.files record
+#              that packaging/package wrote for <tag>'s version
 #   --dry-run  write the new latest.json and SHA256SUMS to a scratch folder and
 #              print them; upload nothing
 #
@@ -24,7 +26,7 @@ args=()
 for a in "$@"; do
   case "$a" in
     --dry-run) dry_run=1 ;;
-    -h | --help) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $a" ;;
     *) args+=("$a") ;;
   esac
@@ -45,6 +47,18 @@ mkdir -p "$work/new" "$work/old"
 shopt -s nullglob
 files=("$dir"/cosmo-*)
 ((${#files[@]})) || die "no cosmo-* files in $dir"
+# dist/ can hold files of an earlier build (another target, another
+# version): only those packaging/package recorded for this version go up.
+records=("$dir"/.cosmo-*.files)
+for f in "${files[@]}"; do
+  name=${f##*/} built=""
+  for r in ${records[@]+"${records[@]}"}; do
+    # The first line is the version, never a cosmo-* name.
+    if grep -qxF -- "$name" "$r"; then built=$(head -n 1 "$r"); break; fi
+  done
+  [[ -n $built ]] || die "$name: no packaging/package record for it in $dir (.cosmo-<os>-<arch>.files); build it again or move it away"
+  [[ $built == "$version" ]] || die "$name was built for $built, not $version ($tag)"
+done
 cp "${files[@]}" "$work/new/"
 
 gh release download "$tag" --repo "$repo" -p latest.json -p SHA256SUMS -D "$work/old" \

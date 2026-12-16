@@ -10,23 +10,23 @@
 //!
 //! Every time a terminal, agent or setup script starts, [`resolve`] reads
 //! them and they go straight into the child's environment, never into a
-//! file. External lookups are capped at 3.5 s and cached briefly.
-//! **Check** ([`check`]) resolves every secret afresh and says Ready
-//! or Failed with the CLI's error.
+//! file. External lookups are capped at 3.5 s, and their answers, failures
+//! included, are reused for a minute. **Check** ([`check`]) resolves every
+//! secret afresh and says Ready or Failed with the CLI's error.
 
 use crate::config::AppConfig;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
 const FILE: &str = "project-env.json";
 const SERVICE: &str = "cosmo";
 /// Spawn timeout for an external secret.
 const LOOKUP_LIMIT: Duration = Duration::from_millis(3500);
-/// How long a resolved external secret is reused.
+/// How long a looked-up secret, or its failure, is reused.
 const CACHE_FOR: Duration = Duration::from_secs(60);
 
 /// Where a secret's value comes from.
@@ -179,13 +179,71 @@ pub fn set_value(root: &Path, name: &str, value: &str) -> Result<()> {
     } else {
         entry.set_password(value)?;
     }
-    cache().lock().map(|mut c| c.retain(|k, _| !k.starts_with(&slot(root, name)))).ok();
+    let prefix = format!("{}|", slot(root, name));
+    cache().0.lock().unwrap_or_else(|e| e.into_inner()).done.retain(|k, _| !k.starts_with(&prefix));
     Ok(())
 }
 
-fn cache() -> &'static Mutex<HashMap<String, (Instant, String)>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, (Instant, String)>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+/// Lookups answered in the last [`CACHE_FOR`], and those under way.
+#[derive(Default)]
+struct Cache {
+    done: HashMap<String, (Instant, std::result::Result<String, String>)>,
+    busy: HashSet<String>,
+}
+
+fn cache() -> &'static (Mutex<Cache>, Condvar) {
+    static CACHE: OnceLock<(Mutex<Cache>, Condvar)> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+fn lock_cache() -> MutexGuard<'static, Cache> {
+    cache().0.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Everything that decides a secret's value, so an edited secret is read again.
+fn cache_key(root: &Path, s: &Secret) -> String {
+    format!("{}|{:?}|{}|{}|{}|{}|{}", slot(root, &s.name), s.source, s.reference, s.json_key, s.region, s.profile, s.account)
+}
+
+fn remember(key: String, value: std::result::Result<String, String>) {
+    let mut c = lock_cache();
+    c.busy.remove(&key);
+    c.done.retain(|_, (at, _)| at.elapsed() < CACHE_FOR);
+    c.done.insert(key, (Instant::now(), value));
+    cache().1.notify_all();
+}
+
+/// [`lookup`] through the cache. A failure is kept too: every terminal of a
+/// workspace starts with [`resolve`], and a missing `op` sign-in would
+/// otherwise cost each one the full 3.5 s. When another thread is already
+/// reading the same secret this waits for its answer instead of running the
+/// CLI (and perhaps its unlock prompt) a second time.
+fn cached_lookup(root: &Path, s: &Secret) -> std::result::Result<String, String> {
+    let key = cache_key(root, s);
+    let mut c = lock_cache();
+    loop {
+        if let Some((at, v)) = c.done.get(&key)
+            && at.elapsed() < CACHE_FOR
+        {
+            return v.clone();
+        }
+        if !c.busy.contains(&key) {
+            break;
+        }
+        let (guard, wait) = cache().1.wait_timeout(c, LOOKUP_LIMIT * 2).unwrap_or_else(|e| e.into_inner());
+        c = guard;
+        if wait.timed_out() {
+            break;
+        }
+    }
+    c.busy.insert(key.clone());
+    drop(c);
+    let value = lookup(root, s).map_err(|e| format!("{e:#}"));
+    if let Err(e) = &value {
+        crate::store::log_warn(&format!("secret {} not resolved: {e}", s.name));
+    }
+    remember(key, value.clone());
+    value
 }
 
 /// Read one secret now (no cache). Blocking: keychain or a CLI call.
@@ -234,35 +292,34 @@ pub fn lookup(root: &Path, s: &Secret) -> Result<String> {
 
 /// Everything to inject into a process started in `root`'s workspace:
 /// plain variables, then secrets (a secret that fails is left out and
-/// logged). Blocking; external secrets are cached for a minute.
+/// logged). Blocking: a secret not answered in the last minute is read
+/// from the keychain or its CLI (up to 3.5 s each).
 pub fn resolve(root: &Path) -> Vec<(String, String)> {
     let env = get(root);
     let mut out = env.vars.clone();
     for s in &env.secrets {
-        let key = format!("{}|{:?}|{}|{}", slot(root, &s.name), s.source, s.reference, s.json_key);
-        let cached = cache().lock().ok().and_then(|c| c.get(&key).filter(|(at, _)| at.elapsed() < CACHE_FOR).map(|(_, v)| v.clone()));
-        let value = match cached {
-            Some(v) => Ok(v),
-            None => lookup(root, s),
-        };
-        match value {
-            Ok(v) => {
-                if let Ok(mut c) = cache().lock() {
-                    c.insert(key, (Instant::now(), v.clone()));
-                }
-                out.retain(|(k, _)| *k != s.name);
-                out.push((s.name.clone(), v));
-            }
-            Err(e) => crate::store::log_warn(&format!("secret {} not resolved: {e:#}", s.name)),
+        if let Ok(v) = cached_lookup(root, s) {
+            out.retain(|(k, _)| *k != s.name);
+            out.push((s.name.clone(), v));
         }
     }
     out
 }
 
 /// **Check**: every secret resolved afresh, Ready (`Ok`) or Failed
-/// with the reason.
+/// with the reason. The answers replace the cached ones, so terminals
+/// started after a fixed sign-in get the secret without waiting a minute.
 pub fn check(root: &Path) -> Vec<(String, std::result::Result<(), String>)> {
-    get(root).secrets.iter().map(|s| (s.name.clone(), lookup(root, s).map(|_| ()).map_err(|e| format!("{e:#}")))).collect()
+    get(root)
+        .secrets
+        .iter()
+        .map(|s| {
+            let value = lookup(root, s).map_err(|e| format!("{e:#}"));
+            let ok = value.as_ref().map(|_| ()).map_err(Clone::clone);
+            remember(cache_key(root, s), value);
+            (s.name.clone(), ok)
+        })
+        .collect()
 }
 
 /// What every terminal of a workspace starts with: the project's
@@ -344,6 +401,8 @@ mod tests {
         // A bad reference fails without running anything; plain vars still come.
         let resolved = resolve(&root);
         assert_eq!(resolved, vec![("APP_ENV".to_string(), "staging".to_string())]);
+        // The failure is kept, so the next terminal does not ask again.
+        assert!(lock_cache().done.get(&cache_key(&root, &env.secrets[0])).is_some_and(|(_, v)| v.as_ref().is_err_and(|e| e.contains("op://"))));
         let checked = check(&root);
         assert!(checked[0].1.as_ref().unwrap_err().contains("op://"));
         assert!(set(&root, &ProjectEnv { vars: vec![("BAD NAME".into(), String::new())], ..ProjectEnv::default() }).is_err());
