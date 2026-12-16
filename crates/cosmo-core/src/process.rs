@@ -458,6 +458,38 @@ fn captured(
     limit: Duration,
     bounds: Bounds<'_>,
 ) -> std::result::Result<Captured, RunError> {
+    let raw = captured_raw(program, args, cwd, env, input, limit, bounds)?;
+    let text = |b: Vec<u8>| String::from_utf8_lossy(&b).into_owned();
+    Ok(Captured { code: raw.status.code(), success: raw.status.success(), stdout: text(raw.stdout), stderr: text(raw.stderr) })
+}
+
+/// [`run_limited`] returning standard output's bytes as they are (a file
+/// at a revision: an image is no text).
+pub fn run_limited_bytes(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)], limit: Duration) -> std::result::Result<Vec<u8>, RunError> {
+    let raw = captured_raw(program, args, cwd, env, None, limit, Bounds::default())?;
+    if !raw.status.success() {
+        let said = if raw.stderr.iter().all(u8::is_ascii_whitespace) { raw.stdout } else { raw.stderr };
+        return Err(RunError::Failed { code: raw.status.code(), stderr: String::from_utf8_lossy(&said).into_owned() });
+    }
+    Ok(raw.stdout)
+}
+
+/// How a bounded run exited and what it printed, as bytes.
+struct Raw {
+    status: std::process::ExitStatus,
+    stdout: Vec<u8>,
+    stderr: Vec<u8>,
+}
+
+fn captured_raw(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &[(&str, &str)],
+    input: Option<&str>,
+    limit: Duration,
+    bounds: Bounds<'_>,
+) -> std::result::Result<Raw, RunError> {
     let _p = crate::perf::probe("run", || format!("{program} {}", args.join(" ")));
     use std::time::Instant;
     let mut child = command(program)
@@ -487,23 +519,7 @@ fn captured(
     }
     let deadline = Instant::now() + limit;
     let cancelled = || bounds.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(s)) => break Some(s),
-            Ok(None) if Instant::now() >= deadline || cancelled() => break None,
-            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(e) => return Err(RunError::NotStarted(e.to_string())),
-        }
-    };
-    let kill = |child: &mut std::process::Child| match &tree {
-        Some(t) => t.kill(),
-        None => {
-            let _ = child.kill();
-        }
-    };
-    let Some(status) = status else {
-        kill(&mut child);
-        let _ = child.wait();
+    let Some(status) = wait_bounded(child, tree.as_ref(), deadline, bounds.cancel)? else {
         return Err(if cancelled() { RunError::Failed { code: None, stderr: "cancelled".into() } } else { RunError::TimedOut });
     };
     // Whatever it left running would hold the pipes open (and the reads
@@ -511,9 +527,72 @@ fn captured(
     if let Some(t) = &tree {
         t.kill();
     }
-    let stdout = String::from_utf8_lossy(&out.join().unwrap_or_default()).to_string();
-    let stderr = String::from_utf8_lossy(&err.join().unwrap_or_default()).to_string();
-    Ok(Captured { code: status.code(), success: status.success(), stdout, stderr })
+    Ok(Raw { status, stdout: out.join().unwrap_or_default(), stderr: err.join().unwrap_or_default() })
+}
+
+/// How often a run with a Cancel flag looks at it.
+const CANCEL_CHECK: Duration = Duration::from_millis(20);
+
+/// Wait for `child` until `deadline` or until `cancel` is set. Its exit
+/// status, or `None` when it was stopped first: then it and everything it
+/// started were killed, and it was reaped (no zombie).
+///
+/// The wait blocks on a thread of its own, so a program that ends at once
+/// is answered at once (a read of git takes a few milliseconds; looking
+/// every 20 ms would add up to 20 to each). It is killed through `tree`,
+/// which needs no hold of the child; without one (it could not be made)
+/// the child stays here and is looked at every [`CANCEL_CHECK`] instead.
+fn wait_bounded(
+    mut child: std::process::Child,
+    tree: Option<&ProcessTree>,
+    deadline: std::time::Instant,
+    cancel: Option<&AtomicBool>,
+) -> std::result::Result<Option<std::process::ExitStatus>, RunError> {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+    use std::time::Instant;
+    let cancelled = || cancel.is_some_and(|c| c.load(Ordering::Relaxed));
+    let Some(tree) = tree else {
+        loop {
+            match child.try_wait() {
+                Ok(Some(s)) => return Ok(Some(s)),
+                Ok(None) if Instant::now() >= deadline || cancelled() => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Ok(None);
+                }
+                Ok(None) => std::thread::sleep(CANCEL_CHECK),
+                Err(e) => return Err(RunError::NotStarted(e.to_string())),
+            }
+        }
+    };
+    let (tx, rx) = channel();
+    std::thread::Builder::new()
+        .name("process-wait".into())
+        .spawn(move || {
+            let _ = tx.send(child.wait());
+        })
+        .map_err(|e| RunError::NotStarted(e.to_string()))?;
+    let exited = |r: std::io::Result<std::process::ExitStatus>| r.map(Some).map_err(|e| RunError::NotStarted(e.to_string()));
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let slice = if cancel.is_some() { left.min(CANCEL_CHECK) } else { left };
+        match rx.recv_timeout(slice) {
+            Ok(r) => return exited(r),
+            Err(RecvTimeoutError::Disconnected) => return Err(RunError::NotStarted("the wait for the program ended without its status".into())),
+            Err(RecvTimeoutError::Timeout) if Instant::now() >= deadline || cancelled() => {
+                // It may have ended just now: that is an exit, not a stop.
+                if let Ok(r) = rx.try_recv() {
+                    return exited(r);
+                }
+                tree.kill();
+                // The waiting thread reaps it; should the kill not take, it
+                // still does once the program ends.
+                let _ = rx.recv_timeout(Duration::from_secs(5));
+                return Ok(None);
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+    }
 }
 
 /// What a bounded run ([`run_captured`]) printed and how it exited.
@@ -825,6 +904,77 @@ mod tests {
         let r = run_with_stdin(program, &args, &std::env::temp_dir(), &[], "never read", Duration::from_millis(500));
         assert!(r.is_err_and(|e| e.to_string().contains("did not finish")));
         assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// A program that ends at once is answered at once: no wait in steps
+    /// (each used to cost up to 20 ms, and nearly every run paid it all).
+    #[cfg(unix)]
+    #[test]
+    fn a_quick_program_is_answered_at_once() {
+        let mut took: Vec<Duration> = (0..21)
+            .map(|_| {
+                let started = Instant::now();
+                assert_eq!(run_limited("sh", &["-c", "echo hi"], &std::env::temp_dir(), &[], Duration::from_secs(30)).unwrap(), "hi\n");
+                started.elapsed()
+            })
+            .collect();
+        took.sort();
+        // The median: other tests share the machine.
+        assert!(took[10] < Duration::from_millis(12), "{took:?}");
+        // Cancellable runs too, with the flag never set.
+        let cancel = AtomicBool::new(false);
+        let started = Instant::now();
+        assert!(run_cancellable("sh", &["-c", "exit 3"], &std::env::temp_dir(), &[], Duration::from_secs(30), &cancel).is_err_and(|e| matches!(e, RunError::Failed { code: Some(3), .. })));
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// A process id that is gone for good: not running, and not left
+    /// unreaped (a zombie still answers signal 0).
+    #[cfg(unix)]
+    fn gone(pid: i32) -> bool {
+        // SAFETY: signal 0 only checks that the process exists.
+        unsafe { libc::kill(pid, 0) == -1 && std::io::Error::last_os_error().raw_os_error() == Some(libc::ESRCH) }
+    }
+
+    /// Past the limit, or cancelled, the program and what it started are
+    /// killed, and the program is reaped.
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_program_and_its_children_are_killed_and_reaped() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-stop"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        for how in ["limit", "cancel"] {
+            let pids = dir.join(format!("{how}.pids"));
+            let script = format!("sleep 30 & echo $$ $! > '{}'; wait", pids.display());
+            let flag = cancel.clone();
+            if how == "cancel" {
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(400));
+                    flag.store(true, Ordering::Relaxed);
+                });
+            }
+            let started = Instant::now();
+            let r = match how {
+                "limit" => run_limited("sh", &["-c", &script], &dir, &[], Duration::from_millis(400)),
+                _ => run_cancellable("sh", &["-c", &script], &dir, &[], Duration::from_secs(60), &cancel),
+            };
+            assert!(started.elapsed() < Duration::from_secs(10), "{how}");
+            match how {
+                "limit" => assert!(matches!(r, Err(RunError::TimedOut)), "{r:?}"),
+                _ => assert!(matches!(&r, Err(RunError::Failed { stderr, .. }) if stderr == "cancelled"), "{r:?}"),
+            }
+            let text = std::fs::read_to_string(&pids).unwrap();
+            let ids: Vec<i32> = text.split_whitespace().map(|p| p.parse().unwrap()).collect();
+            assert!(gone(ids[0]), "{how}: the program was reaped");
+            // The orphaned child is reaped by the system, a moment later.
+            let until = Instant::now() + Duration::from_secs(5);
+            while !gone(ids[1]) && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            assert!(gone(ids[1]), "{how}: what it started was killed");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

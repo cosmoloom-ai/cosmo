@@ -27,7 +27,12 @@ const READ_LIMIT: Duration = Duration::from_secs(30);
 /// [`git`] within [`READ_LIMIT`], for the reads that run without the user
 /// asking (a panel's refresh, a card's counts).
 pub(crate) fn read_bounded(cwd: &Path, args: &[&str]) -> Result<String> {
-    process::run_limited("git", &read_args(args), cwd, &[], READ_LIMIT).map_err(|e| anyhow!("{e}"))
+    read_within(cwd, args, READ_LIMIT)
+}
+
+/// [`read_bounded`] with a limit of its own.
+pub(crate) fn read_within(cwd: &Path, args: &[&str], limit: Duration) -> Result<String> {
+    process::run_limited("git", &read_args(args), cwd, &[], limit).map_err(|e| anyhow!("{e}"))
 }
 
 /// `git <args>` (`args` start with the subcommand) as Cosmo runs it on its
@@ -40,8 +45,9 @@ pub(crate) fn read_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
     let mut all = vec!["-c", "core.quotepath=false", "-c", "core.fsmonitor=false"];
     if let Some((sub, rest)) = args.split_first() {
         all.push(sub);
-        // Diff options: only these subcommands take them.
-        if matches!(*sub, "diff" | "log" | "show") {
+        // Diff options: only these subcommands take them (blame converts
+        // text through `textconv` unless told not to).
+        if matches!(*sub, "diff" | "log" | "show" | "blame") {
             all.extend(["--no-ext-diff", "--no-textconv"]);
         }
         all.extend_from_slice(rest);
@@ -953,6 +959,29 @@ mod tests {
         std::fs::write(root.join("build/y.o"), "y").unwrap();
         assert_eq!(status(&root).unwrap().len(), 4, "a.txt, tool.sh and both build files");
         assert_eq!(worktree_status(&root, "main"), WorktreeStatus { ahead: 0, behind: 0, dirty: 3 });
+        assert!(!marker.exists(), "no read started it");
+
+        // Elsewhere: the Changes panel's line totals, branches and image
+        // sides, the editor's blame, cleanup's look at a worktree, and
+        // which checkout a folder is in.
+        let head = &commits[0].hash;
+        let totals = crate::git_ops::line_totals(&root, head).unwrap();
+        assert_eq!(totals.total.added, 6, "a.txt's line, tool.sh's three and one in each build file");
+        assert!(!marker.exists(), "line totals started it");
+        assert_eq!(crate::git_ops::show_bytes(&root, "HEAD", "a.txt").as_deref(), Some(&b"one\n"[..]));
+        assert_eq!(crate::git_ops::local_branches(&root), vec!["main"]);
+        assert_eq!(crate::git_ops::merge_base_of(&root, "main").as_ref(), Some(head));
+        assert_eq!(crate::git_ops::head_message(&root), "one");
+        let real = |p: &Path| p.canonicalize().unwrap();
+        assert!(crate::git_ops::git_dir(&root).is_some_and(|d| real(&d) == real(&root.join(".git"))));
+        assert!(!marker.exists(), "a Changes panel read started it");
+        assert!(crate::editor_settings::blame_line(&root, "a.txt", 1).is_some_and(|b| b.summary == "one"));
+        assert!(!marker.exists(), "blame started it");
+        let (state, _) = crate::cleanup::git_state(&root, "main");
+        assert_eq!((state.dirty, state.clean), (3, Some(false)));
+        assert!(!marker.exists(), "cleanup's inspection started it");
+        assert!(crate::worktree_meta::main_checkout(&root).is_some_and(|m| real(&m) == real(&root)));
+        assert!(crate::worktree_meta::worktree_of(&root.join("build")).is_some_and(|m| real(&m) == real(&root)));
         assert!(!marker.exists(), "no read started it");
         let _ = std::fs::remove_dir_all(&root);
     }

@@ -431,13 +431,15 @@ pub fn evaluate(c: &Candidate, policy: &Policy, now: u64) -> Evaluation {
 
 // ---- evidence ---------------------------------------------------------------
 
-/// Trimmed output of a git command run in `dir`; `None` when it failed.
+/// Trimmed output of a git read in `dir`; `None` when it failed. Cleanup
+/// runs by itself (hourly), so these are bounded reads that start none of
+/// the programs a repository's config can name ([`git::read_args`]).
 fn git_line(dir: &Path, args: &[&str]) -> Option<String> {
-    crate::process::run("git", args, dir).ok().map(|s| s.trim().to_owned())
+    git::read_bounded(dir, args).ok().map(|s| s.trim().to_owned())
 }
 
 fn git_ok(dir: &Path, args: &[&str]) -> bool {
-    crate::process::run("git", args, dir).is_ok()
+    git::read_bounded(dir, args).is_ok()
 }
 
 fn count_commits(dir: &Path, range: &str) -> Option<u32> {
@@ -464,7 +466,7 @@ pub fn git_state(path: &Path, base: &str) -> (GitState, Vec<Blocker>) {
     let mut blockers = Vec::new();
 
     // Working tree: changes and ignored files (Cosmo's own state aside).
-    match crate::process::run("git", &["-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "--ignored"], path) {
+    match git::read_bounded(path, &["status", "--porcelain=v1", "-z", "--ignored"]) {
         Ok(out) => {
             let entries = git::parse_status_z(&out).into_iter().filter(|e| !git::is_cosmo_state(&e.path));
             for e in entries {

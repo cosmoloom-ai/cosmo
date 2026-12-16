@@ -283,20 +283,57 @@ fn dirty_count(path: &Path) -> u32 {
 
 /// `list` with every worktree's status filled in. Blocking.
 pub fn with_status(root: &Path) -> Vec<WorktreeInfo> {
-    with_status_reusing(root, &mut HashMap::new())
+    with_status_reusing(root, &mut Known::default(), &[])
 }
 
-/// Each worktree's ahead/behind as last computed, with the [`own_stamp`]
-/// it was computed at and when.
-type Known = HashMap<PathBuf, (u64, Instant, (u32, u32, String))>;
+/// Commits ahead, behind, and the ref they were counted against.
+type AheadBehind = (u32, u32, String);
 
-/// [`with_status`], reusing a worktree's ahead/behind from `known` while
-/// nothing it depends on moved (its `HEAD`, the branches, the remote
-/// branches, the repository's config), for up to a minute (a safety net for
-/// a change the stamp cannot see). The dirty count is read every time:
-/// editing a file changes nothing git keeps, so no stamp would see it.
-fn with_status_reusing(root: &Path, known: &mut Known) -> Vec<WorktreeInfo> {
-    const KEEP: Duration = Duration::from_secs(60);
+/// What a pass keeps of each worktree for the next ones.
+#[derive(Default)]
+struct Known {
+    /// Ahead/behind as last computed, with the [`own_stamp`] it was
+    /// computed at and when.
+    ahead_behind: HashMap<PathBuf, (u64, Instant, AheadBehind)>,
+    /// The dirty count as last read.
+    dirty: HashMap<PathBuf, Dirty>,
+}
+
+/// A worktree's dirty count as last read.
+#[derive(Clone, Copy, Debug)]
+struct Dirty {
+    count: u32,
+    /// Its [`index_stamp`] then.
+    stamp: Option<u64>,
+    at: Instant,
+    /// Work went on there then (an agent, a terminal).
+    busy: bool,
+}
+
+/// How long what a pass worked out may be shown again: the safety net for
+/// a change no stamp sees.
+const KEPT_FOR: Duration = Duration::from_secs(60);
+
+/// Whether a worktree's uncommitted files are counted again (`git status`,
+/// the costly part of a pass) rather than shown as `kept`. A plain edit
+/// moves nothing git keeps, so only these tell: work goes on there now, or
+/// did at the last count (its last edits); its index or `HEAD` moved
+/// (`stamp`: staging, a commit, a switch); or the count is [`KEPT_FOR`] old.
+fn dirty_due(kept: Option<&Dirty>, stamp: Option<u64>, busy: bool, now: Instant) -> bool {
+    let Some(k) = kept else { return true };
+    busy || k.busy || stamp.is_none() || stamp != k.stamp || now.saturating_duration_since(k.at) >= KEPT_FOR
+}
+
+/// [`with_status`], reusing what `known` holds while nothing it depends on
+/// moved, for up to [`KEPT_FOR`].
+///
+/// A worktree's ahead/behind is worked out again when its `HEAD`, the
+/// branches, the remote branches or the repository's config move. Its
+/// dirty count ([`dirty_due`]) when work goes on there (`busy`: the folders
+/// of running agents and terminals) or its index moved. The main checkout's
+/// is read every time: the workspace's watcher sees its edits, and each
+/// one it sees asks for a pass.
+fn with_status_reusing(root: &Path, known: &mut Known, busy: &[PathBuf]) -> Vec<WorktreeInfo> {
     // A multi-repo project's workspaces are its task folders.
     if !root.join(".git").exists() && crate::task_folders::is_multi_repo(root) {
         return crate::task_folders::as_worktrees(root);
@@ -304,22 +341,47 @@ fn with_status_reusing(root: &Path, known: &mut Known) -> Vec<WorktreeInfo> {
     let mut items = list(root);
     let main_branch = items.first().and_then(|w| w.branch.clone()).unwrap_or_else(|| "main".into());
     let shared = common_dir(root).map(|c| refs_stamp(&c, &main_branch));
-    known.retain(|p, _| items.iter().any(|w| !w.prunable && &w.path == p));
+    let listed = |p: &PathBuf| items.iter().any(|w| !w.prunable && &w.path == p);
+    known.ahead_behind.retain(|p, _| listed(p));
+    known.dirty.retain(|p, _| listed(p));
     for w in items.iter_mut().filter(|w| !w.prunable) {
         let stamp = shared.and_then(|s| own_stamp(&w.path, s));
-        let (ahead, behind, base) = match (stamp, known.get(&w.path)) {
-            (Some(now), Some((then, at, ab))) if now == *then && at.elapsed() < KEEP => ab.clone(),
+        let (ahead, behind, base) = match (stamp, known.ahead_behind.get(&w.path)) {
+            (Some(now), Some((then, at, ab))) if now == *then && at.elapsed() < KEPT_FOR => ab.clone(),
             _ => {
                 let ab = ahead_behind(&w.path, &main_branch);
                 if let Some(now) = stamp {
-                    known.insert(w.path.clone(), (now, Instant::now(), ab.clone()));
+                    known.ahead_behind.insert(w.path.clone(), (now, Instant::now(), ab.clone()));
                 }
                 ab
             }
         };
-        w.status = Some(Status { ahead, behind, dirty: dirty_count(&w.path), base });
+        let working = busy.iter().any(|b| git::inside(b, &w.path));
+        let index = index_stamp(&w.path);
+        let dirty = match known.dirty.get(&w.path) {
+            Some(k) if !w.is_main && !dirty_due(Some(k), index, working, Instant::now()) => k.count,
+            _ => {
+                let count = dirty_count(&w.path);
+                known.dirty.insert(w.path.clone(), Dirty { count, stamp: index, at: Instant::now(), busy: working });
+                count
+            }
+        };
+        w.status = Some(Status { ahead, behind, dirty, base });
     }
     items
+}
+
+/// What moves in the git folder of the worktree at `path` when its
+/// changes are staged, committed or switched: its index, `HEAD` and
+/// reflog, as one number. `None` when its git folder cannot be found.
+fn index_stamp(path: &Path) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let dir = git_dir_of(path)?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for f in ["index", "HEAD", "logs/HEAD"] {
+        std::fs::metadata(dir.join(f)).and_then(|m| m.modified()).ok().hash(&mut h);
+    }
+    Some(h.finish())
 }
 
 /// The git folder of the checkout at `path`: its `.git` folder, or where
@@ -631,8 +693,11 @@ struct CacheState {
     again: bool,
     /// When the last pass started: passes are at least [`MIN_GAP`] apart.
     last_pass: Option<Instant>,
-    /// Ahead/behind kept between passes ([`with_status_reusing`]).
+    /// Ahead/behind and dirty counts kept between passes
+    /// ([`with_status_reusing`]).
     known: Known,
+    /// Where work goes on, as last told ([`WorktreeCache::refresh_busy`]).
+    busy: Vec<PathBuf>,
 }
 
 /// The least time between two refreshes of one cache. Every file an agent
@@ -657,8 +722,17 @@ impl WorktreeCache {
     /// pass started. A refresh asked for while one runs is done once more
     /// after it (asked for while it waits, it is that pass).
     pub fn refresh(&self, root: &Path) {
+        self.refresh_busy(root, Vec::new());
+    }
+
+    /// [`Self::refresh`], with the folders where work goes on now (running
+    /// agents and terminals): the worktrees holding one have their
+    /// uncommitted files counted on every pass, the others only when their
+    /// index moved or the count is a minute old.
+    pub fn refresh_busy(&self, root: &Path, busy: Vec<PathBuf>) {
         {
             let Ok(mut s) = self.state.lock() else { return };
+            s.busy = busy;
             if s.running {
                 s.again = true;
                 return;
@@ -670,13 +744,13 @@ impl WorktreeCache {
             loop {
                 let wait = state.lock().ok().and_then(|s| s.last_pass).map(|t| MIN_GAP.saturating_sub(t.elapsed())).unwrap_or_default();
                 std::thread::sleep(wait);
-                let mut known = {
+                let (mut known, busy) = {
                     let Ok(mut s) = state.lock() else { return };
                     s.again = false;
                     s.last_pass = Some(Instant::now());
-                    std::mem::take(&mut s.known)
+                    (std::mem::take(&mut s.known), s.busy.clone())
                 };
-                let items = with_status_reusing(&root, &mut known);
+                let items = with_status_reusing(&root, &mut known, &busy);
                 let again = {
                     let Ok(mut s) = state.lock() else { return };
                     s.items = items;
@@ -916,19 +990,68 @@ mod tests {
         let wt = base.join("wt");
         git_ok(&root, &["worktree", "add", "-q", "-b", "side", &wt.to_string_lossy()]);
         let side = |items: &[WorktreeInfo]| items.iter().find(|w| w.branch.as_deref() == Some("side")).and_then(|w| w.status.clone()).unwrap();
-        let mut known = Known::new();
-        assert_eq!(side(&with_status_reusing(&root, &mut known)).ahead, 0);
-        assert_eq!(known.len(), 2, "both checkouts remembered");
+        let mut known = Known::default();
+        assert_eq!(side(&with_status_reusing(&root, &mut known, &[])).ahead, 0);
+        assert_eq!(known.ahead_behind.len(), 2, "both checkouts remembered");
         // Nothing moved: what is remembered is what shows.
-        known.values_mut().for_each(|k| k.2 = (7, 7, "planted".into()));
-        assert_eq!(side(&with_status_reusing(&root, &mut known)).ahead, 7);
+        known.ahead_behind.values_mut().for_each(|k| k.2 = (7, 7, "planted".into()));
+        assert_eq!(side(&with_status_reusing(&root, &mut known, &[])).ahead, 7);
         std::fs::write(wt.join("new.txt"), "n\n").unwrap();
-        assert_eq!(side(&with_status_reusing(&root, &mut known)).dirty, 1, "dirty is read every time");
+        assert_eq!(side(&with_status_reusing(&root, &mut known, std::slice::from_ref(&wt))).dirty, 1, "work goes on there: counted");
         git_ok(&wt, &["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "two"]);
-        let after = with_status_reusing(&root, &mut known);
+        let after = with_status_reusing(&root, &mut known, &[]);
         assert_eq!((side(&after).ahead, side(&after).base.as_str()), (1, "main"), "a commit: worked out again");
         assert_eq!(after[0].status.as_ref().map(|s| s.ahead), Some(0), "a branch moved: the main checkout too");
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// A pass counts a worktree's uncommitted files again only where work
+    /// goes on (and once more after it stopped), where the index moved, or
+    /// in the main checkout (its watcher asked for the pass); elsewhere the
+    /// count it had shows.
+    #[test]
+    fn dirty_counts_are_read_where_work_goes_on_or_the_index_moved() {
+        let base = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-dirty"));
+        let root = base.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "-q", "-b", "main"]);
+        git_ok(&root, &["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "one"]);
+        let wt = base.join("wt");
+        git_ok(&root, &["worktree", "add", "-q", "-b", "side", &wt.to_string_lossy()]);
+        let counts = |known: &mut Known, busy: &[PathBuf]| {
+            let items = with_status_reusing(&root, known, busy);
+            let dirty = |main: bool| items.iter().find(|w| w.is_main == main).and_then(|w| w.status.as_ref()).map(|s| s.dirty).unwrap();
+            (dirty(true), dirty(false))
+        };
+        let mut known = Known::default();
+        assert_eq!(counts(&mut known, &[]), (0, 0));
+        std::fs::write(wt.join("a.txt"), "a\n").unwrap();
+        std::fs::write(root.join("a.txt"), "a\n").unwrap();
+        assert_eq!(counts(&mut known, &[]), (1, 0), "the main checkout is read every time; a quiet worktree keeps its count");
+        let agent = wt.join("src");
+        std::fs::create_dir_all(&agent).unwrap();
+        std::fs::write(agent.join("b.txt"), "b\n").unwrap();
+        assert_eq!(counts(&mut known, std::slice::from_ref(&agent)), (1, 2), "an agent works in it: counted");
+        std::fs::write(wt.join("c.txt"), "c\n").unwrap();
+        assert_eq!(counts(&mut known, &[]), (1, 3), "it just stopped: counted once more (its last edits)");
+        std::fs::write(wt.join("d.txt"), "d\n").unwrap();
+        assert_eq!(counts(&mut known, &[]), (1, 3), "then kept");
+        git_ok(&wt, &["add", "d.txt"]);
+        assert_eq!(counts(&mut known, &[]), (1, 4), "the index moved: counted");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_kept_dirty_count_ages_out() {
+        let now = Instant::now() + KEPT_FOR * 2;
+        let kept = Dirty { count: 3, stamp: Some(1), at: now, busy: false };
+        assert!(dirty_due(None, Some(1), false, now), "never counted");
+        assert!(!dirty_due(Some(&kept), Some(1), false, now + KEPT_FOR / 2));
+        assert!(dirty_due(Some(&kept), Some(1), false, now + KEPT_FOR), "a minute old");
+        assert!(dirty_due(Some(&kept), Some(2), false, now), "the index moved");
+        assert!(dirty_due(Some(&kept), None, false, now), "no stamp: nothing to trust");
+        assert!(dirty_due(Some(&kept), Some(1), true, now), "work goes on there");
+        assert!(dirty_due(Some(&Dirty { busy: true, ..kept }), Some(1), false, now), "work went on there at the last count");
     }
 
     #[test]
