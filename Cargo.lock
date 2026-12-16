@@ -1763,7 +1763,7 @@ dependencies = [
 
 [[package]]
 name = "cosmo-app"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1791,7 +1791,7 @@ dependencies = [
 
 [[package]]
 name = "cosmo-cli"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "anyhow",
  "cosmo-core",
@@ -1800,7 +1800,7 @@ dependencies = [
 
 [[package]]
 name = "cosmo-core"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1835,14 +1835,14 @@ dependencies = [
 
 [[package]]
 name = "cosmo-update-sign"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "ed25519-dalek",
 ]
 
 [[package]]
 name = "cosmo-win-program"
-version = "0.1.8"
+version = "0.1.9"
 dependencies = [
  "windows-sys 0.61.2",
 ]
