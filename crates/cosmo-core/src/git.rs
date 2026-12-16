@@ -10,12 +10,24 @@
 //! off the UI thread, through [`crate::bg::spawn`] or the UI's executor.
 
 use crate::process;
-use anyhow::{Result, bail};
+use anyhow::{Result, anyhow, bail};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 fn git(cwd: &Path, args: &[&str]) -> Result<String> {
     process::run("git", &read_args(args), cwd)
+}
+
+/// Longest one of the reads Cosmo runs again and again by itself (a
+/// refresh, a file change) may take: a `git` that hangs (a network folder,
+/// a lock) ends instead of holding every later refresh.
+const READ_LIMIT: Duration = Duration::from_secs(30);
+
+/// [`git`] within [`READ_LIMIT`], for the reads that run without the user
+/// asking (a panel's refresh, a card's counts).
+pub(crate) fn read_bounded(cwd: &Path, args: &[&str]) -> Result<String> {
+    process::run_limited("git", &read_args(args), cwd, &[], READ_LIMIT).map_err(|e| anyhow!("{e}"))
 }
 
 /// `git <args>` (`args` start with the subcommand) as Cosmo runs it on its
@@ -108,8 +120,11 @@ impl FileChange {
     }
 }
 
+/// Every uncommitted path, each untracked file on its own (`-uall`: the
+/// Changes panel lists them). Within [`READ_LIMIT`]: the panels refresh it
+/// on every file change.
 pub fn status(root: &Path) -> Result<Vec<FileChange>> {
-    Ok(parse_status_z(&git(root, &["status", "--porcelain=v1", "-z", "-uall"])?))
+    Ok(parse_status_z(&read_bounded(root, &["status", "--porcelain=v1", "-z", "-uall"])?))
 }
 
 /// `git status --porcelain=v1 -z`: `XY path` entries ended by NUL; a rename
@@ -375,12 +390,17 @@ pub struct WorktreeStatus {
     pub dirty: u32,
 }
 
+/// [`WorktreeStatus`] of the checkout at `path` against `base`. Both reads
+/// end within [`READ_LIMIT`], and an untracked folder counts once
+/// (`-unormal`, as on the sidebar's cards): listing every file of a build
+/// or vendor folder that is not ignored costs far more and says nothing
+/// more in a count.
 pub fn worktree_status(path: &Path, base: &str) -> WorktreeStatus {
-    let counts = git(path, &["rev-list", "--left-right", "--count", &format!("{base}...HEAD")]).unwrap_or_default();
+    let counts = read_bounded(path, &["rev-list", "--left-right", "--count", &format!("{base}...HEAD")]).unwrap_or_default();
     let mut it = counts.split_whitespace().filter_map(|n| n.parse::<u32>().ok());
     let behind = it.next().unwrap_or(0);
     let ahead = it.next().unwrap_or(0);
-    let dirty = status(path).map(|v| v.len() as u32).unwrap_or(0);
+    let dirty = read_bounded(path, &["status", "--porcelain=v1", "-z", "-unormal"]).map(|out| parse_status_z(&out).len() as u32).unwrap_or(0);
     WorktreeStatus { ahead, behind, dirty }
 }
 
@@ -926,6 +946,13 @@ mod tests {
         assert_eq!(numstat(&root, None).get("a.txt"), Some(&(1, 0)));
         let commits = log(&root, 5).unwrap();
         assert_eq!(commit_detail(&root, &commits[0].hash).files.len(), 1);
+        // A card's counts: an untracked folder counts once (the Changes
+        // panel's list has each of its files).
+        std::fs::create_dir_all(root.join("build")).unwrap();
+        std::fs::write(root.join("build/x.o"), "x").unwrap();
+        std::fs::write(root.join("build/y.o"), "y").unwrap();
+        assert_eq!(status(&root).unwrap().len(), 4, "a.txt, tool.sh and both build files");
+        assert_eq!(worktree_status(&root, "main"), WorktreeStatus { ahead: 0, behind: 0, dirty: 3 });
         assert!(!marker.exists(), "no read started it");
         let _ = std::fs::remove_dir_all(&root);
     }

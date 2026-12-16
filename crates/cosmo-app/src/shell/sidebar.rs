@@ -35,7 +35,7 @@ mod snap;
 use crate::jsui::{self, bridge};
 use crate::places::terminal::shell_name;
 use crate::shell::side_prefs::{self, AgentSort, CardStyle, SidebarPrefs};
-use crate::state::{AppState, HubTab, LaunchOpts, Place, ProjectView, UiRequest};
+use crate::state::{AppState, HubTab, LaunchOpts, OpenWs, Place, ProjectView, UiRequest};
 use crate::ui::*;
 use crate::{OpenFolder, TogglePalette, ToggleTheme};
 use cosmo_core::events::Domain;
@@ -49,7 +49,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// "Delete worktree …?": the worktrees and what deleting each loses
 /// (looked at just before asking). Several when deleting a selection or a
@@ -197,6 +197,8 @@ pub struct Sidebar {
     /// The Non-Cosmo worktrees dialog of this workspace.
     externals: Option<PathBuf>,
     caches: HashMap<PathBuf, Worktrees>,
+    /// When each workspace's worktrees were last refreshed ([`Sidebar::refresh_due`]).
+    passes: HashMap<PathBuf, Instant>,
     /// Each git workspace's `.cosmo/worktrees/meta.json`.
     meta: HashMap<PathBuf, MetaFile>,
     /// Per workspace (root, worktrees and git revisions, runs) the caches
@@ -242,10 +244,11 @@ impl Sidebar {
             this.maybe_refresh(cx);
             cx.notify();
         });
-        // Picks up refreshes as they land; ahead/behind and dirty counts
-        // also move without app events, so refresh every few seconds while
-        // the app is in front (git per worktree, the links file), and at
-        // once when it comes back.
+        // Picks up refreshes as they land. A change the workspace's watcher
+        // sees refreshes its workspace at once ([`Sidebar::maybe_refresh`]);
+        // what it cannot see is looked at every few seconds while the app is
+        // in front, in the workspaces where it may happen
+        // ([`Sidebar::refresh_due`]), and everywhere when the app comes back.
         let poll = cx.spawn(async move |this, cx| {
             let mut ticks = 0u32;
             let mut was_active = true;
@@ -254,8 +257,10 @@ impl Sidebar {
                 ticks += 1;
                 let alive = this.update(cx, |this, cx| {
                     let active = crate::app::app_active(cx);
-                    if active && (ticks.is_multiple_of(10) || !was_active) {
+                    if active && !was_active {
                         this.refresh(cx);
+                    } else if active && ticks.is_multiple_of(10) {
+                        this.refresh_due(cx);
                     }
                     was_active = active;
                     this.pick_up(cx);
@@ -310,6 +315,7 @@ impl Sidebar {
             kept: None,
             externals: None,
             caches: HashMap::new(),
+            passes: HashMap::new(),
             meta: HashMap::new(),
             seen_rev: vec![],
             jobs_gen: u64::MAX,
@@ -367,6 +373,7 @@ impl Sidebar {
     fn refresh_roots(&mut self, only: Option<&[PathBuf]>, cx: &mut Context<Self>) {
         let roots: Vec<(PathBuf, bool, cosmo_core::store::Store)> = self.state.read(cx).open_list().iter().map(|w| (w.root().to_path_buf(), w.ws.is_git(), w.ws.store.clone())).collect();
         self.caches.retain(|r, _| roots.iter().any(|(x, _, _)| x == r));
+        self.passes.retain(|r, _| roots.iter().any(|(x, _, _)| x == r));
         self.meta.retain(|r, _| roots.iter().any(|(x, _, _)| x == r));
         self.refs.retain(|r, _| roots.iter().any(|(x, _, _)| x == r));
         // A closed workspace's question goes with it.
@@ -381,11 +388,26 @@ impl Sidebar {
             if git || cosmo_core::task_folders::is_multi_repo(&root) {
                 let c = self.caches.entry(root.clone()).or_insert_with(|| Worktrees { cache: WorktreeCache::new(), seen_gen: 0 });
                 c.cache.refresh(&root);
+                self.passes.insert(root.clone(), Instant::now());
                 // The links file read once for all the workspace's cards.
                 let refs = cosmo_core::work_items::all(&store).into_iter().filter(|(_, v)| !v.is_empty()).collect();
                 self.refs.insert(root.clone(), refs);
                 self.meta.insert(root, worktree_meta::load(&store));
             }
+        }
+    }
+
+    /// The poll's refresh. Each pass runs `git status` in every worktree of
+    /// a workspace (its dirty counts), so only the workspaces where
+    /// something may have changed unseen get one: those where work goes on
+    /// that the workspace's watcher cannot see ([`unwatched_work`]), and the
+    /// others once [`SAFETY_PASS`] went by. A change the watcher sees
+    /// refreshes its workspace at once ([`Sidebar::maybe_refresh`]).
+    fn refresh_due(&mut self, cx: &mut Context<Self>) {
+        let open: Vec<(PathBuf, bool)> = self.state.read(cx).open_list().iter().map(|w| (w.root().to_path_buf(), unwatched_work(w))).collect();
+        let due = due_roots(&open, &self.passes, Instant::now());
+        if !due.is_empty() {
+            self.refresh_roots(Some(&due), cx);
         }
     }
 
@@ -1600,6 +1622,28 @@ fn register(me: &WeakEntity<Sidebar>, cx: &mut App) {
     });
 }
 
+/// The longest a workspace's worktree counts go unrefreshed while the app
+/// is in front: the safety net for a change no one reported (a file saved
+/// in a worktree outside the repository from another app).
+const SAFETY_PASS: Duration = Duration::from_secs(60);
+
+/// Work may be going on in `w` that its watcher cannot see: an agent runs
+/// (it edits worktrees outside the repository, which nothing watches, and
+/// sets cards' comments and statuses with `cosmo worktree set`, a file the
+/// watcher leaves out), or a terminal runs in a folder outside the
+/// repository.
+fn unwatched_work(w: &OpenWs) -> bool {
+    let outside_terminal = || w.shells.is_some_and(|s| s.list().iter().any(|t| t.session.as_ref().is_some_and(|x| x.try_wait().is_none()) && !cosmo_core::git::inside(&t.entry.cwd, w.root())));
+    w.runs.iter().any(|r| r.state.is_live()) || outside_terminal()
+}
+
+/// The workspaces of `open` (root, [`unwatched_work`]) the poll refreshes:
+/// those with unwatched work, never refreshed, or last refreshed
+/// ([`Sidebar::passes`]) [`SAFETY_PASS`] ago.
+fn due_roots(open: &[(PathBuf, bool)], passes: &HashMap<PathBuf, Instant>, now: Instant) -> Vec<PathBuf> {
+    open.iter().filter(|(root, unwatched)| *unwatched || passes.get(root).is_none_or(|at| now.saturating_duration_since(*at) >= SAFETY_PASS)).map(|(root, _)| root.clone()).collect()
+}
+
 /// `programs.json` (in the config folder): entries with `run`
 /// as (name, command line).
 fn custom_programs() -> Vec<(String, String)> {
@@ -1644,6 +1688,28 @@ impl Render for Sidebar {
 
 #[cfg(test)]
 mod tests {
+    // Not `super::*`: it brings gpui's own `test` attribute, which `#[test]`
+    // would then name.
+    use super::{SAFETY_PASS, due_roots};
+    use std::collections::HashMap;
+    use std::path::PathBuf;
+    use std::time::{Duration, Instant};
+
+    /// The poll refreshes a workspace with work its watcher cannot see on
+    /// every round; the others only once the safety interval went by (a
+    /// change the watcher sees refreshes them at once, elsewhere).
+    #[test]
+    fn the_poll_refreshes_only_unwatched_or_stale_workspaces() {
+        let (busy, quiet, fresh_open) = (PathBuf::from("/w/busy"), PathBuf::from("/w/quiet"), PathBuf::from("/w/new"));
+        let now = Instant::now() + SAFETY_PASS * 2;
+        let open = vec![(busy.clone(), true), (quiet.clone(), false), (fresh_open.clone(), false)];
+        let mut passes = HashMap::from([(busy.clone(), now), (quiet.clone(), now - Duration::from_secs(5))]);
+        assert_eq!(due_roots(&open, &passes, now), vec![busy.clone(), fresh_open.clone()], "never refreshed: due");
+        passes.insert(fresh_open.clone(), now);
+        assert_eq!(due_roots(&open, &passes, now), vec![busy.clone()], "a quiet workspace waits");
+        assert_eq!(due_roots(&open, &passes, now + SAFETY_PASS), vec![busy, quiet, fresh_open], "until the safety interval");
+    }
+
     #[test]
     fn programs_with_run_become_menu_entries() {
         let v = super::parse_programs(r#"{"programs": {"lazygit": {"name": "Git"}, "claude-alt": {"name": "Claude (alt)", "run": ["my-claude", "--model", "big one"]}, "x": {"run": ["x"]}}}"#);
