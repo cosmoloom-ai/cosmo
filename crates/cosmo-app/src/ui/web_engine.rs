@@ -3,8 +3,9 @@
 //! external message pump), and serving the app's own pages from
 //! `cosmo://localhost/` ([`Route`]).
 //!
-//! Chromium's other processes run `cosmo-web-helper` (`bin/`). Where CEF's
-//! files are:
+//! Chromium's other processes run `cosmo-web-helper` (`bin/`), except in a
+//! Windows package, where they run the app's own program (CEF's bootstrap
+//! program, [`bootstrapped`]). Where CEF's files are:
 //! - macOS: `Cosmo.app/Contents/Frameworks/` holds `Chromium Embedded
 //!   Framework.framework` and the helper bundles. A build run from
 //!   `target/` lays the same out in `target/<profile>/Cosmo Dev.app` and
@@ -158,7 +159,9 @@ struct Files {
     /// The folder of libcef and its resources (`*.pak`, `locales/`).
     #[cfg(not(target_os = "macos"))]
     dir: PathBuf,
-    helper: PathBuf,
+    /// The program Chromium's other processes run: none in a Windows
+    /// package, where they run the app's own ([`bootstrapped`]).
+    helper: Option<PathBuf>,
 }
 
 fn exe_dir() -> Option<PathBuf> {
@@ -183,7 +186,7 @@ fn files() -> Option<Files> {
         return None;
     }
     let helper = dir.join(format!("{HELPER}.app/Contents/MacOS/{HELPER}"));
-    helper.exists().then(|| Files { framework: dir.join(FRAMEWORK), helper })
+    helper.exists().then(|| Files { framework: dir.join(FRAMEWORK), helper: Some(helper) })
 }
 
 /// Windows and Linux: Chromium beside the program (the install folder, the
@@ -193,11 +196,48 @@ fn files() -> Option<Files> {
 fn files() -> Option<Files> {
     let exe = exe_dir()?;
     let lib = if cfg!(windows) { "libcef.dll" } else { "libcef.so" };
+    // A Windows package: Chromium beside the bootstrap program, which runs
+    // its processes too.
+    #[cfg(windows)]
+    if !bootstrap::sandbox_info().is_null() {
+        return exe.join(lib).exists().then(|| Files { dir: exe, helper: None });
+    }
     let helper = if cfg!(windows) { "cosmo-web-helper.exe" } else { "cosmo-web-helper" };
     [exe.clone(), exe.join("../lib/cosmo-desktop")]
         .into_iter()
         .find(|d| d.join(lib).exists() && d.join(helper).exists())
-        .map(|dir| Files { helper: dir.join(helper), dir })
+        .map(|dir| Files { helper: Some(dir.join(helper)), dir })
+}
+
+/// Windows package: `cosmo-desktop.exe` is CEF's bootstrap program, which
+/// makes Chromium's sandbox and loads the app from `cosmo-desktop.dll`
+/// (`RunWinMain`, lib.rs). Each of Chromium's processes is that program
+/// too, loading the same library: those go to Chromium here. Gives the
+/// process's exit code for one of Chromium's (`--type=…`), `None` for the
+/// app itself, which carries on.
+#[cfg(windows)]
+pub fn bootstrapped(sandbox_info: *mut u8) -> Option<i32> {
+    bootstrap::SANDBOX_INFO.store(sandbox_info, Ordering::SeqCst);
+    if !std::env::args_os().skip(1).any(|a| a.to_string_lossy().starts_with("--type=")) {
+        return None;
+    }
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    let args = args::Args::new();
+    let mut app = web_shared::app(None);
+    Some(execute_process(Some(args.as_main_args()), Some(&mut app), sandbox_info))
+}
+
+#[cfg(windows)]
+mod bootstrap {
+    use std::sync::atomic::{AtomicPtr, Ordering};
+
+    /// The sandbox the bootstrap program made (null when the app did not
+    /// start through it: a build run from `target/`).
+    pub static SANDBOX_INFO: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
+
+    pub fn sandbox_info() -> *mut u8 {
+        SANDBOX_INFO.load(Ordering::SeqCst)
+    }
 }
 
 /// The app bundle a macOS build run from `target/` (`cargo run`, `cargo
@@ -381,6 +421,14 @@ pub fn helper_plist(name: &str, app_id: &str) -> String {
     )
 }
 
+/// Chromium started with its sandbox on (see [`sandbox`]).
+static SANDBOXED: AtomicBool = AtomicBool::new(false);
+
+/// Whether Chromium runs with its sandbox (once started).
+pub fn sandboxed() -> bool {
+    SANDBOXED.load(Ordering::SeqCst)
+}
+
 /// Start Chromium (once; on the main thread, outside GPUI updates: CEF runs
 /// its loop while it comes up). Later calls give the first answer.
 pub fn start() -> anyhow::Result<()> {
@@ -409,8 +457,10 @@ fn start_now() -> anyhow::Result<()> {
     let dir = cosmo_core::config::AppConfig::dir().join(if from_target() { "web-dev" } else { "web" });
     let _ = std::fs::create_dir_all(&dir);
     let s = |p: &Path| CefString::from(p.to_string_lossy().as_ref());
+    let sandboxed = sandbox::usable(&files);
+    SANDBOXED.store(sandboxed, Ordering::SeqCst);
     let mut settings = Settings {
-        no_sandbox: i32::from(!sandbox::usable(&files)),
+        no_sandbox: i32::from(!sandboxed),
         external_message_pump: 1,
         multi_threaded_message_loop: 0,
         // The app's own arguments (a folder to open) are not Chromium's.
@@ -420,7 +470,7 @@ fn start_now() -> anyhow::Result<()> {
         cache_path: s(&dir.join("default")),
         log_file: s(&dir.join("chromium.log")),
         log_severity: LogSeverity::WARNING,
-        browser_subprocess_path: s(&files.helper),
+        browser_subprocess_path: files.helper.as_deref().map(s).unwrap_or_default(),
         keychain_service_name: CefString::from("Cosmo Safe Storage"),
         keychain_account_name: CefString::from("Cosmo"),
         ..Default::default()
@@ -441,7 +491,11 @@ fn start_now() -> anyhow::Result<()> {
     }
     let args = args::Args::new();
     let mut app = web_shared::app(Some(Process::new()));
-    if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
+    #[cfg(windows)]
+    let sandbox_info = bootstrap::sandbox_info();
+    #[cfg(not(windows))]
+    let sandbox_info = std::ptr::null_mut();
+    if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox_info) != 1 {
         anyhow::bail!("Chromium did not start (see {})", dir.join("chromium.log").display());
     }
     let mut factory = Pages::new();
@@ -468,8 +522,9 @@ fn start_now() -> anyhow::Result<()> {
 ///   make user namespaces (Chromium stops the whole app when it finds no
 ///   sandbox, so it is asked for only then). Ubuntu 23.10 and later allow
 ///   them only to programs an AppArmor rule names.
-/// - Windows: Chromium's sandbox needs CEF's bootstrap program as the app's
-///   own executable; not yet, so it is off there.
+/// - Windows: from CEF's bootstrap program, which a package has as its
+///   `cosmo-desktop.exe` ([`bootstrapped`]); a build run from `target/`
+///   starts without it, and without the sandbox.
 ///
 /// `COSMO_WEB_NO_SANDBOX` turns it off (to tell a sandbox problem apart).
 mod sandbox {
@@ -574,12 +629,12 @@ mod sandbox {
 
     #[cfg(windows)]
     fn here(_: &Files) -> bool {
-        false
+        !super::bootstrap::sandbox_info().is_null()
     }
 
     #[cfg(windows)]
     fn why_not() -> &'static str {
-        "Windows builds do not start through CEF's bootstrap program yet"
+        "this copy did not start through CEF's bootstrap program (a package's cosmo-desktop.exe, with the app in cosmo-desktop.dll)"
     }
 
     #[cfg(all(test, target_os = "linux"))]

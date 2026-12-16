@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# A Windows package's program: CEF's bootstrap program as cosmo-desktop.exe
+# (with Cosmo's icon and version information) and the app as
+# cosmo-desktop.dll beside it, its imports checked (packaging/win-program).
+# Chromium's sandbox needs both: the bootstrap program makes the sandbox and
+# loads the app from the library (`RunWinMain`, crates/cosmo-app/src/lib.rs),
+# and each of Chromium's processes is that program too, loading the same
+# library (ui/web_engine.rs, `bootstrapped`).
+#
+#   bash packaging/windows/program <built> <out> <version>
+#
+# <built> holds cosmo_app.dll as `cargo rustc -p cosmo-app --lib --crate-type
+# cdylib` leaves it; CEF_PATH holds Chromium's build with bootstrap.exe
+# (packaging/cef/fetch). Writes <out>/cosmo-desktop.exe and
+# <out>/cosmo-desktop.dll.
+set -euo pipefail
+
+die() { printf 'windows/program: %s\n' "$*" >&2; exit 1; }
+
+[[ $# -eq 3 ]] || die "usage: bash packaging/windows/program <built> <out> <version>"
+built=$1 out=$2 version=$3
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+[[ -n ${CEF_PATH:-} && -f $CEF_PATH/bootstrap.exe ]] || die "no bootstrap.exe in CEF_PATH (${CEF_PATH:-not set})"
+[[ -f $built/cosmo_app.dll ]] || die "no $built/cosmo_app.dll"
+mkdir -p "$out"
+tool() { cargo run -q --release --locked --manifest-path "$repo/Cargo.toml" -p cosmo-win-program -- "$@"; }
+# Loaded in Chromium's sandboxed processes too: nothing the window system
+# needs may load as it starts.
+tool imports "$built/cosmo_app.dll" --check
+cp "$built/cosmo_app.dll" "$out/cosmo-desktop.dll"
+tool make "$CEF_PATH/bootstrap.exe" "$out/cosmo-desktop.exe" "$repo/crates/cosmo-app/assets/icon/cosmo.ico" "$version"

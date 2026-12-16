@@ -1841,6 +1841,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "cosmo-win-program"
+version = "0.1.8"
+dependencies = [
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
