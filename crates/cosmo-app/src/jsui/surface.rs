@@ -213,6 +213,14 @@ impl JsSurface {
         self
     }
 
+    /// [`Self::props`] for props that are JSON already: taken as they are.
+    /// `props` would copy them through serde, and a session's chat is a
+    /// large value made on every draw.
+    pub fn props_value(mut self, props: Value) -> Self {
+        self.props = props;
+        self
+    }
+
     /// A callback the script runs with `emit(event, payload)`.
     pub fn on(mut self, event: &str, f: impl Fn(Value, &mut Window, &mut App) + 'static) -> Self {
         self.handlers.push((event.to_string(), Rc::new(f)));

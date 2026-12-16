@@ -32,18 +32,26 @@ use changes::{ChangesEvent, ChangesPanel};
 use code::{CodeEvent, CodeViewer};
 use cosmo_core::orchestrator::RunInfo;
 use cosmo_core::providers::Permission;
+use cosmo_core::term::TermSession;
 use gpui_kit::component::input::{InputEvent, TextareaState};
 use gpui_kit::*;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 pub struct AgentsView {
     state: Entity<AppState>,
     /// The number the script and the natives know this view by.
     v: u64,
     focus: FocusHandle,
-    terminals: HashMap<String, Entity<TerminalView>>,
+    /// The shown run's terminal view, with the terminal it draws: a
+    /// restarted run has a new terminal, and its old view would show the
+    /// dead one.
+    terminals: HashMap<String, (Arc<TermSession>, Entity<TerminalView>)>,
     composer: Entity<TextareaState>,
+    /// What each other session's composer held when the view left it (the
+    /// composer is one field, the draft is the session's).
+    drafts: HashMap<String, String>,
     /// An Enter of the message box is being handled: one key press reaches
     /// the field twice (its action propagates and a second binding of the
     /// same key takes it again), and the second must not act on the
@@ -53,6 +61,8 @@ pub struct AgentsView {
     views: HashMap<String, SessionView>,
     changes: Entity<ChangesPanel>,
     code: Option<Entity<CodeViewer>>,
+    /// The open code viewer's events (one at a time, not one per opening).
+    code_sub: Option<Subscription>,
     /// Runs whose earlier chat steps are unfolded.
     unfolded: HashSet<String>,
     /// Tool cards unfolded: (run, item index).
@@ -86,9 +96,11 @@ pub struct AgentsView {
     /// Scroll the picker to its chosen row (a count the script follows):
     /// after ↑/↓ or a new list, not on every draw, so the wheel can move it.
     picker_follow: u64,
-    /// Workspace files for `@` (per folder), and `/` rows (per agent and folder).
-    mention_files: HashMap<std::path::PathBuf, Vec<(String, bool)>>,
-    slash_rows: HashMap<(String, std::path::PathBuf), Vec<cosmo_core::session::composer::SlashItem>>,
+    /// Workspace files for `@` (per folder), and `/` rows (per agent and
+    /// folder), with when they were read (a picker opened later reads them
+    /// again: new files and skills show up).
+    mention_files: HashMap<std::path::PathBuf, (std::time::Instant, Vec<(String, bool)>)>,
+    slash_rows: HashMap<(String, std::path::PathBuf), (std::time::Instant, Vec<cosmo_core::session::composer::SlashItem>)>,
     /// A queued message being edited in the composer: (run, place in the queue).
     editing_queued: Option<(String, usize)>,
     /// Replying to a message: (run, chat item, quote).
@@ -121,8 +133,17 @@ pub struct AgentsView {
     extras: chat_extras::ChatExtras,
     /// Always this session (a tab of `places::tabs`), not the selected one.
     pinned: Option<String>,
+    /// The printed log of the shown session without a terminal, and what
+    /// it was read for (see `run_log`).
+    log_cache: Option<(LogKey, Vec<String>)>,
+    /// The chat's item rows as last made (see `model::RowsMemo`).
+    rows_memo: Option<model::RowsMemo>,
     _subs: Vec<Subscription>,
 }
+
+/// What a printed log was read for: the session, its state, when it
+/// ended and its last line (see `model::run_log`).
+type LogKey = (String, cosmo_core::orchestrator::RunState, Option<i64>, String);
 
 /// Access label for a permission mode (Default / Plan / Accept edits / Full).
 pub fn access_label(p: Permission) -> String {
@@ -193,6 +214,8 @@ enum Op {
     OpenTerminal,
     Copy { text: String },
     DiagramCode { key: String },
+    /// A chat diff card's whole file, in the code viewer.
+    OpenDiff { ix: usize },
     Fork { ix: usize },
     Rewind { ix: usize },
     RewindFiles,
@@ -276,10 +299,12 @@ impl AgentsView {
             focus: cx.focus_handle(),
             terminals: HashMap::new(),
             composer,
+            drafts: HashMap::new(),
             entering: false,
             views: HashMap::new(),
             changes,
             code: None,
+            code_sub: None,
             unfolded: HashSet::new(),
             open_tools: HashSet::new(),
             shown_run: None,
@@ -318,6 +343,8 @@ impl AgentsView {
             }),
             dev_code: std::env::var("COSMO_START_CODE").ok().filter(|v| !v.is_empty()),
             pinned: None,
+            log_cache: None,
+            rows_memo: None,
             _subs: subs,
         };
         this.retarget(window, cx);
@@ -344,9 +371,21 @@ impl AgentsView {
     pub(super) fn retarget(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let run = self.run(cx);
         let id = run.as_ref().map(|r| r.id.clone());
-        let runs: Vec<String> = self.state.read(cx).runs.iter().map(|r| r.id.clone()).collect();
-        self.terminals.retain(|id, _| runs.contains(id));
         if id != self.shown_run {
+            // The composer's draft stays with its session; one being a
+            // queued message's edit is dropped (the message stays queued),
+            // never sent to the next session.
+            let draft = self.composer.read(cx).value().to_string();
+            if let Some(old) = self.shown_run.take()
+                && self.editing_queued.is_none()
+                && !draft.trim().is_empty()
+            {
+                self.drafts.insert(old, draft.clone());
+            }
+            let next = id.as_ref().and_then(|id| self.drafts.remove(id)).unwrap_or_default();
+            if next != draft {
+                self.set_composer(next, window, cx);
+            }
             self.shown_run = id.clone();
             self.code = None;
             self.picker = None;
@@ -357,7 +396,9 @@ impl AgentsView {
             self.subagent = None;
             self.find = None;
             self.chat_menu = None;
+            self.extras.annotate = None;
         }
+        self.prune(id.as_deref(), cx);
         // The run's folder moves to its worktree once that exists.
         let ws_root = self.state.read(cx).ws.as_ref().map(|w| w.root.clone());
         let base = self.state.read(cx).base.clone();
@@ -373,6 +414,23 @@ impl AgentsView {
                 self.placeholder = text.clone();
                 self.composer.update(cx, |s, cx| s.set_placeholder(text, window, cx));
             }
+        }
+    }
+
+    /// Forget what is kept per session for sessions that are gone, and
+    /// every terminal view but the shown session's: each one polls its
+    /// terminal every frame while it lives.
+    fn prune(&mut self, shown: Option<&str>, cx: &App) {
+        self.terminals.retain(|id, _| Some(id.as_str()) == shown);
+        let live: HashSet<&str> = self.state.read(cx).runs.iter().map(|r| r.id.as_str()).collect();
+        self.views.retain(|id, _| live.contains(id.as_str()));
+        self.unfolded.retain(|id| live.contains(id.as_str()));
+        self.drafts.retain(|id, _| live.contains(id.as_str()));
+        self.chat_known.retain(|id, _| live.contains(id.as_str()));
+        self.chat_new.retain(|(id, _), _| live.contains(id.as_str()));
+        self.extras.attachments.retain(|id, _| live.contains(id.as_str()));
+        for set in [&mut self.open_tools, &mut self.open_msgs, &mut self.open_steps] {
+            set.retain(|(id, _)| live.contains(id.as_str()));
         }
     }
 
@@ -415,7 +473,7 @@ impl AgentsView {
                 let state = self.state.clone();
                 let run_id = run.id.clone();
                 let v = cx.new(|cx| CodeViewer::new(state, Some(run_id), root, since, window, cx));
-                self._subs.push(cx.subscribe_in(&v, window, |this, _, ev: &CodeEvent, _, cx| match ev {
+                self.code_sub = Some(cx.subscribe_in(&v, window, |this, _, ev: &CodeEvent, _, cx| match ev {
                     CodeEvent::Close => {
                         this.code = None;
                         cx.notify();
@@ -467,6 +525,7 @@ impl AgentsView {
             }
             return;
         }
+        let draft = self.composer.read(cx).value().to_string();
         self.set_composer(String::new(), window, cx);
         self.recall = None;
         if let Some((rid, at)) = self.editing_queued.take()
@@ -481,15 +540,16 @@ impl AgentsView {
             });
             return;
         }
-        let text = match self.reply.take() {
-            Some((rid, _, quote)) if rid == run.id => format!("{quote}\n\n{text}"),
+        let reply = self.reply.take();
+        let text = match &reply {
+            Some((rid, _, quote)) if *rid == run.id => format!("{quote}\n\n{text}"),
             _ => text,
         };
         let question = self.state.read(cx).inbox.iter().find(|i| {
             i.run_id.as_deref() == Some(&run.id) && i.state == cosmo_core::inbox::InboxState::Open && i.kind == cosmo_core::inbox::InboxKind::Question
         });
         let qid = question.map(|q| q.id.clone());
-        self.state.update(cx, |s, cx| {
+        let sent = self.state.update(cx, |s, cx| {
             // An open question takes the reply; otherwise the session gets it
             // (a finished one resumes).
             let res = match (qid, s.orch.as_mut()) {
@@ -498,28 +558,41 @@ impl AgentsView {
                 (None, None) => Err(anyhow::anyhow!("no workspace")),
             };
             s.changed();
-            if let Err(e) = res {
+            if let Err(e) = &res {
                 s.toast(format!("{e}"), true);
             }
             cx.notify();
+            res.is_ok()
         });
+        if !sent {
+            // Nothing went: the message, its images and the reply come back
+            // to try again, rather than being lost with the emptied box.
+            self.set_composer(draft, window, cx);
+            if !attached.is_empty() {
+                self.extras.attachments.entry(run.id.clone()).or_default().splice(0..0, attached);
+            }
+            self.reply = reply;
+        }
     }
 
     fn terminal_for(&mut self, r: &RunInfo, window: &mut Window, cx: &mut Context<Self>) -> Option<Entity<TerminalView>> {
         let session = self.state.read(cx).orch.as_ref().and_then(|o| o.terminal(&r.id))?;
         let live = r.state.is_live();
-        let view = self
-            .terminals
-            .entry(r.id.clone())
-            .or_insert_with(|| {
-                cx.new(|cx| {
-                    let mut v = TerminalView::new(session, live, window, cx);
+        // A view of an earlier terminal of the run (Restart, a resume) is
+        // replaced: it would show the dead one.
+        let view = match self.terminals.get(&r.id) {
+            Some((drawn, view)) if Arc::ptr_eq(drawn, &session) => view.clone(),
+            _ => {
+                let view = cx.new(|cx| {
+                    let mut v = TerminalView::new(session.clone(), live, window, cx);
                     // Paths the agent prints resolve against its folder (links).
                     v.set_cwd(r.cwd.clone());
                     v
-                })
-            })
-            .clone();
+                });
+                self.terminals.insert(r.id.clone(), (session, view.clone()));
+                view
+            }
+        };
         view.update(cx, |v, _| v.set_live(live));
         Some(view)
     }
@@ -701,6 +774,17 @@ impl AgentsView {
                 self.extras.show_code(&key);
                 cx.notify();
             }
+            Op::OpenDiff { ix } => {
+                let file = self.state.update(cx, |s, _| {
+                    s.chat(&r.id).and_then(|c| match c.entries.get(ix).map(|e| &e.item) {
+                        Some(cosmo_core::session::ChatItem::Diff { file, .. }) => Some(file.clone()),
+                        _ => None,
+                    })
+                });
+                if let Some(file) = file {
+                    self.open_code(Some(shown_path(&file, &r.cwd)), true, window, cx);
+                }
+            }
             Op::Fork { ix } => self.fork_from(&r.id, Some(ix), None, cx),
             Op::Rewind { ix } => self.ask_rewind(&r.id, ix, cx),
             Op::RewindFiles => {
@@ -816,7 +900,7 @@ impl Render for AgentsView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let props = jsui::prof::time("session.model", || self.model(window, cx));
         let me = cx.entity().downgrade();
-        jsui::surface("session", ("session-surface", self.v as usize)).props(props).on("op", move |p, window, cx| match serde_json::from_value::<Op>(p) {
+        jsui::surface("session", ("session-surface", self.v as usize)).props_value(props).on("op", move |p, window, cx| match serde_json::from_value::<Op>(p) {
             Ok(op) => {
                 let _ = me.update(cx, |this, cx| this.op(op, window, cx));
             }

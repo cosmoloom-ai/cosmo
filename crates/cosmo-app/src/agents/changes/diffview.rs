@@ -95,9 +95,30 @@ fn ai_mark(i: usize, notes: Option<&Notes>, cx: &App) -> AnyElement {
     }
 }
 
-/// The rows of a diff and, for F7, the row where each change starts.
-pub struct Rendered {
-    pub rows: Vec<AnyElement>,
+/// One row of a drawn diff, as indices into its lines (and notes): what a
+/// list draws once the row comes on screen. Laying the rows out builds no
+/// elements, so a whole file's diff (the viewer shows the whole file unless
+/// Collapse is on) costs only the rows on screen.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Row {
+    /// A hunk header or a meta line.
+    Hunk(usize),
+    /// A line of the unified view.
+    Unified(usize),
+    /// A context line, on both sides of the split view.
+    Context(usize),
+    /// A changed row of the split view: the removed line on the left and
+    /// the added one on the right (either may be missing); `start` is the
+    /// first line of their run (it names a missing side).
+    Pair { left: Option<usize>, right: Option<usize>, start: usize },
+    /// A review note's card (index into the notes) under its line.
+    Note(usize),
+}
+
+/// A diff's rows and, for F7, the row where each change starts.
+#[derive(Default)]
+pub struct Laid {
+    pub rows: Vec<Row>,
     pub changes: Vec<usize>,
 }
 
@@ -156,19 +177,24 @@ fn line_row(cx: &App, o: DiffOpts, bg: Option<Hsla>) -> Div {
         .text_color(pal(cx).fg4)
 }
 
+/// A hunk header. Its space above and below is the outer box's padding,
+/// not a margin: a row drawn alone in a list keeps it too.
 fn hunk_row(i: usize, text: &str, cx: &App) -> AnyElement {
     let p = pal(cx);
     div()
-        .px(px(16.))
-        .my(px(4.))
-        .bg(p.bg_sunk)
-        .font_family(crate::fonts::MONO)
-        .text_size(px(12.))
-        .line_height(px(20.))
-        .text_color(p.fg3)
-        .whitespace_nowrap()
-        .overflow_hidden()
-        .child(selectable(("dh", i), text.to_string(), cx))
+        .py(px(4.))
+        .child(
+            div()
+                .px(px(16.))
+                .bg(p.bg_sunk)
+                .font_family(crate::fonts::MONO)
+                .text_size(px(12.))
+                .line_height(px(20.))
+                .text_color(p.fg3)
+                .whitespace_nowrap()
+                .overflow_hidden()
+                .child(selectable(("dh", i), text.to_string(), cx)),
+        )
         .into_any_element()
 }
 
@@ -180,23 +206,90 @@ fn partner_of(lines: &[DiffLine], i: usize) -> Option<&str> {
     }
 }
 
-/// Render a diff with the options (and review notes when given).
-pub fn render(lines: &[DiffLine], o: DiffOpts, notes: Option<&Notes>, cx: &App) -> Rendered {
-    if o.split { render_split(lines, o, notes, cx) } else { render_unified(lines, o, notes, cx) }
+/// Render a diff with the options (and review notes when given), every
+/// row at once (a pull request's file; the Changes panel's own diff draws
+/// [`lay_out`]'s rows in a list).
+pub fn render(lines: &[DiffLine], o: DiffOpts, notes: Option<&Notes>, cx: &App) -> Vec<AnyElement> {
+    let laid = lay_out(lines, o.split, notes.map(|n| n.notes).unwrap_or_default());
+    laid.rows.iter().map(|&r| draw_row(r, lines, o, notes, cx)).collect()
 }
 
-/// The note cards under a new-side line.
-fn note_cards(line: Option<u32>, notes: Option<&Notes>, cx: &App) -> Vec<AnyElement> {
-    let (Some(n), Some(notes)) = (line, notes) else { return vec![] };
+/// The rows of a diff, unified or split, with the cards of `notes` (line,
+/// body, resolved) under their new-side lines, and where each change starts.
+pub fn lay_out(lines: &[DiffLine], split: bool, notes: &[(u32, String, bool)]) -> Laid {
+    let mut by_line: std::collections::HashMap<u32, Vec<usize>> = std::collections::HashMap::new();
+    for (k, (line, _, _)) in notes.iter().enumerate() {
+        by_line.entry(*line).or_default().push(k);
+    }
+    let cards = |rows: &mut Vec<Row>, line: Option<u32>| {
+        if let Some(ks) = line.and_then(|n| by_line.get(&n)) {
+            rows.extend(ks.iter().map(|&k| Row::Note(k)));
+        }
+    };
+    let mut rows = Vec::with_capacity(lines.len());
+    let mut changes = Vec::new();
+    if !split {
+        let starts = change_starts(lines);
+        for (i, l) in lines.iter().enumerate() {
+            if starts.binary_search(&i).is_ok() {
+                changes.push(rows.len());
+            }
+            if matches!(l.kind, LineKind::Hunk | LineKind::Meta) {
+                rows.push(Row::Hunk(i));
+                continue;
+            }
+            rows.push(Row::Unified(i));
+            cards(&mut rows, l.new_no);
+        }
+        return Laid { rows, changes };
+    }
+    let mut i = 0;
+    while i < lines.len() {
+        let l = &lines[i];
+        match l.kind {
+            LineKind::Hunk | LineKind::Meta => {
+                rows.push(Row::Hunk(i));
+                i += 1;
+            }
+            LineKind::Context => {
+                rows.push(Row::Context(i));
+                cards(&mut rows, l.new_no);
+                i += 1;
+            }
+            LineKind::Removed | LineKind::Added => {
+                let start = i;
+                let mut removed = Vec::new();
+                while i < lines.len() && lines[i].kind == LineKind::Removed {
+                    removed.push(i);
+                    i += 1;
+                }
+                let mut added = Vec::new();
+                while i < lines.len() && lines[i].kind == LineKind::Added {
+                    added.push(i);
+                    i += 1;
+                }
+                changes.push(rows.len());
+                for k in 0..removed.len().max(added.len()) {
+                    let (left, right) = (removed.get(k).copied(), added.get(k).copied());
+                    rows.push(Row::Pair { left, right, start });
+                    cards(&mut rows, right.and_then(|a| lines[a].new_no));
+                }
+            }
+        }
+    }
+    Laid { rows, changes }
+}
+
+/// A review note's card under its line (`k` in the notes).
+fn note_card(k: usize, notes: Option<&Notes>, cx: &App) -> AnyElement {
+    let Some((_, body, resolved)) = notes.and_then(|n| n.notes.get(k)) else { return div().into_any_element() };
     let p = pal(cx);
-    notes
-        .notes
-        .iter()
-        .filter(|(l, _, _)| *l == n)
-        .map(|(_, body, resolved)| {
+    // Its space around is the outer box's padding (see `hunk_row`).
+    div()
+        .px(px(12.))
+        .py(px(4.))
+        .child(
             row()
-                .mx(px(12.))
-                .my(px(4.))
                 .px(px(10.))
                 .py(px(6.))
                 .gap(px(8.))
@@ -206,10 +299,9 @@ fn note_cards(line: Option<u32>, notes: Option<&Notes>, cx: &App) -> Vec<AnyElem
                 .bg(p.raised)
                 .when(*resolved, |d| d.opacity(0.6))
                 .child(ico(gpui_kit::assets::IconName::MessageSquare, 12., p.accent_text))
-                .child(div().flex_1().min_w_0().text_size(px(12.)).line_height(px(17.)).text_color(p.fg).whitespace_normal().child(body.clone()))
-                .into_any_element()
-        })
-        .collect()
+                .child(div().flex_1().min_w_0().text_size(px(12.)).line_height(px(17.)).text_color(p.fg).whitespace_normal().child(body.clone())),
+        )
+        .into_any_element()
 }
 
 /// The new-side line number, clickable to leave a note.
@@ -229,38 +321,6 @@ fn new_num(i: usize, n: Option<u32>, text: &str, color: Hsla, notes: Option<&Not
             .into_any_element(),
         _ => num_cell(n, color).into_any_element(),
     }
-}
-
-fn render_unified(lines: &[DiffLine], o: DiffOpts, notes: Option<&Notes>, cx: &App) -> Rendered {
-    let p = pal(cx);
-    let mut rows = Vec::with_capacity(lines.len());
-    let starts = change_starts(lines);
-    let mut changes = Vec::with_capacity(starts.len());
-    for (i, l) in lines.iter().enumerate() {
-        if starts.binary_search(&i).is_ok() {
-            changes.push(rows.len());
-        }
-        if matches!(l.kind, LineKind::Hunk | LineKind::Meta) {
-            rows.push(hunk_row(i, &l.text, cx));
-            continue;
-        }
-        let (bg, num, sign) = match l.kind {
-            LineKind::Added => (Some(p.add_bg), p.add, "+"),
-            LineKind::Removed => (Some(p.del_bg), p.del, "-"),
-            _ => (None, p.fg4, " "),
-        };
-        rows.push(
-            line_row(cx, o, bg)
-                .child(ai_mark(i, notes, cx))
-                .when(o.line_numbers, |d| d.child(num_cell(l.old_no, num)).child(new_num(i, l.new_no, &l.text, num, notes, cx)))
-                .when(!o.line_numbers, |d| d.pl(px(12.)))
-                .child(div().w(px(14.)).flex_none().text_color(num).child(sign))
-                .child(text_cell(("du", i), &l.text, partner_of(lines, i), l.kind, o, cx))
-                .into_any_element(),
-        );
-        rows.extend(note_cards(l.new_no, notes, cx));
-    }
-    Rendered { rows, changes }
 }
 
 /// One side of a split row.
@@ -283,54 +343,43 @@ fn half(id: (&'static str, usize), l: Option<&DiffLine>, partner: Option<&str>, 
         .child(text_cell(id, &l.text, partner, l.kind, o, cx))
 }
 
-fn render_split(lines: &[DiffLine], o: DiffOpts, notes: Option<&Notes>, cx: &App) -> Rendered {
+/// The element of one laid-out row (see [`lay_out`]).
+pub fn draw_row(r: Row, lines: &[DiffLine], o: DiffOpts, notes: Option<&Notes>, cx: &App) -> AnyElement {
     let p = pal(cx);
-    let mut rows = Vec::new();
-    let mut changes = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        let l = &lines[i];
-        match l.kind {
-            LineKind::Hunk | LineKind::Meta => {
-                rows.push(hunk_row(i, &l.text, cx));
-                i += 1;
-            }
-            LineKind::Context => {
-                rows.push(line_row(cx, o, None).pr(px(0.)).child(half(("dl", i), Some(l), None, true, o, cx)).child(div().w(px(1.)).h_full().bg(p.sheet_line)).child(div().w(px(3.)).flex_none()).child(half(("dr", i), Some(l), None, false, o, cx)).into_any_element());
-                rows.extend(note_cards(l.new_no, notes, cx));
-                i += 1;
-            }
-            LineKind::Removed | LineKind::Added => {
-                let start = i;
-                let mut removed = Vec::new();
-                while i < lines.len() && lines[i].kind == LineKind::Removed {
-                    removed.push(i);
-                    i += 1;
-                }
-                let mut added = Vec::new();
-                while i < lines.len() && lines[i].kind == LineKind::Added {
-                    added.push(i);
-                    i += 1;
-                }
-                changes.push(rows.len());
-                for k in 0..removed.len().max(added.len()) {
-                    let (r, a) = (removed.get(k).map(|&x| &lines[x]), added.get(k).map(|&x| &lines[x]));
-                    let ids = (removed.get(k).copied().unwrap_or(start), added.get(k).copied().unwrap_or(start));
-                    rows.push(
-                        line_row(cx, o, None)
-                            .pr(px(0.))
-                            .child(half(("dl", ids.0), r, a.map(|x| x.text.as_str()), true, o, cx))
-                            .child(div().w(px(1.)).h_full().bg(p.sheet_line))
-                            .child(if added.get(k).is_some() { ai_mark(ids.1, notes, cx) } else { div().w(px(3.)).flex_none().into_any_element() })
-                            .child(half(("dr", ids.1), a, r.map(|x| x.text.as_str()), false, o, cx))
-                            .into_any_element(),
-                    );
-                    rows.extend(note_cards(a.and_then(|x| x.new_no), notes, cx));
-                }
-            }
+    match r {
+        Row::Hunk(i) => hunk_row(i, &lines[i].text, cx),
+        Row::Note(k) => note_card(k, notes, cx),
+        Row::Unified(i) => {
+            let l = &lines[i];
+            let (bg, num, sign) = match l.kind {
+                LineKind::Added => (Some(p.add_bg), p.add, "+"),
+                LineKind::Removed => (Some(p.del_bg), p.del, "-"),
+                _ => (None, p.fg4, " "),
+            };
+            line_row(cx, o, bg)
+                .child(ai_mark(i, notes, cx))
+                .when(o.line_numbers, |d| d.child(num_cell(l.old_no, num)).child(new_num(i, l.new_no, &l.text, num, notes, cx)))
+                .when(!o.line_numbers, |d| d.pl(px(12.)))
+                .child(div().w(px(14.)).flex_none().text_color(num).child(sign))
+                .child(text_cell(("du", i), &l.text, partner_of(lines, i), l.kind, o, cx))
+                .into_any_element()
+        }
+        Row::Context(i) => {
+            let l = &lines[i];
+            line_row(cx, o, None).pr(px(0.)).child(half(("dl", i), Some(l), None, true, o, cx)).child(div().w(px(1.)).h_full().bg(p.sheet_line)).child(div().w(px(3.)).flex_none()).child(half(("dr", i), Some(l), None, false, o, cx)).into_any_element()
+        }
+        Row::Pair { left, right, start } => {
+            let (r, a) = (left.map(|x| &lines[x]), right.map(|x| &lines[x]));
+            let ids = (left.unwrap_or(start), right.unwrap_or(start));
+            line_row(cx, o, None)
+                .pr(px(0.))
+                .child(half(("dl", ids.0), r, a.map(|x| x.text.as_str()), true, o, cx))
+                .child(div().w(px(1.)).h_full().bg(p.sheet_line))
+                .child(if right.is_some() { ai_mark(ids.1, notes, cx) } else { div().w(px(3.)).flex_none().into_any_element() })
+                .child(half(("dr", ids.1), a, r.map(|x| x.text.as_str()), false, o, cx))
+                .into_any_element()
         }
     }
-    Rendered { rows, changes }
 }
 
 /// An image change: old and new, side by side, as a swipe (the new picture

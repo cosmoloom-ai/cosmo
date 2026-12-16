@@ -46,6 +46,29 @@ fn steps_json(steps: &[session::PlanStep]) -> Value {
     Value::Array(steps.iter().map(|s| json!({ "text": s.text, "status": step_status(s.status) })).collect())
 }
 
+/// The rows of a chat's items as last made, with the row each item is in
+/// and whether each row is the agent's side (see `AgentsView::chat_rows`).
+pub(super) struct RowsMemo {
+    key: u64,
+    rows: Vec<Value>,
+    side: Vec<bool>,
+    row_of: HashMap<usize, usize>,
+}
+
+/// Spacing and the gutter glyph of rows `from..`: 10 px inside a run of
+/// agent rows (the first carries the glyph), 16 px between blocks.
+fn space_rows(rows: &mut [Value], side: &[bool], from: usize) {
+    for i in from..rows.len() {
+        let joined = i > 0 && side[i] && side[i - 1];
+        rows[i]["gap"] = json!(if i == 0 { 0 } else if joined { 10 } else { 16 });
+        rows[i]["glyph"] = json!(side[i] && !joined);
+        rows[i]["agentside"] = json!(side[i]);
+    }
+}
+
+/// Lines a chat diff card shows; the rest open in the code viewer.
+const DIFF_CARD_LINES: usize = 60;
+
 fn quote_json(q: &Quote) -> Value {
     let name = q.path.rsplit('/').next().unwrap_or(&q.path).to_string();
     json!({ "name": name, "range": q.range(), "start": q.start, "lines": q.lines.iter().take(12).collect::<Vec<_>>() })
@@ -128,12 +151,25 @@ impl AgentsView {
     fn terminal_model(&mut self, r: &RunInfo, window: &mut Window, cx: &mut Context<Self>) -> Value {
         let term = self.terminal_for(r, window, cx).is_some();
         let live_term = self.state.read(cx).orch.as_ref().is_some_and(|o| o.has_terminal(&r.id));
-        let log: Option<Vec<String>> = (!term).then(|| {
-            let log = self.state.read(cx).orch.as_ref().map(|o| o.log(&r.id)).unwrap_or_default();
-            log.into_iter().rev().take(400).collect::<Vec<_>>().into_iter().rev().collect()
-        });
+        let log: Option<Vec<String>> = (!term).then(|| self.run_log(r, cx));
         let composer = (!live_term).then(|| self.composer_model(r, window, cx));
         json!({ "kind": "terminal", "command": cosmo_core::providers::AgentKind::spec(r.agent).command, "term": term, "log": log, "composer": composer })
+    }
+
+    /// What a session without a terminal printed (its last 400 lines),
+    /// kept until the session moves: a restored session's is read from
+    /// disk, and this ran on every draw.
+    fn run_log(&mut self, r: &RunInfo, cx: &App) -> Vec<String> {
+        let key = (r.id.clone(), r.state, r.ended, r.last_line.clone());
+        if let Some((k, lines)) = &self.log_cache
+            && *k == key
+        {
+            return lines.clone();
+        }
+        let log = self.state.read(cx).orch.as_ref().map(|o| o.log(&r.id)).unwrap_or_default();
+        let lines = log[log.len().saturating_sub(400)..].to_vec();
+        self.log_cache = Some((key, lines.clone()));
+        lines
     }
 
     /// The chat column: the conversation (or, while the agent waits at a
@@ -159,15 +195,15 @@ impl AgentsView {
         if self.inline_term.as_deref() == Some(r.id.as_str()) {
             // The terminal left the chat: its keys go back to the chat.
             self.inline_term = None;
-            let term_focused = self.terminals.get(&r.id).is_some_and(|t| t.read(cx).focus_handle(cx).is_focused(window));
+            let term_focused = self.terminals.get(&r.id).is_some_and(|(_, t)| t.read(cx).focus_handle(cx).is_focused(window));
             if term_focused {
                 window.focus(&self.focus, cx);
             }
         }
         let look = self.state.read(cx).prefs.chat;
-        let (entries, tail, queued) = self.state.update(cx, |s, _| {
+        let (entries, revision, tail, queued) = self.state.update(cx, |s, _| {
             let view = s.chat(&r.id);
-            (view.map(|v| v.entries.clone()).unwrap_or_default(), chat::tail(r, view), view.map(|v| v.queued.len()).unwrap_or_default())
+            (view.map(|v| v.entries.clone()).unwrap_or_default(), view.map(|v| v.revision).unwrap_or_default(), chat::tail(r, view), view.map(|v| v.queued.len()).unwrap_or_default())
         });
         self.note_arrivals(&r.id, entries.len());
         let count = entries.len() + queued + usize::from(tail.is_some());
@@ -187,12 +223,12 @@ impl AgentsView {
             entries.iter().enumerate().filter(|(_, e)| chat::item_text(&e.item).is_some_and(|t| t.to_lowercase().contains(&needle))).map(|(i, _)| i).collect()
         };
         let current = (!matches.is_empty()).then(|| matches[self.find_at % matches.len()]);
-        let (rows, row_of) = self.chat_rows(r, &entries, tail, &needle, finding, current, cx);
+        let rows = self.chat_rows(r, &entries, revision, tail, &needle, finding, current, cx);
         // Scroll to an item asked for (find, the reply strip).
         if let Some(j) = self.jump.take() {
             let target = if j == usize::MAX { current } else { Some(j) };
-            if let Some(row) = target.and_then(|t| row_of.get(&t)) {
-                self.jump_to = (self.jump_n, *row);
+            if let Some(row) = target.and_then(|t| self.rows_memo.as_ref()?.row_of.get(&t).copied()) {
+                self.jump_to = (self.jump_n, row);
             }
         }
         let find = self.find.as_ref().map(|q| {
@@ -239,12 +275,79 @@ impl AgentsView {
         (error || ended).then(|| json!({ "text": tf("login.chat_notice", &[("agent", r.agent.label())]), "button": tf("login.sign_in_agent", &[("agent", r.agent.label())]) }))
     }
 
-    /// The conversation's rows, and the row each chat item is in. Reasoning
-    /// is not shown. A run of tool calls folds into one row (except the one
-    /// still growing at the end of a working turn); consecutive agent-side
-    /// items share one gutter glyph.
+    /// The conversation's rows. Reasoning is not shown. A run of tool calls
+    /// folds into one row (except the one still growing at the end of a
+    /// working turn); consecutive agent-side items share one gutter glyph.
+    ///
+    /// The rows of the chat's items are kept (with the row each item is in,
+    /// [`RowsMemo`]) until something they show moves ([`Self::rows_key`]):
+    /// the view draws on every keystroke in the composer and every tick of
+    /// a working session, and an unfolded chat is hundreds of rows. The
+    /// rows after them (starting, the limit, working with its time) are
+    /// made on every draw.
     #[allow(clippy::too_many_arguments)]
-    fn chat_rows(&mut self, r: &RunInfo, entries: &[ChatEntry], tail: Option<Tail>, needle: &str, finding: bool, current: Option<usize>, cx: &mut Context<Self>) -> (Vec<Value>, HashMap<usize, usize>) {
+    fn chat_rows(&mut self, r: &RunInfo, entries: &[ChatEntry], revision: u64, tail: Option<Tail>, needle: &str, finding: bool, current: Option<usize>, cx: &mut Context<Self>) -> Vec<Value> {
+        let now = std::time::Instant::now();
+        let mut arrived: Vec<usize> = self.chat_new.iter().filter(|((run, _), at)| *run == r.id && now.duration_since(**at) < ARRIVAL).map(|((_, ix), _)| *ix).collect();
+        arrived.sort_unstable();
+        let dark = crate::theme::pal(cx).dark;
+        // The chat by its revision and the shared copy drawn (a chat read
+        // again starts its count over).
+        let chat = (revision, entries.as_ptr() as usize, entries.len());
+        let key = self.rows_key(r, chat, needle, finding, current, &arrived, dark);
+        let (mut rows, mut side) = match self.rows_memo.as_ref().filter(|m| m.key == key) {
+            Some(m) => (m.rows.clone(), m.side.clone()),
+            None => {
+                let memo = self.item_rows(r, entries, key, needle, finding, current, &arrived, dark, cx);
+                let out = (memo.rows.clone(), memo.side.clone());
+                self.rows_memo = Some(memo);
+                out
+            }
+        };
+        let body = rows.len();
+        let push = |rows: &mut Vec<Value>, side: &mut Vec<bool>, row: Value, agent: bool| {
+            rows.push(row);
+            side.push(agent);
+        };
+        if r.starting && r.state.is_live() {
+            push(&mut rows, &mut side, json!({ "k": "starting", "t": "starting", "label": tf("chat.starting", &[("agent", short_agent(r))]) }), false);
+        }
+        if let Some(reset) = r.limit_reset {
+            push(&mut rows, &mut side, json!({ "k": "limit", "t": "limit", "label": tf("chat.continues_at", &[("time", &cosmo_core::session::limits::clock(reset))]) }), false);
+        }
+        match tail {
+            Some(Tail::Working { label, since }) => push(&mut rows, &mut side, json!({ "k": "working", "t": "working", "label": label, "ago": ago(since) }), false),
+            Some(Tail::TerminalWait) => push(&mut rows, &mut side, json!({ "k": "twait", "t": "twait" }), true),
+            None => {}
+        }
+        space_rows(&mut rows, &side, body);
+        rows
+    }
+
+    /// What the rows of the chat's items show besides the chat itself:
+    /// the session's state and folder, find, folds and unfolded cards,
+    /// arrivals, the theme, Rewind and the drawn diagrams, the language.
+    #[allow(clippy::too_many_arguments)]
+    fn rows_key(&self, r: &RunInfo, chat: (u64, usize, usize), needle: &str, finding: bool, current: Option<usize>, arrived: &[usize], dark: bool) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (&r.id, chat, r.state.key(), r.chat_source == cosmo_core::session::ChatSource::ClaudeTranscript, &r.cwd).hash(&mut h);
+        (needle, finding, current, self.jump.is_some(), dark, arrived).hash(&mut h);
+        self.unfolded.contains(&r.id).hash(&mut h);
+        for set in [&self.open_steps, &self.open_tools, &self.open_msgs] {
+            let mut mine: Vec<usize> = set.iter().filter(|(id, _)| *id == r.id).map(|(_, ix)| *ix).collect();
+            mine.sort_unstable();
+            mine.hash(&mut h);
+        }
+        self.extras.hash_shown(&mut h);
+        t("chat.steps").hash(&mut h);
+        h.finish()
+    }
+
+    /// The rows of the chat's items (see [`Self::chat_rows`]), spaced.
+    #[allow(clippy::too_many_arguments)]
+    fn item_rows(&mut self, r: &RunInfo, entries: &[ChatEntry], key: u64, needle: &str, finding: bool, current: Option<usize>, arrived: &[usize], dark: bool, cx: &mut Context<Self>) -> RowsMemo {
+        self.extras.next_round();
         let vis: Vec<usize> = (0..entries.len()).filter(|&i| !matches!(entries[i].item, ChatItem::Thinking { .. })).collect();
         let unfolded = self.unfolded.contains(&r.id) || finding || self.jump.is_some();
         let hidden = if !unfolded && vis.len() > VISIBLE_STEPS { vis.len() - VISIBLE_STEPS } else { 0 };
@@ -262,10 +365,7 @@ impl AgentsView {
         let live_turn = r.state == RunState::Working;
         let fork_points = chat::fork_points(entries, live_turn);
         let can_rewind = r.chat_source == cosmo_core::session::ChatSource::ClaudeTranscript && !matches!(r.state, RunState::Working | RunState::Waiting | RunState::WaitingOnAgent | RunState::Queued);
-        let now = std::time::Instant::now();
-        let arrived: std::collections::HashSet<usize> = self.chat_new.iter().filter(|((run, _), at)| *run == r.id && now.duration_since(**at) < ARRIVAL).map(|((_, ix), _)| *ix).collect();
-        let arrive = |ix: usize| arrived.contains(&ix);
-        let dark = crate::theme::pal(cx).dark;
+        let arrive = |ix: usize| arrived.binary_search(&ix).is_ok();
         let mut run_end = 0;
         let mut p = hidden;
         while p < vis.len() {
@@ -349,26 +449,8 @@ impl AgentsView {
             }
             p += 1;
         }
-        if r.starting && r.state.is_live() {
-            push(&mut rows, &mut side, json!({ "k": "starting", "t": "starting", "label": tf("chat.starting", &[("agent", short_agent(r))]) }), false);
-        }
-        if let Some(reset) = r.limit_reset {
-            push(&mut rows, &mut side, json!({ "k": "limit", "t": "limit", "label": tf("chat.continues_at", &[("time", &cosmo_core::session::limits::clock(reset))]) }), false);
-        }
-        match tail {
-            Some(Tail::Working { label, since }) => push(&mut rows, &mut side, json!({ "k": "working", "t": "working", "label": label, "ago": ago(since) }), false),
-            Some(Tail::TerminalWait) => push(&mut rows, &mut side, json!({ "k": "twait", "t": "twait" }), true),
-            None => {}
-        }
-        // Spacing and the gutter glyph: 10 px inside a run of agent rows
-        // (the first carries the glyph), 16 px between blocks.
-        for i in 0..rows.len() {
-            let joined = i > 0 && side[i] && side[i - 1];
-            rows[i]["gap"] = json!(if i == 0 { 0 } else if joined { 10 } else { 16 });
-            rows[i]["glyph"] = json!(side[i] && !joined);
-            rows[i]["agentside"] = json!(side[i]);
-        }
-        (rows, row_of)
+        space_rows(&mut rows, &side, 0);
+        RowsMemo { key, rows, side, row_of }
     }
 
     /// A message from the user: its text (a long one folds behind Show
@@ -395,11 +477,18 @@ impl AgentsView {
         match item {
             ChatItem::AgentText { text } => {
                 let mut pieces = Vec::new();
-                for (k, piece) in cm::pieces(text).into_iter().enumerate() {
+                let all = cm::pieces(text);
+                // A block still being written (its fence not closed) is
+                // drawn only once whole: each streamed line would be
+                // another picture to draw.
+                let open_last = cm::ends_in_open_fence(text);
+                let n = all.len();
+                for (k, piece) in all.into_iter().enumerate() {
                     // Inline visuals: a Mermaid block is drawn (its code
                     // shows while it is drawn, and when Cosmo cannot read it).
+                    let whole = !(open_last && k + 1 == n);
                     let picture = match &piece {
-                        Piece::Code { lang, code } if cm::is_mermaid(lang) && needle.is_empty() && !self.diagram_as_code(code) => self.diagram(code, cx).map(|pic| (code.clone(), pic)),
+                        Piece::Code { lang, code } if whole && cm::is_mermaid(lang) && needle.is_empty() && !self.diagram_as_code(code) => self.diagram(code, cx).map(|pic| (code.clone(), pic)),
                         _ => None,
                     };
                     if let Some((code, (_, (w, h)))) = picture {
@@ -431,8 +520,13 @@ impl AgentsView {
             ChatItem::Diff { file, hunks } => {
                 let (lines, added, removed) = session::numbered_lines(hunks);
                 let (dir, name) = split_path(&shown_path(file, &r.cwd));
+                // A card shows the first lines (a new file written whole is
+                // thousands, each a row on every draw); the rest open in the
+                // code viewer.
+                let more = lines.len().saturating_sub(DIFF_CARD_LINES);
                 let lines: Vec<Value> = lines
                     .iter()
+                    .take(DIFF_CARD_LINES)
                     .map(|l| {
                         let k = match l.kind {
                             LineKind::Added => "+",
@@ -443,7 +537,8 @@ impl AgentsView {
                         json!([k, l.new_no.or(l.old_no), l.text])
                     })
                     .collect();
-                set(row, "diff", json!({ "dir": dir, "name": name, "added": added, "removed": removed, "lines": lines }));
+                let more = (more > 0).then(|| json!({ "label": tf("trust.more", &[("n", &more.to_string())]), "open": t("sc.open_file") }));
+                set(row, "diff", json!({ "dir": dir, "name": name, "added": added, "removed": removed, "lines": lines, "more": more }));
             }
             ChatItem::PermissionRequest { tool, detail, .. } => {
                 let command = if chat::is_shell(tool) && !detail.is_empty() { Some(detail.clone()) } else { session::quoted_command(detail) };

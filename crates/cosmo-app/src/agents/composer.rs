@@ -12,6 +12,10 @@ use gpui_kit::*;
 /// Rows a picker shows.
 pub(super) const PICKER_ROWS: usize = 8;
 
+/// How long the `@` files and `/` rows read for a folder are used before a
+/// picker that opens reads them again.
+const LISTS_KEPT: std::time::Duration = std::time::Duration::from_secs(10);
+
 /// The picker open over the composer.
 pub(crate) enum Picker {
     Mention { token: Token, items: Vec<(String, bool)>, sel: usize, loading: bool },
@@ -87,6 +91,12 @@ pub(crate) fn pieces(text: &str) -> Vec<Piece> {
     out
 }
 
+/// Whether `text` ends inside a code fence that is not closed yet (a reply
+/// still being written): its last block is not whole.
+pub(crate) fn ends_in_open_fence(text: &str) -> bool {
+    text.lines().filter(|l| l.trim_start().starts_with("```")).count() % 2 == 1
+}
+
 /// A fenced block Cosmo draws as a diagram (```mermaid fences in
 /// replies).
 pub(crate) fn is_mermaid(lang: &str) -> bool {
@@ -137,22 +147,26 @@ impl AgentsView {
         };
         if let Some(token) = cmp::token_at(&value, cursor, '@') {
             let loading = !self.mention_files.contains_key(&run.cwd);
-            if loading {
+            // Read on first use, and again when the picker opens on a list
+            // read a while ago (that one shows meanwhile).
+            let opening = !matches!(self.picker, Some(Picker::Mention { .. }));
+            let old = self.mention_files.get(&run.cwd).is_some_and(|(at, _)| at.elapsed() > LISTS_KEPT);
+            if loading || (opening && old) {
                 self.load_mentions(run.cwd.clone(), window, cx);
             }
-            let items = self.mention_files.get(&run.cwd).map(|e| cmp::rank_mentions(&token.query, e, PICKER_ROWS)).unwrap_or_default();
+            let items = self.mention_files.get(&run.cwd).map(|(_, e)| cmp::rank_mentions(&token.query, e, PICKER_ROWS)).unwrap_or_default();
             self.picker = Some(Picker::Mention { token, items, sel: 0, loading });
             self.picker_follow += 1;
             return;
         }
         if let Some(token) = cmp::token_at(&value, cursor, '/') {
             let key = (run.agent.id().to_string(), run.cwd.clone());
-            let rows = self
-                .slash_rows
-                .entry(key)
-                .or_insert_with(|| cmp::slash_items(run.agent, &cmp::Places::user(&run.cwd)))
-                .clone();
-            let items = cmp::filter_slash(&rows, &token.query, 40);
+            let opening = !matches!(self.picker, Some(Picker::Slash { .. }));
+            if opening && self.slash_rows.get(&key).is_some_and(|(at, _)| at.elapsed() > LISTS_KEPT) {
+                self.slash_rows.remove(&key);
+            }
+            let rows = &self.slash_rows.entry(key).or_insert_with(|| (std::time::Instant::now(), cmp::slash_items(run.agent, &cmp::Places::user(&run.cwd)))).1;
+            let items = cmp::filter_slash(rows, &token.query, 40);
             self.picker = (!items.is_empty()).then_some(Picker::Slash { token, items, sel: 0 });
             self.picker_follow += 1;
             return;
@@ -160,15 +174,17 @@ impl AgentsView {
         self.picker = None;
     }
 
-    /// The workspace's files for `@`, read off the UI thread.
+    /// The workspace's files for `@`, read off the UI thread. A list read
+    /// before stays until the new one comes.
     fn load_mentions(&mut self, cwd: std::path::PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        self.mention_files.insert(cwd.clone(), Vec::new());
+        // Marked read now: the picker asks no second time meanwhile.
+        self.mention_files.entry(cwd.clone()).or_insert_with(|| (std::time::Instant::now(), Vec::new())).0 = std::time::Instant::now();
         let dir = cwd.clone();
         let job = blocking(cx, move || cmp::mention_entries(&cosmo_core::git::ls_files(&dir)));
         cx.spawn_in(window, async move |this, cx| {
             let entries = job.await.unwrap_or_default();
             let _ = this.update_in(cx, |this, window, cx| {
-                this.mention_files.insert(cwd, entries);
+                this.mention_files.insert(cwd, (std::time::Instant::now(), entries));
                 if matches!(this.picker, Some(Picker::Mention { .. })) {
                     this.update_picker(window, cx);
                 }
@@ -343,6 +359,8 @@ mod tests {
         assert_eq!(got[1], Piece::Code { lang: "bash".into(), code: "cargo test".into() });
         assert_eq!(got[2], Piece::Text("Then look.".into()));
         assert_eq!(pieces("```\nopen")[0], Piece::Code { lang: String::new(), code: "open".into() });
+        assert!(super::ends_in_open_fence("text\n```mermaid\ngraph TD"));
+        assert!(!super::ends_in_open_fence("```mermaid\ngraph TD\n```\nafter"));
         assert_eq!(pieces("plain")[0], Piece::Text("plain".into()));
         assert!(is_long(&"x\n".repeat(20)));
         assert!(!is_long("short"));

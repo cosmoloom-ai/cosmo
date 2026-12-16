@@ -194,7 +194,7 @@ pub(super) fn register(cx: &mut App) {
         let el: Option<AnyElement> = {
             let v = view.read(cx);
             match text(p, "view").as_str() {
-                "terminal" => v.terminals.get(&run).map(|t| t.clone().into_any_element()),
+                "terminal" => v.terminals.get(&run).map(|(_, t)| t.clone().into_any_element()),
                 "code" => v.code.clone().map(|c| c.into_any_element()),
                 "changes" => Some(v.changes.clone().into_any_element()),
                 _ => None,

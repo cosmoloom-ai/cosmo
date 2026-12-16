@@ -49,8 +49,9 @@ use gpui_kit::*;
 use gpui_kit::assets::IconName;
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub enum CodeEvent {
     Close,
@@ -65,6 +66,10 @@ const AUTOSAVE_AFTER: Duration = Duration::from_millis(1000);
 const DISK_POLL: Duration = Duration::from_millis(1500);
 /// Text files larger than this are not opened as text.
 const MAX_TEXT: u64 = 5 * 1024 * 1024;
+/// Listings a save or a git change asks for come at most this often: each
+/// one walks the whole folder and runs git over it, and an autosave (and the
+/// watcher's git change it causes) would otherwise ask for one every second.
+const LIST_EVERY: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mark {
@@ -163,10 +168,13 @@ pub(crate) enum CsvMenu {
     Sort,
 }
 
+/// The table as drawn. Shared (`Rc`): the grid's virtual list keeps the
+/// rows for its frame, and a copy of a whole table per draw would cost as
+/// much as the table is large.
 pub(crate) struct CsvTable {
-    pub rows: Vec<Vec<String>>,
+    pub rows: Rc<Vec<Vec<String>>>,
     pub more: bool,
-    pub order: Vec<usize>,
+    pub order: Rc<Vec<usize>>,
 }
 
 /// An image (or a drawn Mermaid file) and its size at 100 %.
@@ -213,6 +221,9 @@ pub struct CodeViewer {
     /// whenever this moves on).
     note_focus: u64,
     focus_editor: bool,
+    /// The text may differ from the disk: set by every edit without
+    /// looking (comparing would copy the whole text per keystroke); a save
+    /// and a change on disk compare exactly ([`CodeViewer::differs`]).
     dirty: bool,
     saving: bool,
     edit_gen: u64,
@@ -220,8 +231,9 @@ pub struct CodeViewer {
     paused: bool,
     /// The text on disk when it changed under unsaved edits (the banner).
     banner: Option<String>,
-    compare: Option<Vec<DiffLine>>,
-    diff: Vec<DiffLine>,
+    /// Shared with the list that draws them (not copied on every draw).
+    compare: Option<std::rc::Rc<[DiffLine]>>,
+    diff: std::rc::Rc<[DiffLine]>,
     settings: EditorSettings,
     more_menu: bool,
     formatter: Option<FormatterDialog>,
@@ -254,8 +266,11 @@ pub struct CodeViewer {
     nb: Option<(Entity<NotebookView>, Subscription)>,
     nb_text: Option<String>,
     nb_pending: bool,
-    /// A PDF's text per page.
-    pdf: Option<Result<Vec<String>, PdfError>>,
+    /// A PDF's text per page (shared with the pages' list while it draws).
+    pdf: Option<Result<Rc<[String]>, PdfError>>,
+    /// The PDF's pages as a list that lays out only those on screen (a long
+    /// document's every page took a layout each frame).
+    pdf_list: ListState,
     // Tree operations.
     pub(crate) menu: Option<TreeMenu>,
     pub(crate) inline: Option<Inline>,
@@ -277,9 +292,40 @@ pub struct CodeViewer {
     sent: bool,
     pub(crate) focus: FocusHandle,
     pub(crate) git_rev: u64,
+    /// The file list and changes are being read (one listing at a time, so
+    /// an older one never lands over a newer one).
+    lists_loading: bool,
+    /// Asked to list again while a listing ran: list once more after it.
+    lists_again: bool,
+    /// When the last listing ended, and whether a throttled one waits
+    /// ([`CodeViewer::load_lists_soon`]).
+    lists_at: Option<Instant>,
+    lists_pending: bool,
+    /// Serializes the plain save made when leaving a file with the next
+    /// file's read: a file opened again at once is read after it is written.
+    io: Arc<std::sync::Mutex<()>>,
     /// The file alone, without the tree (a tab in `places::tabs`).
     bare: bool,
     _subs: Vec<Subscription>,
+}
+
+/// A plain save (no formatting) made when leaving a file: written off the
+/// UI thread, only if the disk still has the text the editor started from.
+struct PlainSave {
+    file: PathBuf,
+    known: String,
+    bytes: String,
+}
+
+impl PlainSave {
+    fn write(self) {
+        if read_text_at(&self.file).map(|(t, _, _)| t).as_ref() != Some(&self.known) {
+            return;
+        }
+        if let Err(e) = std::fs::write(&self.file, self.bytes) {
+            cosmo_core::store::log_warn(&format!("save {}: {e}", self.file.display()));
+        }
+    }
 }
 
 impl CodeViewer {
@@ -300,12 +346,13 @@ impl CodeViewer {
                 _ => {}
             }),
         ];
-        // The tree follows the disk (the workspace watcher's git domain).
+        // The tree follows the disk (the workspace watcher's git domain),
+        // at most every [`LIST_EVERY`].
         subs.push(cx.observe(&state, |this, state, cx| {
             let rev = state.read(cx).domain(cosmo_core::events::Domain::Git);
             if rev != this.git_rev {
                 this.git_rev = rev;
-                this.load_lists(cx);
+                this.load_lists_soon(cx);
             }
         }));
         let mut this = Self {
@@ -339,7 +386,7 @@ impl CodeViewer {
             paused: false,
             banner: None,
             compare: None,
-            diff: vec![],
+            diff: Vec::new().into(),
             settings,
             more_menu: false,
             formatter: None,
@@ -366,6 +413,7 @@ impl CodeViewer {
             nb_text: None,
             nb_pending: false,
             pdf: None,
+            pdf_list: ListState::new(0, ListAlignment::Top, px(800.)),
             menu: None,
             inline: None,
             inline_n: 0,
@@ -382,6 +430,11 @@ impl CodeViewer {
             sent: false,
             focus: cx.focus_handle(),
             git_rev: 0,
+            lists_loading: false,
+            lists_again: false,
+            lists_at: None,
+            lists_pending: false,
+            io: Default::default(),
             bare: false,
             _subs: subs,
         };
@@ -418,7 +471,14 @@ impl CodeViewer {
         self.sent
     }
 
+    /// List the files and the changes again (off the UI thread). One
+    /// listing runs at a time; asked meanwhile, another follows it.
     pub(crate) fn load_lists(&mut self, cx: &mut Context<Self>) {
+        if self.lists_loading {
+            self.lists_again = true;
+            return;
+        }
+        self.lists_loading = true;
         let (root, since) = (self.root.clone(), self.since.clone());
         let job = blocking(cx, move || {
             let entries = files::list(&root);
@@ -431,13 +491,19 @@ impl CodeViewer {
                     Changed { change: c, added, removed }
                 })
                 .collect();
-            (entries, changed)
+            // The tree is built here too: a large folder's took a frame.
+            let tree = Dir::build(&entries);
+            let paths: Vec<String> = entries.into_iter().filter(|e| !e.dir).map(|e| e.path).collect();
+            (tree, paths, changed)
         });
         cx.spawn(async move |this, cx| {
-            if let Some((entries, changed)) = job.await {
-                let _ = this.update(cx, |this, cx| {
-                    this.tree = Dir::build(&entries);
-                    this.entries = Arc::new(entries.into_iter().filter(|e| !e.dir).map(|e| e.path).collect());
+            let res = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.lists_loading = false;
+                this.lists_at = Some(Instant::now());
+                if let Some((tree, paths, changed)) = res {
+                    this.tree = tree;
+                    this.entries = Arc::new(paths);
                     // Quick Open opened before the files were listed (Ctrl+P from another place).
                     if let Some(q) = this.quick.clone() {
                         let files = this.entries.clone();
@@ -460,9 +526,35 @@ impl CodeViewer {
                             this.open(p, diff, cx);
                         }
                     }
-                    cx.notify();
-                });
-            }
+                }
+                if std::mem::take(&mut this.lists_again) {
+                    this.load_lists(cx);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// List again now, or — within [`LIST_EVERY`] of the last listing —
+    /// once that time is up (after a save, a git change): a change that
+    /// comes in between is never dropped, only folded into one listing.
+    fn load_lists_soon(&mut self, cx: &mut Context<Self>) {
+        let wait = self.lists_at.map(|t| LIST_EVERY.saturating_sub(t.elapsed())).unwrap_or_default();
+        if wait.is_zero() && !self.lists_loading {
+            self.load_lists(cx);
+            return;
+        }
+        if self.lists_pending {
+            return;
+        }
+        self.lists_pending = true;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait.max(Duration::from_millis(200))).await;
+            let _ = this.update(cx, |this, cx| {
+                this.lists_pending = false;
+                this.load_lists_soon(cx);
+            });
         })
         .detach();
     }
@@ -482,9 +574,10 @@ impl CodeViewer {
             self.open_dirs.insert(acc.clone());
         }
         let same = self.path.as_deref() == Some(path.as_str());
+        // Leaving a file saves it first (save on blur), written by the job
+        // below before it reads the next file.
+        let save = if same { None } else { self.plain_save(cx) };
         if !same {
-            // Leaving a file saves it first (save on blur).
-            self.save_now_plain(cx);
             self.sel = None;
             self.banner = None;
             self.compare = None;
@@ -517,7 +610,14 @@ impl CodeViewer {
         let change = self.changed.iter().find(|c| c.change.path == path).map(|c| c.change.clone());
         let kind = self.kind;
         let reload_text = !same || self.doc.is_none();
+        let io = self.io.clone();
         let job = blocking(cx, move || {
+            // Held while writing the file left and reading this one: a
+            // file opened again right away waits for its own save.
+            let _io = io.lock();
+            if let Some(save) = save {
+                save.write();
+            }
             let diff = change.map(|c| git::diff_since(&root, since.as_deref(), &c).unwrap_or_default()).unwrap_or_default();
             let loaded = reload_text.then(|| load(&root, &path, kind));
             (diff, loaded)
@@ -532,7 +632,7 @@ impl CodeViewer {
                         this.take_loaded(doc, content, cx);
                     }
                     this.pending_marks = Some(marks_from(&diff, this.doc.as_ref().map_or(0, |d| d.disk.lines().count())));
-                    this.diff = diff;
+                    this.diff = diff.into();
                     cx.notify();
                 });
             }
@@ -581,7 +681,11 @@ impl CodeViewer {
                 self.sent_shown = None;
             }
             Loaded::Image(img, size) => self.image = Some((img, size)),
-            Loaded::Pdf(pages) => self.pdf = Some(pages),
+            Loaded::Pdf(pages) => {
+                // A new document starts at its first page.
+                self.pdf_list.reset(pages.as_ref().map_or(0, Vec::len));
+                self.pdf = Some(pages.map(Rc::from));
+            }
             Loaded::None => self.apply = Some(Apply { text: String::new(), keep_cursor: false }),
         }
         self.doc = Some(doc);
@@ -616,7 +720,7 @@ impl CodeViewer {
             Some((c, desc)) => viewers::sorted_order(&rows, c, desc),
             None => (0..rows.len()).collect(),
         };
-        self.csv = Some(CsvTable { rows, more, order });
+        self.csv = Some(CsvTable { rows: Rc::new(rows), more, order: Rc::new(order) });
     }
 
     /// Draw a Mermaid file in the background (`.mmd` viewer).
@@ -650,12 +754,21 @@ impl CodeViewer {
 
     // ---- editing and saving ---------------------------------------------------------
 
+    /// Whether the text really differs from the disk now: the exact
+    /// compare (a copy of the whole text), made only where it decides
+    /// something — a save, a change on disk — and never per keystroke.
+    fn differs(&self, cx: &App) -> bool {
+        self.dirty && self.doc.as_ref().is_some_and(|d| self.text(cx) != d.disk)
+    }
+
     fn edited(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = &self.doc else { return };
         if doc.unreadable || doc.large {
             return;
         }
-        self.dirty = self.text(cx) != doc.disk;
+        // An edit may have changed the text (or put it back as it was):
+        // the save that follows compares.
+        self.dirty = true;
         self.edit_gen += 1;
         let g = self.edit_gen;
         cx.spawn(async move |this, cx| {
@@ -685,6 +798,12 @@ impl CodeViewer {
             return;
         }
         let text = self.text(cx);
+        // Edited back to what is on disk: nothing to write.
+        if !manual && text == doc.disk {
+            self.dirty = false;
+            cx.notify();
+            return;
+        }
         let (root, path, known, bom) = (self.root.clone(), doc.path.clone(), doc.disk.clone(), doc.bom);
         // A file keeps its line ending once it has line breaks; one
         // without takes the setting (Auto: the system's).
@@ -765,23 +884,26 @@ impl CodeViewer {
         .detach();
     }
 
-    /// Save synchronously without formatting (leaving a file, dropping the
-    /// viewer), only when nothing changed on disk.
-    fn save_now_plain(&mut self, cx: &mut Context<Self>) {
-        let Some(doc) = &self.doc else { return };
+    /// The save without formatting made when leaving a file: what to
+    /// write, for a job to write off the UI thread (only when nothing
+    /// changed on disk meanwhile, [`PlainSave::write`]). The file is being
+    /// left, so it counts as saved from here on.
+    fn plain_save(&mut self, cx: &App) -> Option<PlainSave> {
+        let doc = self.doc.as_ref()?;
         if !self.dirty || self.paused || doc.unreadable || doc.large {
-            return;
+            return None;
         }
         let text = self.text(cx);
-        if read_text(&self.root, &doc.path).map(|(t, _, _)| t).as_ref() != Some(&doc.disk) {
-            return;
+        if text == doc.disk {
+            self.dirty = false;
+            return None;
         }
         let eol = doc.eol.unwrap_or_else(|| files::default_eol(self.settings.eol, &doc.path));
         let out = files::text_for_save(&text, eol, self.settings.insert_final_newline);
         let bytes = if doc.bom { format!("\u{feff}{out}") } else { out };
-        if std::fs::write(self.root.join(&doc.path), bytes).is_ok() {
-            self.dirty = false;
-        }
+        let save = PlainSave { file: self.root.join(&doc.path), known: doc.disk.clone(), bytes };
+        self.dirty = false;
+        Some(save)
     }
 
     /// Compare the open file with the disk now and then: a clean editor
@@ -812,7 +934,7 @@ impl CodeViewer {
                     if this.saving || this.doc.as_ref().map(|d| &d.path) != this.path.as_ref() || this.doc.as_ref().is_some_and(|d| d.disk == disk) {
                         return;
                     }
-                    if this.dirty {
+                    if this.differs(cx) {
                         this.banner = Some(disk);
                         this.paused = true;
                     } else {
@@ -853,13 +975,16 @@ impl CodeViewer {
         self.compare = None;
     }
 
-    /// The gutter's change marks again (after a save or a reload).
+    /// The gutter's change marks again (after a save or a reload): the open
+    /// file's diff now; the tree's statuses with the next listing, which
+    /// autosaves share ([`CodeViewer::load_lists_soon`]) rather than walk
+    /// the whole folder once each.
     fn refresh_marks(&mut self, cx: &mut Context<Self>) {
         if let Some(p) = self.path.clone() {
             let diff = self.diff_mode;
             self.open(p, diff, cx);
         }
-        self.load_lists(cx);
+        self.load_lists_soon(cx);
     }
 
     fn banner_action(&mut self, action: u8, cx: &mut Context<Self>) {
@@ -867,7 +992,7 @@ impl CodeViewer {
         match action {
             // Compare.
             0 => {
-                self.compare = if self.compare.is_some() { None } else { Some(files::compare(&disk, &self.text(cx))) };
+                self.compare = if self.compare.is_some() { None } else { Some(files::compare(&disk, &self.text(cx)).into()) };
             }
             // Reload from disk.
             1 => self.reload_from_disk(disk, cx),
@@ -1858,13 +1983,13 @@ impl CodeViewer {
                 let desc = op == "sort_desc";
                 self.csv_sort = Some((c, desc));
                 if let Some(t) = self.csv.as_mut() {
-                    t.order = viewers::sorted_order(&t.rows, c, desc);
+                    t.order = Rc::new(viewers::sorted_order(&t.rows, c, desc));
                 }
             }
             "sort_none" => {
                 self.csv_sort = None;
                 if let Some(t) = self.csv.as_mut() {
-                    t.order = (0..t.rows.len()).collect();
+                    t.order = Rc::new((0..t.rows.len()).collect());
                 }
             }
             _ => {}
@@ -1884,7 +2009,7 @@ impl CodeViewer {
             Some((c, d)) => viewers::sorted_order(&rows, c, d),
             None => (0..rows.len()).collect(),
         };
-        self.csv = Some(CsvTable { rows, more: false, order });
+        self.csv = Some(CsvTable { rows: Rc::new(rows), more: false, order: Rc::new(order) });
         self.apply = Some(Apply { text, keep_cursor: true });
         self.edited(cx);
     }
@@ -1986,6 +2111,8 @@ impl CodeViewer {
         let Some(table) = &v.csv else { return div().into_any_element() };
         let cols = table.rows.iter().map(Vec::len).max().unwrap_or(0);
         let w = 160.;
+        // Shared with the virtual list, not copied: a frame takes only the
+        // rows on screen.
         let order = table.order.clone();
         let rows = table.rows.clone();
         let header = rows.first().cloned().unwrap_or_default();
@@ -2322,11 +2449,14 @@ enum Saved {
 /// A text file: LF text, its line ending, whether it had a BOM. `None`:
 /// missing, binary or too large.
 fn read_text(root: &std::path::Path, rel: &str) -> Option<(String, Option<&'static str>, bool)> {
-    let path = root.join(rel);
-    if std::fs::metadata(&path).ok()?.len() > MAX_TEXT {
+    read_text_at(&root.join(rel))
+}
+
+fn read_text_at(path: &std::path::Path) -> Option<(String, Option<&'static str>, bool)> {
+    if std::fs::metadata(path).ok()?.len() > MAX_TEXT {
         return None;
     }
-    let bytes = std::fs::read(&path).ok()?;
+    let bytes = std::fs::read(path).ok()?;
     if bytes.iter().take(8000).any(|b| *b == 0) {
         return None;
     }
@@ -2608,10 +2738,10 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
         let Some(this) = owner(p) else { return Empty.into_any_element() };
         let v = this.read(cx);
         let list = if v.diff_mode {
-            super::chat::diff_list("cv-diffs", &v.diff)
+            super::chat::diff_list_shared("cv-diffs", v.diff.clone())
         } else {
             match &v.compare {
-                Some(d) => super::chat::diff_list("cv-compare", d),
+                Some(d) => super::chat::diff_list_shared("cv-compare", d.clone()),
                 None => Empty.into_any_element(),
             }
         };
@@ -2632,29 +2762,45 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
         None => Empty.into_any_element(),
     });
 
-    // A PDF's text, page by page (`editor::pdf`), each page selectable.
+    // A PDF's text, page by page (`editor::pdf`), each page selectable. A
+    // list of pages of any height that lays out only those on screen.
     crate::jsui::bridge::native(cx, "pdf", |p, _, _, cx| {
         let Some(this) = owner(p) else { return Empty.into_any_element() };
         let pl = pal(cx);
-        let Some(Ok(pages)) = &this.read(cx).pdf else { return Empty.into_any_element() };
-        let mut list = col().w_full().max_w(px(900.)).mx_auto().px(px(24.)).py(px(16.)).gap(px(16.));
-        for (i, text) in pages.iter().enumerate() {
-            list = list.child(
-                col()
-                    .gap(px(8.))
-                    .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(pl.fg4).child(tf("pdf.page", &[("n", &(i + 1).to_string())])))
-                    .child(div().p(px(16.)).rounded(px(8.)).border_1().border_color(pl.sheet_line).bg(pl.sheet).text_size(px(13.)).line_height(px(20.)).text_color(pl.fg).child(selectable(SharedString::from(format!("pdf-page-{i}")), if text.trim().is_empty() { t("pdf.empty_page") } else { text.clone() }, cx))),
-            );
+        let v = this.read(cx);
+        let Some(Ok(pages)) = &v.pdf else { return Empty.into_any_element() };
+        let pages = pages.clone();
+        let state = v.pdf_list.clone();
+        if state.item_count() != pages.len() {
+            state.reset(pages.len());
         }
-        let label = this.read(cx).path.clone();
+        let label = v.path.clone();
+        let pages_list = list(state.clone(), move |i, _window, cx| {
+            let pl = pal(cx);
+            let text = &pages[i];
+            // 16 px above the first page and under each one (between pages).
+            let page = col()
+                .w_full()
+                .max_w(px(900.))
+                .mx_auto()
+                .px(px(24.))
+                .pt(px(if i == 0 { 16. } else { 0. }))
+                .pb(px(16.))
+                .gap(px(8.))
+                .child(div().text_size(px(11.)).font_weight(FontWeight::SEMIBOLD).text_color(pl.fg4).child(tf("pdf.page", &[("n", &(i + 1).to_string())])))
+                .child(div().p(px(16.)).rounded(px(8.)).border_1().border_color(pl.sheet_line).bg(pl.sheet).text_size(px(13.)).line_height(px(20.)).text_color(pl.fg).child(selectable(SharedString::from(format!("pdf-page-{i}")), if text.trim().is_empty() { t("pdf.empty_page") } else { text.clone() }, cx)));
+            div().w_full().child(page).into_any_element()
+        })
+        .size_full();
         div()
             .id("pdf-pages")
+            .relative()
             .size_full()
             .min_h_0()
-            .overflow_y_scrollbar()
             .bg(pl.bg_sunk)
             .on_mouse_down(MouseButton::Right, move |ev, window, cx| crate::ui::context_menu::selection_menu(ev.position, label.clone(), window, cx))
-            .child(list)
+            .child(pages_list)
+            .vertical_scrollbar(&state)
             .into_any_element()
     });
 

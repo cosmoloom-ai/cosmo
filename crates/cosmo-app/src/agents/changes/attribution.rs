@@ -8,25 +8,56 @@ use super::ChangesPanel;
 use crate::ui::*;
 use cosmo_core::attribution::{AgentLines, export_json};
 use cosmo_core::git::{self, FileChange};
+use cosmo_core::session::ChatEntry;
 use gpui_kit::*;
+use std::sync::Arc;
 
 impl ChangesPanel {
-    /// What the sessions working in this checkout wrote (their chats' edits).
+    /// What the sessions working in this checkout wrote (their chats'
+    /// edits). Read again only when one of those chats moved; the chats
+    /// come from core (the app's cache keeps only the few chats looked at
+    /// lately, and every session of the checkout would push the others
+    /// out), and their edits are gathered off the UI thread.
     pub(super) fn refresh_ai(&mut self, cx: &mut Context<Self>) {
         let Some(cwd) = self.cwd.clone() else {
-            self.ai = AgentLines::default();
+            self.ai_gen += 1;
+            if !self.ai.is_empty() {
+                self.ai = AgentLines::default();
+                self.ai_rev += 1;
+            }
+            self.ai_from.clear();
             return;
         };
-        self.ai = self.state.update(cx, |s, _| {
-            let runs: Vec<(String, String)> = s.runs.iter().filter(|r| git::same_path(&r.cwd, &cwd) || r.cwd.starts_with(&cwd)).map(|r| (r.id.clone(), r.agent.label().to_string())).collect();
+        let s = self.state.read(cx);
+        let Some(o) = s.orch.as_ref() else { return };
+        let runs: Vec<(String, u64)> = s.runs.iter().filter(|r| git::same_path(&r.cwd, &cwd) || r.cwd.starts_with(&cwd)).map(|r| (r.id.clone(), o.chat_revision(&r.id))).collect();
+        if runs == self.ai_from {
+            return;
+        }
+        let chats: Vec<(String, Arc<[ChatEntry]>)> = runs.iter().filter_map(|(id, _)| Some((s.run(id)?.agent.label().to_string(), o.chat(id)?.entries))).collect();
+        self.ai_from = runs;
+        self.ai_gen += 1;
+        let job = blocking(cx, move || {
             let mut lines = AgentLines::default();
-            for (id, agent) in runs {
-                if let Some(chat) = s.chat(&id) {
-                    lines.add_chat(&cwd, &agent, &chat.entries);
-                }
+            for (agent, entries) in &chats {
+                lines.add_chat(&cwd, agent, entries);
             }
             lines
         });
+        // A later refresh (or another checkout) wins over this one.
+        let round = self.ai_gen;
+        cx.spawn(async move |this, cx| {
+            if let Some(lines) = job.await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.ai_gen == round && this.ai != lines {
+                        this.ai = lines;
+                        this.ai_rev += 1;
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     /// The agent of each line of the diff on screen.

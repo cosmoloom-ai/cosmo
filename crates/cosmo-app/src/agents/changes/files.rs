@@ -10,6 +10,12 @@ use super::{ChangesPanel, status_letter};
 use crate::ui::*;
 use cosmo_core::git_ops;
 use gpui_kit::*;
+use std::collections::{HashMap, HashSet};
+
+/// Rows a section lists at most; the rest are counted in an "and N more"
+/// row. Each row is a script element, and a checkout with thousands of
+/// untracked files (a build folder not ignored) made every draw slow.
+pub(super) const SECTION_ROWS: usize = 500;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Area {
@@ -39,7 +45,12 @@ pub(super) fn file_of(path: &str) -> &str {
 impl ChangesPanel {
     /// The sections with their rows (empty sections left out).
     pub(super) fn sections(&self) -> Vec<(Area, Vec<Row>)> {
-        let count = |p: &str| self.files.iter().find(|f| f.change.path == p).map(|f| (f.added, f.removed)).unwrap_or((0, 0));
+        // Indexed once: a checkout with thousands of untracked files made
+        // a search of every file per status row (and the reverse for
+        // Committed) on every draw.
+        let counts: HashMap<&str, (u32, u32)> = self.files.iter().map(|f| (f.change.path.as_str(), (f.added, f.removed))).collect();
+        let in_status: HashSet<&str> = self.status.iter().map(|c| c.path.as_str()).collect();
+        let count = |p: &str| counts.get(p).copied().unwrap_or((0, 0));
         let mut conflict = Vec::new();
         let mut staged = Vec::new();
         let mut unstaged = Vec::new();
@@ -67,7 +78,7 @@ impl ChangesPanel {
         }
         // Committed on the branch (since its point, or the compared ref) and not changed since.
         let committed: Vec<Row> = if self.since.is_some() || self.compare.is_some() {
-            self.files.iter().filter(|f| !self.status.iter().any(|c| c.path == f.change.path)).map(|f| Row { path: f.change.path.clone(), letter: status_letter(&f.change), added: f.added, removed: f.removed }).collect()
+            self.files.iter().filter(|f| !in_status.contains(f.change.path.as_str())).map(|f| Row { path: f.change.path.clone(), letter: status_letter(&f.change), added: f.added, removed: f.removed }).collect()
         } else {
             vec![]
         };
@@ -100,14 +111,15 @@ impl ChangesPanel {
 
     /// Next (or previous) change (F7 / Shift+F7).
     pub(super) fn jump_change(&mut self, back: bool, cx: &mut Context<Self>) {
-        let rows = self.note_rows();
-        let starts = diffview::render(&self.diff, self.opts, Some(&diffview::Notes { notes: &rows, on_line: None, ai: &[] }), cx).changes;
+        // The rows as drawn (laid out once, no elements built here).
+        let drawn = self.drawn_diff();
+        let starts = &drawn.laid.changes;
         if starts.is_empty() {
             return;
         }
         let n = starts.len();
         self.change_ix = if back { (self.change_ix + n - 1) % n } else { (self.change_ix + 1) % n };
-        self.diff_scroll.scroll_to_item(starts[self.change_ix]);
+        self.diff_list.scroll_to_reveal_item(starts[self.change_ix]);
         cx.notify();
     }
 

@@ -579,14 +579,25 @@ fn out(cwd: &Path, args: &[&str]) -> String {
     git(cwd, args).unwrap_or_default()
 }
 
+/// Untracked files whose lines [`numstat`] counts (the first this many),
+/// and the largest one it reads. Each is read whole on every reload of
+/// the Changes panel, and a checkout with a build or vendor folder that is
+/// not ignored has thousands of untracked files, some large: past these
+/// limits a file counts 0 lines rather than stall the reload.
+const UNTRACKED_COUNTED: usize = 1000;
+const UNTRACKED_MAX_BYTES: u64 = 1 << 20;
+
 /// Lines added / removed per file since `since` (a revision), or against
-/// HEAD when None. Untracked files count all their lines as added.
+/// HEAD when None. Untracked files count all their lines as added (within
+/// [`UNTRACKED_COUNTED`] and [`UNTRACKED_MAX_BYTES`]; others count 0).
 pub fn numstat(path: &Path, since: Option<&str>) -> HashMap<String, (u32, u32)> {
     let rev = since.unwrap_or("HEAD");
     let mut counts: HashMap<String, (u32, u32)> = out(path, &["diff", "--numstat", rev]).lines().filter_map(parse_numstat).map(|(p, a, r)| (p, (a, r))).collect();
     if let Ok(status) = status(path) {
-        for c in status.into_iter().filter(|c| c.code == "??") {
-            let n = std::fs::read_to_string(path.join(&c.path)).map(|s| s.lines().count() as u32).unwrap_or(0);
+        for (i, c) in status.into_iter().filter(|c| c.code == "??").enumerate() {
+            let file = path.join(&c.path);
+            let small = i < UNTRACKED_COUNTED && std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= UNTRACKED_MAX_BYTES);
+            let n = if small { std::fs::read_to_string(&file).map(|s| s.lines().count() as u32).unwrap_or(0) } else { 0 };
             counts.insert(c.path, (n, 0));
         }
     }

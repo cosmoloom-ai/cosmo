@@ -33,6 +33,7 @@ use cosmo_core::git_ops::{self, LineTotals};
 use diffview::{DiffOpts, ImageMode, ImagePair};
 use gpui_kit::*;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 pub enum ChangesEvent {
@@ -82,7 +83,19 @@ pub struct ChangesPanel {
     /// The branch's +/− against its merge base with the Code breakdown.
     totals: Option<LineTotals>,
     selected: Option<String>,
-    diff: Vec<DiffLine>,
+    /// Shared with the diff as drawn ([`natives::DrawnDiff`]), which is
+    /// made again only when this (or what it is drawn with) changes.
+    diff: Rc<[DiffLine]>,
+    /// The selected file's diff laid out for drawing, and the list that
+    /// draws only its rows on screen.
+    drawn: Option<Rc<natives::DrawnDiff>>,
+    diff_list: ListState,
+    /// Counts the diffs asked for (a file picked): only the latest is shown.
+    select_n: u64,
+    /// Move when the review notes or the AI attribution are read again
+    /// (the drawn diff shows them).
+    notes_rev: u64,
+    ai_rev: u64,
     image: Option<ImagePair>,
     image_mode: ImageMode,
     image_amount: f32,
@@ -96,7 +109,6 @@ pub struct ChangesPanel {
     compare: Option<String>,
     compare_refs: Vec<String>,
     compare_menu: bool,
-    diff_scroll: ScrollHandle,
     change_ix: usize,
     focus: FocusHandle,
     ask: Option<Ask>,
@@ -113,6 +125,8 @@ pub struct ChangesPanel {
     loading: bool,
     loaded_at: Option<Instant>,
     rev: (u64, u64, u64),
+    /// What the panel shows moved since it was drawn: the next draw reloads.
+    stale: bool,
     /// A reload is scheduled (changes came in while throttled or loading).
     pending: bool,
     /// Asked to reload while a load ran: load again when it ends.
@@ -124,6 +138,10 @@ pub struct ChangesPanel {
     conflicts: Option<conflicts::Review>,
     /// Lines agents wrote here (AI attribution, see [`attribution`]).
     ai: cosmo_core::attribution::AgentLines,
+    /// The chats `ai` was gathered from: (run, chat revision) each.
+    ai_from: Vec<(String, u64)>,
+    /// Counts the gatherings started: only the latest one's result is kept.
+    ai_gen: u64,
     /// A multi-repo task folder's members (unified Source Control).
     members: Option<members::Members>,
     _subs: Vec<Subscription>,
@@ -159,13 +177,16 @@ fn image_pair(b: ImageBytes) -> ImagePair {
 impl ChangesPanel {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         // Agents edit worktrees outside the watched repository: reload when
-        // git, the chat (tool calls, diffs) or the runs move, at most every 2 s.
+        // git, the chats of this checkout's sessions (tool calls, diffs) or
+        // the runs move, at most every 2 s, and only while the panel is
+        // drawn (`render` reloads a stale one): each session view has a
+        // panel, and hidden ones reloaded git on every agent's keystroke.
         let sub = cx.observe(&state, |this, state, cx| {
-            let s = state.read(cx);
-            let rev = (s.domain(Domain::Git), s.domain(Domain::Chat), s.domain(Domain::Runs));
+            let rev = this.sources_rev(state.read(cx));
             if rev != this.rev {
                 this.rev = rev;
-                this.reload_soon(cx);
+                this.stale = true;
+                cx.notify();
             }
         });
         let _ = window;
@@ -190,7 +211,12 @@ impl ChangesPanel {
             status: vec![],
             totals: None,
             selected: None,
-            diff: vec![],
+            diff: Vec::new().into(),
+            drawn: None,
+            diff_list: ListState::new(0, ListAlignment::Top, px(400.)),
+            select_n: 0,
+            notes_rev: 0,
+            ai_rev: 0,
             image: None,
             image_mode: ImageMode::default(),
             image_amount: 0.5,
@@ -201,7 +227,6 @@ impl ChangesPanel {
             compare: None,
             compare_refs: vec![],
             compare_menu: false,
-            diff_scroll: ScrollHandle::new(),
             change_ix: 0,
             focus: cx.focus_handle(),
             ask: None,
@@ -214,11 +239,14 @@ impl ChangesPanel {
             loading: false,
             loaded_at: None,
             rev: (0, 0, 0),
+            stale: false,
             pending: false,
             again: false,
             wide: false,
             conflicts: None,
             ai: Default::default(),
+            ai_from: vec![],
+            ai_gen: 0,
             members: None,
             _subs: vec![sub],
         };
@@ -236,7 +264,7 @@ impl ChangesPanel {
         self.files.clear();
         self.status.clear();
         self.totals = None;
-        self.diff.clear();
+        self.diff = Vec::new().into();
         self.image = None;
         self.selected = None;
         self.since = None;
@@ -245,9 +273,14 @@ impl ChangesPanel {
         self.ctx = None;
         self.ask = None;
         self.notes.clear();
+        self.notes_rev += 1;
         self.note_draft = None;
         self.conflicts = None;
         self.ai = Default::default();
+        self.ai_rev += 1;
+        // A gathering still running for the checkout left is dropped.
+        self.ai_from.clear();
+        self.ai_gen += 1;
         self.scm.reset();
         self.pr.reset();
     }
@@ -264,6 +297,20 @@ impl ChangesPanel {
         self.forget();
         self.enter_task_folder(cx);
         self.reload(cx);
+    }
+
+    /// What a reload follows: git, the chats of the sessions working in this
+    /// checkout (not every chat: another session's reply is not a change
+    /// here) and the runs.
+    fn sources_rev(&self, s: &AppState) -> (u64, u64, u64) {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        if let (Some(cwd), Some(o)) = (&self.cwd, s.orch.as_ref()) {
+            for r in s.runs.iter().filter(|r| git::same_path(&r.cwd, cwd) || r.cwd.starts_with(cwd)) {
+                (&r.id, o.chat_revision(&r.id)).hash(&mut h);
+            }
+        }
+        (s.domain(Domain::Git), h.finish(), s.domain(Domain::Runs))
     }
 
     /// Reload now, or — within 2 s of the last load — once those 2 s are
@@ -330,6 +377,7 @@ impl ChangesPanel {
         let compare = self.compare.clone();
         let repo = root.clone().unwrap_or_else(|| cwd.clone());
         let keep = self.selected.clone();
+        let pick = keep.clone();
         let context = self.opts.context();
         let job = blocking(cx, move || {
             if !cwd.join(".git").exists() {
@@ -355,7 +403,7 @@ impl ChangesPanel {
                 })
                 .collect();
             let status: Vec<FileChange> = git::status(&cwd).unwrap_or_default().into_iter().filter(|c| !git::is_cosmo_state(&c.path)).collect();
-            let sel = keep.filter(|k| files.iter().any(|f| &f.change.path == k) || status.iter().any(|c| &c.path == k)).or_else(|| status.first().map(|c| c.path.clone())).or_else(|| files.first().map(|f| f.change.path.clone()));
+            let sel = pick.filter(|k| files.iter().any(|f| &f.change.path == k) || status.iter().any(|c| &c.path == k)).or_else(|| status.first().map(|c| c.path.clone())).or_else(|| files.first().map(|f| f.change.path.clone()));
             let change = sel.as_ref().and_then(|s| files.iter().map(|f| &f.change).chain(status.iter()).find(|c| &c.path == s)).cloned();
             let diff = change.as_ref().map(|c| git::diff_since_ctx(&cwd, measure.as_deref(), c, context).unwrap_or_default()).unwrap_or_default();
             let image = change.as_ref().and_then(|c| image_bytes(&cwd, measure.as_deref(), c));
@@ -379,12 +427,18 @@ impl ChangesPanel {
                     this.since_known = true;
                     this.files = files;
                     this.status = status;
-                    if this.selected != sel {
-                        this.change_ix = 0;
+                    // A file clicked while this load ran keeps its place
+                    // (its own diff is on the way); the load's pick is older.
+                    if this.selected == keep {
+                        if this.selected != sel {
+                            this.change_ix = 0;
+                        }
+                        this.selected = sel;
+                        this.diff = diff.into();
+                        this.image = image.map(image_pair);
+                        // An older pick's diff still on the way is not shown.
+                        this.select_n += 1;
                     }
-                    this.selected = sel;
-                    this.diff = diff;
-                    this.image = image.map(image_pair);
                     this.totals = totals;
                     this.scm.branch = Some(branch);
                     // The pull request is looked up when the branch is new to the panel.
@@ -414,10 +468,13 @@ impl ChangesPanel {
     pub(super) fn select(&mut self, path: String, cx: &mut Context<Self>) {
         let Some(cwd) = self.cwd.clone() else { return };
         let Some(change) = self.change_of(&path) else { return };
-        self.selected = Some(path);
+        self.selected = Some(path.clone());
         self.change_ix = 0;
+        self.select_n += 1;
+        let n = self.select_n;
         let since = self.measure();
         let context = self.opts.context();
+        let for_cwd = cwd.clone();
         let job = blocking(cx, move || {
             let diff = git::diff_since_ctx(&cwd, since.as_deref(), &change, context).unwrap_or_default();
             (diff, image_bytes(&cwd, since.as_deref(), &change))
@@ -425,7 +482,12 @@ impl ChangesPanel {
         cx.spawn(async move |this, cx| {
             if let Some((diff, image)) = job.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.diff = diff;
+                    // Another file (or checkout) picked meanwhile, or a newer
+                    // diff of this one came: this one is not shown.
+                    if this.select_n != n || this.selected.as_deref() != Some(path.as_str()) || this.cwd.as_ref() != Some(&for_cwd) {
+                        return;
+                    }
+                    this.diff = diff.into();
                     this.image = image.map(image_pair);
                     cx.notify();
                 });
@@ -445,9 +507,13 @@ impl ChangesPanel {
 
 impl Render for ChangesPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // Changes came in while the panel was hidden (or since its last draw).
+        if std::mem::take(&mut self.stale) {
+            cx.defer_in(window, |this, _, cx| this.reload_soon(cx));
+        }
         let props = jsui::prof::time("changes.model", || self.model(window, cx));
         let me = cx.entity().downgrade();
-        let surface = jsui::surface("changes", ("changes-surface", self.p as usize)).props(props).on("op", move |p, window, cx| match serde_json::from_value::<ops::Op>(p) {
+        let surface = jsui::surface("changes", ("changes-surface", self.p as usize)).props_value(props).on("op", move |p, window, cx| match serde_json::from_value::<ops::Op>(p) {
             Ok(op) => {
                 let _ = me.update(cx, |this, cx| this.op(op, window, cx));
             }

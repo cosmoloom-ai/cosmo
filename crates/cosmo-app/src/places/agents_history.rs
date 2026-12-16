@@ -52,6 +52,9 @@ pub struct HistoryView {
     sessions: Option<Vec<SessionSummary>>,
     hits: Option<Vec<SearchHit>>,
     searching: bool,
+    /// Counts the searches started and the changes that make a running
+    /// one's hits stale (the query, the scope): only the latest is shown.
+    search_n: u64,
     inside: bool,
     scope: Scope,
     agent: Option<HistoryAgent>,
@@ -128,7 +131,7 @@ impl HistoryView {
                 bridge::watch(cx, "history", &this);
             }
         });
-        let mut this = Self { state, query: String::new(), sessions: None, hits: None, searching: false, inside: false, scope: Scope::Workspace, agent: None, open: None };
+        let mut this = Self { state, query: String::new(), sessions: None, hits: None, searching: false, search_n: 0, inside: false, scope: Scope::Workspace, agent: None, open: None };
         this.reload(cx);
         this
     }
@@ -152,20 +155,33 @@ impl HistoryView {
         }
     }
 
+    /// The hits shown are no longer the query's: drop them, and any search
+    /// still running.
+    fn clear_hits(&mut self) {
+        self.hits = None;
+        self.searching = false;
+        self.search_n += 1;
+    }
+
     /// Full-text search inside the sessions (Enter, with the switch on).
     fn run_search(&mut self, cx: &mut Context<Self>) {
+        self.clear_hits();
         let q = self.query.trim().to_string();
         if q.is_empty() {
-            self.hits = None;
             cx.notify();
             return;
         }
         let opts = SearchOptions { agent: self.agent, folder: self.folder(cx), limit: 100, ..Default::default() };
         self.searching = true;
+        let n = self.search_n;
         let job = blocking(cx, move || history::search(&Roots::user(), &q, &opts));
         cx.spawn(async move |this, cx| {
             let hits = job.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
+                // A slower, older search does not replace a newer one's hits.
+                if this.search_n != n {
+                    return;
+                }
                 this.hits = Some(hits);
                 this.searching = false;
                 cx.notify();
@@ -233,7 +249,8 @@ impl HistoryView {
     fn snapshot(&self, cx: &App) -> HistorySnap {
         let q = self.query.trim().to_string();
         let folder = self.folder(cx);
-        let all = self.sessions.clone().unwrap_or_default();
+        // Read in place: the list is up to `HISTORY_LIMIT` sessions.
+        let all: &[SessionSummary] = self.sessions.as_deref().unwrap_or_default();
         let in_scope: Vec<&SessionSummary> = all.iter().filter(|s| folder.as_ref().is_none_or(|f| s.inside(f)) && self.agent.is_none_or(|a| s.agent == Some(a))).collect();
         let shown: Vec<&SessionSummary> = in_scope.iter().copied().filter(|s| q.is_empty() || self.inside || s.matches(&q)).collect();
         let hits = self.hits.as_ref().filter(|_| self.inside);
@@ -266,7 +283,7 @@ impl Render for HistoryView {
         jsui::surface("history", "history")
             .on("query", on(&me, |this, p: Query, _, cx| {
                 this.query = p.text;
-                this.hits = None;
+                this.clear_hits();
                 cx.notify();
             }))
             .on("search", on(&me, |this, _: Value, _, cx| {
@@ -276,18 +293,18 @@ impl Render for HistoryView {
             }))
             .on("inside", on(&me, |this, _: Value, _, cx| {
                 this.inside = !this.inside;
-                this.hits = None;
+                this.clear_hits();
                 cx.notify();
             }))
             .on("reload", on(&me, |this, _: Value, _, cx| this.reload(cx)))
             .on("scope", on(&me, |this, p: All, _, cx| {
                 this.scope = if p.all { Scope::All } else { Scope::Workspace };
-                this.hits = None;
+                this.clear_hits();
                 cx.notify();
             }))
             .on("agent", on(&me, |this, p: AgentArg, _, cx| {
                 this.agent = p.agent.as_deref().and_then(HistoryAgent::parse);
-                this.hits = None;
+                this.clear_hits();
                 cx.notify();
             }))
             .on("toggle", on(&me, |this, p: PathArg, _, cx| {

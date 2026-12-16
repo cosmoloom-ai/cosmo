@@ -15,6 +15,7 @@ impl ChangesPanel {
     pub(super) fn load_notes(&mut self, cx: &mut Context<Self>) {
         let (Some(cwd), Some(ws)) = (self.cwd.clone(), self.state.read(cx).ws.clone()) else { return };
         self.notes = review_notes::list(&ws.store, &cwd);
+        self.notes_rev += 1;
     }
 
     pub(super) fn with_notes(&mut self, cx: &mut Context<Self>, f: impl FnOnce(&cosmo_core::store::Store, &std::path::Path) -> anyhow::Result<()>) {
@@ -63,7 +64,7 @@ impl ChangesPanel {
         let Some(sel) = self.selected.as_deref() else { return vec![] };
         let max = self.diff.iter().filter_map(|l| l.new_no).max().unwrap_or(0) as usize;
         let mut text: Vec<&str> = vec![""; max];
-        for l in &self.diff {
+        for l in self.diff.iter() {
             if let Some(n) = l.new_no.filter(|n| *n >= 1) {
                 text[n as usize - 1] = l.text.as_str();
             }
