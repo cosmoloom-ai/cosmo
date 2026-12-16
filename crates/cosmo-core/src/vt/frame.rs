@@ -2,13 +2,15 @@
 //! date, its rows and cells are read as [`Raw`] values (all the FFI is
 //! here), and each is then painted into a [`Cell`] by a pure function that
 //! applies reverse video, the selection, the image placeholder rule and the
-//! minimum-contrast net.
+//! minimum-contrast net. Only the rows the render state calls dirty are
+//! read again: a clean row is the last frame's row, shared ([`Row`]).
 
 use super::color::{FAINT_OPACITY, Rgb, is_graphics, legible};
 use super::ffi::{expect_ok, fetch, ptr_mut, sized};
 use super::search::SearchSpan;
 use super::{Scrollbar, Vt};
 use ghostty_sys::*;
+use std::sync::Arc;
 
 /// One cell as it should be drawn: colours resolved (reverse video and the
 /// selection applied), text empty for blanks and for a wide character's tail.
@@ -57,11 +59,16 @@ pub struct Cursor {
     pub color: Rgb,
 }
 
+/// One viewport row's cells. A row the terminal left alone since the last
+/// frame is the same shared row as then (`Arc::ptr_eq`), so a view can
+/// keep what it made of it.
+pub type Row = Arc<[Cell]>;
+
 /// What to draw: the viewport's rows.
 #[derive(Clone, Debug, Default)]
 pub struct Frame {
     pub cols: u16,
-    pub rows: Vec<Vec<Cell>>,
+    pub rows: Vec<Row>,
     /// The cursor when it shows on the viewport.
     pub cursor: Option<Cursor>,
     /// The cursor's cell even when the program hides it (agents draw their
@@ -87,7 +94,7 @@ impl Frame {
             .map(|row| {
                 let mut line = String::with_capacity(row.len());
                 let mut after_wide = false;
-                for cell in row {
+                for cell in row.iter() {
                     // The empty cell after a wide character belongs to it.
                     let tail = after_wide && cell.text.is_empty();
                     after_wide = cell.wide;
@@ -149,6 +156,24 @@ pub(super) struct Pen<'a> {
     pub palette: &'a [GhosttyColorRgb; 256],
     pub selection: Rgb,
     pub minimum_contrast: f32,
+}
+
+/// Everything a painted row depends on besides its cells: the pen and the
+/// row's width. Rows painted with another are never reused.
+#[derive(Clone, Debug, PartialEq)]
+struct PenKey {
+    fg: Rgb,
+    bg: Rgb,
+    palette: [Rgb; 256],
+    selection: Rgb,
+    minimum_contrast: f32,
+    width: usize,
+}
+
+impl PenKey {
+    fn of(pen: &Pen, width: usize) -> PenKey {
+        PenKey { fg: pen.fg, bg: pen.bg, palette: pen.palette.map(Rgb::from), selection: pen.selection, minimum_contrast: pen.minimum_contrast, width }
+    }
 }
 
 /// Kitty's Unicode image placeholder: the cell shows part of an image,
@@ -239,6 +264,10 @@ pub(super) struct Renderer {
     cells: GhosttyRenderStateRowCells,
     /// Scratch space for a cell's UTF-8 text.
     utf8: Vec<u8>,
+    /// The last frame's rows and what they were painted with: a row the
+    /// render state calls clean since then is taken from here.
+    painted: Vec<Row>,
+    painted_with: Option<PenKey>,
 }
 
 impl Renderer {
@@ -250,7 +279,7 @@ impl Renderer {
             expect_ok(ghostty_render_state_row_iterator_new(null, &mut rows), "row iterator");
             expect_ok(ghostty_render_state_row_cells_new(null, &mut cells), "row cells");
         }
-        Renderer { state, rows, cells, utf8: vec![0; 64] }
+        Renderer { state, rows, cells, utf8: vec![0; 64], painted: Vec::new(), painted_with: None }
     }
 
     /// # Safety
@@ -311,24 +340,48 @@ impl Renderer {
         raw
     }
 
-    /// Every viewport row, read.
-    fn read_rows(&mut self, width: usize) -> Vec<Vec<Raw>> {
-        let mut out = Vec::new();
+    /// Every viewport row, painted with `pen`. A row the render state
+    /// calls clean (since the last frame) is the last frame's row again,
+    /// unless the pen or the grid's width changed meanwhile; a full redraw
+    /// (a scroll, a resize, a new selection, colours) reads every row.
+    fn rows(&mut self, pen: &Pen, width: usize) -> Vec<Row> {
+        let key = PenKey::of(pen, width);
+        let count = fetch(0u16, |p| unsafe { ghostty_render_state_get(self.state, GHOSTTY_RENDER_STATE_DATA_ROWS, p) }).unwrap_or(0) as usize;
+        let partial = fetch(GHOSTTY_RENDER_STATE_DIRTY_FULL, |p| unsafe { ghostty_render_state_get(self.state, GHOSTTY_RENDER_STATE_DATA_DIRTY, p) }).is_some_and(|d| d != GHOSTTY_RENDER_STATE_DIRTY_FULL);
+        let reuse = partial && self.painted_with.as_ref() == Some(&key) && self.painted.len() == count;
+        let mut out = Vec::with_capacity(count);
         unsafe {
             if ghostty_render_state_get(self.state, GHOSTTY_RENDER_STATE_DATA_ROW_ITERATOR, ptr_mut(&mut self.rows)) != GHOSTTY_SUCCESS {
+                self.painted.clear();
+                self.painted_with = None;
                 return out;
             }
             while ghostty_render_state_row_iterator_next(self.rows) {
+                let clean = reuse && fetch(true, |p| ghostty_render_state_row_get(self.rows, GHOSTTY_RENDER_STATE_ROW_DATA_DIRTY, p)) == Some(false);
+                if clean && let Some(row) = self.painted.get(out.len()) {
+                    out.push(row.clone());
+                    continue;
+                }
                 let mut row = Vec::with_capacity(width);
                 if ghostty_render_state_row_get(self.rows, GHOSTTY_RENDER_STATE_ROW_DATA_CELLS, ptr_mut(&mut self.cells)) == GHOSTTY_SUCCESS {
                     while ghostty_render_state_row_cells_next(self.cells) {
-                        row.push(self.read_cell());
+                        row.push(paint(&self.read_cell(), pen));
                     }
                 }
-                out.push(row);
+                out.push(Row::from(row));
             }
         }
+        self.painted.clone_from(&out);
+        self.painted_with = Some(key);
         out
+    }
+
+    /// Forget the painted rows: the next frame reads every row (tests
+    /// compare a frame with one read whole).
+    #[cfg(test)]
+    pub(super) fn forget_rows(&mut self) {
+        self.painted.clear();
+        self.painted_with = None;
     }
 
     /// The cursor if it shows, and its cell whenever it is on the viewport.
@@ -372,7 +425,7 @@ impl Vt {
         }
         let colors = fetch(sized!(GhosttyRenderStateColors), |p| unsafe { ghostty_render_state_get(renderer.state, GHOSTTY_RENDER_STATE_DATA_COLORS, p) }).unwrap_or_default();
         let pen = Pen { fg: colors.foreground.into(), bg: colors.background.into(), palette: &colors.palette, selection: self.theme.selection_bg, minimum_contrast: self.theme.minimum_contrast };
-        let rows = renderer.read_rows(self.cols as usize).iter().map(|row| row.iter().map(|raw| paint(raw, &pen)).collect()).collect();
+        let rows = renderer.rows(&pen, self.cols as usize);
         let cursor_color = if colors.cursor_has_value { colors.cursor.into() } else { self.theme.cursor };
         let (cursor, cursor_cell) = renderer.read_cursor(cursor_color);
         unsafe { ghostty_render_state_clean(renderer.state) };
@@ -438,7 +491,7 @@ mod tests {
     #[test]
     fn wide_tails_are_not_doubled_in_text_rows() {
         let cell = |t: &str, wide: bool| Cell { text: t.into(), wide, ..Cell::default() };
-        let frame = Frame { rows: vec![vec![cell("a", false), cell("界", true), cell("", false), cell("", false), cell("b", false), cell(" ", false)]], ..Frame::default() };
+        let frame = Frame { rows: vec![Row::from([cell("a", false), cell("界", true), cell("", false), cell("", false), cell("b", false), cell(" ", false)])], ..Frame::default() };
         assert_eq!(frame.text_rows(), ["a界 b"]);
     }
 }

@@ -74,6 +74,33 @@ fn temp_dir() -> std::path::PathBuf {
     dir
 }
 
+/// A session's history shrinks in the core once nobody touches it, and
+/// comes back whole to a window that attaches.
+#[test]
+fn quiet_history_is_compressed_and_reads_back_whole() {
+    let dir = temp_dir();
+    let core = server::spawn_in_thread(&dir).unwrap();
+    let client = Client::connect(&dir).unwrap();
+    let screen = Arc::new(Screen::default());
+    let (program, args) = shell();
+    client.spawn("long", &program, &args, &dir, &[], 100, 30, Value::Null, screen.clone()).unwrap();
+    let print = if cfg!(windows) { "for /L %i in (1,1,4000) do @echo history line %i padded with some words to fill the row\r" } else { "i=1; while [ $i -le 4000 ]; do echo \"history line $i padded with some words to fill the row\"; i=$((i+1)); done\r" };
+    client.input("long", print.as_bytes());
+    wait_for("the last line", Duration::from_secs(60), || screen.text().contains("history line 4000 padded"));
+    if !core.memory("long").is_some_and(|m| m.compressible) {
+        core.stop();
+        return;
+    }
+    wait_for("the history to be compressed", Duration::from_secs(30), || core.memory("long").is_some_and(|m| m.compressed > 0));
+    drop(client);
+    let client = Client::connect(&dir).unwrap();
+    let back = Arc::new(Screen::default());
+    client.attach("long", back.clone()).unwrap();
+    let text = back.text();
+    assert!(text.contains("history line 2 padded") && text.contains("history line 4000 padded"), "{}", &text[..text.len().min(400)]);
+    core.stop();
+}
+
 #[test]
 fn sessions_survive_detach_and_attach_warm() {
     let dir = temp_dir();

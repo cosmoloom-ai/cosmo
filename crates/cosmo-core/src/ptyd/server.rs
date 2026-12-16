@@ -581,6 +581,9 @@ impl Core {
                     {
                         catch_up(&s.key, &t, &peers);
                     }
+                    // History nobody touches shrinks (a tenth, for long
+                    // ones); reading it brings it back.
+                    t.vt.compress_when_idle();
                     if t.exit.is_some() {
                         let unclaimed = attached && t.subs.is_empty() && t.ended_at.is_some_and(|at| at.elapsed() >= EXITED_KEEP);
                         drop(t);
@@ -629,6 +632,13 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// What a session's screen and history take (tests).
+    #[cfg(test)]
+    pub(crate) fn memory(&self, key: &str) -> Option<crate::vt::Memory> {
+        let session = self.sessions.lock().ok()?.get(key).cloned()?;
+        session.term.lock().ok().map(|t| t.vt.memory())
     }
 
     /// Every session ends, then the core.

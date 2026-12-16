@@ -570,7 +570,7 @@ impl Drop for TermSession {
 }
 
 fn new_shared(cols: u16, rows: u16) -> Arc<Mutex<Shared>> {
-    Arc::new(Mutex::new(Shared {
+    let shared = Arc::new(Mutex::new(Shared {
         vt: Vt::new(cols, rows),
         last_output: None,
         exit: None,
@@ -579,7 +579,43 @@ fn new_shared(cols: u16, rows: u16) -> Arc<Mutex<Shared>> {
         reports: Default::default(),
         lines: None,
         lost: false,
-    }))
+    }));
+    compress_when_idle(&shared);
+    shared
+}
+
+/// How often this process's screens are looked at for history to compress.
+const COMPRESS_TICK: Duration = Duration::from_millis(500);
+
+/// Every screen this process holds, for [`compress_when_idle`].
+fn screens() -> &'static Mutex<Vec<std::sync::Weak<Mutex<Shared>>>> {
+    static SCREENS: std::sync::OnceLock<Mutex<Vec<std::sync::Weak<Mutex<Shared>>>>> = std::sync::OnceLock::new();
+    SCREENS.get_or_init(|| Mutex::new(Vec::new()))
+}
+
+/// Compress `shared`'s history whenever its terminal is left alone
+/// ([`Vt::compress_when_idle`]), off the UI thread, while it lives: a
+/// kept session's history is in the core too, and a long one takes a
+/// tenth of the memory compressed.
+fn compress_when_idle(shared: &Arc<Mutex<Shared>>) {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    if let Ok(mut all) = screens().lock() {
+        all.retain(|w| w.strong_count() > 0);
+        all.push(Arc::downgrade(shared));
+    }
+    STARTED.call_once(|| {
+        let _ = std::thread::Builder::new().name("term-compress".into()).spawn(|| {
+            loop {
+                std::thread::sleep(COMPRESS_TICK);
+                let all = screens().lock().map(|all| all.clone()).unwrap_or_default();
+                for screen in all.iter().filter_map(std::sync::Weak::upgrade) {
+                    if let Ok(mut s) = screen.lock() {
+                        s.vt.compress_when_idle();
+                    }
+                }
+            }
+        });
+    });
 }
 
 fn register(session: &Arc<TermSession>) {
@@ -1266,6 +1302,31 @@ impl TermSession {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// This process's copy of a screen compresses its history once the
+    /// terminal is left alone; it reads back unchanged.
+    #[test]
+    fn quiet_screens_compress_their_history() {
+        let (program, args): (&str, Vec<String>) = if cfg!(windows) { ("cmd.exe", vec!["/q".into()]) } else { ("/bin/sh", vec![]) };
+        let t = TermSession::spawn(program, &args, &std::env::temp_dir(), &[], 100, 30).unwrap();
+        let mut history = String::new();
+        for i in 0..4000 {
+            history.push_str(&format!("kept line {i} padded with some words to fill the row\r\n"));
+        }
+        t.preload(history.as_bytes());
+        if !t.with(|vt| vt.memory().compressible).unwrap_or(false) {
+            t.kill();
+            return;
+        }
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while t.with(|vt| vt.memory().compressed).unwrap_or(0) == 0 {
+            assert!(Instant::now() < deadline, "never compressed");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let text = t.with(|vt| vt.history_text()).unwrap_or_default();
+        assert!(text.contains("kept line 0 padded") && text.contains("kept line 3999 padded"));
+        t.kill();
+    }
 
     #[test]
     fn titles_and_heuristics() {
