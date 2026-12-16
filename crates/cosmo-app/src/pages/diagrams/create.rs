@@ -68,12 +68,22 @@ Base them on the code and the project's requirements; never guess numbers.",
         cx.spawn_in(window, async move |this, cx| {
             let Ok(Ok(Some(paths))) = rx.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
-            let too_big = std::fs::metadata(&path).map(|m| m.len() > (import::MAX_IMPORT_CHARS as u64) * 4).unwrap_or(true);
-            let text = if too_big { None } else { std::fs::read_to_string(&path).ok() };
-            let _ = this.update_in(cx, |this, _, cx| match text {
-                Some(text) => {
+            // Read and recognise it off the UI thread: a large export, or a
+            // file on a slow or network disk, would hold the window.
+            let Ok(job) = cx.update(|_, cx| {
+                blocking(cx, move || {
+                    let too_big = std::fs::metadata(&path).map(|m| m.len() > (import::MAX_IMPORT_CHARS as u64) * 4).unwrap_or(true);
+                    let text = if too_big { None } else { std::fs::read_to_string(&path).ok() };
+                    text.map(|text| (import::detect(&text), text))
+                })
+            }) else {
+                return;
+            };
+            let read = job.await.flatten();
+            let _ = this.update_in(cx, |this, _, cx| match read {
+                Some((format, text)) => {
                     // The paste box starts again with the file's text.
-                    this.paste_format = import::detect(&text);
+                    this.paste_format = format;
                     this.paste = text;
                     this.fields_n += 1;
                     cx.notify();

@@ -36,7 +36,7 @@ use futures::StreamExt as _;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -45,6 +45,9 @@ pub struct ScreensPage {
     state: Entity<AppState>,
     screens: Vec<Screen>,
     thumbs: HashMap<String, PathBuf>,
+    /// Thumbnails being drawn now: a reload while a headless browser draws
+    /// one does not start another for the same picture.
+    drawing: HashSet<PathBuf>,
     selected: Option<String>,
     /// The devices a new screen is designed for (one screen each).
     devices: Vec<Device>,
@@ -126,6 +129,7 @@ impl ScreensPage {
             state,
             screens: vec![],
             thumbs: HashMap::new(),
+            drawing: HashSet::new(),
             selected: None,
             devices: vec![Device::Web],
             devices_for: None,
@@ -175,17 +179,23 @@ impl ScreensPage {
                 p.exists().then(|| (s.name.clone(), p))
             })
             .collect();
-        let missing: Vec<Screen> = self.screens.iter().filter(|s| !self.thumbs.contains_key(&s.name)).cloned().collect();
+        let missing: Vec<Screen> = self.screens.iter().filter(|s| !self.thumbs.contains_key(&s.name) && !self.drawing.contains(&screens::thumb_path(&w.store, s))).cloned().collect();
         if self.has_browser && !missing.is_empty() {
             let store = w.store.clone();
+            let paths: Vec<PathBuf> = missing.iter().map(|s| screens::thumb_path(&store, s)).collect();
+            self.drawing.extend(paths.iter().cloned());
             let job = blocking(cx, move || missing.iter().filter_map(|s| screens::render_thumb(&store, s).map(|p| (s.name.clone(), p))).collect::<Vec<_>>());
             cx.spawn(async move |this, cx| {
-                if let Some(done) = job.await {
-                    let _ = this.update(cx, |this, cx| {
-                        this.thumbs.extend(done);
-                        cx.notify();
-                    });
-                }
+                let done = job.await.unwrap_or_default();
+                let _ = this.update(cx, |this, cx| {
+                    for p in &paths {
+                        this.drawing.remove(p);
+                    }
+                    // Only pictures still current: the screen may have
+                    // changed (a new stamp) while this one was drawn.
+                    this.thumbs.extend(done.into_iter().filter(|(_, p)| p.exists()));
+                    cx.notify();
+                });
             })
             .detach();
         }

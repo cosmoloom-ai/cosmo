@@ -547,10 +547,9 @@ impl DiagramsPage {
                             }
                         }
                     }
-                    let all: std::collections::HashSet<String> = next.nodes.iter().filter(|n| is_container(n) && n.data.contains.as_ref().is_some_and(|c| !c.is_empty())).map(|n| n.id.clone()).collect();
-                    let _ = all;
                 }
                 self.doc = Some(*before);
+                // `commit` draws the scene again, now in full (the drag drew it fast).
                 self.commit(next, None, cx);
             }
             Drag::Move { .. } => {}
@@ -578,7 +577,9 @@ impl DiagramsPage {
             }
             Drag::Pan { .. } => {}
         }
-        self.rebuild();
+        // The scene is the drawing's alone (guides, the marquee and a link
+        // being drawn come from `drag`): only an edit, which commits and
+        // builds it again, changes it.
         cx.notify();
     }
 

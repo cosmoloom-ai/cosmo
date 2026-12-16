@@ -62,25 +62,28 @@ fn icon_markup(icon: &Icon, color: u32) -> Option<String> {
     }
 }
 
-/// SVG → PNG at `scale` (fonts: the bundled Inter / JetBrains Mono, then the system's).
+/// SVG → PNG at `scale` (fonts: the bundled Inter / JetBrains Mono, then the
+/// system's, loaded once for the app). The picture stays within a texture a
+/// viewer can open (16384 px a side) and within 64 M pixels in all: a wide,
+/// tall diagram at 2× would otherwise take a gigabyte to draw.
 fn rasterize(svg: &str, scale: f32) -> anyhow::Result<Vec<u8>> {
-    let mut opt = resvg::usvg::Options::default();
-    {
-        let db = opt.fontdb_mut();
-        for f in crate::fonts::FILES {
-            db.load_font_data(f.to_vec());
-        }
-        db.load_system_fonts();
-    }
+    let opt = resvg::usvg::Options { fontdb: crate::editor::mermaid::system_fonts(), ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(svg, &opt)?;
     let size = tree.size();
-    let (w, h) = ((size.width() * scale).ceil() as u32, (size.height() * scale).ceil() as u32);
-    // stay within a texture a viewer can open
-    let s = scale.min(16384. / size.width().max(1.)).min(16384. / size.height().max(1.));
-    let (w, h) = (w.min((size.width() * s).ceil() as u32).max(1), h.min((size.height() * s).ceil() as u32).max(1));
-    let mut pixmap = resvg::tiny_skia::Pixmap::new(w, h).ok_or_else(|| anyhow::anyhow!("the picture is too large"))?;
+    let s = fit_scale(size.width(), size.height(), scale);
+    let (pw, ph) = (((size.width().max(1.) * s).ceil() as u32).max(1), ((size.height().max(1.) * s).ceil() as u32).max(1));
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(pw, ph).ok_or_else(|| anyhow::anyhow!("the picture is too large"))?;
     resvg::render(&tree, resvg::tiny_skia::Transform::from_scale(s, s), &mut pixmap.as_mut());
     Ok(pixmap.encode_png()?)
+}
+
+/// The scale for a `w`×`h` picture asked at `scale`, made smaller when the
+/// result would pass the size limits above.
+fn fit_scale(w: f32, h: f32, scale: f32) -> f32 {
+    const MAX_SIDE: f32 = 16384.;
+    const MAX_PIXELS: f32 = 64. * 1024. * 1024.;
+    let (w, h) = (w.max(1.), h.max(1.));
+    scale.min(MAX_SIDE / w).min(MAX_SIDE / h).min((MAX_PIXELS / (w * h)).sqrt())
 }
 
 impl DiagramsPage {
@@ -136,5 +139,21 @@ impl DiagramsPage {
             s.toast(t("diagrams.mermaid_copied"), false);
             cx.notify();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_scale;
+
+    #[test]
+    fn exports_stay_within_the_size_limits() {
+        // An ordinary diagram keeps the scale asked for.
+        assert_eq!(fit_scale(1200., 800., 2.), 2.);
+        // A very long one is held to 16384 px on its long side.
+        assert!(20_000. * fit_scale(20_000., 300., 2.) <= 16384.);
+        // A large square one to 64 M pixels in all, not a gigabyte.
+        let s = fit_scale(6000., 6000., 2.);
+        assert!((6000. * s).powi(2) <= 64. * 1024. * 1024. * 1.001, "{s}");
     }
 }
