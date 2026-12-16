@@ -310,7 +310,8 @@ pub struct Recipe {
     pub agent: Option<AgentKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// (One from a newer Cosmo reads as none.)
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::store::or_default")]
     pub effort: Option<Effort>,
     /// The prompt with `{basePrompt}` and the action's placeholders.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -341,12 +342,30 @@ type ActionMap = BTreeMap<Action, Recipe>;
 
 /// All recipes: global ones and per-repository overrides (keyed by
 /// [`crate::config::workspace_trust::key`] of the repository root), stored
-/// in Cosmo's config folder, never inside a repository.
+/// in Cosmo's config folder, never inside a repository. A recipe for an
+/// action from a newer Cosmo is left out when read, instead of making the
+/// whole file unreadable.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Recipes {
+    #[serde(deserialize_with = "known_actions")]
     pub global: ActionMap,
+    #[serde(deserialize_with = "known_actions_per_repo")]
     pub repos: BTreeMap<String, ActionMap>,
+}
+
+/// The recipes of `raw` for actions this build knows.
+fn only_known(raw: BTreeMap<String, serde_json::Value>) -> ActionMap {
+    raw.into_iter().filter_map(|(action, recipe)| Some((serde_json::from_value(serde_json::Value::String(action)).ok()?, serde_json::from_value(recipe).ok()?))).collect()
+}
+
+fn known_actions<'de, D: serde::Deserializer<'de>>(d: D) -> Result<ActionMap, D::Error> {
+    Ok(only_known(BTreeMap::deserialize(d)?))
+}
+
+fn known_actions_per_repo<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, ActionMap>, D::Error> {
+    let raw: BTreeMap<String, BTreeMap<String, serde_json::Value>> = BTreeMap::deserialize(d)?;
+    Ok(raw.into_iter().map(|(repo, map)| (repo, only_known(map))).collect())
 }
 
 const RECIPES_FILE: &str = "source-control-ai.json";
@@ -361,16 +380,16 @@ fn store(map: &mut ActionMap, action: Action, recipe: Recipe) {
 }
 
 impl Recipes {
+    /// The saved recipes; a file that is not JSON is kept aside and reads
+    /// as none ([`crate::store::read_json`]).
     pub fn load() -> Recipes {
-        let text = std::fs::read_to_string(AppConfig::dir().join(RECIPES_FILE)).unwrap_or_default();
-        serde_json::from_str(&text).unwrap_or_default()
+        crate::store::read_json(&AppConfig::dir().join(RECIPES_FILE))
     }
 
+    /// Write them whole, atomically and under the file's lock; never over
+    /// a file that cannot be read ([`crate::store::replace_json`]).
     pub fn save(&self) -> anyhow::Result<()> {
-        let dir = AppConfig::dir();
-        std::fs::create_dir_all(&dir)?;
-        std::fs::write(dir.join(RECIPES_FILE), serde_json::to_string_pretty(self)?)?;
-        Ok(())
+        crate::store::replace_json(&AppConfig::dir().join(RECIPES_FILE), self)
     }
 
     /// A repository's own recipe for `action`.
@@ -499,5 +518,30 @@ mod tests {
         assert_eq!(serde_json::from_str::<Recipes>(&json).unwrap(), r);
         assert!(json.contains("\"commitMessage\""));
         assert!(Action::ALL.iter().filter(|a| a.is_text()).count() == 2);
+    }
+
+    /// Recipes saved by a newer Cosmo (an effort level or an action this
+    /// build does not know) still read: the unknown effort as none, the
+    /// unknown action's recipe left out, everything else kept.
+    #[test]
+    fn recipes_from_a_newer_build_still_read() {
+        let json = r#"{
+            "global": {
+                "commitMessage": { "model": "m1", "effort": "ultra" },
+                "squashCommits": { "model": "m2" },
+                "pullRequest": { "effort": "high", "template": "T {basePrompt}" }
+            },
+            "repos": { "/w": { "rebaseOnto": {}, "fixChecks": { "effort": "turbo", "model": "m3" } } }
+        }"#;
+        let r: Recipes = serde_json::from_str(json).unwrap();
+        let commit = &r.global[&Action::CommitMessage];
+        assert_eq!((commit.model.as_deref(), commit.effort), (Some("m1"), None));
+        assert_eq!(r.global[&Action::PullRequest].effort, Some(Effort::High));
+        assert_eq!(r.global.len(), 2);
+        assert_eq!(r.repos["/w"].len(), 1);
+        assert_eq!((r.repos["/w"][&Action::FixChecks].model.as_deref(), r.repos["/w"][&Action::FixChecks].effort), (Some("m3"), None));
+        // A recipe given as nothing at all is none, as before.
+        let bare: Recipe = serde_json::from_str(r#"{ "effort": null }"#).unwrap();
+        assert!(bare.is_empty());
     }
 }

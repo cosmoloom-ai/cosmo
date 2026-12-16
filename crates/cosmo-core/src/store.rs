@@ -258,9 +258,11 @@ where
 /// (settings), under the file's lock. Nothing is written when the file on
 /// disk cannot be read or does not parse (a damaged file is kept aside
 /// first, see [`try_read_json`]): what the caller holds may be the defaults
-/// [`read_json`] fell back to, and those never replace real data.
+/// [`read_json`] fell back to, and those never replace real data. Nor is it
+/// when the lock cannot be had within a few seconds.
 pub fn replace_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
-    let _lock = FileLock::acquire(path);
+    // Without the lock another writer's update could be lost: fail instead.
+    let _lock = FileLock::try_acquire(path)?;
     try_read_json::<serde_json::Value>(path)?;
     write_json(path, value)
 }
@@ -268,9 +270,11 @@ pub fn replace_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 /// Set some top-level fields of a JSON object file under its lock, leaving
 /// the others as they are on disk (settings another Cosmo may have changed
 /// meanwhile). Nothing is written when the file cannot be read, does not
-/// parse (see [`try_read_json`]) or is not an object.
+/// parse (see [`try_read_json`]) or is not an object, nor when the lock
+/// cannot be had within a few seconds.
 pub fn set_json_fields(path: &Path, fields: &[(&str, serde_json::Value)]) -> Result<()> {
-    let _lock = FileLock::acquire(path);
+    // Without the lock another writer's update could be lost: fail instead.
+    let _lock = FileLock::try_acquire(path)?;
     let mut value: serde_json::Value = try_read_json(path)?;
     if value.is_null() {
         value = serde_json::Value::Object(Default::default());
@@ -285,18 +289,53 @@ pub fn set_json_fields(path: &Path, fields: &[(&str, serde_json::Value)]) -> Res
 /// Write through a temp file and rename, so readers never see half a file.
 /// The temp name is unique per process and call, so two writers never share it.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
-    swap(path, bytes, None).map(drop)
+    swap(path, bytes, None, None).map(drop)
 }
 
-/// [`write_atomic`] over a file the caller read as `before` and changed
-/// (a file of the user's): it keeps its permissions, and nothing is written
-/// (`Ok(false)`) when it no longer holds exactly `before`, someone having
-/// changed it meanwhile. The check comes just before the rename, not with it.
+/// [`replace_file`] over a file the caller read as `before` and changed:
+/// nothing is written (`Ok(false)`) when it no longer holds exactly that.
 pub fn replace_unchanged(path: &Path, bytes: &[u8], before: &[u8]) -> Result<bool> {
-    swap(path, bytes, Some(before))
+    replace_file(path, bytes, Some(before))
 }
 
-fn swap(path: &Path, bytes: &[u8], before: Option<&[u8]>) -> Result<bool> {
+/// Write a file of the user's (one they edit, their `CLAUDE.md`, a file
+/// with conflicts resolved) as [`write_atomic`] does, so a crash or a full
+/// disk leaves the old file whole, keeping what makes it theirs:
+/// - a symlink stays a link: the file it points at is written;
+/// - the file keeps its permissions (a script stays executable);
+/// - a file with other hard links is written in place, as a rename would
+///   split it from them;
+/// - with `before` (what the caller read and changed), nothing is written
+///   (`Ok(false)`) when the file no longer holds exactly that, someone
+///   having changed it meanwhile. The check comes just before the rename,
+///   not with it.
+///
+/// A write that fails or is refused leaves no temp file behind.
+/// `Ok(true)`: written.
+pub fn replace_file(path: &Path, bytes: &[u8], before: Option<&[u8]>) -> Result<bool> {
+    let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let meta = fs::metadata(&target).ok();
+    #[cfg(unix)]
+    if meta.as_ref().is_some_and(|m| std::os::unix::fs::MetadataExt::nlink(m) > 1) {
+        if before.is_some_and(|before| fs::read(&target).ok().as_deref() != Some(before)) {
+            return Ok(false);
+        }
+        let written = (|| {
+            use std::io::Write;
+            let mut f = fs::OpenOptions::new().write(true).truncate(true).open(&target)?;
+            f.write_all(bytes)?;
+            sync(&f)
+        })();
+        written.with_context(|| format!("write {}", target.display()))?;
+        return Ok(true);
+    }
+    swap(&target, bytes, before, meta.map(|m| m.permissions()))
+}
+
+/// Write `bytes` to a temp file beside `path` (with `perms`, when given)
+/// and rename it over `path`; with `before`, only while `path` still holds
+/// exactly that (`Ok(false)` otherwise).
+fn swap(path: &Path, bytes: &[u8], before: Option<&[u8]>, perms: Option<fs::Permissions>) -> Result<bool> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
@@ -311,10 +350,8 @@ fn swap(path: &Path, bytes: &[u8], before: Option<&[u8]>) -> Result<bool> {
         use std::io::Write;
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
-        if before.is_some()
-            && let Ok(m) = fs::metadata(path)
-        {
-            f.set_permissions(m.permissions())?;
+        if let Some(perms) = perms {
+            f.set_permissions(perms)?;
         }
         sync(&f)
     })();
@@ -571,7 +608,7 @@ pub fn upsert_managed_block(path: &Path, body: &str) -> Result<()> {
         };
         let next = with_managed_block(existing, body);
         let Some(raw) = &raw else { return write_atomic(&target, next.as_bytes()) };
-        if next == existing || replace_unchanged(&target, next.as_bytes(), raw)? {
+        if next == existing || replace_file(&target, next.as_bytes(), Some(raw))? {
             return Ok(());
         }
     }
@@ -749,6 +786,63 @@ mod tests {
         assert!(replace_unchanged(&file, b"mine", b"theirs").unwrap());
         assert_eq!(fs::read_to_string(&file).unwrap(), "mine");
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temp file left");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// The check against what was read holds through a symlink and for a
+    /// file with other hard links (written in place) as well; the link
+    /// stays, the permissions too, and nothing is left beside the file.
+    #[cfg(unix)]
+    #[test]
+    fn replace_file_keeps_links_and_permissions_and_refuses_a_changed_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-replace"));
+        fs::create_dir_all(&dir).unwrap();
+        let real = dir.join("run.sh");
+        fs::write(&real, "one").unwrap();
+        fs::set_permissions(&real, fs::Permissions::from_mode(0o750)).unwrap();
+        let link = dir.join("link.sh");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert!(!replace_file(&link, b"two", Some(b"other")).unwrap(), "changed since it was read");
+        assert_eq!(fs::read_to_string(&real).unwrap(), "one");
+        assert!(replace_file(&link, b"two", Some(b"one")).unwrap());
+        assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays");
+        assert_eq!(fs::read_to_string(&real).unwrap(), "two");
+        assert_eq!(fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o750);
+        let hard = dir.join("hard.sh");
+        fs::hard_link(&real, &hard).unwrap();
+        assert!(!replace_file(&real, b"three", Some(b"one")).unwrap());
+        assert_eq!(fs::read_to_string(&hard).unwrap(), "two");
+        assert!(replace_file(&real, b"three", Some(b"two")).unwrap());
+        assert_eq!(fs::read_to_string(&hard).unwrap(), "three", "still one file");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3, "no temp or backup file left");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Settings saves held off by another writer's lock fail after a few
+    /// seconds instead of writing without it: the file stays as it was.
+    #[test]
+    fn settings_saves_never_write_without_the_lock() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-settings-lock"));
+        fs::create_dir_all(&dir).unwrap();
+        let (whole, fields) = (dir.join("config.json"), dir.join("app.json"));
+        for f in [&whole, &fields] {
+            fs::write(f, r#"{"a": 1}"#).unwrap();
+            // A live writer (this process, another hold) has it.
+            fs::write(f.with_file_name(format!("{}.lock", f.file_name().unwrap().to_string_lossy())), format!("{} 999999998", std::process::id())).unwrap();
+        }
+        let t = std::time::Instant::now();
+        let replaced = std::thread::spawn({
+            let whole = whole.clone();
+            move || replace_json(&whole, &serde_json::json!({"a": 2}))
+        });
+        let set = set_json_fields(&fields, &[("a", serde_json::json!(2))]);
+        let replaced = replaced.join().unwrap();
+        assert!(t.elapsed() >= std::time::Duration::from_secs(3));
+        for (res, f) in [(replaced, &whole), (set, &fields)] {
+            assert!(res.unwrap_err().to_string().contains("could not lock"));
+            assert_eq!(fs::read_to_string(f).unwrap(), r#"{"a": 1}"#, "not written without the lock");
+        }
         fs::remove_dir_all(dir).ok();
     }
 

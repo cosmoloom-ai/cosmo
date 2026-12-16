@@ -7,7 +7,8 @@
 //!   request is answered on its own thread, so a long `agent_wait` does not
 //!   hold up a `ping`. `notifications/cancelled` stops an `ask_user` that
 //!   waits, and so does the client going away (stdin closing): it must not
-//!   go on taking the session's messages that nobody will read.
+//!   go on taking an answer that nobody will read. While it waits it takes
+//!   only its answer from the session's mailbox, never the other messages.
 //! - Access: a session in Plan mode starts the server with `--access plan`
 //!   ([`Access`]); it then lists and accepts only the tools that read, plus
 //!   `ask_user`, `send_message` and `notification_show`.
@@ -728,10 +729,11 @@ impl Serve {
     }
 
     /// `cosmo ask [--approval] --wait`: post the question, then wait for its
-    /// answer in this run's mailbox. Other messages that arrive meanwhile come
-    /// back with it (the mailbox is read once). Once the call is cancelled or
-    /// the client is gone, the mailbox is no longer read: what is in it stays
-    /// for Cosmo to deliver to the session as new messages.
+    /// answer in this run's mailbox. Only the answer is taken from it
+    /// ([`bus::take_reply`]): other messages that arrive meanwhile stay
+    /// unread, for Cosmo to deliver to the session as new messages. Once the
+    /// call is cancelled or the client is gone, the mailbox is no longer
+    /// read: a late answer stays there too.
     fn ask(&self, question: &str, approval: bool, wait_secs: u64, cancel: &AtomicBool) -> Outcome {
         let store = self.writable()?;
         let mut env = Envelope::new(Kind::Ask, self.role.clone(), question);
@@ -750,22 +752,21 @@ impl Serve {
         // As `cosmo wait`: Cosmo shows the session as waiting for the user.
         status(format!("waiting {wait_secs}"));
         let deadline = Instant::now() + Duration::from_secs(wait_secs);
-        let mut got: Vec<String> = vec![];
         loop {
             if cancel.load(Ordering::Relaxed) || self.closed.load(Ordering::Relaxed) {
                 status("working".into());
                 return Ok(Value::String("Cancelled.".into()));
             }
-            // Only take what is there: an empty read leaves the cursor alone.
-            let msgs = if bus::has_unread(&store, run) { bus::take_mailbox(&store, run) } else { vec![] };
-            let answered = msgs.iter().any(|m| m.reply_to.as_deref() == Some(env.id.as_str()));
-            got.extend(msgs.iter().map(Envelope::render));
-            if answered || Instant::now() >= deadline {
+            // Only the answer is taken: the rest of the mailbox stays unread.
+            if bus::has_unread(&store, run)
+                && let Some(reply) = bus::take_reply(&store, run, &env.id)
+            {
                 status("working".into());
-                if !answered {
-                    got.push("No answer yet. Continue with what you can, or end your turn: Cosmo delivers the answer to you as a new message.".into());
-                }
-                return Ok(Value::String(got.join("\n")));
+                return Ok(Value::String(reply.render()));
+            }
+            if Instant::now() >= deadline {
+                status("working".into());
+                return Ok(Value::String("No answer yet. Continue with what you can, or end your turn: Cosmo delivers the answer to you as a new message.".into()));
             }
             std::thread::sleep(Duration::from_millis(500));
         }
@@ -1060,6 +1061,37 @@ mod tests {
         assert_eq!(Access::parse("root"), None, "an unknown access is never full access");
         assert_eq!(Access::of(crate::providers::Permission::Plan), Access::Plan);
         assert_eq!(Access::of(crate::providers::Permission::Auto), Access::Full);
+    }
+
+    /// A waiting question takes its answer alone: messages that arrive
+    /// meanwhile, before and after it, stay unread for Cosmo to deliver.
+    #[test]
+    fn a_waiting_question_takes_only_its_answer() {
+        let (s, dir) = workspace();
+        let store = Store::new(&dir);
+        let s = Arc::new(s);
+        let asking = s.clone();
+        let waiter = std::thread::spawn(move || call(&asking, "ask_user", json!({ "question": "Which database?", "wait_seconds": 60 })));
+        let started = Instant::now();
+        let ask = loop {
+            let (posted, _) = bus::read_outbox(&store, 0);
+            if let Some(a) = posted.into_iter().find(|m| m.kind == Kind::Ask) {
+                break a;
+            }
+            assert!(started.elapsed() < Duration::from_secs(10), "the question is posted");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        bus::deliver(&store, "run-1", &Envelope::new(Kind::Send, "reviewer", "first")).unwrap();
+        std::thread::sleep(Duration::from_millis(700));
+        let mut reply = Envelope::new(Kind::Reply, "user", "Postgres");
+        reply.reply_to = Some(ask.id.clone());
+        bus::deliver(&store, "run-1", &reply).unwrap();
+        bus::deliver(&store, "run-1", &Envelope::new(Kind::Send, "tester", "second")).unwrap();
+        let (err, text) = waiter.join().unwrap();
+        assert!(!err, "{text}");
+        assert!(text.contains("Postgres") && !text.contains("first") && !text.contains("second"), "{text}");
+        let rest: Vec<String> = bus::take_mailbox(&store, "run-1").into_iter().map(|m| m.body).collect();
+        assert_eq!(rest, ["first", "second"], "the other messages stay for Cosmo");
     }
 
     #[test]

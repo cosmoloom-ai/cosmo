@@ -6,10 +6,12 @@
 //! (`GIT_INDEX_FILE`, so the user's index and staged changes are never
 //! touched), `git add -A` (ignored files are left out), `write-tree`,
 //! `commit-tree`, and a ref `refs/cosmo/checkpoints/<session>/<prompt>`.
-//! Restoring undoes every change since that prompt, the agent's and the
-//! user's alike: files added since are deleted, changed and deleted ones
-//! are written back from the snapshot (through another temporary index).
-//! The files as they were just before are recorded first, under
+//! Restoring undoes every change since that prompt in the session's own
+//! folder (its worktree, or its working directory when that is a folder
+//! inside the repository; files outside it are not touched), the agent's
+//! and the user's alike: files added since are deleted, changed and deleted
+//! ones are written back from the snapshot (through another temporary
+//! index). The files as they were just before are recorded first, under
 //! `refs/cosmo/checkpoints/<session>/undo-<time>`, so a rewind can be
 //! taken back. Cosmo's own `.cosmo` folder is never part of a snapshot or
 //! a restore.
@@ -66,13 +68,6 @@ pub fn toplevel(cwd: &Path) -> Option<PathBuf> {
     let out = git(cwd, &["rev-parse", "--show-toplevel"], &[], None).ok()?;
     let p = out.trim();
     (!p.is_empty()).then(|| PathBuf::from(p))
-}
-
-/// [`toplevel`] without starting git (asked on the UI thread): the nearest
-/// folder at or above `cwd` with a `.git` in it, as git finds it; `cwd`
-/// itself outside a repository.
-pub fn top_of(cwd: &Path) -> PathBuf {
-    cwd.ancestors().find(|d| d.join(".git").symlink_metadata().is_ok()).unwrap_or(cwd).to_path_buf()
 }
 
 /// A temporary index file, removed when dropped.
@@ -153,30 +148,49 @@ pub struct Restored {
     /// What could not be deleted or written back (everything else was).
     pub failed: Vec<String>,
     /// The ref holding the files as they were just before (`None`: nothing
-    /// had changed): `git restore --source=<ref> -- .` brings them back.
+    /// had changed): `git restore --source=<ref> -- .`, run in the
+    /// session's folder, brings them back.
     pub undo: Option<String>,
 }
 
-/// Put the working tree back as it was at `refname`: files added since are
-/// deleted, changed and deleted ones come back. The user's index and
-/// branch are left alone.
+/// Put the files of `cwd` back as they were at `refname`: files added since
+/// are deleted, changed and deleted ones come back. Only `cwd` and what is
+/// under it: when it is a folder inside the repository, the rest of the
+/// repository is not touched. The user's index and branch are left alone.
 ///
 /// Every change since then goes, whoever made it, so the files as they are
-/// now are recorded under `undo_ref` before anything is touched (no record,
-/// no restore). A file that cannot be deleted or written back does not stop
-/// the others: a restore that stopped halfway would leave a mix of both
-/// times; what failed is in [`Restored::failed`].
+/// now (the whole working tree) are recorded under `undo_ref` before
+/// anything is touched (no record, no restore). A file that cannot be
+/// deleted or written back does not stop the others: a restore that stopped
+/// halfway would leave a mix of both times; what failed is in
+/// [`Restored::failed`].
 pub fn restore(cwd: &Path, refname: &str, undo_ref: &str) -> Result<Restored> {
     let top = toplevel(cwd).ok_or_else(|| anyhow::anyhow!("not a git repository"))?;
+    // `cwd` from the top (`app/`), as git sees it (links resolved); empty at the top.
+    let scope = git(cwd, &["rev-parse", "--show-prefix"], &[], None)?.trim().to_string();
     let snap = git(&top, &["rev-parse", "--verify", &format!("{refname}^{{tree}}")], &[], None).context("no file snapshot for this message")?.trim().to_string();
     let (now, head) = snapshot_tree(&top)?;
     if now == snap {
         return Ok(Restored::default());
     }
+    let only = format!(":(literal){scope}");
+    let changed = |filter: &str| -> Result<Vec<String>> {
+        let mut args: Vec<&str> = vec!["diff-tree", "-r", "-z", "--name-only", "--no-renames", filter, &snap, &now];
+        if !scope.is_empty() {
+            args.extend(["--", &only]);
+        }
+        Ok(names(&git(&top, &args, &[], None)?))
+    };
+    let added = changed("--diff-filter=A")?;
+    let back = changed("--diff-filter=DMT")?;
+    if added.is_empty() && back.is_empty() {
+        // Only files outside the session's folder changed.
+        return Ok(Restored::default());
+    }
     record(&top, &now, head.as_deref(), "Cosmo: files before a rewind", undo_ref).context("could not keep the current files before the rewind")?;
-    let added = names(&git(&top, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--diff-filter=A", &snap, &now], &[], None)?);
-    let back = names(&git(&top, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--diff-filter=DMT", &snap, &now], &[], None)?);
     let mut done = Restored { undo: Some(undo_ref.to_string()), ..Restored::default() };
+    // Emptied folders go up to the session's folder, never it.
+    let root = top.join(scope.trim_end_matches('/'));
     for rel in &added {
         let p = top.join(rel);
         if p.symlink_metadata().is_err() {
@@ -189,7 +203,7 @@ pub fn restore(cwd: &Path, refname: &str, undo_ref: &str) -> Result<Restored> {
         done.changed += 1;
         // Folders the deleted files leave empty go too.
         let mut dir = p.parent().map(Path::to_path_buf);
-        while let Some(d) = dir.filter(|d| d.starts_with(&top) && *d != top) {
+        while let Some(d) = dir.filter(|d| d.starts_with(&root) && *d != root) {
             if std::fs::remove_dir(&d).is_err() {
                 break;
             }
@@ -222,7 +236,8 @@ pub struct Restore {
 }
 
 impl Restore {
-    /// Back to the snapshot taken before prompt `seq` of session `run`.
+    /// Back to the snapshot taken before prompt `seq` of session `run`,
+    /// for the files of the session's folder `cwd` ([`restore`]).
     pub fn new(cwd: &Path, run: &str, seq: u64) -> Restore {
         Restore { cwd: cwd.to_path_buf(), snapshot: ref_name(run, seq), undo: undo_ref_name(run) }
     }
@@ -232,8 +247,9 @@ impl Restore {
     }
 }
 
-/// Files were not rewound: other sessions are open in the same repository
-/// (their titles), and the restore would undo their changes too.
+/// Files were not rewound: other sessions are open in the folder it
+/// restores, or around it (their titles), and the restore would undo their
+/// changes too.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InUse(pub Vec<String>);
 
@@ -315,6 +331,47 @@ mod tests {
         forget(&d, "r-1");
         assert!(!exists(&d, &r));
         assert!(!exists(&d, &undo), "the session's undo records go with it");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A session working in a folder of the repository has only that
+    /// folder rewound: the rest of the repository keeps its changes, and
+    /// the undo record still holds what the rewind changed.
+    #[test]
+    fn restore_stays_in_the_sessions_folder() {
+        if !crate::git::available() {
+            return;
+        }
+        let d = repo();
+        for dir in ["app", "docs"] {
+            std::fs::create_dir_all(d.join(dir)).unwrap();
+            std::fs::write(d.join(dir).join("x.txt"), "one\n").unwrap();
+        }
+        git(&d, &["add", "-A"], &[], None).unwrap();
+        git(&d, &["commit", "-q", "-m", "folders"], &[], None).unwrap();
+        let app = d.join("app");
+        let r = ref_name("r-3", 1);
+        capture(&app, &r).unwrap();
+        // Changes inside the session's folder and around it.
+        for f in ["a.txt", "app/x.txt", "docs/x.txt"] {
+            std::fs::write(d.join(f), "two\n").unwrap();
+        }
+        std::fs::create_dir_all(d.join("app").join("new")).unwrap();
+        std::fs::write(d.join("app").join("new").join("n.txt"), "n\n").unwrap();
+        std::fs::write(d.join("docs").join("added.txt"), "kept\n").unwrap();
+        let undo = undo_ref_name("r-3");
+        let done = restore(&app, &r, &undo).unwrap();
+        assert_eq!((done.changed, done.failed.len(), done.undo.as_deref()), (2, 0, Some(undo.as_str())));
+        let read = |f: &str| std::fs::read_to_string(d.join(f)).unwrap().replace('\r', "");
+        assert_eq!(read("app/x.txt"), "one\n");
+        assert!(!d.join("app").join("new").exists() && app.is_dir(), "its new files go, its folder stays");
+        assert_eq!((read("a.txt"), read("docs/x.txt"), read("docs/added.txt")), ("two\n".into(), "two\n".into(), "kept\n".into()), "outside it nothing is touched");
+        assert_eq!(git(&d, &["show", &format!("{undo}:app/x.txt")], &[], None).unwrap().replace('\r', ""), "two\n");
+        assert_eq!(git(&d, &["show", &format!("{undo}:app/new/n.txt")], &[], None).unwrap().replace('\r', ""), "n\n");
+        // Only files outside it differ now: nothing to do, nothing recorded.
+        let again = undo_ref_name("r-3x");
+        assert_eq!(restore(&app, &r, &again).unwrap(), Restored::default());
+        assert!(!exists(&d, &again));
         let _ = std::fs::remove_dir_all(&d);
     }
 

@@ -179,6 +179,39 @@ pub fn take_mailbox(store: &Store, run_id: &str) -> Vec<Envelope> {
     msgs
 }
 
+/// The answer to the question `ask_id` (a message with that `reply_to`),
+/// taken out of a run's mailbox alone: every other unread message stays
+/// where it is, unread, for [`take_mailbox`] (`ask_user` waits for its
+/// answer through here while Cosmo delivers the rest to the session).
+/// `None` while there is no answer, or while the mailbox is locked by
+/// another reader or writer (ask again).
+pub fn take_reply(store: &Store, run_id: &str, ask_id: &str) -> Option<Envelope> {
+    let path = mailbox(store, run_id);
+    let _lock = crate::store::FileLock::try_acquire(&path).ok()?;
+    let offset: u64 = fs::read_to_string(cursor(store, run_id)).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+    let all = fs::read(&path).ok()?;
+    let mut at = usize::try_from(offset).ok()?;
+    let unread = all.get(at..)?;
+    // Only complete lines: a writer may be mid-line.
+    let end = unread.iter().rposition(|b| *b == b'\n')? + 1;
+    for line in unread[..end].split_inclusive(|b| *b == b'\n') {
+        let start = at;
+        at += line.len();
+        let Ok(env) = serde_json::from_slice::<Envelope>(line) else { continue };
+        if env.reply_to.as_deref() != Some(ask_id) {
+            continue;
+        }
+        // The lines before and after it stay as they are: the cursor, which
+        // is before it, still points at the first unread one.
+        let mut rest = Vec::with_capacity(all.len() - line.len());
+        rest.extend_from_slice(&all[..start]);
+        rest.extend_from_slice(&all[at..]);
+        crate::store::write_atomic(&path, &rest).ok()?;
+        return Some(env);
+    }
+    None
+}
+
 // ---- permission decisions ---------------------------------------------------
 //
 // A `cosmo hook` process holding an agent's permission request waits for the
@@ -220,6 +253,36 @@ mod tests {
         write_decision(&store, "r1", "perm-1", true).unwrap();
         forget_run(&store, "r1");
         assert_eq!(fs::read_dir(store.bus_dir()).unwrap().count(), 0, "nothing of the run is left");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Taking the answer to a question leaves every other message unread,
+    /// in order, for the next full read; read ones stay read.
+    #[test]
+    fn a_reply_is_taken_alone() {
+        let dir = std::env::temp_dir().join(new_id("cosmo-bus-reply"));
+        let store = Store::new(&dir);
+        store.ensure().unwrap();
+        let send = |body: &str, reply_to: Option<&str>| {
+            let mut e = Envelope::new(if reply_to.is_some() { Kind::Reply } else { Kind::Send }, "user", body);
+            e.reply_to = reply_to.map(str::to_string);
+            deliver(&store, "r1", &e).unwrap();
+        };
+        send("already read", None);
+        assert_eq!(take_mailbox(&store, "r1").len(), 1);
+        assert!(take_reply(&store, "r1", "m-ask").is_none(), "nothing unread");
+        send("before", None);
+        send("for another question", Some("m-other"));
+        assert!(take_reply(&store, "r1", "m-ask").is_none(), "no answer yet: nothing taken");
+        send("Postgres", Some("m-ask"));
+        send("after", None);
+        let reply = take_reply(&store, "r1", "m-ask").expect("the answer");
+        assert_eq!(reply.body, "Postgres");
+        assert!(take_reply(&store, "r1", "m-ask").is_none(), "taken once");
+        assert!(has_unread(&store, "r1"));
+        let rest: Vec<String> = take_mailbox(&store, "r1").into_iter().map(|m| m.body).collect();
+        assert_eq!(rest, ["before", "for another question", "after"]);
+        assert!(!has_unread(&store, "r1"));
         fs::remove_dir_all(dir).ok();
     }
 }

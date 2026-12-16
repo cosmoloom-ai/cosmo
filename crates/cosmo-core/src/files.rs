@@ -268,25 +268,14 @@ fn real_path(path: &Path) -> PathBuf {
     }
 }
 
-/// Write a file the user edits: into a temp file beside it, renamed over
-/// it, so a crash or a full disk leaves the old file whole, never half the
-/// new one. A symlink stays a link (the file it points at is written), the
-/// file keeps its permissions (a script stays executable), and a file with
-/// other hard links is written in place (a rename would split it from them).
+/// Write a file the user edits ([`crate::store::replace_file`]): into a
+/// temp file beside it, renamed over it, so a crash or a full disk leaves
+/// the old file whole, never half the new one. A symlink stays a link (the
+/// file it points at is written), the file keeps its permissions (a script
+/// stays executable), and a file with other hard links is written in place
+/// (a rename would split it from them).
 pub fn save_file(path: &Path, bytes: &[u8]) -> Result<()> {
-    let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
-    let meta = std::fs::metadata(&target).ok();
-    #[cfg(unix)]
-    if meta.as_ref().is_some_and(|m| std::os::unix::fs::MetadataExt::nlink(m) > 1) {
-        std::fs::write(&target, bytes)?;
-        return Ok(());
-    }
-    crate::store::write_atomic(&target, bytes)?;
-    if let Some(m) = meta {
-        // The temp file was made with the default permissions.
-        let _ = std::fs::set_permissions(&target, m.permissions());
-    }
-    Ok(())
+    crate::store::replace_file(path, bytes, None).map(drop)
 }
 
 fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
@@ -620,6 +609,10 @@ mod tests {
         std::fs::hard_link(&real, &other).unwrap();
         save_file(&real, b"both").unwrap();
         assert_eq!(std::fs::read_to_string(&other).unwrap(), "both");
+        // Nothing is left beside them: no temp or backup file.
+        let mut names: Vec<String> = std::fs::read_dir(&root).unwrap().flatten().map(|e| e.file_name().to_string_lossy().to_string()).collect();
+        names.sort();
+        assert_eq!(names, ["hard.sh", "link.sh", "run.sh"]);
     }
 
     #[test]
