@@ -358,3 +358,90 @@ fn a_core_that_dies_leaves_its_agents_interrupted() {
     common::remove(&root);
     common::remove(&dir);
 }
+
+/// A terminal restored with its saved screen in background mode: the core
+/// keeps that screen, so the start after (attaching to the same shell) and
+/// any fresh connection still show it.
+#[test]
+fn restored_screens_stay_with_the_core() {
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    isolate();
+    cosmo_core::shells::set_history(true);
+    let (dir, _core) = core();
+    let root = temp("cosmo-bg-restored");
+    let ws = Workspace::open(&root).unwrap();
+    let mut shells = Shells::restore(&ws.store);
+    let id = shells.open(&root).unwrap();
+    let t = started(&mut shells, &id);
+    assert!(t.is_kept());
+    t.input(echo("saved-screen").as_bytes());
+    wait_for("the shell's answer", Duration::from_secs(30), || screen(&t).contains("saved-screen"));
+    drop(t);
+    shells.save_history();
+    shells.detach();
+    drop(shells);
+    // The core goes (the computer restarted), its shell with it.
+    term::quit_completely();
+
+    // The next start: a new shell, in a new core, below the saved screen.
+    let (dir2, _core2) = core();
+    let mut shells = Shells::restore(&ws.store);
+    let t = started(&mut shells, &id);
+    assert!(t.is_kept());
+    assert!(screen(&t).contains("saved-screen"), "{}", screen(&t));
+    t.input(echo("after-restore").as_bytes());
+    wait_for("the new shell's answer", Duration::from_secs(30), || screen(&t).contains("after-restore"));
+    drop(t);
+    shells.detach();
+    drop(shells);
+
+    // The start after attaches to that shell: its screen comes from the
+    // core, the saved part included.
+    let mut shells = Shells::restore(&ws.store);
+    let t = started(&mut shells, &id);
+    wait_for("the screen from the core", Duration::from_secs(30), || {
+        let s = screen(&t);
+        s.contains("saved-screen") && s.contains("after-restore")
+    });
+    let s = screen(&t);
+    assert!(s.find("saved-screen") < s.rfind("after-restore"), "{s}");
+    drop(t);
+
+    shells.close(&id);
+    term::quit_completely();
+    term::set_background(false, None);
+    cosmo_core::shells::set_history(false);
+    common::remove(&root);
+    common::remove(&dir);
+    common::remove(&dir2);
+}
+
+/// A theme change never waits for the background core: with a core that
+/// does not answer, it returns at once, and live terminals take it.
+#[test]
+fn theme_changes_never_wait_for_the_core() {
+    use cosmo_core::ptyd::{Info, PROTOCOL, info_path, ipc};
+    use cosmo_core::vt::Theme;
+    let _one = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    isolate();
+    // A core that is listed and listens, but never answers.
+    let dir = core_dir();
+    let info = Info { pid: std::process::id(), protocol: PROTOCOL, version: "test".into(), token: "0".repeat(64) };
+    std::fs::write(info_path(&dir), serde_json::to_vec(&info).unwrap()).unwrap();
+    let _listening = ipc::Listener::bind(&dir).unwrap();
+    term::set_background_dir(&dir);
+
+    let (program, args): (&str, Vec<String>) = if cfg!(windows) { ("cmd.exe", vec!["/q".into()]) } else { ("/bin/sh", vec![]) };
+    let root = temp("cosmo-bg-theme");
+    let t = TermSession::spawn(program, &args, &root, &[], 80, 24).unwrap();
+    for theme in [Theme::dark(), Theme::light()] {
+        let start = Instant::now();
+        term::set_theme(&theme);
+        assert!(start.elapsed() < Duration::from_secs(1), "waited {:?}", start.elapsed());
+        assert_eq!(t.with(|vt| vt.theme().bg), Some(theme.bg));
+    }
+    t.kill();
+    drop(t);
+    common::remove(&root);
+    common::remove(&dir);
+}

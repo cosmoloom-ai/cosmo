@@ -548,7 +548,11 @@ pub fn set_theme(theme: &Theme) {
         }
         s.generation.fetch_add(1, Ordering::Relaxed);
     }
-    if let Some(c) = background_client(false) {
+    // Only a connection this process already has (one being made again
+    // keeps the theme for when it is back): connecting, to a core that may
+    // not answer, would hold up the caller, the UI thread. A connection
+    // made later sends the app theme, set above.
+    if let Some(c) = BACKGROUND.lock().ok().and_then(|b| b.client.clone()) {
         c.set_theme(theme);
     }
 }
@@ -803,7 +807,9 @@ pub fn spawn_kept(key: &str, meta: serde_json::Value, program: &str, args: &[Str
         }
         let generation = Arc::new(AtomicU64::new(1));
         let sink: Arc<dyn crate::ptyd::Sink> = Arc::new(KeptSink { shared: shared.clone(), generation: generation.clone() });
-        let pid = client.spawn(key, program, args, cwd, env, cols, rows, meta, sink.clone())?;
+        // The core keeps the saved screen too: it comes back whole with
+        // every attach (a reconnect, the next start).
+        let pid = client.spawn_with_history(key, program, args, cwd, env, cols, rows, meta, history, sink.clone())?;
         let session = Arc::new(TermSession { shared, started: Instant::now(), generation, backend: Backend::Kept(Kept { client, key: key.to_string(), sink, pid }) });
         register(&session);
         return Ok(session);
@@ -812,8 +818,9 @@ pub fn spawn_kept(key: &str, meta: serde_json::Value, program: &str, args: &[Str
 }
 
 /// Saved screen history first on a new terminal's screen; nothing reaches
-/// the program, whose own modes start fresh below it.
-fn preload_vt(vt: &mut Vt, bytes: &[u8]) {
+/// the program, whose own modes start fresh below it. The core does the
+/// same with the history a kept session starts with.
+pub(crate) fn preload_vt(vt: &mut Vt, bytes: &[u8]) {
     if bytes.is_empty() {
         return;
     }

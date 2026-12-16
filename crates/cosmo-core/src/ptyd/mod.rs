@@ -46,6 +46,13 @@ pub const TAG_OUTPUT: u8 = 2;
 pub const TAG_INPUT: u8 = 3;
 /// The screen as it is when a window attaches: key, size, exit, VT bytes.
 pub const TAG_SNAPSHOT: u8 = 4;
+/// A restored terminal's saved screen (app → core): key, VT bytes. Sent
+/// just before the session's [`Op::Spawn`] on the same connection, it is
+/// written into the session's emulator before the program's first output:
+/// the core keeps it, and a window that attaches later gets it back. A
+/// core older than this frame ignores it, as every core ignores a frame it
+/// does not know (the window still shows the history it wrote itself).
+pub const TAG_HISTORY: u8 = 5;
 
 /// The core's folder: `<config dir>/ptyd`.
 pub fn default_dir() -> PathBuf {

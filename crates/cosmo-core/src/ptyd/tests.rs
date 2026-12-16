@@ -101,6 +101,66 @@ fn quiet_history_is_compressed_and_reads_back_whole() {
     core.stop();
 }
 
+/// A restored terminal's saved screen is kept by the core: a window that
+/// attaches later (a new connection, the next start) gets it back, above
+/// what the shell printed since. Only the session it was sent for gets it.
+#[test]
+fn a_saved_screen_stays_with_its_session() {
+    let dir = temp_dir();
+    let core = server::spawn_in_thread(&dir).unwrap();
+    let client = Client::connect(&dir).unwrap();
+    let (program, args) = shell();
+    let history = b"\x1b[1msaved-line-one\x1b[0m\r\nsaved-line-two\r\n";
+    let screen = Arc::new(Screen::default());
+    client.spawn_with_history("restored", &program, &args, &dir, &[], 100, 30, Value::Null, history, screen.clone()).unwrap();
+    let plain = Arc::new(Screen::default());
+    client.spawn("plain", &program, &args, &dir, &[], 100, 30, Value::Null, plain.clone()).unwrap();
+    client.input("restored", now("new-marker").as_bytes());
+    client.input("plain", now("plain-marker").as_bytes());
+    wait_for("the shells' answers", Duration::from_secs(20), || screen.text().contains("new-marker") && plain.text().contains("plain-marker"));
+    assert!(!screen.text().contains("saved-line"), "the window that started it shows the saved screen itself");
+    drop(client);
+
+    let client = Client::connect(&dir).unwrap();
+    let back = Arc::new(Screen::default());
+    client.attach("restored", back.clone()).unwrap();
+    let text = back.text();
+    let (saved, new) = (text.find("saved-line-two"), text.rfind("new-marker"));
+    assert!(text.contains("saved-line-one") && saved.is_some() && saved < new, "{text}");
+    let other = Arc::new(Screen::default());
+    client.attach("plain", other.clone()).unwrap();
+    let text = other.text();
+    assert!(text.contains("plain-marker") && !text.contains("saved-line"), "{text}");
+    core.stop();
+}
+
+/// Every core ignores a frame it does not know (a core older than
+/// [`TAG_HISTORY`] gets one from a newer app): the connection goes on.
+#[test]
+fn frames_a_core_does_not_know_are_ignored() {
+    let dir = temp_dir();
+    let core = server::spawn_in_thread(&dir).unwrap();
+    let info = read_info(&dir).unwrap();
+    let mut conn = ipc::Conn::connect(&dir).unwrap();
+    conn.set_read_timeout(Some(Duration::from_secs(20)));
+    let request = |seq, op| serde_json::to_vec(&Request { seq, op }).unwrap();
+    ipc::write_frame(&mut conn, TAG_JSON, &request(1, Op::Hello { token: info.token, protocol: PROTOCOL })).unwrap();
+    ipc::write_frame(&mut conn, 99, &keyed("x", b"from a newer app")).unwrap();
+    ipc::write_frame(&mut conn, TAG_JSON, &request(2, Op::List)).unwrap();
+    let mut answered = vec![];
+    while answered.len() < 2 {
+        let (tag, body) = ipc::read_frame(&mut conn).unwrap().expect("the core answers");
+        if tag == TAG_JSON
+            && let Ok(Event::Reply { seq, error, .. }) = serde_json::from_slice(&body)
+        {
+            assert_eq!(error, None);
+            answered.push(seq);
+        }
+    }
+    assert_eq!(answered, [1, 2]);
+    core.stop();
+}
+
 #[test]
 fn sessions_survive_detach_and_attach_warm() {
     let dir = temp_dir();
