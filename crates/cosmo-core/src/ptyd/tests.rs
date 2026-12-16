@@ -248,6 +248,7 @@ fn frames_and_keys_round_trip() {
     assert_ne!(new_token(), new_token());
 }
 
+#[cfg(unix)]
 fn has(bytes: &[u8], needle: &[u8]) -> bool {
     bytes.windows(needle.len()).any(|w| w == needle)
 }

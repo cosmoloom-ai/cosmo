@@ -432,6 +432,9 @@ pub(crate) fn hang_up(child: &mut dyn portable_pty::Child, master: &dyn MasterPt
 /// the program's own group), the program's group (`tree`), the program.
 /// Quick: no waiting (the caller may hold the session's lock).
 pub(crate) fn kill_rest(child: &mut dyn portable_pty::Child, tree: Option<&crate::process::ProcessTree>, foreground: Option<i32>) {
+    // No foreground job to find apart on Windows: the job object holds them all.
+    #[cfg(not(unix))]
+    let _ = foreground;
     #[cfg(unix)]
     if let Some(g) = foreground.filter(|g| Some(*g as u32) != child.process_id()) {
         // SAFETY: plain syscall. The group led the terminal a moment ago;

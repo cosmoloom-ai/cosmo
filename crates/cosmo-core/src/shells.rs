@@ -1026,6 +1026,7 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
     fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
         let deadline = Instant::now() + Duration::from_secs(30);
         while !f() {
