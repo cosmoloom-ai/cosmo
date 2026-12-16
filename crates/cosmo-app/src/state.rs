@@ -331,6 +331,11 @@ pub struct AppState {
     /// Per workspace, the running sessions last noted in
     /// [`cosmo_core::config::live_runs`] (written only when they change).
     noted_live: HashMap<PathBuf, Vec<String>>,
+    /// The saved workspaces are being opened at startup: the settings are
+    /// written at its end ([`AppState::end_startup`]); `recent_dirty`: the
+    /// recent folders changed meanwhile.
+    starting: bool,
+    recent_dirty: bool,
     /// Scheduled automations of the open workspaces ([`crate::automations`]).
     pub automations: crate::automations::Scheduler,
     /// One-shot jobs answering in a session ([`crate::oneshot_sessions`]).
@@ -365,6 +370,8 @@ impl AppState {
             order: vec![],
             locks: vec![],
             noted_live: HashMap::new(),
+            starting: false,
+            recent_dirty: false,
             automations: Default::default(),
             asking: vec![],
             notices: vec![],
@@ -393,8 +400,9 @@ impl AppState {
         if let Some(p) = self.park_active() {
             self.parked.push(p);
         }
-        self.config.touch_recent(&ws.root);
-        let _ = self.config.save();
+        if self.config.touch_recent(&ws.root) {
+            self.save_recent();
+        }
         let wake = self.wake.clone();
         self.watcher = ws.watch(move |_| wake.store(true, Ordering::Relaxed)).ok();
         self.seen = ws.events.snapshot();
@@ -609,11 +617,37 @@ impl AppState {
             self.parked.push(cur);
         }
         self.unpark(target);
-        self.config.touch_recent(root);
-        let _ = self.config.save();
+        if self.config.touch_recent(root) {
+            self.save_recent();
+        }
         self.save_open();
         self.revision += 1;
         true
+    }
+
+    /// Startup opens the saved workspaces: what they change in the settings
+    /// is written once, by [`AppState::end_startup`], not after each one.
+    pub fn begin_startup(&mut self) {
+        self.starting = true;
+    }
+
+    pub fn end_startup(&mut self) {
+        self.starting = false;
+        if std::mem::take(&mut self.recent_dirty) {
+            self.save_recent();
+        }
+        self.save_open();
+    }
+
+    /// Write the recent folders (only them: see [`AppConfig::save_recent`]).
+    fn save_recent(&mut self) {
+        if self.starting {
+            self.recent_dirty = true;
+            return;
+        }
+        if let Err(e) = self.config.save_recent() {
+            cosmo_core::store::log_warn(&format!("recent folders not saved: {e:#}"));
+        }
     }
 
     /// The window closes or the app quits: save sessions; agents and
@@ -680,6 +714,10 @@ impl AppState {
         }
         // Another Cosmo may open it now.
         self.locks.retain(|(r, _)| !same_path(r, root));
+        // Its sessions were stopped on purpose: they do not come back when
+        // it opens again ([`resume_known`]).
+        self.noted_live.retain(|r, _| !same_path(r, root));
+        let _ = cosmo_core::config::live_runs::set(root, &[]);
         self.save_open();
         self.revision += 1;
     }
@@ -745,10 +783,18 @@ impl AppState {
         Some(id)
     }
 
+    /// Remember which workspaces are open and the active one (restored on
+    /// the next start). Written only when they changed, and only those
+    /// fields ([`UiPrefs::save_open`]): another Cosmo's preferences stay.
     fn save_open(&mut self) {
-        self.prefs.open_workspaces = Some(self.order.clone());
-        self.prefs.active_workspace = self.ws.as_ref().map(|w| w.root.clone());
-        self.prefs.save();
+        let open = Some(self.order.clone());
+        let active = self.ws.as_ref().map(|w| w.root.clone());
+        if self.starting || (self.prefs.open_workspaces == open && self.prefs.active_workspace == active) {
+            return;
+        }
+        self.prefs.open_workspaces = open;
+        self.prefs.active_workspace = active;
+        self.prefs.save_open();
     }
 
     /// One tick of every workspace's runtime. Returns whether anything moved
@@ -847,7 +893,11 @@ impl AppState {
                 self.place = Place::Agents;
             }
         }
-        let files = [Domain::Tasks, Domain::Inbox, Domain::Memory, Domain::Crews, Domain::Design, Domain::Git, Domain::Worktrees];
+        // Not `Git`: every save in the repository moves it, and the views
+        // that show the repository follow `domain(Domain::Git)` themselves
+        // (Git, Contracts, Changes, Code), so the design pages do not reload
+        // on each save.
+        let files = [Domain::Tasks, Domain::Inbox, Domain::Memory, Domain::Crews, Domain::Design, Domain::Worktrees];
         if moved.iter().any(|d| files.contains(d)) {
             self.revision += 1;
         }

@@ -93,6 +93,105 @@ impl NeedToast {
     }
 }
 
+/// The main window and its view: `Quit` from another window asks there
+/// ([`quit_anywhere`]), and the app-wide hooks ([`on_quit`],
+/// [`window_closed`]) find it.
+struct MainWindow {
+    app: WeakEntity<CosmoApp>,
+    state: WeakEntity<AppState>,
+    window: AnyWindowHandle,
+}
+
+impl Global for MainWindow {}
+
+impl MainWindow {
+    fn get(cx: &App) -> Option<(WeakEntity<CosmoApp>, WeakEntity<AppState>, AnyWindowHandle)> {
+        cx.try_global::<MainWindow>().map(|m| (m.app.clone(), m.state.clone(), m.window))
+    }
+}
+
+/// The main window is still open.
+fn main_open(window: AnyWindowHandle, cx: &App) -> bool {
+    cx.windows().iter().any(|w| w.window_id() == window.window_id())
+}
+
+/// The app quits (registered once for the app in `main`, so it runs
+/// however the window went): sessions are saved and what runs is stopped
+/// or detached, the browser tabs' cookies are written, and a ready update
+/// goes in place. When the main window closed first, closing it already
+/// saved and stopped everything ([`CosmoApp::may_close`]).
+pub fn on_quit(cx: &mut App) {
+    if let Some((_, state, window)) = MainWindow::get(cx)
+        && main_open(window, cx)
+        && let Some(state) = state.upgrade()
+    {
+        state.update(cx, |s, _| s.shutdown());
+    }
+    crate::ui::web_engine::on_quit();
+    crate::updater::on_quit(cx);
+}
+
+/// A window closed: the main one takes the app with it (pop-out windows
+/// close with it). On macOS the app would otherwise stay with no window.
+/// Closing it asked first when anything ran ([`CosmoApp::may_close`]);
+/// quitting then asks nothing more.
+pub fn window_closed(cx: &mut App, id: WindowId) {
+    if cx.has_global::<FocusedWindows>() {
+        cx.global_mut::<FocusedWindows>().0.remove(&id);
+    }
+    if MainWindow::get(cx).is_some_and(|(_, _, w)| w.window_id() == id) {
+        cx.quit();
+    }
+}
+
+/// `Quit` that no view took (a pop-out window has the focus, or nothing in
+/// the main one): asked in the main window, which says what would stop
+/// ("Quit Cosmo?"). With no main window the app just quits. Deferred: the
+/// action arrives while the window it was pressed in is being updated, and
+/// that may be the main window.
+pub fn quit_anywhere(cx: &mut App) {
+    cx.defer(|cx| {
+        if let Some((app, _, window)) = MainWindow::get(cx)
+            && main_open(window, cx)
+            && window
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    app.update(cx, |this, cx| this.quit(&Quit, window, cx))
+                })
+                .is_ok_and(|r| r.is_ok())
+        {
+            return;
+        }
+        cx.quit();
+    });
+}
+
+/// Which of Cosmo's windows have the focus (the main one, pop-outs), as
+/// their activation was last reported.
+#[derive(Default)]
+struct FocusedWindows(HashSet<WindowId>);
+
+impl Global for FocusedWindows {}
+
+/// A Cosmo window gained or lost the focus (see [`app_active`]).
+pub fn note_window_active(window: &Window, cx: &mut App) {
+    let id = window.window_handle().window_id();
+    let focused = &mut cx.default_global::<FocusedWindows>().0;
+    if window.is_window_active() {
+        focused.insert(id);
+    } else {
+        focused.remove(&id);
+    }
+}
+
+/// One of Cosmo's windows has the focus (before any window reported, as
+/// at start: yes). Background refreshes that only feed what is on screen
+/// (worktree status, ports, resource use) pause while the app is not in
+/// front.
+pub fn app_active(cx: &App) -> bool {
+    cx.try_global::<FocusedWindows>().is_none_or(|f| f.0.iter().any(|id| cx.windows().iter().any(|w| w.window_id() == *id)))
+}
+
 pub struct CosmoApp {
     state: Entity<AppState>,
     pub focus_handle: FocusHandle,
@@ -178,6 +277,10 @@ pub struct CosmoApp {
     overlay_sub: Option<Subscription>,
     /// The bell panel's events (as `overlay_sub`).
     bell_sub: Option<Subscription>,
+    /// The onboarding's and What's new's events (as `overlay_sub`: opening
+    /// them again replaces the old one).
+    onboarding_sub: Option<Subscription>,
+    whats_new_sub: Option<Subscription>,
 }
 
 impl CosmoApp {
@@ -212,6 +315,7 @@ impl CosmoApp {
             // the focus (the active tab is marked seen when you come back).
             cx.observe_window_activation(window, |this, window, cx| {
                 let active = window.is_window_active();
+                note_window_active(window, cx);
                 this.state.update(cx, |s, _| s.window_active = active);
             }),
             cx.observe_window_appearance(window, |this, window, cx| {
@@ -222,14 +326,11 @@ impl CosmoApp {
             }),
         ];
         // Agents stop and sessions are saved when the window closes or the
-        // app quits; while agents or terminals run, the user is asked first.
+        // app quits ([`on_quit`]); while agents or terminals run, the user
+        // is asked first.
         let this = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| this.update(cx, |this, cx| this.may_close(false, cx)).unwrap_or(true));
-        let st = state.clone();
-        let quit = cx.on_app_quit(move |_, cx| {
-            st.update(cx, |s, _| s.shutdown());
-            async {}
-        });
+        cx.set_global(MainWindow { app: cx.weak_entity(), state: state.downgrade(), window: window.window_handle() });
         let tick = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(400)).await;
@@ -252,16 +353,23 @@ impl CosmoApp {
             StatusEvent::OpenPorts => this.show_ports(&ShowPorts, window, cx),
         }));
         // CLI requests that need the window (open a file, the title) are
-        // answered here, every quarter second.
+        // answered here: at once when one arrives on the control socket
+        // (it wakes this loop), else every quarter second (the title, the
+        // requests left as files).
+        let (wake, mut woken) = futures::channel::mpsc::unbounded::<()>();
+        let keep = wake.clone();
+        cosmo_core::control_socket::set_waker(move || {
+            let _ = wake.unbounded_send(());
+        });
         let poll = cx.spawn_in(window, async move |this, cx| {
+            // Held here so the wake stream never ends while the loop runs
+            // (an ended stream would be ready at once, every time).
+            let _keep = keep;
             loop {
-                // A request on the control socket is answered at once.
-                for _ in 0..10 {
-                    cx.background_executor().timer(Duration::from_millis(25)).await;
-                    if cosmo_core::control_socket::take_wake() {
-                        break;
-                    }
-                }
+                let timer = std::pin::pin!(cx.background_executor().timer(Duration::from_millis(250)));
+                futures::future::select(futures::StreamExt::next(&mut woken), timer).await;
+                // Requests that came together are answered by one poll.
+                while woken.try_recv().is_ok() {}
                 if this.update_in(cx, |this, window, cx| this.poll(window, cx)).is_err() {
                     break;
                 }
@@ -315,8 +423,9 @@ impl CosmoApp {
             _subs: subs,
             overlay_sub: None,
             bell_sub: None,
+            onboarding_sub: None,
+            whats_new_sub: None,
         };
-        this._subs.push(quit);
         // The window's script: its overlay topic and the views it places;
         // the status bar it draws follows the bar's own changes.
         Self::register_root(cx);
@@ -327,13 +436,8 @@ impl CosmoApp {
         cosmo_core::perf::phase("app fields");
         // Tabs: the global tab actions and pop-out windows act on this window.
         crate::places::tabs::register(&this.state, window, cx);
-        // In-app updates; a ready one goes in place as the app quits.
+        // In-app updates; a ready one goes in place as the app quits ([`on_quit`]).
         crate::updater::install(this.state.clone(), cx);
-        this._subs.push(cx.on_app_quit(|_, cx| {
-            crate::ui::web_engine::on_quit();
-            crate::updater::on_quit(cx);
-            async {}
-        }));
         cosmo_core::perf::phase("tabs, updater");
         // A new install: the onboarding; after an update: its notes, once.
         if crate::overlays::onboarding::due(&this.state.read(cx).prefs) {
@@ -375,13 +479,18 @@ impl CosmoApp {
         });
         cosmo_core::perf::phase("onboarding, links, plugins");
         let (paths, active) = this.start_workspaces(initial, cx);
+        // The settings are written once, after all of them opened.
+        this.state.update(cx, |s, _| s.begin_startup());
         for path in paths {
             this.request_open(path, cx);
         }
         cosmo_core::perf::phase("workspaces opened");
-        if let Some(active) = active {
-            this.state.update(cx, |s, _| s.activate(&active));
-        }
+        this.state.update(cx, |s, _| {
+            if let Some(active) = active {
+                s.activate(&active);
+            }
+            s.end_startup();
+        });
         if this.has_ws(cx) {
             this.sync_views(cx);
             this.dev_start(window, cx);
@@ -573,6 +682,14 @@ impl CosmoApp {
             crate::plugin_host::observe(s, cx);
         });
         self.collect_needs(cx);
+        // A workspace closed elsewhere (`cosmo workspace close`) takes its
+        // "Trust …?" with it: the next one in the queue shows.
+        let before = self.trust_queue.len();
+        let s = self.state.read(cx);
+        self.trust_queue.retain(|(r, _, _)| s.is_open(r));
+        if self.trust_queue.len() != before {
+            cx.notify();
+        }
         if let Some(since) = self.toast_since
             && since.elapsed() > Duration::from_secs(4)
         {
@@ -652,6 +769,13 @@ impl CosmoApp {
         // Closed workspaces open fresh next time.
         self.seen_roots.retain(|r| list.iter().any(|w| same_path(r, w.root())));
         self.seen_roots.extend(new_roots);
+        // Items no open workspace holds any more (closed workspaces, cleaned
+        // Inbox) are forgotten; a workspace opening again marks its own anew.
+        let held: usize = list.iter().map(|w| w.inbox.len()).sum();
+        if self.seen_items.len() > held {
+            let all: HashSet<&str> = list.iter().flat_map(|w| w.inbox.iter().map(|i| i.id.as_str())).collect();
+            self.seen_items.retain(|id| all.contains(id.as_str()));
+        }
         if !to_history.is_empty() {
             self.history.update(cx, |h, cx| {
                 for (kind, title, sub, root, run) in to_history {
@@ -1485,7 +1609,7 @@ impl CosmoApp {
         }
         self.overlay = None;
         let v = cx.new(|cx| crate::overlays::onboarding::OnboardingFlow::new(self.state.clone(), window, cx));
-        self._subs.push(cx.subscribe_in(&v, window, |this, _, ev: &crate::overlays::onboarding::OnboardingEvent, window, cx| {
+        self.onboarding_sub = Some(cx.subscribe_in(&v, window, |this, _, ev: &crate::overlays::onboarding::OnboardingEvent, window, cx| {
             let crate::overlays::onboarding::OnboardingEvent::Done { open_folder } = ev;
             this.onboarding = None;
             window.focus(&this.focus_handle, cx);
@@ -1502,7 +1626,7 @@ impl CosmoApp {
 
     fn open_whats_new(&mut self, version: String, notes: &str, window: &mut Window, cx: &mut Context<Self>) {
         let v = cx.new(|cx| crate::updater::WhatsNew::new(version, notes, cx));
-        self._subs.push(cx.subscribe_in(&v, window, |this, _, _: &crate::updater::WhatsNewEvent, window, cx| {
+        self.whats_new_sub = Some(cx.subscribe_in(&v, window, |this, _, _: &crate::updater::WhatsNewEvent, window, cx| {
             cosmo_core::update::notes_seen(&cosmo_core::config::AppConfig::dir());
             this.whats_new = None;
             window.focus(&this.focus_handle, cx);

@@ -247,6 +247,23 @@ pub fn replace_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
     write_json(path, value)
 }
 
+/// Set some top-level fields of a JSON object file under its lock, leaving
+/// the others as they are on disk (settings another Cosmo may have changed
+/// meanwhile). Nothing is written when the file cannot be read, does not
+/// parse (see [`try_read_json`]) or is not an object.
+pub fn set_json_fields(path: &Path, fields: &[(&str, serde_json::Value)]) -> Result<()> {
+    let _lock = FileLock::acquire(path);
+    let mut value: serde_json::Value = try_read_json(path)?;
+    if value.is_null() {
+        value = serde_json::Value::Object(Default::default());
+    }
+    let Some(map) = value.as_object_mut() else { anyhow::bail!("{} is not a JSON object", path.display()) };
+    for (k, v) in fields {
+        map.insert((*k).to_string(), v.clone());
+    }
+    write_json(path, &value)
+}
+
 /// Write through a temp file and rename, so readers never see half a file.
 /// The temp name is unique per process and call, so two writers never share it.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -257,13 +274,33 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     }
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.{}-{}.tmp~", std::process::id(), SEQ.fetch_add(1, Ordering::Relaxed)));
-    fs::write(&tmp, bytes).with_context(|| format!("write {}", tmp.display()))?;
+    // The bytes reach the disk before the rename does: after a power loss
+    // or a system crash the file is the old one or the new one, never an
+    // empty one.
+    let written = (|| {
+        use std::io::Write;
+        let mut f = fs::File::create(&tmp)?;
+        f.write_all(bytes)?;
+        sync(&f)
+    })();
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e).with_context(|| format!("write {}", tmp.display()));
+    }
     // Windows refuses to replace a file another process has open for a
     // moment (antivirus, a reader): retry briefly before giving up.
     let mut tries = 0;
     loop {
         match fs::rename(&tmp, path) {
-            Ok(()) => return Ok(()),
+            Ok(()) => {
+                // The rename itself is in the folder: on Unix that is synced
+                // too (best effort; some file systems refuse).
+                #[cfg(unix)]
+                if let Some(dir) = path.parent().and_then(|d| fs::File::open(d).ok()) {
+                    let _ = sync(&dir);
+                }
+                return Ok(());
+            }
             Err(_) if tries < 20 => {
                 tries += 1;
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -273,6 +310,22 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
                 return Err(e).with_context(|| format!("replace {}", path.display()));
             }
         }
+    }
+}
+
+/// Flush a file's data to the disk. On Unix a plain `fsync`: `sync_all` on
+/// macOS is `F_FULLFSYNC`, which also waits for the drive's own cache and
+/// costs tens of milliseconds per settings save on the UI thread.
+fn sync(f: &fs::File) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsRawFd;
+        // SAFETY: `fsync` on a descriptor this `File` owns and keeps open.
+        if unsafe { libc::fsync(f.as_raw_fd()) } == 0 { Ok(()) } else { Err(std::io::Error::last_os_error()) }
+    }
+    #[cfg(not(unix))]
+    {
+        f.sync_all()
     }
 }
 
@@ -291,10 +344,11 @@ pub fn append_line(path: &Path, line: &str) -> Result<()> {
     Ok(())
 }
 
-/// A simple cross-process lock: `<file>.lock`, created exclusively. A lock
-/// older than [`FileLock::STALE`] belongs to a crashed writer and is taken
-/// over. If the lock cannot be had within a few seconds the caller goes on
-/// without it (logged) rather than hanging.
+/// A simple cross-process lock: `<file>.lock`, created exclusively, holding
+/// the holder's process id. A lock whose process is gone, or older than
+/// [`FileLock::STALE`], belongs to a crashed writer and is taken over. If the
+/// lock cannot be had within a few seconds the caller goes on without it
+/// (logged) rather than hanging.
 pub struct FileLock {
     path: Option<PathBuf>,
 }
@@ -317,13 +371,25 @@ impl FileLock {
                     return FileLock { path: Some(path) };
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    // Its writer is gone (crashed or killed): taken over at
+                    // once instead of after `STALE`. Removed only if still the
+                    // same hold, so two takers never remove each other's.
+                    let held = fs::read_to_string(&path).unwrap_or_default();
+                    let pid = held.trim().parse::<u32>().ok();
+                    if pid.is_some_and(|p| p != std::process::id() && !crate::workspace::process_alive(p))
+                        && fs::read_to_string(&path).is_ok_and(|now| now == held)
+                        && fs::remove_file(&path).is_ok()
+                    {
+                        continue;
+                    }
                     let stale = fs::metadata(&path)
                         .and_then(|m| m.modified())
                         .ok()
                         .and_then(|t| t.elapsed().ok())
                         .is_some_and(|age| age > Self::STALE);
-                    if stale {
-                        let _ = fs::remove_file(&path);
+                    // (A lock that cannot be removed waits out the deadline
+                    // below instead of spinning.)
+                    if stale && fs::remove_file(&path).is_ok() {
                         continue;
                     }
                 }
@@ -671,6 +737,43 @@ mod tests {
             t.join().unwrap();
         }
         assert_eq!(read_json::<u32>(&file), 80);
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// A lock whose process is gone is taken over at once, not after
+    /// `STALE`; the new hold carries this process's id.
+    #[test]
+    fn a_dead_writers_lock_is_taken_over_at_once() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-lock"));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("n.json");
+        let lock = dir.join("n.json.lock");
+        // No system hands out a process id this high.
+        fs::write(&lock, "2000000000").unwrap();
+        let t = std::time::Instant::now();
+        let held = FileLock::acquire(&file);
+        assert!(held.path.is_some());
+        assert!(t.elapsed() < std::time::Duration::from_secs(1));
+        assert_eq!(fs::read_to_string(&lock).unwrap(), std::process::id().to_string());
+        drop(held);
+        assert!(!lock.exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// Setting some fields keeps the others as they are on disk; a missing
+    /// file starts as an object; a file that is not an object is left alone.
+    #[test]
+    fn set_fields_keeps_the_rest() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-fields"));
+        let file = dir.join("s.json");
+        set_json_fields(&file, &[("a", serde_json::json!(1))]).unwrap();
+        fs::write(&file, r#"{"a": 1, "b": "kept"}"#).unwrap();
+        set_json_fields(&file, &[("a", serde_json::json!([2]))]).unwrap();
+        let v: serde_json::Value = read_json(&file);
+        assert_eq!(v, serde_json::json!({"a": [2], "b": "kept"}));
+        fs::write(&file, "[1]").unwrap();
+        assert!(set_json_fields(&file, &[("a", serde_json::json!(3))]).is_err());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "[1]");
         fs::remove_dir_all(dir).ok();
     }
 }

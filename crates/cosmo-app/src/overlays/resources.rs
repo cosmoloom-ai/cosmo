@@ -38,11 +38,18 @@ pub fn last_reading() -> Option<(f32, u64)> {
 }
 
 /// Sample Cosmo and its sessions for the status bar segment every five
-/// seconds while `bar` lives (blocking reads off the UI thread).
+/// seconds while `bar` lives (blocking reads off the UI thread), and only
+/// while the app is in front (`app::app_active`): nobody reads it otherwise.
 pub fn start_status_sampling<T: 'static>(state: Entity<AppState>, bar: WeakEntity<T>, cx: &mut App) {
     cx.spawn(async move |cx| {
         loop {
             cx.background_executor().timer(Duration::from_secs(5)).await;
+            if !cx.update(|cx| crate::app::app_active(cx)) {
+                if bar.upgrade().is_none() {
+                    break;
+                }
+                continue;
+            }
             let pids = cx.update(|cx| state.update(cx, |s, _| sessions(s).into_iter().filter_map(|x| x.pid).collect::<Vec<u32>>()));
             let sampler = shared_sampler();
             let s = cx.background_executor().spawn(async move { sample(&sampler, &pids) }).await;

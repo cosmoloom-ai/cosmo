@@ -243,19 +243,24 @@ impl Sidebar {
             cx.notify();
         });
         // Picks up refreshes as they land; ahead/behind and dirty counts
-        // also move without app events, so refresh every few seconds.
+        // also move without app events, so refresh every few seconds while
+        // the app is in front (git per worktree, the links file), and at
+        // once when it comes back.
         let poll = cx.spawn(async move |this, cx| {
             let mut ticks = 0u32;
+            let mut was_active = true;
             loop {
                 cx.background_executor().timer(Duration::from_millis(500)).await;
                 ticks += 1;
                 let alive = this.update(cx, |this, cx| {
-                    if ticks.is_multiple_of(10) {
+                    let active = crate::app::app_active(cx);
+                    if active && (ticks.is_multiple_of(10) || !was_active) {
                         this.refresh(cx);
                     }
+                    was_active = active;
                     this.pick_up(cx);
                     this.pick_up_jobs(cx);
-                    if ticks % 240 == 2 {
+                    if active && ticks % 240 == 2 {
                         this.refresh_prs(cx);
                     }
                     if ticks % 60 == 1 {

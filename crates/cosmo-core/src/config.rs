@@ -307,10 +307,24 @@ impl AppConfig {
         Ok(self.provider(self.default_agent))
     }
 
-    pub fn touch_recent(&mut self, path: &Path) {
+    /// Put `path` first in the recent folders. Returns whether the list changed.
+    pub fn touch_recent(&mut self, path: &Path) -> bool {
+        let before = self.recent.clone();
         self.recent.retain(|p| normalize(p) != normalize(path));
         self.recent.insert(0, path.to_path_buf());
         self.recent.truncate(8);
+        self.recent != before
+    }
+
+    /// Save only the recent folders, leaving every other setting as it is
+    /// on disk: switching workspaces never writes back settings another
+    /// Cosmo changed meanwhile. A settings file not there yet is written whole.
+    pub fn save_recent(&self) -> Result<()> {
+        let file = Self::file();
+        if !file.exists() {
+            return self.save();
+        }
+        crate::store::set_json_fields(&file, &[("recent", serde_json::to_value(&self.recent)?)])
     }
 }
 

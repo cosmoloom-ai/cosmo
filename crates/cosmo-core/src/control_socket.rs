@@ -245,13 +245,21 @@ use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::Duration;
 
-/// Set when a request arrived on the socket: the app answers at once
-/// instead of at its next quarter-second poll.
-static WAKE: AtomicBool = AtomicBool::new(false);
+/// Called (on the connection's thread) when a request arrived on the
+/// socket: the app answers at once instead of at its next quarter-second
+/// poll, and needs no faster timer to notice.
+static WAKER: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
 
-/// Did a socket request arrive since the last call?
-pub fn take_wake() -> bool {
-    WAKE.swap(false, Ordering::SeqCst)
+/// What to call when a socket request arrives (the app wakes its poll);
+/// replaces the one set before.
+pub fn set_waker(wake: impl Fn() + Send + 'static) {
+    *WAKER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(wake));
+}
+
+fn wake() {
+    if let Some(w) = WAKER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        w();
+    }
 }
 
 /// An `events.subscribe` connection: its subscriptions and where its events go.
@@ -401,7 +409,7 @@ fn connection(s: Stream, hub: &Arc<Hub>) {
         if let Ok(mut q) = hub.queue.lock() {
             q.push(Request { id: id.clone(), method: method.clone(), params: params.clone(), workspace });
         }
-        WAKE.store(true, Ordering::SeqCst);
+        wake();
         let Some(resp) = recv(&rx, hub) else {
             if let Ok(mut wt) = hub.waiting.lock() {
                 wt.remove(&id);
@@ -558,6 +566,9 @@ mod tests {
         let app = side.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let st = stop.clone();
+        let woken = Arc::new(AtomicBool::new(false));
+        let w = woken.clone();
+        set_waker(move || w.store(true, Ordering::SeqCst));
         // The "app": answers pings, acknowledges subscriptions.
         let t = std::thread::spawn(move || {
             while !st.load(Ordering::SeqCst) {
@@ -579,7 +590,7 @@ mod tests {
         assert_eq!(resp.result.unwrap()["pong"], true);
         let resp = call(&ep, &req("nope"), Duration::from_secs(5)).ok().unwrap();
         assert_eq!(resp.error.unwrap().code, "unknown_method");
-        assert!(take_wake());
+        assert!(woken.load(Ordering::SeqCst), "a request wakes the app");
         let (tx, rx) = channel();
         let ep2 = ep.clone();
         std::thread::spawn(move || {

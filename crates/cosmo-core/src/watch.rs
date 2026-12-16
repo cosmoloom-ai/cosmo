@@ -59,6 +59,21 @@ pub fn classify(root: &Path, path: &Path) -> Option<Domain> {
     }
 }
 
+/// Repository folders the design flow writes to besides `.cosmo/`: the
+/// design skills' diagrams (`diagrams/`, `ux/`, on the Diagrams page) and
+/// the Plan steps' files (`docs/`, `contracts/`).
+const DESIGN_DIRS: [&str; 4] = ["diagrams", "ux", "docs", "contracts"];
+
+/// The domains a changed path moves: its [`classify`] domain, and for the
+/// [`DESIGN_DIRS`] [`Domain::Design`] too. A save elsewhere in the
+/// repository is only [`Domain::Git`], which the design pages do not reload on.
+pub fn domains_of(root: &Path, path: &Path) -> impl Iterator<Item = Domain> {
+    let d = classify(root, path);
+    let design = d == Some(Domain::Git)
+        && path.strip_prefix(root).ok().and_then(|r| r.components().next()).is_some_and(|c| matches!(c, Component::Normal(s) if DESIGN_DIRS.iter().any(|dir| s == *dir)));
+    d.into_iter().chain(design.then_some(Domain::Design))
+}
+
 /// A running watcher. Dropping it stops watching.
 pub struct WorkspaceWatcher {
     _watcher: notify::RecommendedWatcher,
@@ -89,7 +104,7 @@ impl WorkspaceWatcher {
             if matches!(ev.kind, EventKind::Access(_)) {
                 return;
             }
-            let domains: Vec<Domain> = ev.paths.iter().filter_map(|p| classify(&root2, p)).collect();
+            let domains: Vec<Domain> = ev.paths.iter().flat_map(|p| domains_of(&root2, p)).collect();
             if domains.is_empty() {
                 return;
             }
@@ -143,5 +158,13 @@ mod tests {
         assert_eq!(c(".git/objects/ab/cdef"), None);
         assert_eq!(c("src/main.rs"), Some(Domain::Git));
         assert_eq!(c("target/debug/x"), None);
+        let all = |p: &str| domains_of(root, &root.join(p)).collect::<Vec<_>>();
+        assert_eq!(all("src/main.rs"), vec![Domain::Git]);
+        assert_eq!(all("diagrams/system.cosmo.json"), vec![Domain::Git, Domain::Design]);
+        assert_eq!(all("ux/flows.cosmo.json"), vec![Domain::Git, Domain::Design]);
+        assert_eq!(all("docs/architecture.md"), vec![Domain::Git, Domain::Design]);
+        assert_eq!(all("documents/x.md"), vec![Domain::Git]);
+        assert_eq!(all(".cosmo/requirements.json"), vec![Domain::Design]);
+        assert_eq!(all("target/debug/x"), vec![]);
     }
 }

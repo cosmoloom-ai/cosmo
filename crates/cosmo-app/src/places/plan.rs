@@ -133,6 +133,13 @@ pub struct PlanView {
     /// agent chosen, or one that only runs interactively).
     asking_agent: Option<Pending>,
     crews: Vec<cosmo_core::crew::Crew>,
+    /// Whether the requirements, the tasks and each step are up to date
+    /// with their sources (`pipeline::*_fresh`, which read and hash files):
+    /// worked out when the files are read again (`reload`), not at each
+    /// frame (the Project column and the stepper show them).
+    reqs_fresh: Fresh,
+    tasks_fresh: Fresh,
+    steps_fresh: BTreeMap<Step, Fresh>,
     rev: u64,
     _subs: Vec<Subscription>,
 }
@@ -255,6 +262,9 @@ impl PlanView {
             asking_agent: None,
             crews: vec![],
             analysis_n: 0,
+            reqs_fresh: Fresh::New,
+            tasks_fresh: Fresh::New,
+            steps_fresh: BTreeMap::new(),
             rev: 0,
             _subs: subs,
         };
@@ -305,26 +315,16 @@ impl PlanView {
     }
 
     /// The pages for the Project column.
-    pub fn page_items(&self, cx: &App) -> Vec<PageItem> {
-        let ws = self.state.read(cx).ws.clone();
+    pub fn page_items(&self) -> Vec<PageItem> {
         self.pages()
             .into_iter()
             .map(|p| {
                 let (label, icon, count, done, stale) = match p {
                     Page::Manifest => (t("project.manifest"), "file-text", 0, self.manifest_in_use, false),
                     Page::Intent => (t("flow.step_intent"), "lightbulb", 0, !self.intent.trim().is_empty(), false),
-                    Page::Requirements => {
-                        let stale = ws.as_ref().is_some_and(|w| pipeline::requirements_fresh(&w.store, &self.pstate) == Fresh::Update);
-                        (t("flow.step_reqs"), "list-todo", self.reqs.len(), !self.reqs.is_empty(), stale)
-                    }
-                    Page::Tasks => {
-                        let stale = ws.as_ref().is_some_and(|w| pipeline::tasks_fresh(&w.store, &self.pstate) == Fresh::Update);
-                        (t("flow.step_tasks"), "list-checks", self.tasks.len(), !self.tasks.is_empty(), stale)
-                    }
-                    Page::Step(s) => {
-                        let stale = ws.as_ref().is_some_and(|w| pipeline::step_fresh(&w.store, &self.pstate, s) == Fresh::Update);
-                        (t(s.key()), step_icon(s), 0, self.pstate.step(s).ran_at > 0, stale)
-                    }
+                    Page::Requirements => (t("flow.step_reqs"), "list-todo", self.reqs.len(), !self.reqs.is_empty(), self.reqs_fresh == Fresh::Update),
+                    Page::Tasks => (t("flow.step_tasks"), "list-checks", self.tasks.len(), !self.tasks.is_empty(), self.tasks_fresh == Fresh::Update),
+                    Page::Step(s) => (t(s.key()), step_icon(s), 0, self.pstate.step(s).ran_at > 0, self.step_fresh(s) == Fresh::Update),
                 };
                 PageItem { page: p.key(), label, icon, count, done, stale }
             })
@@ -361,8 +361,16 @@ impl PlanView {
             if self.selected_req.as_ref().is_some_and(|id| !self.reqs.iter().any(|r| &r.id == id)) {
                 self.selected_req = None;
             }
+            self.reqs_fresh = pipeline::requirements_fresh(&w.store, &self.pstate);
+            self.tasks_fresh = pipeline::tasks_fresh(&w.store, &self.pstate);
+            self.steps_fresh = Step::ALL.into_iter().map(|s| (s, pipeline::step_fresh(&w.store, &self.pstate, s))).collect();
         }
         cx.notify();
+    }
+
+    /// A step's freshness as last worked out (`reload`).
+    fn step_fresh(&self, s: Step) -> Fresh {
+        self.steps_fresh.get(&s).copied().unwrap_or(Fresh::New)
     }
 
     /// Work out in the background whether to offer an analysis, and the project type.
@@ -1107,9 +1115,9 @@ impl PlanView {
     // ---- what the script draws ---------------------------------------------
 
     /// The stepper: every page of the flow, the current one active.
-    fn stepper(&self, cx: &App) -> Vec<StepSnap> {
+    fn stepper(&self) -> Vec<StepSnap> {
         let mut n = 0;
-        self.page_items(cx)
+        self.page_items()
             .into_iter()
             .map(|it| {
                 let page = Page::from_key(&it.page).unwrap_or(Page::Intent);
@@ -1202,9 +1210,8 @@ impl PlanView {
         }
     }
 
-    fn reqs_snap(&self, cx: &App) -> ReqsSnap {
-        let ws = self.state.read(cx).ws.clone();
-        let fresh = ws.as_ref().map(|w| pipeline::requirements_fresh(&w.store, &self.pstate)).unwrap_or(Fresh::New);
+    fn reqs_snap(&self) -> ReqsSnap {
+        let fresh = self.reqs_fresh;
         let linked: Vec<String> = self.selected_task.as_ref().and_then(|id| self.tasks.iter().find(|t| &t.id == id)).map(|t| t.requirements.clone()).unwrap_or_default();
         let uncovered = if self.tasks.is_empty() { vec![] } else { pipeline::uncovered(&self.reqs, &self.tasks) };
         let rows = self
@@ -1250,8 +1257,7 @@ impl PlanView {
     }
 
     fn tasks_snap(&self, cx: &App) -> TasksSnap {
-        let ws = self.state.read(cx).ws.clone();
-        let fresh = ws.as_ref().map(|w| pipeline::tasks_fresh(&w.store, &self.pstate)).unwrap_or(Fresh::New);
+        let fresh = self.tasks_fresh;
         let runs = &self.state.read(cx).runs;
         let groups_def = [("plan.in_progress", vec![TaskStatus::Doing, TaskStatus::Review]), ("plan.ready", vec![TaskStatus::Todo]), ("plan.done", vec![TaskStatus::Done])];
         let mut ix = 0;
@@ -1300,7 +1306,7 @@ impl PlanView {
     fn step_snap(&self, step: Step, cx: &App) -> StepPage {
         let ws = self.state.read(cx).ws.clone();
         let st = self.pstate.step(step);
-        let fresh = ws.as_ref().map(|w| pipeline::step_fresh(&w.store, &self.pstate, step)).unwrap_or(Fresh::New);
+        let fresh = self.step_fresh(step);
         let scope = if step == Step::Architecture { self.scope() } else { None };
         let ptype = scope.map(|p| p.ptype).unwrap_or(self.ptype);
         let picks = self.step_picks(step);
@@ -1395,10 +1401,10 @@ impl PlanView {
             platform: self.platform_snap(),
             next: self.next(),
             filter,
-            stepper: self.stepper(cx),
+            stepper: self.stepper(),
             steps_menu: Step::ALL.iter().map(|&s| StepMenu { key: format!("{s:?}"), label: t(s.key()), icon: step_icon(s), on: self.pstate.step(s).enabled }).collect(),
             intent: self.intent_snap(),
-            reqs: self.reqs_snap(cx),
+            reqs: self.reqs_snap(),
             tasks: self.tasks_snap(cx),
             step: match self.page {
                 Page::Step(s) => Some(self.step_snap(s, cx)),

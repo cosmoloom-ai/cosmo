@@ -277,6 +277,21 @@ impl UiPrefs {
         }
     }
 
+    /// Write only the open workspaces and the active one, leaving the other
+    /// preferences as they are on disk: opening, switching and closing
+    /// workspaces never writes back what another Cosmo changed meanwhile.
+    /// A preferences file not there yet is written whole.
+    pub fn save_open(&self) {
+        let file = Self::file();
+        if !file.exists() {
+            return self.save();
+        }
+        let fields = [("open_workspaces", serde_json::json!(self.open_workspaces)), ("active_workspace", serde_json::json!(self.active_workspace))];
+        if let Err(e) = cosmo_core::store::set_json_fields(&file, &fields) {
+            cosmo_core::store::log_warn(&format!("preferences not saved: {e:#}"));
+        }
+    }
+
     /// The view a session of `agent` opens in. Agents without a structured
     /// chat (`terminal_only`) open in their terminal unless a view was kept.
     pub fn view_for(&self, agent: AgentKind, terminal_only: bool) -> SessionView {

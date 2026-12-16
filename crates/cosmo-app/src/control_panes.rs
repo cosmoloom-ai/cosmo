@@ -250,14 +250,32 @@ fn rooms(s: &mut AppState, b: &mut Book) -> Vec<Room> {
             t.n = nums.terminals.number(&t.id);
             t.tab = nums.tab_of.get(&t.id).copied().unwrap_or(0);
         }
+        // Terminals and sessions that are gone give up their entries (their
+        // ids never come back, and numbers are never handed out again):
+        // the book stays as large as what is open.
+        if nums.terminals.given.len() > terms.len() {
+            let ids: std::collections::HashSet<&str> = terms.iter().map(|t| t.id.as_str()).collect();
+            nums.terminals.given.retain(|id, _| ids.contains(id.as_str()));
+        }
+        let in_tabs: std::collections::HashSet<&str> = tabs.iter().flat_map(|t| t.layout.terminals()).collect();
+        if nums.tab_of.len() > in_tabs.len() {
+            nums.tab_of.retain(|id, _| in_tabs.contains(id.as_str()));
+        }
+        if nums.agents.given.len() > runs.len() {
+            let ids: std::collections::HashSet<&str> = runs.iter().map(|r| r.id.as_str()).collect();
+            nums.agents.given.retain(|id, _| ids.contains(id.as_str()));
+        }
         let agents = runs.into_iter().map(|run| AgentView { n: nums.agents.number(&run.id), run }).collect();
         let (shown_term, shown_run) = if active { (s.selected_shell.clone(), s.selected_run.clone()) } else { (None, None) };
         let name = custom.get(&root.display().to_string()).cloned().unwrap_or(folder_name);
         out.push(Room { root, n, position: position + 1, name, git, active, tabs, terms, agents, shown_term, shown_run });
     }
-    // A name goes when its session does.
-    let live: Vec<&str> = out.iter().flat_map(|r| r.agents.iter().map(|a| a.run.id.as_str())).collect();
-    b.names.retain(|id, _| live.contains(&id.as_str()));
+    // A name and a status number go when their session does.
+    let live: std::collections::HashSet<&str> = out.iter().flat_map(|r| r.agents.iter().map(|a| a.run.id.as_str())).collect();
+    b.names.retain(|id, _| live.contains(id.as_str()));
+    if b.statuses.len() > live.len() {
+        b.statuses.retain(|id, _| live.contains(id.as_str()));
+    }
     out
 }
 
