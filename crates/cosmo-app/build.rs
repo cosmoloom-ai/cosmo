@@ -68,11 +68,12 @@ fn cef_paths() {
 /// --check`).
 const DELAY_LOADED: &[&str] = &[
     "advapi32.dll", "api-ms-win-core-winrt-error-l1-1-0.dll", "api-ms-win-core-winrt-l1-1-0.dll",
-    "api-ms-win-core-winrt-string-l1-1-0.dll", "avrt.dll", "bcrypt.dll", "cfgmgr32.dll",
-    "combase.dll", "comctl32.dll", "comdlg32.dll", "coremessaging.dll", "credui.dll", "crypt32.dll",
-    "cryptui.dll", "d2d1.dll", "d3d11.dll", "d3d12.dll", "d3d9.dll", "d3dcompiler_47.dll",
-    "dbghelp.dll", "dcomp.dll", "dhcpcsvc.dll", "dwmapi.dll", "dwrite.dll", "dxcore.dll",
-    "dxgi.dll", "dxva2.dll", "esent.dll", "fontsub.dll", "gdi32.dll", "hid.dll", "imagehlp.dll",
+    "api-ms-win-core-winrt-string-l1-1-0.dll", "api-ms-win-shcore-scaling-l1-1-1.dll", "avrt.dll",
+    "bcrypt.dll", "cfgmgr32.dll", "combase.dll", "comctl32.dll", "comdlg32.dll",
+    "coremessaging.dll", "credui.dll", "crypt32.dll", "cryptbase.dll", "cryptui.dll", "d2d1.dll",
+    "d3d11.dll", "d3d12.dll", "d3d9.dll", "d3dcompiler_47.dll", "dbghelp.dll", "dcomp.dll",
+    "dhcpcsvc.dll", "dwmapi.dll", "dwrite.dll", "dxcore.dll", "dxgi.dll", "dxva2.dll", "esent.dll",
+    "fontsub.dll", "gdi32.dll", "gdiplus.dll", "hid.dll", "icuin.dll", "icuuc.dll", "imagehlp.dll",
     "imm32.dll", "iphlpapi.dll", "ksuser.dll", "mf.dll", "mfplat.dll", "mfreadwrite.dll",
     "mmdevapi.dll", "msi.dll", "msimg32.dll", "mswsock.dll", "ncrypt.dll", "netapi32.dll",
     "ole32.dll", "oleacc.dll", "oleaut32.dll", "opengl32.dll", "pdh.dll", "powrprof.dll",
