@@ -286,3 +286,36 @@ fn the_window_script_lays_out_its_layers() {
     assert!(ui.bounds("keymap-close").is_some(), "the keys work after it");
     assert!(ui.close());
 }
+
+/// With Settings › Appearance › Animations on (off by default, when every
+/// transition is drawn at its end), the sidebar slides: its column runs
+/// through the widths between, one mark stands in for the sidebar's and the
+/// strip's while it moves, and the sidebar's script is kept all along.
+#[test]
+fn the_sidebar_slides_when_animations_are_on() {
+    let Some(_g) = setup() else { return };
+    let mut ui = open_app();
+    ui.cx.update(|_, cx| cx.set_reduce_motion(false));
+    let width = |ui: &mut Ui| ui.bounds("side-column").map(|b| b.size.width);
+    let shown = width(&mut ui).expect("the sidebar's column");
+    ui.cx.update(|_, cx| crate::jsui::bridge::take_causes(cx));
+
+    ui.click("side-collapse");
+    ui.pump(100);
+    let mid = width(&mut ui).expect("the column while it slides away");
+    assert!(mid > gpui_kit::px(8.) && mid < shown, "part way: {mid:?} of {shown:?}");
+    assert!(ui.bounds("side-mark").is_some(), "one mark while it slides");
+    ui.pump(400);
+    assert_eq!(width(&mut ui), Some(gpui_kit::px(0.)), "gone once it slid away");
+    assert!(ui.bounds("side-mark").is_none(), "the strip draws the mark again");
+
+    ui.click("show-side");
+    ui.pump(100);
+    let mid = width(&mut ui).expect("the column while it slides in");
+    assert!(mid > gpui_kit::px(8.) && mid < shown, "part way back: {mid:?} of {shown:?}");
+    ui.pump(400);
+    assert_eq!(width(&mut ui), Some(shown), "back at its width");
+    let causes = ui.cx.update(|_, cx| crate::jsui::bridge::take_causes(cx));
+    assert!(!causes.contains("renewed:sidebar"), "the sidebar's script was kept: {causes}");
+    assert!(ui.close());
+}

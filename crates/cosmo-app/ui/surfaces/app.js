@@ -213,8 +213,7 @@ export default class App extends Surface {
     const at = slide.started === slide.opening ? inSidebar : inStrip;
     // Backdrop on backdrop: only the sidebar's mark beneath disappears.
     const patch = div().absolute().left(left - 1).top(inSidebar.top - 1).size(inSidebar.size + 2).bg(p.backdrop);
-    const mark = div()
-      .id("side-mark")
+    const mark = hit("side-mark")
       .absolute()
       .left(left)
       .top(at.top)
