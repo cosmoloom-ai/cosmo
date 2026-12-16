@@ -43,7 +43,9 @@ fn cef_paths() {
         // tests, the examples) would warn that the delay-load is ignored
         // (LNK4199).
         println!("cargo:rustc-link-arg=/IGNORE:4199");
-        println!("cargo:rustc-link-lib=delayimp");
+        // The delay-load helper, for every program and library built here
+        // (`rustc-link-lib` would reach the library alone).
+        println!("cargo:rustc-link-arg=delayimp.lib");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         // libcef.so beside the program (a folder install, target/), one up

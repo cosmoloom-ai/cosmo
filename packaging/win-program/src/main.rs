@@ -42,10 +42,14 @@ fn main() -> ExitCode {
 }
 
 /// Libraries a sandboxed process may load as the program starts: the
-/// kernel's, the C runtime's and API sets of the core.
+/// kernel's, the C and C++ runtimes' (which need nothing more) and API sets
+/// of the core, but not the Windows Runtime's (they load COM).
 fn may_load_at_start(dll: &str) -> bool {
     let d = dll.to_ascii_lowercase();
-    ["kernel32.dll", "ntdll.dll", "kernelbase.dll", "vcruntime140.dll", "vcruntime140_1.dll", "ucrtbase.dll", "bcryptprimitives.dll"].contains(&d.as_str()) || d.starts_with("api-ms-win-crt-") || d.starts_with("api-ms-win-core-")
+    ["kernel32.dll", "ntdll.dll", "kernelbase.dll", "vcruntime140.dll", "vcruntime140_1.dll", "ucrtbase.dll", "bcryptprimitives.dll"].contains(&d.as_str())
+        || d.starts_with("msvcp140")
+        || d.starts_with("api-ms-win-crt-")
+        || (d.starts_with("api-ms-win-core-") && !d.starts_with("api-ms-win-core-winrt-"))
 }
 
 fn imports(file: &Path, check: bool) -> Result<(), String> {
@@ -280,11 +284,11 @@ mod pe {
         }
 
         #[test]
-        fn sandboxed_processes_may_load_the_kernel_and_the_c_runtime_only() {
-            for ok in ["KERNEL32.dll", "ntdll.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "VCRUNTIME140.dll", "api-ms-win-core-synch-l1-2-0.dll"] {
+        fn sandboxed_processes_may_load_the_kernel_and_the_runtimes_only() {
+            for ok in ["KERNEL32.dll", "ntdll.dll", "api-ms-win-crt-runtime-l1-1-0.dll", "VCRUNTIME140.dll", "MSVCP140.dll", "api-ms-win-core-synch-l1-2-0.dll"] {
                 assert!(crate::may_load_at_start(ok), "{ok}");
             }
-            for no in ["USER32.dll", "gdi32.dll", "d3d11.dll", "ole32.dll", "libcef.dll"] {
+            for no in ["USER32.dll", "gdi32.dll", "d3d11.dll", "ole32.dll", "libcef.dll", "api-ms-win-core-winrt-l1-1-0.dll"] {
                 assert!(!crate::may_load_at_start(no), "{no}");
             }
         }
