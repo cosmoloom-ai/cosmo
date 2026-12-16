@@ -1137,6 +1137,7 @@
   "wt.del_branch": "{branch} dalı birleştirildiyse silinir, birleştirilmediyse korunur.",
   "wt.del_dirty": "Commit edilmemiş {n} değişiklik kaybolacak: {files}.",
   "wt.del_ignored": "Git'in yok saydığı {n} dosya ya da klasör de silinecek: {files}.",
+  "wt.del_unchecked": "Commit edilmemiş değişiklikler denetlenemedi; commit edilmemiş her şey kaybolacak.",
   "wt.del_more": "ve {n} tane daha",
   "wt.del_terminals": "Burada açık {n} terminal kapatılacak.",
   "wt.del_title": "{name} worktree'si silinsin mi?",

@@ -132,12 +132,35 @@ pub fn socket_path() -> Option<&'static str> {
     SOCKET.get().map(String::as_str)
 }
 
+/// When this app started (Unix time), the same in every `app.json` it
+/// writes: the system's start time of this process, so a client can tell
+/// it from a later process that got the same id ([`Instance::running`]).
+fn started() -> i64 {
+    static STARTED: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+    *STARTED.get_or_init(|| crate::workspace::process_started(std::process::id()).unwrap_or_else(crate::model::now))
+}
+
+impl Instance {
+    /// Is this app still running: its process lives and is the one that
+    /// wrote the card (not a later program with the same id, after a
+    /// restart say).
+    pub fn running(&self) -> bool {
+        crate::workspace::started_by(self.pid, self.started)
+    }
+}
+
+/// Answer files nobody came for (a client that gave up waiting) and
+/// half-written requests (a client that died) go after this long.
+const STALE_MESSAGE: Duration = Duration::from_secs(5 * 60);
+
 /// The app's end. Dropping it removes the app's folder.
 pub struct Server {
     mailbox: Mailbox,
     /// What `app.json` last said about the workspaces (written only on change).
     announced: Option<String>,
     socket: Option<crate::control_socket::Side>,
+    /// When the folders were last cleared of stale messages.
+    swept: std::cell::Cell<Instant>,
 }
 
 impl Server {
@@ -146,8 +169,15 @@ impl Server {
     pub fn start() -> Result<Server> {
         let me = std::process::id();
         for entry in std::fs::read_dir(Mailbox::all()).into_iter().flatten().flatten() {
-            let dead = entry.file_name().to_string_lossy().parse::<u32>().is_ok_and(|pid| pid != me && !crate::workspace::process_alive(pid));
-            if dead {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else { continue };
+            // Its card says when it started; without one (being written)
+            // a running process with that id is enough.
+            let card = std::fs::read_to_string(entry.path().join("app.json")).ok().and_then(|t| serde_json::from_str::<Instance>(&t).ok());
+            let alive = match card {
+                Some(c) => Instance { pid, ..c }.running(),
+                None => crate::workspace::process_alive(pid),
+            };
+            if pid != me && !alive {
                 let _ = std::fs::remove_dir_all(entry.path());
             }
         }
@@ -165,7 +195,7 @@ impl Server {
                 None
             }
         };
-        let mut server = Server { mailbox, announced: None, socket };
+        let mut server = Server { mailbox, announced: None, socket, swept: std::cell::Cell::new(Instant::now()) };
         server.announce(&[], None);
         Ok(server)
     }
@@ -190,7 +220,7 @@ impl Server {
         }
         let card = Instance {
             pid: std::process::id(),
-            started: crate::model::now(),
+            started: started(),
             version: env!("CARGO_PKG_VERSION").into(),
             workspaces: workspaces.to_vec(),
             active: active.map(Path::to_path_buf),
@@ -204,6 +234,10 @@ impl Server {
     /// The requests waiting (files oldest first, then the socket's); each is
     /// taken once.
     pub fn take(&self) -> Vec<Request> {
+        if self.swept.get().elapsed() >= Duration::from_secs(60) {
+            self.swept.set(Instant::now());
+            self.sweep();
+        }
         let mut files: Vec<PathBuf> = std::fs::read_dir(self.mailbox.inbox()).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "json")).collect();
         files.sort();
         let mut taken: Vec<Request> = files
@@ -218,6 +252,22 @@ impl Server {
             taken.extend(s.take());
         }
         taken
+    }
+
+    /// Delete answers older than [`STALE_MESSAGE`] (their client gave up)
+    /// and half-written requests as old (their client died mid-write).
+    fn sweep(&self) {
+        for dir in [self.mailbox.outbox(), self.mailbox.inbox()] {
+            for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+                let path = e.path();
+                // A finished request is the app's to take, however old.
+                let request = dir == self.mailbox.inbox() && path.extension().is_some_and(|x| x == "json");
+                let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age >= STALE_MESSAGE);
+                if old && !request {
+                    let _ = std::fs::remove_file(&path);
+                }
+            }
+        }
     }
 
     /// Answer a request, on the socket when it came from there, else as a file.
@@ -245,7 +295,7 @@ pub fn instances() -> Vec<Instance> {
         .flatten()
         .flatten()
         .filter_map(|e| serde_json::from_str::<Instance>(&std::fs::read_to_string(e.path().join("app.json")).ok()?).ok())
-        .filter(|i| crate::workspace::process_alive(i.pid))
+        .filter(Instance::running)
         .collect();
     found.sort_by_key(|i| std::cmp::Reverse(i.started));
     found
@@ -474,6 +524,35 @@ mod tests {
         assert_eq!(call(&me, "app.ping", json!({}), None, Duration::from_secs(5)).unwrap()["pid"], 1);
         drop(app.join().unwrap());
         assert!(!instances().iter().any(|i| i.pid == std::process::id()), "the folder goes with the app");
+    }
+
+    /// Answers nobody came for and half-written requests go once stale; a
+    /// whole request waits for the app however old.
+    #[test]
+    fn stale_messages_are_swept() {
+        let _turn = crate::config::workspace_trust::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let server = Server::start().unwrap();
+        let old = std::time::SystemTime::now() - STALE_MESSAGE - Duration::from_secs(1);
+        let put = |path: PathBuf, stale: bool| {
+            std::fs::write(&path, "{}").unwrap();
+            if stale {
+                std::fs::File::options().write(true).open(&path).unwrap().set_modified(old).unwrap();
+            }
+            path
+        };
+        let gone = [put(server.mailbox.outbox().join("a.json"), true), put(server.mailbox.inbox().join(".b.json.tmp"), true)];
+        let kept = [put(server.mailbox.outbox().join("c.json"), false), put(server.mailbox.inbox().join("d.json"), true)];
+        server.sweep();
+        assert!(gone.iter().all(|p| !p.exists()) && kept.iter().all(|p| p.exists()));
+    }
+
+    /// An app's card is its process's only while that process started
+    /// before the card says (not a later program with the same id).
+    #[test]
+    fn a_card_belongs_to_the_process_that_wrote_it() {
+        let me = Instance { pid: std::process::id(), started: started(), ..Instance::default() };
+        assert!(me.running());
+        assert!(!Instance { started: started() - 120, ..me }.running(), "this process started after that card");
     }
 
     #[test]

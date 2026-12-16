@@ -359,19 +359,30 @@ impl Sidebar {
 
     /// Refresh the worktrees of every open Git workspace (closed ones go).
     fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.refresh_roots(None, cx);
+    }
+
+    /// Refresh the worktrees of the open Git workspaces in `only` (all of
+    /// them when `None`); closed ones go.
+    fn refresh_roots(&mut self, only: Option<&[PathBuf]>, cx: &mut Context<Self>) {
         let roots: Vec<(PathBuf, bool, cosmo_core::store::Store)> = self.state.read(cx).open_list().iter().map(|w| (w.root().to_path_buf(), w.ws.is_git(), w.ws.store.clone())).collect();
         self.caches.retain(|r, _| roots.iter().any(|(x, _, _)| x == r));
         self.meta.retain(|r, _| roots.iter().any(|(x, _, _)| x == r));
+        self.refs.retain(|r, _| roots.iter().any(|(x, _, _)| x == r));
         // A closed workspace's question goes with it.
         if self.delete_ask.as_ref().is_some_and(|a| !roots.iter().any(|(x, _, _)| same_path(x, &a.root))) {
             self.delete_ask = None;
         }
         for (root, git, store) in roots {
+            if only.is_some_and(|o| !o.contains(&root)) {
+                continue;
+            }
             // A multi-repo project lists its task folders as worktrees.
             if git || cosmo_core::task_folders::is_multi_repo(&root) {
                 let c = self.caches.entry(root.clone()).or_insert_with(|| Worktrees { cache: WorktreeCache::new(), seen_gen: 0 });
                 c.cache.refresh(&root);
-                let refs = c.cache.get().into_iter().map(|w| (worktree_meta::key(&w.path), cosmo_core::work_items::list(&store, &w.path))).filter(|(_, v)| !v.is_empty()).collect();
+                // The links file read once for all the workspace's cards.
+                let refs = cosmo_core::work_items::all(&store).into_iter().filter(|(_, v)| !v.is_empty()).collect();
                 self.refs.insert(root.clone(), refs);
                 self.meta.insert(root, worktree_meta::load(&store));
             }
@@ -486,14 +497,15 @@ impl Sidebar {
         });
     }
 
-    /// Refresh when a workspace opened or closed, or its worktrees, git or
-    /// run list moved.
+    /// Refresh the workspaces that opened, or whose worktrees, git or run
+    /// list moved (a closed one goes).
     fn maybe_refresh(&mut self, cx: &mut Context<Self>) {
         let key: Vec<(PathBuf, u64, u64, usize)> =
             self.state.read(cx).open_list().iter().map(|w| (w.root().to_path_buf(), w.ws.events.get(Domain::Worktrees), w.ws.events.get(Domain::Git), w.runs.len())).collect();
         if key != self.seen_rev {
+            let moved: Vec<PathBuf> = key.iter().filter(|k| !self.seen_rev.contains(k)).map(|k| k.0.clone()).collect();
             self.seen_rev = key;
-            self.refresh(cx);
+            self.refresh_roots(Some(&moved), cx);
         }
     }
 
@@ -722,7 +734,8 @@ impl Sidebar {
             let mut errors = Vec::new();
             let mut refused = false;
             for (wt, removal) in &items {
-                let force = !removal.dirty.is_empty();
+                // The user saw what goes (or that git could not tell) and said Force delete.
+                let force = !removal.dirty.is_empty() || removal.unchecked.is_some();
                 match worktrees::remove(&root, &wt.path, &cfg, force, true) {
                     Ok(r) => {
                         done += 1;
@@ -732,7 +745,10 @@ impl Sidebar {
                     Err(e) => {
                         // Refused although it looked clean (changes came in since):
                         // ask again, now offering Force delete (failure → Force delete).
-                        refused |= !force && wt.path.exists() && !worktrees::inspect_removal(&wt.path).dirty.is_empty();
+                        refused |= !force && wt.path.exists() && {
+                            let now = worktrees::inspect_removal(&wt.path);
+                            now.unchecked.is_some() || !now.dirty.is_empty()
+                        };
                         errors.push(format!("{e:#}"));
                     }
                 }
@@ -792,6 +808,7 @@ impl Sidebar {
         let names: Vec<String> = ask.items.iter().map(|(w, _)| worktree_meta::display_name(&meta.get(&w.path), w.branch.as_deref(), &w.path)).collect();
         let dirty: Vec<String> = ask.items.iter().flat_map(|(_, r)| r.dirty.clone()).collect();
         let ignored: Vec<String> = ask.items.iter().flat_map(|(_, r)| r.ignored.clone()).collect();
+        let unchecked = ask.items.iter().any(|(_, r)| r.unchecked.is_some());
         let several = ask.items.len() > 1;
         let mut body = vec![if several { tf("side.del_many_body", &[("names", &list(&names))]) } else { t("wt.del_body") }];
         if ask.with_children {
@@ -815,13 +832,17 @@ impl Sidebar {
         if !ignored.is_empty() {
             body.push(tf("wt.del_ignored", &[("n", &ignored.len().to_string()), ("files", &list(&ignored))]));
         }
+        if unchecked {
+            body.push(t("wt.del_unchecked"));
+        }
         if ask.archive {
             body.push(t("wt.del_archive"));
         }
         let title = if several { tf("side.del_many_title", &[("n", &ask.items.len().to_string())]) } else { tf("wt.del_title", &[("name", &names[0])]) };
         confirm_dialog(
-            // Uncommitted changes go too: the button says so ("Force delete").
-            Confirm { title, body: body.join(" "), action: if dirty.is_empty() { t("wt.del_action") } else { t("wt.force_delete") }, danger: true },
+            // Uncommitted changes (or ones git could not rule out) go too:
+            // the button says so ("Force delete").
+            Confirm { title, body: body.join(" "), action: if dirty.is_empty() && !unchecked { t("wt.del_action") } else { t("wt.force_delete") }, danger: true },
             cx.listener(|this, _, _, cx| {
                 this.delete_ask = None;
                 cx.notify();

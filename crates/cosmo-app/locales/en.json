@@ -1137,6 +1137,7 @@
   "wt.del_branch": "Its branch {branch} is deleted if merged, kept if not.",
   "wt.del_dirty": "{n} uncommitted change(s) will be lost: {files}.",
   "wt.del_ignored": "{n} git-ignored file(s) or folder(s) will be deleted too: {files}.",
+  "wt.del_unchecked": "Cosmo could not check it for uncommitted changes; anything not committed will be lost.",
   "wt.del_more": "and {n} more",
   "wt.del_terminals": "{n} terminal(s) open here will be closed.",
   "wt.del_title": "Delete worktree {name}?",

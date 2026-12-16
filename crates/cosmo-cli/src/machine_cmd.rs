@@ -236,8 +236,10 @@ pub fn remote_command(m: &Machine, rest: &[String], tty: bool) -> (String, Vec<S
         ("wsl.exe".into(), vec!["-d".into(), m.distro.clone(), "--exec".into(), "/bin/sh".into(), "-c".into(), "exec \"${SHELL:-/bin/sh}\" -lc \"$0\"".into(), line])
     } else {
         let mut a = ssh::args(m, ssh::Opts { tty, ..Default::default() });
-        // The user's login shell finds `cosmo` on its PATH.
-        a.push(format!("exec \"${{SHELL:-/bin/sh}}\" -lc {}", ssh::sh_quote(&line)));
+        // The user's login shell finds `cosmo` on its PATH. ssh hands this
+        // line to that shell, which may not read POSIX (fish, csh): `/bin/sh`
+        // runs it.
+        a.push(ssh::remote_command(&format!("exec \"${{SHELL:-/bin/sh}}\" -lc {}", ssh::sh_quote(&line))));
         (ssh::program(), a)
     }
 }
@@ -287,7 +289,8 @@ mod tests {
         assert!(p.to_lowercase().contains("ssh"));
         assert!(argv.windows(2).any(|w| w == ["-p", "2222"]));
         assert_eq!(argv[argv.len() - 2], "you@server");
-        assert_eq!(argv.last().unwrap(), r#"exec "${SHELL:-/bin/sh}" -lc 'cosmo agent send ws1.agent1 '\''it'\''\'\'''\''s done'\'''"#);
+        // Through `/bin/sh`, whatever the login shell there is.
+        assert_eq!(argv.last().unwrap(), &ssh::remote_command(r#"exec "${SHELL:-/bin/sh}" -lc 'cosmo agent send ws1.agent1 '\''it'\''\'\'''\''s done'\'''"#));
         let w = Machine { kind: Kind::Wsl, distro: "Ubuntu".into(), target: String::new(), port: None, ..m };
         let (p, argv) = remote_command(&w, &["agent".into(), "list".into()], false);
         assert_eq!(p, "wsl.exe");

@@ -15,10 +15,26 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 fn git(cwd: &Path, args: &[&str]) -> Result<String> {
-    // Paths as they are (UTF-8), not as octal escapes in quotes.
-    let mut all = vec!["-c", "core.quotepath=false"];
-    all.extend_from_slice(args);
-    process::run("git", &all, cwd)
+    process::run("git", &read_args(args), cwd)
+}
+
+/// `git <args>` (`args` start with the subcommand) as Cosmo runs it on its
+/// own, to show the user something: paths as they are (UTF-8), not as octal
+/// escapes in quotes, and none of the programs a repository's own config can
+/// name for git to start on a read (a filesystem monitor, an external diff,
+/// a text conversion): the folder may not be trusted, and nobody asked for
+/// them to run.
+pub(crate) fn read_args<'a>(args: &[&'a str]) -> Vec<&'a str> {
+    let mut all = vec!["-c", "core.quotepath=false", "-c", "core.fsmonitor=false"];
+    if let Some((sub, rest)) = args.split_first() {
+        all.push(sub);
+        // Diff options: only these subcommands take them.
+        if matches!(*sub, "diff" | "log" | "show") {
+            all.extend(["--no-ext-diff", "--no-textconv"]);
+        }
+        all.extend_from_slice(rest);
+    }
+    all
 }
 
 /// Cosmo's own folder in a workspace (state, memory, skills): never part
@@ -318,15 +334,21 @@ pub fn ensure_worktree(root: &Path, path: &Path, branch: &str) -> Result<bool> {
 }
 
 /// Create a worktree on `branch` (new from `base`, or existing) at `path`.
-/// Returns true when it was newly created.
+/// Returns true when it was newly created, false when `path` already is
+/// `branch`'s checkout; a checkout of anything else there is an error, so a
+/// run never lands in another branch's worktree.
 pub fn create_worktree(root: &Path, path: &Path, branch: &str, base: Option<&str>) -> Result<bool> {
     if path.join(".git").exists() {
-        return Ok(false);
+        return match head_branch(path) {
+            Some(b) if b == branch => Ok(false),
+            Some(b) => bail!("{} is already a checkout of {b}, not {branch}", path.display()),
+            None => bail!("{} already has a .git but is not a checkout git can read", path.display()),
+        };
     }
     let p = path.to_string_lossy().to_string();
     let exists = git(root, &["rev-parse", "--verify", "--quiet", branch]).is_ok();
-    let res = if exists {
-        git(root, &["worktree", "add", &p, branch])
+    let args = if exists {
+        vec!["worktree", "add", p.as_str(), branch]
     } else {
         // `--no-track`: a branch started from `origin/main`
         // must not take `origin/main` as its upstream (a plain push would
@@ -335,9 +357,11 @@ pub fn create_worktree(root: &Path, path: &Path, branch: &str, base: Option<&str
         if let Some(b) = base {
             args.push(b);
         }
-        git(root, &args)
+        args
     };
-    if let Err(e) = res {
+    // With a time limit: a checkout hook or a lock that never lets go
+    // must not hold the run (and its worktree job) forever.
+    if let Err(e) = crate::git_ops::GitCmd::new(root, crate::git_ops::LOCAL_LIMIT).brief().run(&args) {
         bail!("git worktree add failed: {e}");
     }
     Ok(true)
@@ -436,16 +460,18 @@ pub struct WorktreeConfig {
 }
 
 /// The worktree settings to act on. The file comes with the repository, so
-/// its `setup` and `archive` scripts are dropped until the user trusted the
+/// its `setup` and `archive` scripts and its tabs' commands (typed into a
+/// terminal of each new worktree) are dropped until the user trusted the
 /// workspace ([`crate::config::workspace_trust`]). `include` only copies files
 /// and always applies.
 pub fn worktree_config(store: &crate::store::Store) -> WorktreeConfig {
     let mut cfg = worktree_config_as_written(store);
     let trusted = store.root().parent().is_some_and(crate::config::workspace_trust::is_trusted);
-    if !trusted && !(cfg.setup.is_empty() && cfg.archive.is_empty()) {
-        crate::store::log_warn("skipping .cosmo/worktree.json setup/archive scripts: the workspace is not trusted");
+    if !trusted && !(cfg.setup.is_empty() && cfg.archive.is_empty() && cfg.tabs.iter().all(|t| t.command.is_empty())) {
+        crate::store::log_warn("skipping .cosmo/worktree.json setup/archive scripts and tab commands: the workspace is not trusted");
         cfg.setup.clear();
         cfg.archive.clear();
+        cfg.tabs.iter_mut().for_each(|t| t.command.clear());
     }
     // Settings › Repository: setup skipped (tab commands follow it).
     if crate::worktree_meta::load(store).setup == crate::worktree_meta::SetupPolicy::Skip {
@@ -464,23 +490,6 @@ pub fn worktree_config_as_written(store: &crate::store::Store) -> WorktreeConfig
         crate::worktree_setup::merge_repo_files(&mut cfg, root);
     }
     cfg
-}
-
-/// Copy the configured git-ignored files into a new worktree.
-pub fn copy_includes(root: &Path, worktree: &Path, include: &[String]) -> Vec<String> {
-    let mut copied = Vec::new();
-    for rel in include {
-        let (from, to) = (root.join(rel), worktree.join(rel));
-        if from.is_file() && !to.exists() {
-            if let Some(parent) = to.parent() {
-                let _ = std::fs::create_dir_all(parent);
-            }
-            if std::fs::copy(&from, &to).is_ok() {
-                copied.push(rel.clone());
-            }
-        }
-    }
-    copied
 }
 
 /// Run scripts in `worktree`, reporting each output line. Stops at the first failure.
@@ -876,6 +885,67 @@ mod tests {
         assert_eq!(head_branch(&root).as_deref(), Some("HEAD"));
         let _ = run(&root, &["worktree", "remove", "--force", &wt.display().to_string()]);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The reads Cosmo runs by itself start none of the programs a
+    /// repository's config names (a filesystem monitor, an external diff,
+    /// a text conversion), and still read what they should.
+    #[cfg(unix)]
+    #[test]
+    fn reads_start_no_programs_from_the_repository() {
+        let root = std::env::temp_dir().join(crate::model::new_id("cosmo-git-reads"));
+        std::fs::create_dir_all(&root).unwrap();
+        let run = |args: &[&str]| process::run("git", args, &root).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "t@e"]);
+        run(&["config", "user.name", "T"]);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        run(&["add", "-A"]);
+        run(&["commit", "-qm", "one"]);
+        let marker = root.join("ran");
+        let tool = root.join("tool.sh");
+        std::fs::write(&tool, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display())).unwrap();
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let t = tool.display().to_string();
+        run(&["config", "core.fsmonitor", &t]);
+        run(&["config", "diff.external", &t]);
+        run(&["config", "diff.conv.textconv", &t]);
+        std::fs::write(root.join(".git/info/attributes"), "*.txt diff=conv\n").unwrap();
+        std::fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+        // The setup is real: plain git runs the tool.
+        let _ = process::run("git", &["diff"], &root);
+        assert!(marker.exists(), "plain git diff starts it");
+        std::fs::remove_file(&marker).unwrap();
+
+        let changes = status(&root).unwrap();
+        assert!(changes.iter().any(|c| c.path == "a.txt"));
+        assert!(diff_all(&root).contains("+two"));
+        let a = changes.iter().find(|c| c.path == "a.txt").unwrap();
+        assert!(diff_file(&root, a).unwrap().iter().any(|l| l.text == "two"));
+        assert_eq!(numstat(&root, None).get("a.txt"), Some(&(1, 0)));
+        let commits = log(&root, 5).unwrap();
+        assert_eq!(commit_detail(&root, &commits[0].hash).files.len(), 1);
+        assert!(!marker.exists(), "no read started it");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A folder that is already a checkout is reused only for its own
+    /// branch.
+    #[test]
+    fn a_checkout_is_reused_only_for_its_branch() {
+        let base = std::env::temp_dir().join(crate::model::new_id("cosmo-git-wt"));
+        let root = base.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        let run = |args: &[&str]| process::run("git", args, &root).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        run(&["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "one"]);
+        let wt = base.join("wt");
+        assert!(create_worktree(&root, &wt, "a", None).unwrap(), "created");
+        assert!(!create_worktree(&root, &wt, "a", None).unwrap(), "its own: reused");
+        assert!(create_worktree(&root, &wt, "b", None).is_err(), "another branch's: refused");
+        assert_eq!(head_branch(&wt).as_deref(), Some("a"));
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]

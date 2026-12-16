@@ -538,8 +538,21 @@ fn u32_param(v: &Value) -> Option<u32> {
     v.as_u64().map(|n| n.min(u32::MAX as u64) as u32)
 }
 
+/// The longest any wait lasts, whatever it asked for (or with no
+/// `timeout_ms` at all): a wait is worked out on every tick, on the window's
+/// thread, until it ends.
+const MAX_WAIT: Duration = Duration::from_secs(60 * 60);
+
+/// The most lines an output wait reads, each tick, to look for its match.
+const MAX_WAIT_LINES: u32 = 5000;
+
+/// `ms` from now, at most [`MAX_WAIT`] (a huge `timeout_ms` would overflow).
+fn deadline_in(ms: u64) -> Instant {
+    Instant::now() + Duration::from_millis(ms).min(MAX_WAIT)
+}
+
 fn deadline_of(p: &Value) -> Option<Instant> {
-    p["timeout_ms"].as_u64().map(|ms| Instant::now() + Duration::from_millis(ms))
+    p["timeout_ms"].as_u64().map(deadline_in)
 }
 
 fn show_shell(s: &mut AppState, root: &Path, id: &str) {
@@ -949,7 +962,7 @@ fn pane_method(s: &mut AppState, b: &mut Book, rs: Vec<Room>, req: &Request, ver
                         ReadSource::Recent => ReadSource::RecentUnwrapped,
                         other => other,
                     };
-                    let what = Waiting::Output { term, matcher, source, lines: u32_param(&p["lines"]) };
+                    let what = Waiting::Output { term, matcher, source, lines: u32_param(&p["lines"]).map(|n| n.min(MAX_WAIT_LINES)) };
                     park(s, b, req, what, deadline_of(p))
                 }
             }
@@ -1174,7 +1187,7 @@ fn start_agent(s: &mut AppState, b: &mut Book, rs: &[Room], req: &Request) -> Re
     let run = s.orch_at(&root).ok_or_else(|| fail("no_workspace", "no agents here"))?.start(spec);
     b.names.insert(run.clone(), name);
     s.changed();
-    park(s, b, req, Waiting::Ready { root, run, argv }, Some(Instant::now() + Duration::from_millis(timeout)))
+    park(s, b, req, Waiting::Ready { root, run, argv }, Some(deadline_in(timeout)))
 }
 
 /// `agent.report` / `agent.release`: an agent's hook or plugin about itself.
@@ -1236,10 +1249,11 @@ fn explain(s: &mut AppState, b: &mut Book, rs: &[Room], req: &Request) -> Result
 
 // ---- waits ------------------------------------------------------------------------------------
 
-/// Park a wait for [`tick`], unless it is over already.
+/// Park a wait for [`tick`], unless it is over already. One without a
+/// deadline still ends after [`MAX_WAIT`].
 fn park(s: &mut AppState, b: &mut Book, req: &Request, what: Waiting, until: Option<Instant>) -> Result<Reply, ErrorBody> {
-    let mut parked = Parked { request: req.id.clone(), what, until };
-    match settle(s, b, &mut parked) {
+    let mut parked = Parked { request: req.id.clone(), what, until: Some(until.unwrap_or_else(|| Instant::now() + MAX_WAIT)) };
+    match settle(s, b, &mut None, &mut parked) {
         Some(Ok(v)) => Ok(Reply::Value(v)),
         Some(Err(e)) => Err(e),
         None => {
@@ -1249,18 +1263,27 @@ fn park(s: &mut AppState, b: &mut Book, req: &Request, what: Waiting, until: Opt
     }
 }
 
-fn run_info(s: &mut AppState, root: &Path, run: &str) -> Option<RunInfo> {
-    s.orch_at(root).and_then(|o| o.runs().into_iter().find(|x| x.id == run))
+/// What is open, worked out once and shared by every wait settled before
+/// anything changes (a tick settles them all at once). `None`: not yet.
+type Shared = Option<Vec<Room>>;
+
+fn rooms_once<'a>(s: &mut AppState, b: &mut Book, rs: &'a mut Shared) -> &'a [Room] {
+    rs.get_or_insert_with(|| rooms(s, b))
 }
 
-fn agent_now(s: &mut AppState, b: &mut Book, run: &str) -> Option<Value> {
-    let rs = rooms(s, b);
-    let (r, a) = target_agent(&rs, b, run).ok()?;
+fn run_info(s: &mut AppState, b: &mut Book, rs: &mut Shared, root: &Path, run: &str) -> Option<RunInfo> {
+    room_at(rooms_once(s, b, rs), root)?.agents.iter().find(|a| a.run.id == run).map(|a| a.run.clone())
+}
+
+fn agent_now(s: &mut AppState, b: &mut Book, rs: &mut Shared, run: &str) -> Option<Value> {
+    let rs = rooms_once(s, b, rs);
+    let (r, a) = target_agent(rs, b, run).ok()?;
     Some(agent_rec(b, r, a))
 }
 
-/// Is a parked wait over? `None`: not yet.
-fn settle(s: &mut AppState, b: &mut Book, w: &mut Parked) -> Option<Result<Value, ErrorBody>> {
+/// Is a parked wait over? `None`: not yet. `rs` is what is open (worked
+/// out here when `None`).
+fn settle(s: &mut AppState, b: &mut Book, rs: &mut Shared, w: &mut Parked) -> Option<Result<Value, ErrorBody>> {
     let now = Instant::now();
     let late = w.until.is_some_and(|d| now >= d);
     let timeout = |msg: &str| late.then(|| Err(fail("timeout", msg.to_string())));
@@ -1284,23 +1307,24 @@ fn settle(s: &mut AppState, b: &mut Book, w: &mut Parked) -> Option<Result<Value
                 s.activate(back);
             }
             s.changed();
-            let rs = rooms(s, b);
-            let r = room_at(&rs, &root)?;
+            // A workspace and a terminal more: worked out again.
+            *rs = None;
+            let rs = rooms_once(s, b, rs);
+            let r = room_at(rs, &root)?;
             let term = first.as_deref().and_then(|id| r.term(id));
             let tab = first.as_deref().and_then(|id| r.tab_holding(id));
             Some(Ok(json!({ "workspace": workspace_rec(b, r), "tab": tab.map(|t| tab_rec(r, t)), "terminal": term.map(|t| term_rec(b, r, t)) })))
         }
         Waiting::Output { term, matcher, source, lines } => {
             let Some(ts) = session(s, term) else { return Some(Err(fail("failed", "the terminal closed"))) };
-            let rs = rooms(s, b);
-            let rec = read_rec(&rs, term, &ts, *source, Some(lines.unwrap_or(api::RECENT_ROWS)), false);
+            let rec = read_rec(rooms_once(s, b, rs), term, &ts, *source, Some(lines.unwrap_or(api::RECENT_ROWS)), false);
             if let Some(line) = matcher.find(rec["text"].as_str().unwrap_or_default()) {
                 return Some(Ok(json!({ "terminal": rec["terminal"], "line": line, "revision": ts.generation(), "text": rec["text"] })));
             }
             timeout("no matching output in time")
         }
         Waiting::Ready { root, run, argv } => {
-            let Some(info) = run_info(s, root, run) else { return Some(Err(fail("agent_not_running", "the session is gone"))) };
+            let Some(info) = run_info(s, b, rs, root, run) else { return Some(Err(fail("agent_not_running", "the session is gone"))) };
             if !info.state.is_live() {
                 return Some(Err(fail("agent_not_running", format!("the agent exited while starting: {}", info.last_line))));
             }
@@ -1311,20 +1335,20 @@ fn settle(s: &mut AppState, b: &mut Book, w: &mut Parked) -> Option<Result<Value
             if up {
                 let argv = argv.clone();
                 let run = run.clone();
-                return agent_now(s, b, &run).map(|a| Ok(json!({ "agent": a, "argv": argv })));
+                return agent_now(s, b, rs, &run).map(|a| Ok(json!({ "agent": a, "argv": argv })));
             }
             timeout("the agent was not ready in time")
         }
         Waiting::Status { root, run, until } => {
-            let Some(info) = run_info(s, root, run) else { return Some(Err(fail("agent_not_running", "the session is gone"))) };
+            let Some(info) = run_info(s, b, rs, root, run) else { return Some(Err(fail("agent_not_running", "the session is gone"))) };
             if until.iter().any(|u| u == api::status(info.state, info.unseen)) {
                 let run = run.clone();
-                return agent_now(s, b, &run).map(Ok);
+                return agent_now(s, b, rs, &run).map(Ok);
             }
             timeout("the agent did not reach that status in time")
         }
         Waiting::Prompted { root, run, until, stall_at, started } => {
-            let Some(info) = run_info(s, root, run) else { return Some(Err(fail("agent_not_running", "the session is gone"))) };
+            let Some(info) = run_info(s, b, rs, root, run) else { return Some(Err(fail("agent_not_running", "the session is gone"))) };
             let status = api::status(info.state, info.unseen);
             if matches!(status, "working" | "blocked") {
                 *started = true;
@@ -1337,7 +1361,7 @@ fn settle(s: &mut AppState, b: &mut Book, w: &mut Parked) -> Option<Result<Value
             }
             if until.iter().any(|u| u == status) {
                 let run = run.clone();
-                return agent_now(s, b, &run).map(Ok);
+                return agent_now(s, b, rs, &run).map(Ok);
             }
             timeout("the agent did not reach that status in time")
         }
@@ -1345,12 +1369,19 @@ fn settle(s: &mut AppState, b: &mut Book, w: &mut Parked) -> Option<Result<Value
 }
 
 /// Once per tick: finished waits (their answers), expired notes and —
-/// while someone subscribes — the events since the last tick.
+/// while someone subscribes — the events since the last tick. Waits whose
+/// client went away are dropped unanswered.
 pub fn tick(s: &mut AppState, want_events: bool) -> (Vec<Response>, Vec<Value>) {
     let mut b = book();
     let mut answers = Vec::new();
+    let cancelled = cosmo_core::control_socket::take_cancelled();
+    if !cancelled.is_empty() {
+        b.parked.retain(|w| !cancelled.contains(&w.request));
+    }
+    // What is open, worked out at most once for every wait and the events.
+    let mut rs: Shared = None;
     for mut w in std::mem::take(&mut b.parked) {
-        match settle(s, &mut b, &mut w) {
+        match settle(s, &mut b, &mut rs, &mut w) {
             Some(Ok(v)) => answers.push(Response::ok(&w.request, v)),
             Some(Err(e)) => answers.push(Response { id: w.request.clone(), result: None, error: Some(e) }),
             None => b.parked.push(w),
@@ -1363,7 +1394,7 @@ pub fn tick(s: &mut AppState, want_events: bool) -> (Vec<Response>, Vec<Value>) 
     b.notes.retain(|_, n| !n.is_empty());
     let mut events = Vec::new();
     if want_events {
-        let rs = rooms(s, &mut b);
+        let rs = rs.unwrap_or_else(|| rooms(s, &mut b));
         let current = picture(&mut b, &rs);
         if let Some(before) = b.last_picture.take() {
             events = changes(&before, &current);
@@ -1569,6 +1600,15 @@ mod tests {
         // Subscriptions narrow by any field of the event.
         let filters = vec![json!({ "event": "agent.status", "terminal": "ws1.agent1", "status": "idle" })];
         assert_eq!(ev.iter().filter(|e| cosmo_core::control_socket::matches_any(&filters, e)).count(), 1);
+    }
+
+    /// However long a wait asks for, it ends within the longest wait (and
+    /// a huge `timeout_ms` does not overflow).
+    #[test]
+    fn waits_end_within_the_longest_wait() {
+        assert!(deadline_in(u64::MAX) <= Instant::now() + MAX_WAIT);
+        assert!(deadline_of(&json!({ "timeout_ms": 10 })).unwrap() <= Instant::now() + Duration::from_millis(10));
+        assert!(deadline_of(&json!({})).is_none());
     }
 
     #[test]

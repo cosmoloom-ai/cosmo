@@ -65,8 +65,8 @@ pub fn path_for(base: &Path, repo_root: &Path, branch: &str) -> PathBuf {
 /// [`path_for`], or `<leaf>-2`, `<leaf>-3`… while that folder holds
 /// something other than `branch`'s own worktree: `feat/a` and `feat-a`
 /// share a leaf, and so do `Feat` and `feat` on a disk that ignores case.
-/// [`git::create_worktree`] reuses any folder with a `.git` in it, so
-/// without this a new branch could land in another branch's worktree. An
+/// [`git::create_worktree`] refuses a folder that is another branch's
+/// checkout, so without this a new branch could not get a worktree. An
 /// empty folder is free (git fills it). Blocking (one `git` call).
 pub fn free_path_for(base: &Path, repo_root: &Path, branch: &str) -> PathBuf {
     let first = path_for(base, repo_root, branch);
@@ -211,7 +211,17 @@ fn take_prefetched(root: &Path, stamp: u64, keep: Duration) -> Option<Vec<Worktr
 
 /// [`list`] from `git` itself, never remembered. Blocking.
 pub fn list_fresh(root: &Path) -> Vec<WorktreeInfo> {
-    crate::process::run("git", &["worktree", "list", "--porcelain"], root).map(|t| parse_list(&t)).unwrap_or_default()
+    read_git(root, &["worktree", "list", "--porcelain"]).map(|t| parse_list(&t)).unwrap_or_default()
+}
+
+/// Longest one of the reads here may take. They run over and over (the
+/// sidebar's refresh), so a `git` that hangs (a lock, a network folder)
+/// must end instead of holding every later refresh.
+const READ_LIMIT: Duration = Duration::from_secs(30);
+
+/// A read-only `git` in `dir` ([`git::read_args`]), within [`READ_LIMIT`].
+fn read_git(dir: &Path, args: &[&str]) -> std::result::Result<String, crate::process::RunError> {
+    crate::process::run_limited("git", &git::read_args(args), dir, &[], READ_LIMIT)
 }
 
 /// What `git worktree list` reads, as one number: the modification times
@@ -249,27 +259,129 @@ fn list_stamp(root: &Path) -> Option<u64> {
 
 /// Ahead/behind and dirty count of one worktree. Blocking.
 pub fn status(path: &Path, fallback_base: &str) -> Status {
-    let upstream = crate::process::run("git", &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], path)
-        .ok()
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty());
+    let (ahead, behind, base) = ahead_behind(path, fallback_base);
+    Status { ahead, behind, dirty: dirty_count(path), base }
+}
+
+/// Commits ahead of and behind the upstream (else `fallback_base`), and
+/// which of the two that was. Blocking (two `git` calls).
+fn ahead_behind(path: &Path, fallback_base: &str) -> (u32, u32, String) {
+    let upstream = read_git(path, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let base = upstream.unwrap_or_else(|| fallback_base.to_string());
-    let s = git::worktree_status(path, &base);
-    Status { ahead: s.ahead, behind: s.behind, dirty: s.dirty, base }
+    let counts = read_git(path, &["rev-list", "--left-right", "--count", &format!("{base}...HEAD")]).unwrap_or_default();
+    let mut it = counts.split_whitespace().filter_map(|n| n.parse::<u32>().ok());
+    let behind = it.next().unwrap_or(0);
+    (it.next().unwrap_or(0), behind, base)
+}
+
+/// Uncommitted paths of a checkout. An untracked folder counts once
+/// (`-unormal`): listing every file in it (a build or vendor folder that
+/// is not ignored) would cost far more and say nothing more on a card.
+fn dirty_count(path: &Path) -> u32 {
+    read_git(path, &["status", "--porcelain=v1", "-z", "-unormal"]).map(|out| git::parse_status_z(&out).len() as u32).unwrap_or(0)
 }
 
 /// `list` with every worktree's status filled in. Blocking.
 pub fn with_status(root: &Path) -> Vec<WorktreeInfo> {
+    with_status_reusing(root, &mut HashMap::new())
+}
+
+/// Each worktree's ahead/behind as last computed, with the [`own_stamp`]
+/// it was computed at and when.
+type Known = HashMap<PathBuf, (u64, Instant, (u32, u32, String))>;
+
+/// [`with_status`], reusing a worktree's ahead/behind from `known` while
+/// nothing it depends on moved (its `HEAD`, the branches, the remote
+/// branches, the repository's config), for up to a minute (a safety net for
+/// a change the stamp cannot see). The dirty count is read every time:
+/// editing a file changes nothing git keeps, so no stamp would see it.
+fn with_status_reusing(root: &Path, known: &mut Known) -> Vec<WorktreeInfo> {
+    const KEEP: Duration = Duration::from_secs(60);
     // A multi-repo project's workspaces are its task folders.
     if !root.join(".git").exists() && crate::task_folders::is_multi_repo(root) {
         return crate::task_folders::as_worktrees(root);
     }
     let mut items = list(root);
     let main_branch = items.first().and_then(|w| w.branch.clone()).unwrap_or_else(|| "main".into());
+    let shared = common_dir(root).map(|c| refs_stamp(&c, &main_branch));
+    known.retain(|p, _| items.iter().any(|w| !w.prunable && &w.path == p));
     for w in items.iter_mut().filter(|w| !w.prunable) {
-        w.status = Some(status(&w.path, &main_branch));
+        let stamp = shared.and_then(|s| own_stamp(&w.path, s));
+        let (ahead, behind, base) = match (stamp, known.get(&w.path)) {
+            (Some(now), Some((then, at, ab))) if now == *then && at.elapsed() < KEEP => ab.clone(),
+            _ => {
+                let ab = ahead_behind(&w.path, &main_branch);
+                if let Some(now) = stamp {
+                    known.insert(w.path.clone(), (now, Instant::now(), ab.clone()));
+                }
+                ab
+            }
+        };
+        w.status = Some(Status { ahead, behind, dirty: dirty_count(&w.path), base });
     }
     items
+}
+
+/// The git folder of the checkout at `path`: its `.git` folder, or where
+/// its `.git` file points (a linked worktree).
+fn git_dir_of(path: &Path) -> Option<PathBuf> {
+    let dot = path.join(".git");
+    if dot.is_dir() {
+        return Some(dot);
+    }
+    let text = std::fs::read_to_string(&dot).ok()?;
+    let dir = Path::new(text.trim().strip_prefix("gitdir:")?.trim());
+    Some(path.join(dir))
+}
+
+/// The repository's shared git folder (branches, remotes, config) for the
+/// checkout at `root`.
+fn common_dir(root: &Path) -> Option<PathBuf> {
+    let own = git_dir_of(root)?;
+    match std::fs::read_to_string(own.join("commondir")) {
+        Ok(rel) => Some(own.join(rel.trim())),
+        Err(_) => Some(own),
+    }
+}
+
+/// What every worktree's ahead/behind depends on besides its own `HEAD`,
+/// as one number: the modification times of the repository's config (an
+/// upstream set), `packed-refs`, `FETCH_HEAD` and every loose branch and
+/// remote branch, and the base they fall back to.
+fn refs_stamp(common: &Path, base: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    fn tree(dir: &Path, h: &mut std::collections::hash_map::DefaultHasher) {
+        let Ok(rd) = std::fs::read_dir(dir) else { return };
+        let mut entries: Vec<std::fs::DirEntry> = rd.flatten().collect();
+        entries.sort_by_key(|e| e.file_name());
+        for e in entries {
+            let Ok(meta) = e.metadata() else { continue };
+            e.file_name().hash(h);
+            if meta.is_dir() { tree(&e.path(), h) } else { meta.modified().ok().hash(h) }
+        }
+    }
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    base.hash(&mut h);
+    for f in ["config", "packed-refs", "FETCH_HEAD"] {
+        std::fs::metadata(common.join(f)).and_then(|m| m.modified()).ok().hash(&mut h);
+    }
+    tree(&common.join("refs").join("heads"), &mut h);
+    tree(&common.join("refs").join("remotes"), &mut h);
+    h.finish()
+}
+
+/// `shared` ([`refs_stamp`]) with what moves when the worktree at `path`
+/// itself does: its `HEAD` (a switch, a detached commit) and its reflog.
+/// `None` when its git folder cannot be found (then nothing is reused).
+fn own_stamp(path: &Path, shared: u64) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let dir = git_dir_of(path)?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    shared.hash(&mut h);
+    for f in ["HEAD", "logs/HEAD"] {
+        std::fs::metadata(dir.join(f)).and_then(|m| m.modified()).ok().hash(&mut h);
+    }
+    Some(h.finish())
 }
 
 /// The worktree that has `branch` checked out, if any.
@@ -368,6 +480,9 @@ pub struct Removal {
     /// which `git worktree remove` deletes without a word. Cosmo's own
     /// `.cosmo/` state is left out.
     pub ignored: Vec<String>,
+    /// Why git could not look (no `.git` there, or git failed): what
+    /// deleting would lose is not known, so only a forced delete goes on.
+    pub unchecked: Option<String>,
 }
 
 /// Look at a worktree before deleting it. Blocking (one `git` call).
@@ -375,7 +490,15 @@ pub fn inspect_removal(path: &Path) -> Removal {
     if let Some(tf) = crate::task_folders::read(path) {
         return crate::task_folders::inspect_removal(&tf);
     }
-    let out = crate::process::run("git", &["-c", "core.quotepath=false", "status", "--porcelain=v1", "-z", "--ignored"], path).unwrap_or_default();
+    // Without its own `.git`, git would answer for a repository around
+    // the folder instead.
+    if !path.join(".git").exists() {
+        return Removal { unchecked: Some(format!("{} has no .git", path.display())), ..Removal::default() };
+    }
+    let out = match read_git(path, &["status", "--porcelain=v1", "-z", "--ignored"]) {
+        Ok(out) => out,
+        Err(e) => return Removal { unchecked: Some(format!("git status: {e}")), ..Removal::default() },
+    };
     let mut r = Removal::default();
     for c in git::parse_status_z(&out) {
         if c.path.starts_with(".cosmo/") || c.path == ".cosmo" {
@@ -413,8 +536,17 @@ pub fn remove(root: &Path, path: &Path, cfg: &WorktreeConfig, force: bool, delet
     if entry.as_ref().is_some_and(|w| w.locked) {
         bail!("this worktree is locked (git worktree unlock)");
     }
-    if path.exists() && !force && !inspect_removal(path).dirty.is_empty() {
-        bail!("it has uncommitted changes");
+    // Checked here, so a folder that later loses its `.git` part way
+    // through (below) had nothing but ignored files to lose, or the user
+    // forced it.
+    if path.exists() && !force {
+        let r = inspect_removal(path);
+        if let Some(why) = r.unchecked {
+            bail!("could not check it for uncommitted changes ({why})");
+        }
+        if !r.dirty.is_empty() {
+            bail!("it has uncommitted changes");
+        }
     }
     let registered = entry.is_some();
     let branch = entry.and_then(|w| w.branch);
@@ -441,7 +573,8 @@ pub fn remove(root: &Path, path: &Path, cfg: &WorktreeConfig, force: bool, delet
                 Err(_) if !path.exists() => break,
                 // An earlier try got part way: git deleted the checkout's
                 // `.git` file, so it no longer sees a worktree there. What is
-                // left is the rest of the folder the user chose to delete.
+                // left is the rest of the folder the user chose to delete
+                // (forced, or checked clean above).
                 Err(_) if registered && !path.join(".git").exists() => {
                     remove_leftover(path)?;
                     break;
@@ -496,7 +629,15 @@ struct CacheState {
     items: Vec<WorktreeInfo>,
     running: bool,
     again: bool,
+    /// When the last pass started: passes are at least [`MIN_GAP`] apart.
+    last_pass: Option<Instant>,
+    /// Ahead/behind kept between passes ([`with_status_reusing`]).
+    known: Known,
 }
+
+/// The least time between two refreshes of one cache. Every file an agent
+/// saves asks for one; each runs `git` in every worktree.
+const MIN_GAP: Duration = Duration::from_secs(3);
 
 impl WorktreeCache {
     pub fn new() -> Self {
@@ -512,8 +653,9 @@ impl WorktreeCache {
         self.generation.load(Ordering::Relaxed)
     }
 
-    /// Recompute in the background. A refresh asked for while one runs is
-    /// done once more right after it.
+    /// Recompute in the background, at least [`MIN_GAP`] after the last
+    /// pass started. A refresh asked for while one runs is done once more
+    /// after it (asked for while it waits, it is that pass).
     pub fn refresh(&self, root: &Path) {
         {
             let Ok(mut s) = self.state.lock() else { return };
@@ -526,10 +668,19 @@ impl WorktreeCache {
         let (state, generation, root) = (self.state.clone(), self.generation.clone(), root.to_path_buf());
         std::thread::spawn(move || {
             loop {
-                let items = with_status(&root);
+                let wait = state.lock().ok().and_then(|s| s.last_pass).map(|t| MIN_GAP.saturating_sub(t.elapsed())).unwrap_or_default();
+                std::thread::sleep(wait);
+                let mut known = {
+                    let Ok(mut s) = state.lock() else { return };
+                    s.again = false;
+                    s.last_pass = Some(Instant::now());
+                    std::mem::take(&mut s.known)
+                };
+                let items = with_status_reusing(&root, &mut known);
                 let again = {
                     let Ok(mut s) = state.lock() else { return };
                     s.items = items;
+                    s.known = known;
                     let again = std::mem::take(&mut s.again);
                     s.running = again;
                     again
@@ -680,11 +831,14 @@ mod tests {
         // The repository's own scripts are dropped until it is trusted.
         let store = crate::store::Store::new(&root);
         store.ensure().unwrap();
-        store.write_json("worktree.json", &WorktreeConfig { setup: vec!["echo hi".into()], archive: vec![script], include: vec![".env".into()], ..Default::default() }).unwrap();
+        let tab = crate::worktree_setup::DefaultTab { title: "dev".into(), command: "npm run dev".into(), color: None };
+        store.write_json("worktree.json", &WorktreeConfig { setup: vec!["echo hi".into()], archive: vec![script], include: vec![".env".into()], tabs: vec![tab], ..Default::default() }).unwrap();
         let untrusted = git::worktree_config(&store);
         assert!(untrusted.setup.is_empty() && untrusted.archive.is_empty() && untrusted.include == vec![".env".to_string()]);
+        assert_eq!((untrusted.tabs[0].title.as_str(), untrusted.tabs[0].command.as_str()), ("dev", ""), "the tab opens, its command is not typed");
         crate::config::workspace_trust::set_trusted(&root, true).unwrap();
-        assert_eq!(git::worktree_config(&store).setup, vec!["echo hi".to_string()]);
+        let trusted = git::worktree_config(&store);
+        assert_eq!((trusted.setup, trusted.tabs[0].command.as_str()), (vec!["echo hi".to_string()], "npm run dev"));
         crate::config::workspace_trust::set_trusted(&root, false).unwrap();
 
         let wt = base.join("wt");
@@ -698,6 +852,16 @@ mod tests {
         // Uncommitted work: refused before the archive script runs.
         assert!(remove(&root, &wt, &cfg, false, true).is_err());
         assert!(wt.exists() && !marker.exists());
+
+        // A folder git cannot look into is not "nothing to lose": refused
+        // unless forced, whatever is in it.
+        let lost = base.join("lost");
+        git_ok(&root, &["worktree", "add", "-q", "-b", "cosmo/lost", &lost.to_string_lossy()]);
+        std::fs::write(lost.join("notes.txt"), "mine\n").unwrap();
+        std::fs::remove_file(lost.join(".git")).unwrap();
+        assert!(inspect_removal(&lost).unchecked.is_some(), "no .git: git would answer for the repository around it");
+        assert!(remove(&root, &lost, &WorktreeConfig::default(), false, true).is_err());
+        assert!(lost.join("notes.txt").exists(), "kept");
 
         // Committed on its branch: deleted with --force, branch kept.
         git_ok(&wt, &["add", "new.txt"]);
@@ -736,6 +900,34 @@ mod tests {
         let leftover = path_for(&wts, &root, "feat/b");
         std::fs::create_dir_all(&leftover).unwrap();
         assert_eq!(free_path_for(&wts, &root, "feat/b"), leftover);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// A worktree's ahead/behind is reused while nothing it depends on
+    /// moved, and worked out again once a commit moves its branch; the
+    /// dirty count is read on every pass.
+    #[test]
+    fn ahead_behind_is_reused_until_a_branch_moves() {
+        let base = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-known"));
+        let root = base.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "-q", "-b", "main"]);
+        git_ok(&root, &["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "one"]);
+        let wt = base.join("wt");
+        git_ok(&root, &["worktree", "add", "-q", "-b", "side", &wt.to_string_lossy()]);
+        let side = |items: &[WorktreeInfo]| items.iter().find(|w| w.branch.as_deref() == Some("side")).and_then(|w| w.status.clone()).unwrap();
+        let mut known = Known::new();
+        assert_eq!(side(&with_status_reusing(&root, &mut known)).ahead, 0);
+        assert_eq!(known.len(), 2, "both checkouts remembered");
+        // Nothing moved: what is remembered is what shows.
+        known.values_mut().for_each(|k| k.2 = (7, 7, "planted".into()));
+        assert_eq!(side(&with_status_reusing(&root, &mut known)).ahead, 7);
+        std::fs::write(wt.join("new.txt"), "n\n").unwrap();
+        assert_eq!(side(&with_status_reusing(&root, &mut known)).dirty, 1, "dirty is read every time");
+        git_ok(&wt, &["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "two"]);
+        let after = with_status_reusing(&root, &mut known);
+        assert_eq!((side(&after).ahead, side(&after).base.as_str()), (1, "main"), "a commit: worked out again");
+        assert_eq!(after[0].status.as_ref().map(|s| s.ahead), Some(0), "a branch moved: the main checkout too");
         let _ = std::fs::remove_dir_all(base);
     }
 

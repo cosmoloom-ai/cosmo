@@ -157,6 +157,12 @@ pub fn list(store: &Store, path: &Path) -> Vec<Reference> {
     LinkBook::open(store).worktrees.remove(&crate::worktree_meta::key(path)).unwrap_or_default()
 }
 
+/// Every workspace's links, by [`crate::worktree_meta::key`] (one read of
+/// the file for a whole list, where [`list`] reads it for one).
+pub fn all(store: &Store) -> BTreeMap<String, Vec<Reference>> {
+    LinkBook::open(store).worktrees
+}
+
 /// Link full URLs to a workspace. Returns how many were not linked yet.
 pub fn add(store: &Store, path: &Path, urls: &[String]) -> Result<usize> {
     let refs = urls.iter().map(|u| parse(u).ok_or_else(|| anyhow::anyhow!("{u} is not a full URL"))).collect::<Result<Vec<_>>>()?;
@@ -285,6 +291,7 @@ mod tests {
         assert_eq!(add(&store, &wt, &["https://github.com/acme/api/pull/5".into()]).unwrap(), 0, "duplicate adds are no-ops");
         assert!(add(&store, &wt, &["https://example.com/ok".into(), "#12".into()]).is_err(), "full URLs only");
         assert_eq!(list(&store, &wt).len(), 2, "a rejected batch adds nothing");
+        assert_eq!(all(&store).get(&crate::worktree_meta::key(&wt)), Some(&list(&store, &wt)), "the whole book, by worktree key");
         assert_eq!(find(&store, "sta-1").unwrap().len(), 1);
         assert_eq!(find(&store, "acme/api#5").unwrap().len(), 1);
         assert_eq!(find(&store, "api#5").unwrap().len(), 1);
