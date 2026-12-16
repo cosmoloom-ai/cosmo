@@ -93,6 +93,11 @@ pub struct TaskFolder {
     pub linked_root_entries: Vec<String>,
     #[serde(default)]
     pub created_at: u64,
+    /// Git members the manifest names whose folder is in the task root but
+    /// is no worktree Cosmo can verify (its `.git` gone or changed): left
+    /// out of `members`, they still hold files a delete would lose.
+    #[serde(skip)]
+    pub unverified: Vec<String>,
 }
 
 impl TaskFolder {
@@ -447,6 +452,7 @@ fn materialize(req: &CreateRequest, members: &[Member], task_root: &Path, branch
         members: out,
         linked_root_entries: linked,
         created_at: crate::worktree_meta::now(),
+        unverified: vec![],
     };
     std::fs::write(task_root.join(MANIFEST), format!("{}\n", serde_json::to_string_pretty(&tf)?))?;
     index_update(&req.project, |v| {
@@ -477,7 +483,18 @@ pub fn read(task_root: &Path) -> Option<TaskFolder> {
     // project folder; members that fail are dropped.
     let real_root = task_root.canonicalize().ok()?;
     let real_project = tf.project_root.canonicalize().ok().filter(|p| p.is_dir())?;
-    tf.members.retain_mut(|m| validate_member(m, task_root, &real_root, &real_project));
+    let mut unverified = vec![];
+    tf.members.retain_mut(|m| {
+        let ok = validate_member(m, task_root, &real_root, &real_project);
+        if !ok
+            && m.kind == MemberKind::Git
+            && safe_rel(&m.relative_path).is_some_and(|rel| task_root.join(rel).symlink_metadata().is_ok_and(|md| md.is_dir()))
+        {
+            unverified.push(m.relative_path.clone());
+        }
+        ok
+    });
+    tf.unverified = unverified;
     tf.linked_root_entries.retain(|n| plain_name(n));
     Some(tf)
 }
@@ -612,13 +629,26 @@ pub fn status(tf: &TaskFolder) -> Vec<MemberStatus> {
 }
 
 /// What deleting a task folder loses: each member's uncommitted and
-/// ignored files, as `member/path`.
+/// ignored files, as `member/path`. A member git could not look at makes
+/// the whole folder unchecked (only a forced delete goes on); one whose
+/// checkout is already gone has nothing left to lose.
 pub fn inspect_removal(tf: &TaskFolder) -> crate::worktrees::Removal {
     let mut r = crate::worktrees::Removal::default();
+    if let Some(rel) = tf.unverified.first() {
+        r.unchecked = Some(format!("{rel}: not a worktree Cosmo can check"));
+    }
     for m in tf.git_members() {
+        if m.checkout_path.symlink_metadata().is_err() {
+            continue;
+        }
         let mut sub = crate::worktrees::inspect_removal(&m.checkout_path);
         r.dirty.extend(sub.dirty.drain(..).map(|p| format!("{}/{p}", m.relative_path)));
         r.ignored.extend(sub.ignored.drain(..).map(|p| format!("{}/{p}", m.relative_path)));
+        if let Some(why) = sub.unchecked
+            && r.unchecked.is_none()
+        {
+            r.unchecked = Some(format!("{}: {why}", m.relative_path));
+        }
     }
     r
 }
@@ -740,6 +770,9 @@ pub fn remove(task_root: &Path, force: bool) -> Result<Removed> {
     let tf = read(task_root).ok_or_else(|| anyhow!("{} is not a task folder", task_root.display()))?;
     if !force {
         let r = inspect_removal(&tf);
+        if let Some(why) = r.unchecked {
+            bail!("could not check it for uncommitted changes ({why})");
+        }
         if !r.dirty.is_empty() {
             bail!("it has uncommitted changes");
         }
@@ -901,6 +934,7 @@ mod tests {
             members: vec![member("../evil", &evil), member(&abs, &project.join("api")), member("api", &evil), member("api", &project.join("api")), member("own", &project.join("api"))],
             linked_root_entries: vec!["../x".into(), "ok".into()],
             created_at: 0,
+            unverified: vec![],
         };
         std::fs::write(root.join(MANIFEST), serde_json::to_string(&tf).unwrap()).unwrap();
         let read_back = read(&root).unwrap();
@@ -986,6 +1020,15 @@ mod tests {
         assert!(!tf.task_root.exists());
         assert!(!git::branches(&project.join("services").join("web")).contains(&"checkout-flow".to_string()));
         assert!(project.join("AGENTS.md").is_file() && project.join("docs").join("a.md").is_file());
+        // A member git cannot look at (its `.git` gone): what deleting
+        // loses is unknown, so only a forced delete goes on.
+        let dot_git = tf2.git_members().find(|m| m.member_id == "api").unwrap().checkout_path.join(".git");
+        let link = std::fs::read(&dot_git).unwrap();
+        std::fs::remove_file(&dot_git).unwrap();
+        assert!(inspect_removal(&tf2).unchecked.is_some_and(|why| why.starts_with("api: ")), "as known");
+        assert!(inspect_removal(&read(&tf2.task_root).unwrap()).unchecked.is_some_and(|why| why.starts_with("api: ")), "as read again");
+        assert!(remove(&tf2.task_root, false).is_err(), "unchecked refuses");
+        std::fs::write(&dot_git, link).unwrap();
         remove(&tf2.task_root, true).unwrap();
         assert!(list(&project).is_empty());
         let _ = crate::config::workspace_trust::set_trusted(&project, false);
