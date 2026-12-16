@@ -2,7 +2,7 @@
 //! answers the programs' queries and gives attaching windows the screen),
 //! and streams output to the windows attached to each session.
 
-use super::{Event, Info, Op, PROTOCOL, Request, SessionInfo, TAG_INPUT, TAG_JSON, TAG_OUTPUT, TAG_SNAPSHOT, info_path, ipc, keyed, new_token, unkey};
+use super::{Event, Info, Op, PROTOCOL, Request, SessionInfo, TAG_HISTORY, TAG_INPUT, TAG_JSON, TAG_OUTPUT, TAG_SNAPSHOT, info_path, ipc, keyed, new_token, unkey};
 use crate::vt::Vt;
 use anyhow::{Context, Result, bail};
 use portable_pty::{MasterPty, PtySize};
@@ -34,6 +34,8 @@ const HELLO_MAX_BYTES: usize = 64 * 1024;
 /// dropped this long after its program ended (the window already loaded
 /// what it shows; a session it never claims would stay for ever).
 const EXITED_KEEP: Duration = Duration::from_secs(60 * 60);
+/// A saved screen larger than this is not kept (the app saves at most 8 MB).
+const HISTORY_MAX_BYTES: usize = 32 * 1024 * 1024;
 
 type ClientId = u64;
 
@@ -321,8 +323,17 @@ impl Core {
         if let Ok(mut p) = self.peers.lock() {
             p.insert(id, peer);
         }
+        // Saved screens for sessions this window is about to start.
+        let mut histories: HashMap<String, Vec<u8>> = HashMap::new();
         while let Ok(Some((tag, body))) = ipc::read_frame(&mut reader) {
             match tag {
+                TAG_HISTORY => {
+                    if let Some((key, bytes)) = unkey(&body)
+                        && bytes.len() <= HISTORY_MAX_BYTES
+                    {
+                        histories.insert(key, bytes.to_vec());
+                    }
+                }
                 TAG_INPUT => {
                     if let Some((key, bytes)) = unkey(&body)
                         && let Some(s) = self.session(&key)
@@ -333,7 +344,11 @@ impl Core {
                 TAG_JSON => {
                     let Ok(req) = serde_json::from_slice::<Request>(&body) else { continue };
                     let seq = req.seq;
-                    let answer = self.handle(id, req.op);
+                    let history = match &req.op {
+                        Op::Spawn { key, .. } => histories.remove(key).unwrap_or_default(),
+                        _ => Vec::new(),
+                    };
+                    let answer = self.handle(id, req.op, &history);
                     if seq != 0 {
                         let (error, data) = match answer {
                             Ok(d) => (None, d),
@@ -373,7 +388,9 @@ impl Core {
         self.sessions.lock().map(|s| s.values().cloned().collect()).unwrap_or_default()
     }
 
-    fn handle(self: &Arc<Self>, peer: ClientId, op: Op) -> Result<Value> {
+    /// Do what a window asked; `history` is the saved screen a spawn
+    /// starts with ([`TAG_HISTORY`]).
+    fn handle(self: &Arc<Self>, peer: ClientId, op: Op, history: &[u8]) -> Result<Value> {
         match op {
             Op::Hello { .. } => Ok(Value::Null),
             Op::Spawn { key, program, args, cwd, env, cols, rows, meta } => {
@@ -384,6 +401,10 @@ impl Core {
                     self.forget(&key);
                 }
                 let pty = crate::term::open_pty(&program, &args, &cwd, &env, cols, rows)?;
+                // The saved screen first, as the window shows it; the
+                // program's output follows (its thread starts below).
+                let mut vt = session_vt(cols, rows);
+                crate::term::preload_vt(&mut vt, history);
                 let pid = pty.child.process_id();
                 let (input, input_rx) = mpsc::channel::<Vec<u8>>();
                 let mut writer = pty.writer;
@@ -402,7 +423,7 @@ impl Core {
                     pid,
                     meta,
                     term: Mutex::new(Term {
-                        vt: session_vt(cols, rows),
+                        vt,
                         master: pty.master,
                         child: pty.child,
                         tree: pty.tree,
@@ -581,6 +602,9 @@ impl Core {
                     {
                         catch_up(&s.key, &t, &peers);
                     }
+                    // History nobody touches shrinks (a tenth, for long
+                    // ones); reading it brings it back.
+                    t.vt.compress_when_idle();
                     if t.exit.is_some() {
                         let unclaimed = attached && t.subs.is_empty() && t.ended_at.is_some_and(|at| at.elapsed() >= EXITED_KEEP);
                         drop(t);
@@ -629,6 +653,13 @@ impl Core {
                 }
             }
         }
+    }
+
+    /// What a session's screen and history take (tests).
+    #[cfg(test)]
+    pub(crate) fn memory(&self, key: &str) -> Option<crate::vt::Memory> {
+        let session = self.sessions.lock().ok()?.get(key).cloned()?;
+        session.term.lock().ok().map(|t| t.vt.memory())
     }
 
     /// Every session ends, then the core.

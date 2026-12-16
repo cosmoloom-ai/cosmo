@@ -4,7 +4,7 @@
 //! before any of them is said to have ended: only a core that is gone for
 //! good ends them.
 
-use super::{Event, Info, Op, PROTOCOL, Request, SessionInfo, TAG_INPUT, TAG_JSON, TAG_OUTPUT, TAG_SNAPSHOT, WireTheme, ipc, keyed, read_info, unkey};
+use super::{Event, Info, Op, PROTOCOL, Request, SessionInfo, TAG_HISTORY, TAG_INPUT, TAG_JSON, TAG_OUTPUT, TAG_SNAPSHOT, WireTheme, ipc, keyed, read_info, unkey};
 use crate::vt::Theme;
 use anyhow::{Context, Result, bail};
 use serde_json::Value;
@@ -196,6 +196,18 @@ impl Client {
     /// Returns the program's process id.
     #[allow(clippy::too_many_arguments)]
     pub fn spawn(&self, key: &str, program: &str, args: &[String], cwd: &Path, env: &[(String, String)], cols: u16, rows: u16, meta: Value, sink: Arc<dyn Sink>) -> Result<Option<u32>> {
+        self.spawn_with_history(key, program, args, cwd, env, cols, rows, meta, &[], sink)
+    }
+
+    /// [`Self::spawn`] below a saved screen (`history`, VT bytes): the
+    /// core keeps it above the program's output, so a window that attaches
+    /// later gets it back ([`TAG_HISTORY`]). The sink does not get it: the
+    /// caller shows it already.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spawn_with_history(&self, key: &str, program: &str, args: &[String], cwd: &Path, env: &[(String, String)], cols: u16, rows: u16, meta: Value, history: &[u8], sink: Arc<dyn Sink>) -> Result<Option<u32>> {
+        if !history.is_empty() {
+            self.inner.send(TAG_HISTORY, &keyed(key, history))?;
+        }
         let before = self.add_sink(key, sink);
         let op = Op::Spawn { key: key.into(), program: program.into(), args: args.to_vec(), cwd: cwd.to_path_buf(), env: env.to_vec(), cols, rows, meta };
         match self.inner.call(op, CALL_TIMEOUT) {

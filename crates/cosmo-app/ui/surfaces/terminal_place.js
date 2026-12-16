@@ -31,6 +31,10 @@ const PANE_ITEMS = [
   ["hm-close", "x", "term.close_pane", "close"],
 ];
 
+/** A pane whose shell starts off the window's thread: a quiet line where
+ * its prompt comes, not a notice (it is there a moment later). */
+const starting = (id, p) => div().id(id).flex_1().p(8).text_size(12).text_color(p.fg4).child(t("term.starting"));
+
 export default class TerminalPlace extends Surface {
   do(op, args) {
     this.emit("do", { op, ...(args ?? {}) });
@@ -139,7 +143,9 @@ export default class TerminalPlace extends Surface {
           .flex_1()
           .on_click(() => this.do("select", { id: x.id }))
           .child(empty("square-terminal", t("term.failed"), x.error, p))
-      : terminal(`shell-${x.id}`);
+      : x.starting
+        ? starting(`shell-starting-${x.id}`, p).on_click(() => this.do("select", { id: x.id }))
+        : terminal(`shell-${x.id}`);
     const grip = x.grip
       ? div()
           .absolute()

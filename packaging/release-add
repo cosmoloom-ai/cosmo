@@ -17,6 +17,11 @@
 # ones <dir> has (packaging/release-manifest.py --merge); SHA256SUMS is the
 # published list with <dir>'s files added or replaced. Needs gh, logged in
 # with write access to the repository.
+#
+# The new latest.json is signed again (latest.json.sig) with the private key
+# in the file COSMO_UPDATE_SIGNING_KEY_FILE names, or in COSMO_UPDATE_SIGNING_KEY
+# (its text): required once packaging/update-key.pub has a key or the release
+# is signed already (packaging/README.md, Update signing). Signing needs cargo.
 set -euo pipefail
 
 die() { printf 'release-add: %s\n' "$*" >&2; exit 1; }
@@ -26,7 +31,7 @@ args=()
 for a in "$@"; do
   case "$a" in
     --dry-run) dry_run=1 ;;
-    -h | --help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h | --help) sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     -*) die "unknown option $a" ;;
     *) args+=("$a") ;;
   esac
@@ -67,6 +72,26 @@ gh release download "$tag" --repo "$repo" -p latest.json -p SHA256SUMS -D "$work
 python3 "$repo_root/packaging/release-manifest.py" "$work/new" "$version" \
   "https://github.com/$repo/releases/download/$tag" --merge "$work/old/latest.json" >/dev/null
 
+# latest.json.sig: the new manifest signed (apps with a key in
+# packaging/update-key.pub refuse it otherwise), with the key in
+# COSMO_UPDATE_SIGNING_KEY_FILE or COSMO_UPDATE_SIGNING_KEY. Required once
+# there is a key or the release was signed: a signature left over from the
+# old manifest would not match the new one.
+gh release download "$tag" --repo "$repo" -p latest.json.sig -D "$work/old" >/dev/null 2>&1 || true
+signing_key=()
+if [[ -n ${COSMO_UPDATE_SIGNING_KEY_FILE:-} ]]; then
+  signing_key=(--key-file "$COSMO_UPDATE_SIGNING_KEY_FILE")
+fi
+if [[ -n ${COSMO_UPDATE_SIGNING_KEY_FILE:-} || -n ${COSMO_UPDATE_SIGNING_KEY:-} ]]; then
+  cargo run --manifest-path "$repo_root/Cargo.toml" --locked --quiet -p cosmo-update-sign -- \
+    sign "$work/new/latest.json" --keys "$repo_root/packaging/update-key.pub" ${signing_key[@]+"${signing_key[@]}"} \
+    || die "could not sign latest.json"
+elif grep -q '^[[:space:]]*[^#[:space:]]' "$repo_root/packaging/update-key.pub" 2>/dev/null || [[ -f $work/old/latest.json.sig ]]; then
+  why="set COSMO_UPDATE_SIGNING_KEY_FILE to the private key's file (packaging/README.md, Update signing)"
+  ((dry_run)) || die "$tag's latest.json must be signed: $why"
+  printf 'release-add: latest.json is not signed; a real run needs it signed: %s\n' "$why" >&2
+fi
+
 # SHA256SUMS: the published lines, those for the files added replaced.
 python3 - "$work/old/SHA256SUMS" "$work/new/SHA256SUMS" "$work/SHA256SUMS" <<'PY'
 import sys
@@ -93,13 +118,20 @@ if ((dry_run)); then
   exit 0
 fi
 
-# The files first, the manifest last: latest.json never names a file that
-# isn't there yet.
-uploads=()
+# The files first, the manifest (after its signature) last: latest.json
+# never names a file that isn't there yet.
+uploads=() manifest=()
 for f in "$work/new"/*; do
-  [[ $(basename "$f") == latest.json ]] || uploads+=("$f")
+  case $(basename "$f") in
+    latest.json.sig | latest.json) ;;
+    *) uploads+=("$f") ;;
+  esac
 done
+if [[ -f $work/new/latest.json.sig ]]; then
+  manifest+=("$work/new/latest.json.sig")
+fi
+manifest+=("$work/new/latest.json")
 gh release upload "$tag" --repo "$repo" --clobber "${uploads[@]}"
-gh release upload "$tag" --repo "$repo" --clobber "$work/new/latest.json"
+gh release upload "$tag" --repo "$repo" --clobber "${manifest[@]}"
 printf 'release-add: %s %s now offers:\n' "$repo" "$tag"
 python3 -c 'import json,sys; [print(" ", d["platform"], d["kind"]) for d in json.load(open(sys.argv[1]))["downloads"]]' "$work/new/latest.json"

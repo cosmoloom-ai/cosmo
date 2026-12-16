@@ -139,6 +139,9 @@ struct Welcome {
 /// One toast card (`ui/surfaces/toasts.js`).
 #[derive(Serialize)]
 struct NeedCard {
+    /// Names the toast ([`need_key`]): a click sends it back
+    /// (`toasts.open`), so a card that moved or went meanwhile is not
+    /// mistaken for the one now in its place.
     key: String,
     title: String,
     sub: String,
@@ -185,6 +188,16 @@ struct RootProps {
     /// What's new: the version whose notes show.
     whats_new: Option<String>,
     tip: Option<crate::tips::Props>,
+}
+
+/// A toast's key: what its card sends back when clicked.
+fn need_key(n: &NeedToast) -> String {
+    format!("{}-{}", n.item_id, n.run_id.as_deref().unwrap_or_default())
+}
+
+/// The toast a card's click names (none when it went meanwhile).
+fn need_by_key<'a>(needs: &'a [NeedToast], key: &str) -> Option<&'a NeedToast> {
+    needs.iter().find(|n| need_key(n) == key)
 }
 
 /// A click in the window's script (`do` callback).
@@ -401,7 +414,7 @@ impl CosmoApp {
             .needs
             .iter()
             .map(|n| NeedCard {
-                key: format!("{}-{}", n.item_id, n.run_id.as_deref().unwrap_or_default()),
+                key: need_key(n),
                 title: n.title.clone(),
                 sub: n.sub.clone(),
                 status: if n.kind == ToastKind::Finished { "unseen" } else { "waiting" },
@@ -420,7 +433,7 @@ impl CosmoApp {
             // Linux: the close button asks first while agents or terminals run.
             "strip.close" | "wstrip.close" => window.dispatch_action(Box::new(CloseWindow), cx),
             "toasts.open" => {
-                if let Some(n) = self.needs.get(op.index) {
+                if let Some(n) = need_by_key(&self.needs, &op.id) {
                     let (root, run, item) = (n.root.clone(), n.run_id.clone(), n.item_id.clone());
                     self.open_toast(root, run, item, cx);
                 }
@@ -596,5 +609,31 @@ impl CosmoApp {
             ));
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    // Not `super::*`: GPUI's `test` attribute would come with it.
+    use super::{NeedToast, ToastKind, need_by_key, need_key};
+    use std::path::PathBuf;
+    use std::time::Instant;
+
+    fn toast(item: &str, run: Option<&str>) -> NeedToast {
+        NeedToast { root: PathBuf::from("/w"), kind: ToastKind::NeedsYou, item_id: item.into(), run_id: run.map(Into::into), title: String::new(), sub: String::new(), at: Instant::now() }
+    }
+
+    /// A toast's card names it by key: after the toast before it went, a
+    /// click still opens the toast it showed, and one gone opens nothing.
+    #[test]
+    fn toasts_open_by_key_not_place() {
+        let mut needs = vec![toast("", Some("run-a")), toast("item-b", Some("run-b")), toast("item-c", None)];
+        let keys: Vec<String> = needs.iter().map(need_key).collect();
+        assert_eq!(keys, ["-run-a", "item-b-run-b", "item-c-"]);
+        needs.remove(0);
+        assert_eq!(need_by_key(&needs, &keys[1]).map(|n| n.item_id.as_str()), Some("item-b"));
+        assert_eq!(need_by_key(&needs, &keys[2]).map(|n| n.item_id.as_str()), Some("item-c"));
+        assert!(need_by_key(&needs, &keys[0]).is_none(), "a toast gone opens nothing");
+        assert!(need_by_key(&needs, "").is_none());
     }
 }

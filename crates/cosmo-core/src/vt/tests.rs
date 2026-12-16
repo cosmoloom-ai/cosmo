@@ -662,3 +662,256 @@ fn synchronized_output_shows_only_finished_frames() {
     assert!(!f.held);
     assert_eq!(f.text_rows()[0], "part");
 }
+
+/// A frame shares the rows that did not change with the frame before it;
+/// a changed row, and every row after a new selection, theme or scroll, is
+/// read again.
+#[test]
+fn frames_reuse_the_rows_that_did_not_change() {
+    use std::sync::Arc;
+    let changed = |a: &Frame, b: &Frame| (0..a.rows.len()).filter(|&y| !Arc::ptr_eq(&a.rows[y], &b.rows[y])).collect::<Vec<_>>();
+    let mut vt = Vt::new(30, 6);
+    feed(&mut vt, "one\r\ntwo\r\nthree");
+    let a = vt.frame();
+    let b = vt.frame();
+    assert_eq!(changed(&a, &b), Vec::<usize>::new(), "nothing changed: every row shared");
+    // One row written: it is read again (with the row the cursor left),
+    // the others are shared.
+    feed(&mut vt, "\x1b[2;1H\x1b[31mdos");
+    let c = vt.frame();
+    let again = changed(&b, &c);
+    assert!(again.contains(&1) && again.iter().all(|y| [1, 2].contains(y)), "{again:?}");
+    assert_eq!(c.text_rows()[1], "dos");
+    assert_eq!(c.rows[1][0].fg, vt.theme().palette16[1]);
+    // A selection paints its cells: those rows come again.
+    vt.select_cells((0, 0), (2, 0));
+    let d = vt.frame();
+    assert!(changed(&c, &d).contains(&0));
+    assert!(d.rows[0][0].selected && d.rows[0][0].bg == Some(vt.theme().selection_bg));
+    vt.clear_selection();
+    let e = vt.frame();
+    assert!(!e.rows[0][0].selected && e.rows[0][0].bg.is_none());
+    // A new theme repaints every row.
+    vt.set_theme(&Theme::light());
+    let f = vt.frame();
+    assert_eq!(changed(&e, &f).len(), 6);
+    assert_eq!(f.rows[1][0].fg, Theme::light().palette16[1]);
+    // Scrolling back shows other rows.
+    for i in 0..10 {
+        feed(&mut vt, &format!("\r\nmore {i}"));
+    }
+    let g = vt.frame();
+    vt.scroll(-3);
+    let h = vt.frame();
+    assert_eq!(changed(&g, &h).len(), 6);
+    assert_eq!(h.text_rows()[5], "more 6");
+}
+
+/// Frames built from reused rows are the frames a terminal read whole
+/// would give, whatever the program and the user do: output, erasing,
+/// scrolling regions, wide text, links, reverse video, palette changes,
+/// the alternate screen, synchronized output, selections, scrolling back,
+/// themes, resizes and clearing.
+#[test]
+fn reused_rows_always_match_a_frame_read_whole() {
+    let mut cached = Vt::new(40, 8);
+    let mut whole = Vt::new(40, 8);
+    let mut seed: u64 = 0x2545_f491_4f6c_dd1d;
+    let mut next = |n: u64| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (seed >> 33) % n
+    };
+    let ops: &[&str] = &[
+        "plain line\r\n",
+        "\x1b[1;33mbold yellow\x1b[0m ",
+        "\x1b[3;5H\x1b[7mrev\x1b[0m",
+        "\x1b[2K",
+        "\x1b[2J",
+        "\x1b[3J",
+        "\x1b[2;6r\x1b[3S\x1b[r",
+        "\x1b[2;6r\x1b[2T\x1b[r",
+        "\x1b[4;1H\x1b[2L",
+        "\x1b[2;1H\x1b[M",
+        "\x1b[1;3H\x1b[4@",
+        "\x1b[1;3H\x1b[2P",
+        "\x1b[5;2H\x1b[3X",
+        "界界 e\u{301} \u{2500}\u{2500}\r\n",
+        "\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\ ",
+        "\x1b[?5h",
+        "\x1b[?5l",
+        "\x1b]4;1;rgb:12/34/56\x1b\\\x1b[31mpal\x1b[0m",
+        "\x1b]104\x1b\\",
+        "\x1b[?1049h\x1b[Halt screen",
+        "\x1b[?1049l",
+        "\x1b[?2026h\x1b[2Jheld",
+        "\x1b[?2026l",
+        "\x1b#8",
+        "\x1b[6;1H\x1b[4:3;58:2::200:10:10munder\x1b[0m\r\n",
+        "\x1b[2mfaint\x1b[0m \x1b[8mhidden\x1b[0m \x1b[9mstruck\x1b[0m\r\n",
+        "a\tb\x08c\r\n",
+    ];
+    let (mut shared, mut before) = (0, cached.frame());
+    whole.frame();
+    for step in 0..600 {
+        let pick = next(ops.len() as u64 + 8);
+        let label;
+        match pick as usize {
+            i if i < ops.len() => {
+                label = format!("{:?}", ops[i]);
+                feed(&mut cached, ops[i]);
+                feed(&mut whole, ops[i]);
+            }
+            i => {
+                label = format!("user action {}", i - ops.len());
+                let (x, y) = (next(40) as u16, next(8) as u16);
+                for vt in [&mut cached, &mut whole] {
+                    match i - ops.len() {
+                        0 => vt.select_cells((x, y), (39, 7)),
+                        1 => vt.clear_selection(),
+                        2 => vt.scroll(-(1 + (x % 5) as isize)),
+                        3 => vt.scroll_to_bottom(),
+                        4 => vt.set_theme(&if x % 2 == 0 { Theme::light() } else { Theme::dark() }),
+                        5 => vt.resize(30 + x % 20, 5 + y % 5, 8, 16),
+                        6 => vt.select_all(),
+                        _ => {
+                            vt.clear_keep_line();
+                        }
+                    }
+                }
+            }
+        }
+        whole.renderer.forget_rows();
+        let (a, b) = (cached.frame(), whole.frame());
+        let rows = |f: &Frame| f.rows.iter().map(|r| r.to_vec()).collect::<Vec<_>>();
+        assert_eq!(rows(&a), rows(&b), "step {step}: {label}");
+        assert_eq!((a.cursor, a.cursor_cell, a.held, a.fg, a.bg), (b.cursor, b.cursor_cell, b.held, b.fg, b.bg), "step {step}: {label}");
+        shared += a.rows.iter().zip(&before.rows).filter(|(x, y)| std::sync::Arc::ptr_eq(x, y)).count();
+        before = a;
+    }
+    assert!(shared > 1500, "rows were reused ({shared})");
+}
+
+/// A 200×60 screen as an agent leaves it: coloured, styled rows.
+fn busy_screen() -> Vt {
+    let mut vt = Vt::new(200, 60);
+    for i in 0..120 {
+        feed(&mut vt, &format!("\x1b[1;32m{i:>4}\x1b[0m \x1b[38;5;{}msrc/vt/frame.rs\x1b[0m:\x1b[33m{}\x1b[0m {} \x1b[7m rev \x1b[0m {}\r\n", i % 200, i * 7, "lorem ipsum dolor sit amet ".repeat(4), "界".repeat(10)));
+    }
+    vt
+}
+
+/// How long a frame takes (run with `cargo test -p cosmo-core --lib
+/// frame_timings -- --ignored --nocapture`): a 200×60 screen unchanged, with
+/// one changed row, and redrawn whole (a new theme).
+#[test]
+#[ignore]
+fn frame_timings() {
+    let mut vt = busy_screen();
+    vt.frame();
+    let time = |label: &str, vt: &mut Vt, n: u32, change: &dyn Fn(&mut Vt, u32)| {
+        let mut total = std::time::Duration::ZERO;
+        for i in 0..n {
+            change(vt, i);
+            let t = std::time::Instant::now();
+            std::hint::black_box(vt.frame());
+            total += t.elapsed();
+        }
+        println!("{label:<40} {:>8.3} ms/frame", total.as_secs_f64() * 1000.0 / n as f64);
+    };
+    time("200x60, nothing changed", &mut vt, 200, &|_, _| {});
+    time("200x60, one row changed", &mut vt, 200, &|vt, i| feed(vt, &format!("\x1b[30;1H\x1b[2K\x1b[35mrow {i}\x1b[0m")));
+    time("200x60, all rows (theme)", &mut vt, 50, &|vt, i| vt.set_theme(&if i % 2 == 0 { Theme::light() } else { Theme::dark() }));
+}
+
+/// Compressed history reads back as it was: the text, a search through
+/// it, a selection and the viewport, and frames; reading it brings it back
+/// whole (more memory) until the terminal is left alone again.
+#[test]
+fn compressed_history_reads_back_unchanged() {
+    let mut vt = Vt::new(120, 20);
+    for i in 0..6_000 {
+        feed(&mut vt, &format!("\x1b[3{}mline {i:>5}\x1b[0m {}\r\n", i % 8, "the quick brown fox jumps over the lazy dog ".repeat(2)));
+    }
+    let text = vt.history_text();
+    let top = { vt.scroll(-100_000); let f = vt.frame(); vt.scroll_to_bottom(); f.text_rows() };
+    let before = vt.memory();
+    let mut steps = 0;
+    while vt.compress_step() {
+        steps += 1;
+        assert!(steps < 10_000, "compression never finishes");
+    }
+    let after = vt.memory();
+    if !after.compressible {
+        // Not on this system: nothing else to check.
+        assert_eq!(after.resident, before.resident);
+        return;
+    }
+    assert!(after.resident * 2 < before.resident, "{before:?} -> {after:?}");
+    assert_eq!(vt.history_text(), text);
+    vt.scroll(-100_000);
+    assert_eq!(vt.frame().text_rows(), top);
+    vt.select_cells((0, 0), (9, 0));
+    assert_eq!(vt.selection_text().as_deref(), Some(top[0].get(..10).unwrap_or_default()));
+    vt.clear_selection();
+    vt.scroll_to_bottom();
+    vt.set_search("line    17 ");
+    for _ in 0..100_000 {
+        if vt.search_progress().complete {
+            break;
+        }
+        vt.progress_search();
+    }
+    assert_eq!(vt.search_progress().total, 1);
+    // Idle compression waits for a quiet terminal, and a terminal it
+    // compressed stays done until something happens.
+    let mut idle = Vt::new(80, 10);
+    for i in 0..3_000 {
+        feed(&mut idle, &format!("{i} {}\r\n", "abc ".repeat(15)));
+    }
+    assert!(!idle.compress_when_idle(), "not yet idle");
+    idle.squeeze.since -= COMPRESS_IDLE;
+    let mut passes = 0;
+    while idle.compress_when_idle() {
+        passes += 1;
+        assert!(passes < 10_000);
+    }
+    assert!(passes > 0 && idle.memory().compressed > 0);
+    // Reading it all back (a save) brings it back whole: compressed again
+    // after another quiet spell.
+    let _ = idle.history_text();
+    assert_eq!(idle.memory().compressed, 0);
+    assert!(!idle.compress_when_idle(), "the wait starts again");
+    idle.squeeze.since -= COMPRESS_IDLE;
+    while idle.compress_when_idle() {}
+    assert!(idle.memory().compressed > 0);
+    feed(&mut idle, "more\r\n");
+    assert!(!idle.compress_when_idle(), "output starts the wait again");
+}
+
+/// What a terminal with a full history takes (run with `cargo test -p
+/// cosmo-core --lib history_memory -- --ignored --nocapture`): 12 000
+/// lines into the default 10 000-line history, as the core and the app's
+/// copy each hold it, then compressed (as when left alone), then a copy
+/// that keeps 2 000 lines. Two kinds of output: this crate's source with
+/// line numbers and colours (a build log, a diff), and a repeated line.
+#[test]
+#[ignore]
+fn history_memory() {
+    let mb = |b: u64| b as f64 / 1_048_576.;
+    let source: Vec<&str> = [include_str!("frame.rs"), include_str!("mod.rs"), include_str!("../term.rs"), include_str!("../ptyd/server.rs"), include_str!("../shells.rs")].iter().flat_map(|f| f.lines()).collect();
+    let code = |i: usize| format!("\x1b[2m{i:>6}\x1b[0m \x1b[3{}m{}\x1b[0m\r\n", i % 7 + 1, source[i % source.len()].chars().take(190).collect::<String>());
+    let same = |i: usize| format!("\x1b[1;32m{i:>6}\x1b[0m \x1b[38;5;{}m{}\x1b[0m\r\n", i % 200, "lorem ipsum dolor sit amet, consectetur adipiscing ".repeat(4));
+    for (name, line) in [("source listing", &code as &dyn Fn(usize) -> String), ("repeated line", &same)] {
+        let fill = |vt: &mut Vt| (0..12_000).for_each(|i| feed(vt, &line(i)));
+        let mut full = Vt::new(200, 60);
+        fill(&mut full);
+        let m = full.memory();
+        while full.compress_step() {}
+        let c = full.memory();
+        let mut window = Vt::new(200, 60);
+        unsafe { super::set_history_lines(window.term, 2_000) };
+        fill(&mut window);
+        let w = window.memory();
+        println!("{name}: full history ({} rows) {:.1} MB, compressed {:.1} MB; a 2 000-line copy ({} rows) {:.1} MB", full.scrollbar().total, mb(m.resident), mb(c.resident), window.scrollbar().total, mb(w.resident));
+    }
+}

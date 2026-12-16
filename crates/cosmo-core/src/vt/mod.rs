@@ -31,7 +31,7 @@ mod theme;
 mod tests;
 
 pub use color::{FAINT_OPACITY, MINIMUM_CONTRAST, Rgb, contrast};
-pub use frame::{Cell, Cursor, CursorShape, Frame, Underline};
+pub use frame::{Cell, Cursor, CursorShape, Frame, Row, Underline};
 pub use grid::INPUT_MODE_GROUND;
 pub use images::{ImageLayer, Placement};
 pub use input::Mods;
@@ -42,7 +42,7 @@ pub use selection::SelectStep;
 pub use theme::{Theme, app_theme, set_app_theme};
 
 use callbacks::Inbox;
-use ffi::{expect_ok, fetch, ptr, text_of};
+use ffi::{expect_ok, fetch, ptr, sized, text_of};
 use ghostty_sys::*;
 
 /// Rows of the scrollable area: total, the viewport's offset into it, and
@@ -100,6 +100,19 @@ const MODE_COLOR_SCHEME_REPORT: GhosttyMode = 2031;
 const SCROLLBACK_FLOOR_BYTES: usize = 16_000_000;
 const SCROLLBACK_BYTES_PER_LINE: usize = 1600;
 
+/// What a terminal's screens, history and images take ([`Vt::memory`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Memory {
+    /// Physical memory in use now: the figure to budget against.
+    pub resident: u64,
+    /// Address space set aside (at least the screens' resident part).
+    pub reserved: u64,
+    /// The part of `resident` that is compressed history.
+    pub compressed: u64,
+    /// History can be compressed on this system ([`Vt::compress_step`]).
+    pub compressible: bool,
+}
+
 /// One terminal. Not thread-safe by itself; `TermSession` keeps it behind a
 /// mutex.
 pub struct Vt {
@@ -121,6 +134,39 @@ pub struct Vt {
     /// Sixel and iTerm2 images, handed to Ghostty as Kitty images (None:
     /// inline images are off).
     images: Option<crate::inline_images::StreamImages>,
+    /// When the history is compressed ([`Vt::compress_when_idle`]).
+    squeeze: Squeeze,
+}
+
+/// History is compressed once a terminal has been left alone this long
+/// (no output, scrolling or search): rows read back meanwhile come back
+/// whole, at once.
+pub const COMPRESS_IDLE: std::time::Duration = std::time::Duration::from_millis(if cfg!(test) { 300 } else { 5000 });
+
+/// Compression of one terminal's history: what it was doing when last
+/// looked at, since when, and the memory it took when a pass finished.
+#[derive(Clone, Copy, Debug)]
+struct Squeeze {
+    activity: u64,
+    since: std::time::Instant,
+    done: Option<u64>,
+}
+
+/// History read back whole (a copy of it, a save) grows the memory by more
+/// than this before it is compressed again: reading is not activity.
+const REGROWN: u64 = 1 << 20;
+
+/// Bound a terminal's history to `lines` rows, and in bytes as well: at
+/// least the floor, more for long limits.
+///
+/// # Safety
+/// `term` must be a live terminal.
+unsafe fn set_history_lines(term: GhosttyTerminal, lines: usize) {
+    let bytes = SCROLLBACK_FLOOR_BYTES.max(lines.saturating_mul(SCROLLBACK_BYTES_PER_LINE));
+    unsafe {
+        expect_ok(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, ptr(&bytes)), "scrollback bytes");
+        expect_ok(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, ptr(&lines)), "scrollback lines");
+    }
 }
 
 // SAFETY: libghostty-vt has no thread affinity; a terminal must only not be
@@ -144,14 +190,11 @@ impl Vt {
         let mut term = std::ptr::null_mut();
         expect_ok(unsafe { ghostty_terminal_new(std::ptr::null(), &mut term, cols, rows) }, "terminal");
         let mut inbox = Box::new(Inbox { grid: (cols, rows), dark: theme.is_dark(), clipboard_allowed: settings.clipboard_write, sixel: images, ..Inbox::default() });
-        let lines = settings.scrollback_lines as usize;
-        let bytes = SCROLLBACK_FLOOR_BYTES.max(lines.saturating_mul(SCROLLBACK_BYTES_PER_LINE));
         let clustering = GhosttyTerminalModeConfig { mode: MODE_GRAPHEME_CLUSTER, value: true };
         unsafe {
             callbacks::attach(term, &mut inbox);
             ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_MODE_DEFAULT, ptr(&clustering));
-            expect_ok(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, ptr(&bytes)), "scrollback bytes");
-            expect_ok(ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, ptr(&lines)), "scrollback lines");
+            set_history_lines(term, settings.scrollback_lines as usize);
             callbacks::configure_images(term, images);
         }
         let mut base_palette = [GhosttyColorRgb::default(); 256];
@@ -170,6 +213,7 @@ impl Vt {
             win32: input::Win32Watch::default(),
             finder: search::Finder::default(),
             images: images.then(crate::inline_images::StreamImages::default),
+            squeeze: Squeeze { activity: 0, since: std::time::Instant::now(), done: None },
         };
         vt.apply_theme();
         vt
@@ -316,6 +360,67 @@ impl Vt {
     pub fn scrollbar(&self) -> Scrollbar {
         let sb = fetch(GhosttyTerminalScrollbar::default(), |p| unsafe { ghostty_terminal_get(self.term, GHOSTTY_TERMINAL_DATA_SCROLLBAR, p) }).unwrap_or_default();
         Scrollbar { total: sb.total, offset: sb.offset, len: sb.len }
+    }
+
+    /// The memory the screens, their history and images take, in bytes.
+    pub fn memory(&self) -> Memory {
+        let m = fetch(sized!(GhosttyTerminalMemoryUsage), |p| unsafe { ghostty_terminal_get(self.term, GHOSTTY_TERMINAL_DATA_MEMORY_USAGE, p) }).unwrap_or_default();
+        Memory {
+            resident: m.primary_resident_bytes + m.alternate_resident_bytes + m.primary_image_bytes + m.alternate_image_bytes,
+            reserved: m.primary_virtual_bytes + m.alternate_virtual_bytes,
+            compressed: m.primary_compressed_bytes + m.alternate_compressed_bytes,
+            compressible: m.compression_supported,
+        }
+    }
+
+    /// Compress the history a little (a bounded step, for idle moments):
+    /// the rows stay as they are, read back on demand, in less memory.
+    /// True while there is more to do; false when done (until output
+    /// comes) or where compression is not supported.
+    pub fn compress_step(&mut self) -> bool {
+        let mut result = GHOSTTY_TERMINAL_COMPRESSION_RESULT_UNSUPPORTED;
+        let ok = unsafe { ghostty_terminal_compress(self.term, GHOSTTY_TERMINAL_COMPRESSION_MODE_INCREMENTAL, &mut result) };
+        ok == GHOSTTY_SUCCESS && result == GHOSTTY_TERMINAL_COMPRESSION_RESULT_PENDING
+    }
+
+    /// Changes whenever the terminal did something that compression has to
+    /// look at again (new history, a scroll, a search).
+    pub fn compression_activity(&self) -> u64 {
+        let mut token = 0;
+        unsafe { ghostty_terminal_compression_activity(self.term, &mut token) };
+        token
+    }
+
+    /// Call now and then (a few times a second): once the terminal has
+    /// been left alone for [`COMPRESS_IDLE`], each call compresses a
+    /// little of its history, until a pass is done or it is used again.
+    /// True when it compressed.
+    pub fn compress_when_idle(&mut self) -> bool {
+        let activity = self.compression_activity();
+        let now = std::time::Instant::now();
+        let restart = match self.squeeze.done {
+            _ if activity != self.squeeze.activity => true,
+            Some(resident) => self.memory().resident > resident + REGROWN,
+            None => false,
+        };
+        if restart {
+            self.squeeze = Squeeze { activity, since: now, done: None };
+            return false;
+        }
+        if self.squeeze.done.is_some() || now.duration_since(self.squeeze.since) < COMPRESS_IDLE {
+            return false;
+        }
+        // A step is bounded work (a page or so); a few keep a pass short
+        // without holding the terminal long.
+        for _ in 0..4 {
+            if !self.compress_step() {
+                self.squeeze.done = Some(self.memory().resident);
+                break;
+            }
+        }
+        // Compressing is not using: what it changed is not new activity.
+        self.squeeze.activity = self.compression_activity();
+        true
     }
 
     fn scroll_viewport(&mut self, how: GhosttyTerminalScrollViewport) {

@@ -133,7 +133,8 @@ fn sessions(s: &mut AppState) -> Vec<Session> {
             out.push(Session { root: root.clone(), project: project.clone(), agent: true, id: r.id.clone(), title: r.title.clone(), cwd: r.cwd.clone(), pid });
         }
         if let Some(shells) = s.shells_at(&root) {
-            for sh in shells.list().iter().filter(|sh| sh.session.as_ref().is_some_and(|t| t.try_wait().is_none())) {
+            // One whose shell is being started is listed too (it has no process yet).
+            for sh in shells.list().iter().filter(|sh| shells.live(sh.id())) {
                 out.push(Session { root: root.clone(), project: project.clone(), agent: false, id: sh.id().to_string(), title: crate::places::terminal::shell_name(&sh.entry), cwd: sh.entry.cwd.clone(), pid: sh.session.as_ref().and_then(|t| t.pid()) });
             }
         }

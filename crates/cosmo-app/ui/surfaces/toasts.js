@@ -5,7 +5,8 @@
 //   position: "top_left" | "top_right" | "bottom_left" | "bottom_right"
 //   needs:    [{ key, title, sub, status }]   status: "waiting" | "unseen"
 //   simple:   { key, text, error } | null
-// Callbacks: open({ index }).
+// Callbacks: open({ id }) (the card's `key`: the list may change before the
+// click lands; a card gone meanwhile opens nothing).
 
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
@@ -14,6 +15,10 @@ import { BASE, SEMIBOLD, btn, clamp, col, enter, hit, probe, shield, statusDot }
 
 export default class Toasts extends Surface {
   render(cx) {
+    // The menus this render draws (kit `escapes`) start afresh, as a
+    // surface's do in `Surface.beginRender`: drawn as a part of the window
+    // (`ui/lib/app.js`), this render is called by the window, not through it.
+    this.escMenus = [];
     const th = this.theme();
     const p = th.colors;
     const { position = "bottom_right", needs = [], simple = null } = this.props();
@@ -43,7 +48,7 @@ export default class Toasts extends Surface {
           .rounded(10)
           .shadow(th.shadows.pop)
           .cursor_pointer()
-          .on_click(() => this.emit("open", { index: i }))
+          .on_click(() => this.emit("open", { id: n.key }))
           // Cut short (a title past one line, a reason past two): the whole on hover.
           .when(n.title.length > 34 || n.sub.length > 90, (d) => d.tooltip(n.sub ? `${n.title}\n${n.sub}` : n.title))
           .child(div().flex_none().pt(3).child(statusDot(n.status, p)))
@@ -57,7 +62,7 @@ export default class Toasts extends Surface {
           .child(
             btn(`need-open-${i}`, t("toast.open"), "secondary", true, th).on_click((_e, cx) => {
               cx.stop_propagation();
-              this.emit("open", { index: i });
+              this.emit("open", { id: n.key });
             }),
           ),
         ),

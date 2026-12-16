@@ -23,18 +23,27 @@ use std::time::Duration;
 pub const NET_LIMIT: Duration = Duration::from_secs(180);
 /// Longest a commit, hooks included, may take.
 pub const COMMIT_LIMIT: Duration = Duration::from_secs(600);
-const READ_LIMIT: Duration = Duration::from_secs(30);
 
 fn net(cwd: &Path, args: &[&str]) -> Result<()> {
     GitCmd::new(cwd, NET_LIMIT).brief().run(args).map(drop)
 }
 
+/// A read, as Cosmo runs one by itself ([`git::read_bounded`]): within a
+/// time limit, and starting none of the programs the repository's config
+/// names (the panel reads on every refresh, in folders the user may not
+/// trust). Commit, push and pull run as the user set git up.
 fn read(cwd: &Path, args: &[&str]) -> String {
-    GitCmd::new(cwd, READ_LIMIT).brief().text(args)
+    git::read_bounded(cwd, args).unwrap_or_default()
 }
 
 fn ref_exists(cwd: &Path, full: &str) -> bool {
-    GitCmd::new(cwd, READ_LIMIT).succeeds(&["rev-parse", "--verify", "--quiet", full])
+    git::read_bounded(cwd, &["rev-parse", "--verify", "--quiet", full]).is_ok()
+}
+
+/// `git rev-list --left-right --count <range>`: (left only, right only).
+fn left_right(cwd: &Path, range: &str) -> (u32, u32) {
+    let counts: Vec<u32> = read(cwd, &["rev-list", "--left-right", "--count", range]).split_whitespace().filter_map(|n| n.parse().ok()).collect();
+    (counts.first().copied().unwrap_or(0), counts.get(1).copied().unwrap_or(0))
 }
 
 /// Everything but Cosmo's own folder.
@@ -88,7 +97,7 @@ impl BranchState {
 }
 
 /// Read a checkout's state; the default base comes from the main checkout
-/// `root`.
+/// `root`. Runs on every refresh of the panel: every read is [`read`]'s.
 pub fn branch_state(cwd: &Path, root: &Path) -> BranchState {
     let files: Vec<git::FileChange> = git::status(cwd).unwrap_or_default().into_iter().filter(|c| !git::is_cosmo_state(&c.path)).collect();
     let count = |keep: fn(&git::FileChange) -> bool| files.iter().filter(|c| keep(c)).count() as u32;
@@ -96,16 +105,18 @@ pub fn branch_state(cwd: &Path, root: &Path) -> BranchState {
     let diverged = upstream.as_ref().is_some_and(|u| u.ahead > 0 && u.behind > 0);
     let remotes: Vec<String> = read(cwd, &["remote"]).lines().map(str::trim).filter(|r| !r.is_empty()).map(String::from).collect();
     let base = default_base_ref(root);
+    let git_dir = read(cwd, &["rev-parse", "--absolute-git-dir"]).trim().to_string();
     BranchState {
-        branch: git::current_branch(cwd).filter(|b| !b.is_empty() && b != "HEAD"),
+        branch: branch_of(cwd),
         changes: files.len() as u32,
         staged: count(git_ops::in_index),
         conflicts: count(|c| git_ops::is_conflict(&c.code)),
-        operation: git_ops::operation(cwd),
-        force_lease: diverged && git_ops::behind_patch_equivalent(cwd),
+        operation: Some(git_dir).filter(|d| !d.is_empty()).and_then(|d| git_ops::operation_in(Path::new(&d))),
+        // As `git_ops::behind_patch_equivalent` asks it.
+        force_lease: diverged && git_ops::parse_cherry_marks(&read(cwd, &["log", "--no-color", "--format=%m %H", "--cherry-mark", "--right-only", "HEAD...@{u}", "--"])),
         upstream,
         remote: remotes.iter().find(|r| *r == "origin").or_else(|| remotes.first()).cloned(),
-        ahead_of_base: base.as_deref().map_or(0, |b| git::ahead_behind(cwd, b, "HEAD").0),
+        ahead_of_base: base.as_deref().map_or(0, |b| left_right(cwd, &format!("{b}...HEAD")).1),
         base,
     }
 }
@@ -116,9 +127,13 @@ pub fn upstream(cwd: &Path) -> Option<Upstream> {
     if name.is_empty() {
         return None;
     }
-    let counts: Vec<u32> = read(cwd, &["rev-list", "--left-right", "--count", "@{u}...HEAD"]).split_whitespace().filter_map(|n| n.parse().ok()).collect();
-    let at = |i: usize| counts.get(i).copied().unwrap_or(0);
-    Some(Upstream { name, behind: at(0), ahead: at(1) })
+    let (behind, ahead) = left_right(cwd, "@{u}...HEAD");
+    Some(Upstream { name, behind, ahead })
+}
+
+/// The branch checked out, `None` when detached.
+fn branch_of(cwd: &Path) -> Option<String> {
+    Some(read(cwd, &["rev-parse", "--abbrev-ref", "HEAD"]).trim().to_string()).filter(|b| !b.is_empty() && b != "HEAD")
 }
 
 /// The branch new work starts from and pull requests target: the target of
@@ -142,7 +157,7 @@ pub fn default_base_ref(root: &Path) -> Option<String> {
     if !configured.is_empty() && ref_exists(root, &format!("refs/heads/{configured}")) {
         return Some(configured);
     }
-    git::current_branch(root).filter(|b| !b.is_empty() && b != "HEAD")
+    branch_of(root)
 }
 
 /// A base as the host names it: `origin/main` → `main`, `refs/heads/x` → `x`,
@@ -833,6 +848,48 @@ mod tests {
         let commits = commits_since(&wt, "origin/main");
         assert_eq!(commits.iter().map(|c| c.subject.as_str()).collect::<Vec<_>>(), ["Add b", "Change b", "c"]);
         assert_eq!(seed("cosmo/feature", &commits).0, "Feature");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// The panel's reads (its refresh, the composer's seed, the drafting
+    /// prompts) start none of the programs a repository's config names (a
+    /// filesystem monitor, an external diff, a text conversion) and still
+    /// read what they should, a rewritten branch included.
+    #[cfg(unix)]
+    #[test]
+    fn reads_start_no_programs_from_the_repository() {
+        use std::os::unix::fs::PermissionsExt;
+        let (base, root) = repo("cosmo-sc-reads");
+        git_ok(&root, &["checkout", "-q", "-b", "cosmo/feature"]);
+        std::fs::write(root.join("a.txt"), "a\nb\n").unwrap();
+        git_ok(&root, &["commit", "-qam", "Add b"]);
+        git_ok(&root, &["push", "-q", "-u", "origin", "cosmo/feature"]);
+        // Amended after the push: diverged, the remote's commit a copy.
+        git_ok(&root, &["commit", "-q", "--amend", "-m", "Add b, reworded"]);
+        let marker = base.join("ran");
+        let tool = base.join("tool.sh");
+        std::fs::write(&tool, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", marker.display())).unwrap();
+        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let t = tool.display().to_string();
+        git_ok(&root, &["config", "core.fsmonitor", &t]);
+        git_ok(&root, &["config", "diff.external", &t]);
+        git_ok(&root, &["config", "diff.conv.textconv", &t]);
+        std::fs::write(root.join(".git/info/attributes"), "*.txt diff=conv\n").unwrap();
+        std::fs::write(root.join("a.txt"), "a\nb\nc\n").unwrap();
+        // The setup is real: plain git runs the tool.
+        let _ = process::run("git", &["diff"], &root);
+        assert!(marker.exists(), "plain git diff starts it");
+        std::fs::remove_file(&marker).unwrap();
+
+        let s = branch_state(&root, &root);
+        assert_eq!((s.branch.as_deref(), s.changes, s.staged), (Some("cosmo/feature"), 1, 0));
+        assert_eq!(s.upstream.as_ref().map(|u| (u.ahead, u.behind)), Some((1, 1)));
+        assert!(s.force_lease, "the remote only has an older copy");
+        assert_eq!((s.base.as_deref(), s.ahead_of_base, s.operation), (Some("origin/main"), 1, None));
+        assert_eq!(commits_since(&root, "origin/main").len(), 1);
+        assert!(commit_message_prompt(&root).contains("+c"));
+        assert!(pr_fields_prompt(&root, "origin/main", &PrFields::default()).contains("Add b, reworded"));
+        assert!(!marker.exists(), "no read started it");
         let _ = std::fs::remove_dir_all(base);
     }
 

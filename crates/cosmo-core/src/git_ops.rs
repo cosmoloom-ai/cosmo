@@ -57,11 +57,6 @@ impl<'a> GitCmd<'a> {
         })
     }
 
-    /// Standard output, or nothing when git fails.
-    pub(crate) fn text(&self, args: &[&str]) -> String {
-        self.run(args).unwrap_or_default()
-    }
-
     pub(crate) fn succeeds(&self, args: &[&str]) -> bool {
         self.run(args).is_ok()
     }
@@ -80,8 +75,11 @@ fn run(cwd: &Path, args: &[&str]) -> Result<String> {
     GitCmd::new(cwd, LOCAL_LIMIT).run(args)
 }
 
+/// A read Cosmo makes on its own (to show the panel), not one the user
+/// asked for: none of the programs a repository's config can name run
+/// ([`git::read_args`]).
 fn read(cwd: &Path, args: &[&str]) -> String {
-    GitCmd::new(cwd, READ_LIMIT).text(args)
+    git::read_within(cwd, args, READ_LIMIT).unwrap_or_default()
 }
 
 fn lines_of(text: &str) -> impl Iterator<Item = String> + '_ {
@@ -193,7 +191,7 @@ pub fn discard(cwd: &Path, path: &str) -> Result<()> {
 pub fn head_pushed(cwd: &Path) -> bool {
     let upstream = read(cwd, &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"]);
     let upstream = upstream.trim();
-    !upstream.is_empty() && GitCmd::new(cwd, READ_LIMIT).succeeds(&["merge-base", "--is-ancestor", "HEAD", upstream])
+    !upstream.is_empty() && git::read_within(cwd, &["merge-base", "--is-ancestor", "HEAD", upstream], READ_LIMIT).is_ok()
 }
 
 /// The last commit's message.
@@ -497,7 +495,7 @@ pub fn sum_line_totals<'a>(files: impl IntoIterator<Item = (&'a str, u32, u32)>)
 /// unstaged) plus untracked files. `None` without a usable merge base.
 pub fn line_totals(cwd: &Path, merge_base: &str) -> Option<LineTotals> {
     let base = safe_rev(merge_base).ok()?;
-    let numstat = GitCmd::new(cwd, Duration::from_secs(15)).run(&["diff", "--numstat", "-M", base, "--"]).ok()?;
+    let numstat = git::read_within(cwd, &["diff", "--numstat", "-M", base, "--"], Duration::from_secs(15)).ok()?;
     let mut files: Vec<(String, u32, u32)> = numstat
         .lines()
         .filter_map(|row| {
@@ -535,8 +533,7 @@ pub fn merge_base_of(cwd: &Path, rev: &str) -> Option<String> {
 /// A file's bytes at a revision.
 pub fn show_bytes(cwd: &Path, rev: &str, path: &str) -> Option<Vec<u8>> {
     let object = format!("{}:{}", safe_rev(rev).ok()?, safe_rel(path).ok()?);
-    let shown = process::command("git").arg("show").arg(&object).current_dir(cwd).stdin(std::process::Stdio::null()).output().ok()?;
-    shown.status.success().then_some(shown.stdout)
+    process::run_limited_bytes("git", &git::read_args(&["show", &object]), cwd, &[], READ_LIMIT).ok()
 }
 
 /// Images a diff can show side by side.

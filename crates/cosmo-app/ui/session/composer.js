@@ -234,15 +234,20 @@ function picker(view, cx, c, th) {
   return enter(view, cx, div().child(box), `composer-picker-in-${k.kind}`, 0, 6, QUICK);
 }
 
-/** Queued messages as cards above the composer. */
+/**
+ * Queued messages as cards above the composer. A card's controls send its
+ * message's id (`it.id`) with its place as drawn (`i`): the queue may change
+ * before the click lands (the agent took the first message), and the id
+ * still names the message the card showed. The selectors stay by place.
+ */
 function queue(view, c, th) {
   const p = th.colors;
   const q = c.queue;
   const fs = c.fs;
-  const ctl = (id, icon, tip, action, i) =>
+  const ctl = (id, icon, tip, action, i, it) =>
     iconButton(id, icon, tip, 24, 12, p).on_click((_e, cx) => {
       cx.stop_propagation();
-      view.op("queue", { action, i });
+      view.op("queue", { action, i, id: it.id ?? 0 });
     });
   const head = row()
     .gap(8)
@@ -250,8 +255,8 @@ function queue(view, c, th) {
     .text_color(q.paused ? p.st_wait_text : p.fg3)
     .child(ico(q.paused ? "pause" : "list-ordered", 12, p.fg3))
     .child(withTip(div().flex_1().min_w_0().truncate().child(q.head), q.head))
-    .when(q.paused, (d) => d.child(btn("q-resume", t("chat.resume_queue"), "secondary", true, th).on_click(() => view.op("queue", { action: "resume", i: 0 }))))
-    .when(q.send_all, (d) => d.child(btn("q-send-all", t("chat.send_all"), "secondary", true, th).on_click(() => view.op("queue", { action: "send_all", i: 0 }))));
+    .when(q.paused, (d) => d.child(btn("q-resume", t("chat.resume_queue"), "secondary", true, th).on_click(() => view.op("queue", { action: "resume", i: 0, id: 0 }))))
+    .when(q.send_all, (d) => d.child(btn("q-send-all", t("chat.send_all"), "secondary", true, th).on_click(() => view.op("queue", { action: "send_all", i: 0, id: 0 }))));
   return col()
     .gap(6)
     .child(head)
@@ -272,11 +277,11 @@ function queue(view, c, th) {
             row()
               .gap(2)
               .flex_none()
-              .when(it.steer, (d) => d.child(ctl(`q-steer-${i}`, "corner-down-right", t("chat.steer"), "steer", i)))
-              .child(ctl(`q-edit-${i}`, "pencil", t("chat.edit_queued"), "edit", i))
-              .when(it.up, (d) => d.child(ctl(`q-up-${i}`, "chevron-up", t("chat.move_up"), "up", i)))
-              .when(it.down, (d) => d.child(ctl(`q-down-${i}`, "chevron-down", t("chat.move_down"), "down", i)))
-              .child(ctl(`q-del-${i}`, "x", t("chat.delete_queued"), "delete", i)),
+              .when(it.steer, (d) => d.child(ctl(`q-steer-${i}`, "corner-down-right", t("chat.steer"), "steer", i, it)))
+              .child(ctl(`q-edit-${i}`, "pencil", t("chat.edit_queued"), "edit", i, it))
+              .when(it.up, (d) => d.child(ctl(`q-up-${i}`, "chevron-up", t("chat.move_up"), "up", i, it)))
+              .when(it.down, (d) => d.child(ctl(`q-down-${i}`, "chevron-down", t("chat.move_down"), "down", i, it)))
+              .child(ctl(`q-del-${i}`, "x", t("chat.delete_queued"), "delete", i, it)),
           ),
       ),
     );

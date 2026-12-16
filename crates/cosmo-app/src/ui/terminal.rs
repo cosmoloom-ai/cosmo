@@ -60,7 +60,7 @@ use cosmo_core::vt::{self, CursorShape, Frame, ImageLayer, LinkHit, Mods, MouseA
 use gpui_kit::assets::IconName;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::*;
-use std::cell::Cell as StdCell;
+use std::cell::{Cell as StdCell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -416,6 +416,8 @@ pub struct TerminalView {
     images: Vec<PathBuf>,
     /// Inline images uploaded for drawing (`images`).
     kitty_images: HashMap<ImageKey, Arc<RenderImage>>,
+    /// What each row painted last frame, kept while it stays the same.
+    painted: Rc<RefCell<RowCache>>,
     /// The view has the keyboard: it looks for output every frame.
     has_focus: bool,
     /// Looks in a row that found nothing new (the poll slows down).
@@ -537,6 +539,7 @@ impl TerminalView {
             copied_at: None,
             images: Vec::new(),
             kitty_images: HashMap::new(),
+            painted: Rc::default(),
             has_focus: false,
             quiet_polls: 0,
             frame_held: false,
@@ -1830,6 +1833,210 @@ struct Paint {
     accent: Hsla,
     scrollbar: bool,
     images: Vec<InlineImage>,
+    /// The view's rows painted before, brought up to date as this paints.
+    painted: Rc<RefCell<RowCache>>,
+}
+
+impl Paint {
+    /// The cursor to draw (none while hidden or composing), in the shape
+    /// the settings force; and the same when it is a focused block, whose
+    /// cell's text is drawn on it in the background colour.
+    fn cursors(&self) -> (Option<vt::Cursor>, Option<vt::Cursor>) {
+        let cursor = self.frame.cursor.filter(|_| self.show_cursor && self.marked.is_none()).map(|mut c| {
+            if let Some(shape) = self.cursor_shape {
+                c.shape = shape;
+            }
+            c
+        });
+        (cursor, cursor.filter(|c| self.focused && c.shape == CursorShape::Block))
+    }
+}
+
+/// Everything every row's paint is made with: a change repaints them all.
+#[derive(Clone, PartialEq)]
+struct PaintKey {
+    theme: Theme,
+    accent: Hsla,
+    font: Font,
+    size: f32,
+    m: Metrics,
+}
+
+/// What one row's paint is made from besides the [`PaintKey`]: its cells,
+/// the columns a cursor block covers (the terminal's, copy mode's), its
+/// search matches and the hovered link's part on it.
+#[derive(Clone)]
+struct RowKey {
+    cells: vt::Row,
+    under: [Option<usize>; 2],
+    /// Search matches: first column, last column, the selected one.
+    tints: Vec<(u16, u16, bool)>,
+    /// The hovered link: first column, last column.
+    links: Vec<(u16, u16)>,
+}
+
+impl PartialEq for RowKey {
+    fn eq(&self, other: &RowKey) -> bool {
+        // A row the emulator left alone is the same shared row; a row it
+        // read again may still hold the same cells.
+        (Arc::ptr_eq(&self.cells, &other.cells) || self.cells == other.cells) && (self.under, &self.tints, &self.links) == (other.under, &other.tints, &other.links)
+    }
+}
+
+/// A row's paint, made once from its [`RowKey`]: background runs, search
+/// tints, text and the link underline, in columns.
+#[derive(Default)]
+struct RowPaint {
+    /// First column, columns, colour.
+    backgrounds: Vec<(usize, usize, Hsla)>,
+    tints: Vec<(usize, usize, Hsla)>,
+    texts: Vec<Piece>,
+    links: Vec<(usize, usize, Hsla)>,
+}
+
+/// Text at a column, shaped on its first paint and then kept.
+struct Piece {
+    col: usize,
+    text: String,
+    style: Style,
+    kind: PieceKind,
+    shaped: Option<ShapedLine>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum PieceKind {
+    /// Characters each `advance` cells wide: a run of one style, or a cell
+    /// alone (wide, non-ASCII or on a cursor).
+    Text { advance: usize },
+    /// A Nerd Font icon centred in `room` cells.
+    Icon { room: usize },
+    /// A powerline separator, drawn as a shape.
+    Powerline,
+}
+
+/// The rows painted last, by row, and what they were all painted with.
+#[derive(Default)]
+struct RowCache {
+    key: Option<PaintKey>,
+    rows: Vec<(RowKey, RowPaint)>,
+}
+
+impl RowCache {
+    /// Bring every row's paint up to date for `p`: a row whose key
+    /// changed is made again, the others kept (with their shaped text).
+    /// Gives the rows made again.
+    fn update(&mut self, p: &Paint) -> Vec<usize> {
+        let key = PaintKey { theme: p.theme.clone(), accent: p.accent, font: p.font.clone(), size: p.size, m: p.m };
+        if self.key.as_ref() != Some(&key) {
+            self.rows.clear();
+            self.key = Some(key);
+        }
+        let f = &p.frame;
+        self.rows.truncate(f.rows.len());
+        let (_, block) = p.cursors();
+        let mut made = Vec::new();
+        for (y, cells) in f.rows.iter().enumerate() {
+            let on = |row: u16| row as usize == y;
+            let under = [block.filter(|c| on(c.row)).map(|c| c.col as usize), p.copy_cursor.filter(|c| on(c.1)).map(|c| c.0 as usize)];
+            let row_key = RowKey {
+                cells: cells.clone(),
+                under,
+                tints: f.search_spans.iter().filter(|s| on(s.row)).map(|s| (s.start, s.end, s.selected)).collect(),
+                links: p.hover.iter().flatten().filter(|(row, _, _)| on(*row)).map(|(_, a, b)| (*a, *b)).collect(),
+            };
+            if let Some((kept, _)) = self.rows.get_mut(y)
+                && *kept == row_key
+            {
+                // The same cells read again: compared by pointer from now on.
+                kept.cells = row_key.cells;
+                continue;
+            }
+            let paint = row_paint(&row_key, p);
+            if y < self.rows.len() {
+                self.rows[y] = (row_key, paint);
+            } else {
+                self.rows.push((row_key, paint));
+            }
+            made.push(y);
+        }
+        made
+    }
+}
+
+/// A row's paint: backgrounds merged into runs; text in runs of one style,
+/// wide and non-ASCII cells alone at their column, so a fallback font's
+/// advances can't push later cells off the grid.
+fn row_paint(key: &RowKey, p: &Paint) -> RowPaint {
+    let row = &key.cells;
+    let mut out = RowPaint::default();
+    let mut x = 0;
+    while x < row.len() {
+        let Some(bg) = row[x].bg else {
+            x += 1;
+            continue;
+        };
+        let start = x;
+        while x < row.len() && row[x].bg == Some(bg) {
+            x += 1;
+        }
+        out.backgrounds.push((start, x - start, color(bg)));
+    }
+    for &(start, end, selected) in &key.tints {
+        let tint = if selected { p.accent.opacity(0.55) } else { p.accent.opacity(0.25) };
+        out.tints.push((start as usize, (end - start + 1) as usize, tint));
+    }
+
+    let mut run = String::new();
+    let mut run_start = 0usize;
+    let mut run_style: Option<Style> = None;
+    let flush = |run: &mut String, start: usize, style: &Option<Style>, out: &mut RowPaint| {
+        if let Some(s) = style
+            && (!run.trim().is_empty() || s.underline.is_some() || s.strike)
+        {
+            out.texts.push(Piece { col: start, text: std::mem::take(run), style: s.clone(), kind: PieceKind::Text { advance: 1 }, shaped: None });
+        }
+        run.clear();
+    };
+    let mut x = 0;
+    while x < row.len() {
+        let cell = &row[x];
+        let style = Style::of(cell);
+        let under_block = key.under.contains(&Some(x));
+        let alone = cell.wide || !cell.text.is_ascii() || under_block;
+        if alone || run_style.as_ref() != Some(&style) {
+            flush(&mut run, run_start, &run_style, &mut out);
+            run_start = x;
+            run_style = Some(style.clone());
+        }
+        if alone {
+            if !cell.text.is_empty() {
+                let style = if under_block { Style { fg: p.theme.bg, ..style } } else { style };
+                let kind = if powerline(&cell.text) {
+                    PieceKind::Powerline
+                } else if nerd_icon(&cell.text) {
+                    // Two cells when a blank one of the same background follows.
+                    let next_blank = !cell.wide && row.get(x + 1).is_some_and(|n| n.text.is_empty() && n.bg == cell.bg);
+                    PieceKind::Icon { room: if cell.wide || next_blank { 2 } else { 1 } }
+                } else {
+                    PieceKind::Text { advance: if cell.wide { 2 } else { 1 } }
+                };
+                out.texts.push(Piece { col: x, text: cell.text.clone(), style, kind, shaped: None });
+            }
+            run_style = None;
+            x += if cell.wide { 2 } else { 1 };
+            run_start = x;
+            continue;
+        }
+        run.push_str(if cell.text.is_empty() { " " } else { &cell.text });
+        x += 1;
+    }
+    flush(&mut run, run_start, &run_style, &mut out);
+
+    for &(a, b) in &key.links {
+        let fg = row.get(a as usize).map(|c| color(c.fg)).unwrap_or(color(p.theme.fg));
+        out.links.push((a as usize, (b - a + 1) as usize, fg));
+    }
+    out
 }
 
 impl TerminalView {
@@ -1918,6 +2125,7 @@ impl Render for TerminalView {
             accent: p.accent,
             scrollbar,
             images,
+            painted: self.painted.clone(),
         };
         let entity = cx.entity();
         let focus = self.focus.clone();
@@ -2020,7 +2228,7 @@ fn cell_bounds(origin: Point<Pixels>, m: Metrics, col: usize, row: usize, cols: 
     Bounds::new(point(origin.x + m.cell_w * col as f32, origin.y + m.cell_h * row as f32), size(m.cell_w * cols as f32, m.cell_h))
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Style {
     fg: vt::Rgb,
     bold: bool,
@@ -2037,15 +2245,20 @@ impl Style {
     }
 }
 
-fn paint_text(text: &str, style: &Style, at: Point<Pixels>, advance: Option<Pixels>, p: &Paint, window: &mut Window, cx: &mut App) {
+/// The colours a style's text and lines are drawn in.
+fn ink(style: &Style) -> (Hsla, Hsla) {
     let fg = color(style.fg);
+    let ink = if style.faint { fg.opacity(vt::FAINT_OPACITY) } else { fg };
+    (ink, style.underline_color.map(color).unwrap_or(ink))
+}
+
+fn shape_text(text: &str, style: &Style, advance: Option<Pixels>, p: &Paint, window: &Window) -> ShapedLine {
     let font = Font {
         weight: if style.bold { FontWeight::BOLD } else { FontWeight::NORMAL },
         style: if style.italic { FontStyle::Italic } else { FontStyle::Normal },
         ..p.font.clone()
     };
-    let color = if style.faint { fg.opacity(vt::FAINT_OPACITY) } else { fg };
-    let line_color = style.underline_color.map(self::color).unwrap_or(color);
+    let (color, line_color) = ink(style);
     // Single and curly underlines are the text system's; the others are
     // drawn after.
     let underline = match style.underline {
@@ -2054,13 +2267,22 @@ fn paint_text(text: &str, style: &Style, at: Point<Pixels>, advance: Option<Pixe
         _ => None,
     };
     let run = TextRun { len: text.len(), font, color, background_color: None, underline, strikethrough: style.strike.then_some(StrikethroughStyle { thickness: px(1.), color: Some(color) }) };
-    let shaped = window.text_system().shape_line(SharedString::from(text.to_string()), px(p.size), &[run], advance);
-    let width = shaped.width;
+    window.text_system().shape_line(SharedString::from(text.to_string()), px(p.size), &[run], advance)
+}
+
+/// Shaped text painted at `at`, with the underlines the text system
+/// doesn't draw.
+fn paint_shaped(shaped: &ShapedLine, style: &Style, at: Point<Pixels>, advance: Option<Pixels>, p: &Paint, window: &mut Window, cx: &mut App) {
     let _ = shaped.paint(at, p.m.cell_h, TextAlign::Left, None, window, cx);
     if let Some(kind @ (Underline::Double | Underline::Dotted | Underline::Dashed)) = style.underline {
-        let cells = advance.map(|a| a * text.chars().count() as f32).unwrap_or(width);
-        paint_underline(kind, line_color, at, cells, p.m, window);
+        let cells = advance.map(|a| a * shaped.text.chars().count() as f32).unwrap_or(shaped.width);
+        paint_underline(kind, ink(style).1, at, cells, p.m, window);
     }
+}
+
+fn paint_text(text: &str, style: &Style, at: Point<Pixels>, advance: Option<Pixels>, p: &Paint, window: &mut Window, cx: &mut App) {
+    let shaped = shape_text(text, style, advance, p, window);
+    paint_shaped(&shaped, style, at, advance, p, window, cx);
 }
 
 /// Double, dotted and dashed underlines as quads under the text.
@@ -2093,20 +2315,26 @@ fn nerd_icon(text: &str) -> bool {
 /// An icon from the bundled symbols font, scaled to fit `room` (one cell, or
 /// two when a blank cell follows, as Ghostty does) and centred there: the
 /// font's glyphs are a full em wide, wider than a cell.
-fn paint_icon(text: &str, style: &Style, at: Point<Pixels>, room: Pixels, p: &Paint, window: &mut Window, cx: &mut App) {
-    let fg = color(style.fg);
-    let size = room.min(px(p.size));
+fn shape_icon(text: &str, style: &Style, room: Pixels, p: &Paint, window: &Window) -> ShapedLine {
     let font = Font { family: crate::fonts::SYMBOLS.into(), fallbacks: None, ..p.font.clone() };
     let run = TextRun {
         len: text.len(),
         font: Font { weight: FontWeight::NORMAL, style: FontStyle::Normal, ..font },
-        color: if style.faint { fg.opacity(vt::FAINT_OPACITY) } else { fg },
+        color: ink(style).0,
         background_color: None,
         underline: None,
         strikethrough: None,
     };
-    let shaped = window.text_system().shape_line(SharedString::from(text.to_string()), size, &[run], None);
-    let _ = shaped.paint(point(at.x + (room - size) / 2., at.y), p.m.cell_h, TextAlign::Left, None, window, cx);
+    window.text_system().shape_line(SharedString::from(text.to_string()), icon_size(room, p), &[run], None)
+}
+
+fn icon_size(room: Pixels, p: &Paint) -> Pixels {
+    room.min(px(p.size))
+}
+
+/// A powerline separator (U+E0B0–E0BF).
+fn powerline(text: &str) -> bool {
+    text.chars().next().is_some_and(|c| (0xe0b0..=0xe0bf).contains(&(c as u32)))
 }
 
 /// Powerline separators (U+E0B0–E0BF) drawn as shapes that fill the cell,
@@ -2172,40 +2400,29 @@ fn paint_images(layer: ImageLayer, bounds: Bounds<Pixels>, p: &Paint, window: &m
 
 fn paint_terminal(bounds: Bounds<Pixels>, p: &Paint, window: &mut Window, cx: &mut App) {
     let (o, m, f) = (bounds.origin, p.m, &p.frame);
+    // Each row's paint is made again only when the row changed (`RowCache`).
+    let mut cache = p.painted.borrow_mut();
+    cache.update(p);
+    let rows = &mut cache.rows;
     window.paint_quad(fill(bounds, color(p.theme.bg)));
     paint_images(ImageLayer::BelowBackground, bounds, p, window);
 
     // Backgrounds, merged into runs.
-    for (y, row) in f.rows.iter().enumerate() {
-        let mut x = 0;
-        while x < row.len() {
-            let Some(bg) = row[x].bg else {
-                x += 1;
-                continue;
-            };
-            let start = x;
-            while x < row.len() && row[x].bg == Some(bg) {
-                x += 1;
-            }
-            window.paint_quad(fill(cell_bounds(o, m, start, y, x - start), color(bg)));
+    for (y, (_, row)) in rows.iter().enumerate() {
+        for &(x, n, bg) in &row.backgrounds {
+            window.paint_quad(fill(cell_bounds(o, m, x, y, n), bg));
         }
     }
     paint_images(ImageLayer::BelowText, bounds, p, window);
 
     // Search matches (the selected one stronger), under the text.
-    for s in &f.search_spans {
-        let b = cell_bounds(o, m, s.start as usize, s.row as usize, (s.end - s.start + 1) as usize);
-        let tint = if s.selected { p.accent.opacity(0.55) } else { p.accent.opacity(0.25) };
-        window.paint_quad(fill(b, tint).corner_radii(px(2.)));
+    for (y, (_, row)) in rows.iter().enumerate() {
+        for &(x, n, tint) in &row.tints {
+            window.paint_quad(fill(cell_bounds(o, m, x, y, n), tint).corner_radii(px(2.)));
+        }
     }
 
-    let cursor = f.cursor.filter(|_| p.show_cursor && p.marked.is_none()).map(|mut c| {
-        if let Some(shape) = p.cursor_shape {
-            c.shape = shape;
-        }
-        c
-    });
-    let block = cursor.filter(|c| p.focused && c.shape == CursorShape::Block);
+    let (cursor, block) = p.cursors();
     if let Some(c) = block {
         let wide = f.rows.get(c.row as usize).and_then(|r| r.get(c.col as usize)).is_some_and(|cell| cell.wide);
         window.paint_quad(fill(cell_bounds(o, m, c.col as usize, c.row as usize, if wide { 2 } else { 1 }), color(c.color)));
@@ -2215,69 +2432,38 @@ fn paint_terminal(bounds: Bounds<Pixels>, p: &Paint, window: &mut Window, cx: &m
         window.paint_quad(fill(cell_bounds(o, m, cx_ as usize, cy as usize, 1), p.accent.opacity(0.85)));
     }
 
-    // Text: runs of one style; wide and non-ASCII cells alone at their column,
-    // so a fallback font's advances can't push later cells off the grid.
-    for (y, row) in f.rows.iter().enumerate() {
+    // Text, shaped on its first paint and then kept.
+    for (y, (_, row)) in rows.iter_mut().enumerate() {
         let top = o.y + m.cell_h * y as f32;
-        let mut run = String::new();
-        let mut run_start = 0usize;
-        let mut run_style: Option<Style> = None;
-        let flush = |run: &mut String, start: usize, style: &Option<Style>, window: &mut Window, cx: &mut App| {
-            if let Some(s) = style
-                && (!run.trim().is_empty() || s.underline.is_some() || s.strike)
-            {
-                paint_text(run, s, point(o.x + m.cell_w * start as f32, top), Some(m.cell_w), p, window, cx);
-            }
-            run.clear();
-        };
-        let mut x = 0;
-        while x < row.len() {
-            let cell = &row[x];
-            let style = Style::of(cell);
-            let under_block = block.is_some_and(|c| c.row as usize == y && c.col as usize == x) || p.copy_cursor == Some((x as u16, y as u16));
-            let alone = cell.wide || !cell.text.is_ascii() || under_block;
-            if alone || run_style.as_ref() != Some(&style) {
-                flush(&mut run, run_start, &run_style, window, cx);
-                run_start = x;
-                run_style = Some(style.clone());
-            }
-            if alone {
-                if !cell.text.is_empty() {
-                    let style = if under_block { Style { fg: p.theme.bg, ..style } } else { style };
-                    let width = if cell.wide { m.cell_w * 2. } else { m.cell_w };
-                    let at = point(o.x + m.cell_w * x as f32, top);
-                    let fg = if style.faint { color(style.fg).opacity(vt::FAINT_OPACITY) } else { color(style.fg) };
-                    if paint_powerline(&cell.text, Bounds::new(at, size(m.cell_w, m.cell_h)), fg, window) {
-                        // Drawn as a shape.
-                    } else if nerd_icon(&cell.text) {
-                        // Two cells when a blank one of the same background follows.
-                        let next_blank = !cell.wide && row.get(x + 1).is_some_and(|n| n.text.is_empty() && n.bg == cell.bg);
-                        let room = if cell.wide || next_blank { m.cell_w * 2. } else { m.cell_w };
-                        paint_icon(&cell.text, &style, at, room, p, window, cx);
-                    } else {
-                        paint_text(&cell.text, &style, at, Some(width), p, window, cx);
-                    }
+        for piece in &mut row.texts {
+            let at = point(o.x + m.cell_w * piece.col as f32, top);
+            match piece.kind {
+                PieceKind::Powerline => {
+                    paint_powerline(&piece.text, Bounds::new(at, size(m.cell_w, m.cell_h)), ink(&piece.style).0, window);
                 }
-                run_style = None;
-                x += if cell.wide { 2 } else { 1 };
-                run_start = x;
-                continue;
+                PieceKind::Icon { room } => {
+                    let room = m.cell_w * room as f32;
+                    let shaped = piece.shaped.get_or_insert_with(|| shape_icon(&piece.text, &piece.style, room, p, window));
+                    let _ = shaped.paint(point(at.x + (room - icon_size(room, p)) / 2., at.y), m.cell_h, TextAlign::Left, None, window, cx);
+                }
+                PieceKind::Text { advance } => {
+                    let advance = Some(m.cell_w * advance as f32);
+                    let shaped = piece.shaped.get_or_insert_with(|| shape_text(&piece.text, &piece.style, advance, p, window));
+                    paint_shaped(shaped, &piece.style, at, advance, p, window, cx);
+                }
             }
-            run.push_str(if cell.text.is_empty() { " " } else { &cell.text });
-            x += 1;
         }
-        flush(&mut run, run_start, &run_style, window, cx);
     }
     paint_images(ImageLayer::AboveText, bounds, p, window);
 
     // The link under the pointer is underlined (link hover).
-    if let Some(spans) = &p.hover {
-        for (row, a, b) in spans {
-            let fg = f.rows.get(*row as usize).and_then(|r| r.get(*a as usize)).map(|c| color(c.fg)).unwrap_or(color(p.theme.fg));
-            let at = point(o.x + m.cell_w * *a as f32, o.y + m.cell_h * *row as f32 + m.cell_h - px(2.));
-            window.paint_quad(fill(Bounds::new(at, size(m.cell_w * (*b - *a + 1) as f32, px(1.))), fg));
+    for (y, (_, row)) in rows.iter().enumerate() {
+        for &(x, n, fg) in &row.links {
+            let at = point(o.x + m.cell_w * x as f32, o.y + m.cell_h * y as f32 + m.cell_h - px(2.));
+            window.paint_quad(fill(Bounds::new(at, size(m.cell_w * n as f32, px(1.))), fg));
         }
     }
+    drop(cache);
 
     // Cursor shapes other than a focused block.
     if let Some(c) = cursor.filter(|_| block.is_none()) {
@@ -2433,5 +2619,211 @@ mod tests {
         assert!(link_mods(&mine) && !link_mods(&other));
         assert!(!link_mods(&Modifiers { shift: true, ..mine }));
         assert!(is_image(std::path::Path::new("/a/shot.PNG")) && !is_image(std::path::Path::new("/a/notes.txt")));
+    }
+
+    /// What the canvas would paint for `t`'s frame: focused, cursor shown.
+    fn paint_of(t: &mut vt::Vt, cache: &std::rc::Rc<std::cell::RefCell<super::RowCache>>) -> super::Paint {
+        super::Paint {
+            frame: t.frame(),
+            theme: app_theme(false),
+            font: super::make_font(&Default::default()),
+            size: 13.,
+            m: super::Metrics { cell_w: px(8.), cell_h: px(17.) },
+            focused: true,
+            show_cursor: true,
+            marked: None,
+            cursor_shape: None,
+            hover: None,
+            copy_cursor: None,
+            accent: gpui_kit::hsla(0.6, 0.7, 0.5, 1.),
+            scrollbar: false,
+            images: Vec::new(),
+            painted: cache.clone(),
+        }
+    }
+
+    /// A row's paint, without its shaped text, to compare.
+    type Flat = (Vec<(usize, usize, gpui_kit::Hsla)>, Vec<(usize, usize, gpui_kit::Hsla)>, Vec<(usize, String, super::Style, super::PieceKind)>, Vec<(usize, usize, gpui_kit::Hsla)>);
+
+    fn flat(r: &super::RowPaint) -> Flat {
+        (r.backgrounds.clone(), r.tints.clone(), r.texts.iter().map(|t| (t.col, t.text.clone(), t.style.clone(), t.kind)).collect(), r.links.clone())
+    }
+
+    /// A row is painted again when anything it shows changes (its cells, a
+    /// selection, search matches, the hovered link, the cursor on it) and
+    /// every row when the theme, accent, font, size or cell size does; the
+    /// others keep last frame's paint, and kept paint is always what the
+    /// row would paint now.
+    #[test]
+    fn rows_are_painted_again_only_when_what_they_show_changes() {
+        let cache = std::rc::Rc::default();
+        let mut t = vt::Vt::new(30, 6);
+        t.write(b"\x1b[41mred\x1b[m plain\r\nsecond \xe7\x95\x8c \xee\x82\xb0 \xef\x81\xbb\r\nthird\r\nfourth\r\nfifth https://example.com\r\n$ ");
+        let check = |p: &super::Paint, want: &[usize], what: &str| {
+            let made = p.painted.borrow_mut().update(p);
+            assert_eq!(made, want, "{what}");
+            let cache = p.painted.borrow();
+            assert_eq!(cache.rows.len(), p.frame.rows.len(), "{what}");
+            for (key, paint) in &cache.rows {
+                assert!(flat(paint) == flat(&super::row_paint(key, p)), "{what}: kept paint is stale");
+            }
+        };
+        let p = paint_of(&mut t, &cache);
+        check(&p, &[0, 1, 2, 3, 4, 5], "first frame");
+        let p = paint_of(&mut t, &cache);
+        check(&p, &[], "nothing changed");
+        {
+            let c = cache.borrow();
+            let second = flat(&c.rows[1].1);
+            assert!(second.2.iter().any(|(col, text, _, kind)| *col == 7 && text == "界" && *kind == super::PieceKind::Text { advance: 2 }), "{:?}", second.2);
+            assert!(second.2.iter().any(|(col, _, _, kind)| *col == 10 && *kind == super::PieceKind::Powerline));
+            assert!(second.2.iter().any(|(col, _, _, kind)| *col == 12 && *kind == super::PieceKind::Icon { room: 2 }));
+            assert_eq!(c.rows[0].1.backgrounds.len(), 1);
+        }
+        // Cells: output on row 2 (the cursor stays on row 5).
+        t.write(b"\x1b7\x1b[3;1H\x1b[32mTHIRD\x1b8");
+        let p = paint_of(&mut t, &cache);
+        check(&p, &[2], "content");
+        // A selection on row 3.
+        t.select_cells((0, 3), (3, 3));
+        let p = paint_of(&mut t, &cache);
+        check(&p, &[3], "selection");
+        t.clear_selection();
+        let p = paint_of(&mut t, &cache);
+        check(&p, &[3], "selection cleared");
+        // Search matches on row 1, then the selected one.
+        let mut p = paint_of(&mut t, &cache);
+        p.frame.search_spans = vec![vt::SearchSpan { row: 1, start: 0, end: 5, selected: false }];
+        check(&p, &[1], "search match");
+        p.frame.search_spans[0].selected = true;
+        check(&p, &[1], "selected match");
+        assert_eq!(cache.borrow().rows[1].1.tints, [(0, 6, p.accent.opacity(0.55))]);
+        p.frame.search_spans.clear();
+        check(&p, &[1], "search closed");
+        // The hovered link on row 4.
+        p.hover = Some(vec![(4, 6, 24)]);
+        check(&p, &[4], "hover");
+        assert_eq!(cache.borrow().rows[4].1.links.len(), 1);
+        p.hover = None;
+        check(&p, &[4], "hover gone");
+        // The cursor: its block hides (blink), comes back, unfocused; the
+        // copy-mode cursor.
+        p.show_cursor = false;
+        check(&p, &[5], "cursor hidden");
+        p.show_cursor = true;
+        check(&p, &[5], "cursor shown");
+        p.focused = false;
+        check(&p, &[5], "unfocused");
+        p.copy_cursor = Some((2, 0));
+        check(&p, &[0], "copy cursor");
+        p.copy_cursor = Some((2, 1));
+        check(&p, &[0, 1], "copy cursor moved");
+        // What every row is painted with.
+        let all = [0, 1, 2, 3, 4, 5];
+        p.theme = app_theme(true);
+        check(&p, &all, "theme");
+        p.accent = gpui_kit::hsla(0.1, 0.7, 0.5, 1.);
+        check(&p, &all, "accent");
+        p.font = gpui_kit::font("Menlo");
+        check(&p, &all, "font");
+        p.size = 15.;
+        check(&p, &all, "size");
+        p.m.cell_h = px(19.);
+        check(&p, &all, "cell size");
+        // Scrolling back moves every row.
+        t.write(b"\r\n1\r\n2\r\n3");
+        t.scroll(-2);
+        let mut p = paint_of(&mut t, &cache);
+        p.theme = app_theme(true);
+        p.accent = gpui_kit::hsla(0.1, 0.7, 0.5, 1.);
+        p.font = gpui_kit::font("Menlo");
+        p.size = 15.;
+        p.m.cell_h = px(19.);
+        let made = cache.borrow_mut().update(&p);
+        assert!(made.len() >= 5, "{made:?}");
+        // A smaller grid keeps only its rows.
+        t.resize(30, 3, 8, 17);
+        let p = paint_of(&mut t, &cache);
+        cache.borrow_mut().update(&p);
+        assert_eq!(cache.borrow().rows.len(), 3);
+    }
+
+    /// A 200×60 screen as an agent leaves it: coloured, styled rows.
+    fn busy_screen() -> String {
+        let mut s = String::new();
+        for i in 0..120 {
+            s.push_str(&format!("\x1b[1;32m{i:>4}\x1b[0m \x1b[38;5;{}msrc/vt/frame.rs\x1b[0m:\x1b[33m{}\x1b[0m {} \x1b[7m rev \x1b[0m {}\r\n", i % 200, i * 7, "lorem ipsum dolor sit amet ".repeat(4), "界".repeat(10)));
+        }
+        s
+    }
+
+    /// A terminal view of `cols`×`rows` in a test window, over a quiet
+    /// shell (`sleep`) that `screen` was written into.
+    fn terminal_window(cols: u16, rows: u16, screen: &str) -> (gpui_kit::VisualTestContext, gpui_kit::Entity<super::TerminalView>, std::sync::Arc<cosmo_core::term::TermSession>) {
+        use gpui_kit::{AppContext as _, TestAppContext, VisualTestContext, size};
+        let session = cosmo_core::term::TermSession::spawn("/bin/sh", &["-c".into(), "sleep 600".into()], &std::env::temp_dir(), &[], cols, rows).expect("shell");
+        session.preload(screen.as_bytes());
+        let mut cx = TestAppContext::single();
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            crate::fonts::register(cx);
+            crate::theme::apply(cosmo_core::config::ThemePref::Light, None, cx);
+        });
+        let slot: std::rc::Rc<std::cell::RefCell<Option<gpui_kit::Entity<super::TerminalView>>>> = Default::default();
+        let (s2, shown) = (slot.clone(), session.clone());
+        /// The window's whole area for the terminal.
+        struct Host(gpui_kit::Entity<super::TerminalView>);
+        impl gpui_kit::Render for Host {
+            fn render(&mut self, _: &mut gpui_kit::Window, _: &mut gpui_kit::Context<Self>) -> impl gpui_kit::IntoElement {
+                use gpui_kit::{ParentElement as _, Styled as _};
+                gpui_kit::div().size_full().flex().flex_col().child(self.0.clone())
+            }
+        }
+        let window = cx.add_window(move |window, cx| {
+            let view = cx.new(|cx| super::TerminalView::new(shown, true, window, cx));
+            *s2.borrow_mut() = Some(view.clone());
+            Host(view)
+        });
+        let view = slot.borrow_mut().take().expect("terminal view");
+        let mut vcx = VisualTestContext::from_window(window.into(), &cx);
+        vcx.run_until_parked();
+        let m = vcx.update(|window, cx| view.update(cx, |v, _| v.metrics(window)));
+        let pad = 2. * super::PAD + 0.5;
+        vcx.simulate_resize(size(m.cell_w * cols as f32 + px(pad), m.cell_h * rows as f32 + px(pad)));
+        vcx.run_until_parked();
+        vcx.update(|window, cx| {
+            window.refresh();
+            window.draw(cx).clear(cx);
+        });
+        (vcx, view, session)
+    }
+
+    /// How long a 200×60 terminal takes to paint (run with `cargo test -p
+    /// cosmo-app --bin cosmo-desktop terminal_paint_timings -- --ignored
+    /// --nocapture`, debug or `--release`): nothing changed, one row
+    /// changed, everything (a new theme). The test platform shapes no
+    /// glyphs: this is the view's own work, not the text system's.
+    #[test]
+    #[ignore]
+    fn terminal_paint_timings() {
+        let (mut vcx, _view, session) = terminal_window(200, 60, &busy_screen());
+        assert_eq!(session.with(|vt| vt.size()), Some((200, 60)));
+        let mut time = |label: &str, n: u32, change: &dyn Fn(u32)| {
+            let start = std::time::Instant::now();
+            for i in 0..n {
+                change(i);
+                vcx.update(|window, cx| {
+                    window.refresh();
+                    window.draw(cx).clear(cx);
+                });
+            }
+            println!("{label:<40} {:>8.3} ms/frame", start.elapsed().as_secs_f64() * 1000. / n as f64);
+        };
+        time("200x60, nothing changed", 200, &|_| {});
+        time("200x60, one row changed", 200, &|i| session.preload(format!("\x1b[30;1H\x1b[2K\x1b[35mrow {i}\x1b[0m").as_bytes()));
+        time("200x60, all rows (selection)", 100, &|i| {
+            session.edit(|vt| if i % 2 == 0 { vt.select_cells((0, 0), (199, 59)) } else { vt.clear_selection() });
+        });
+        session.kill();
     }
 }

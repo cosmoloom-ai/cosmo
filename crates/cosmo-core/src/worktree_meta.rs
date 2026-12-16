@@ -257,19 +257,19 @@ pub fn now() -> u64 {
 /// The main checkout of the repository `dir` is in (a worktree's
 /// `--git-common-dir` is the main checkout's `.git`). `None` outside git.
 pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
-    let out = crate::process::run("git", &["rev-parse", "--path-format=absolute", "--git-common-dir"], dir).ok()?;
+    let out = crate::git::read_bounded(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok()?;
     let common = PathBuf::from(out.trim());
     if common.file_name().is_some_and(|n| n == ".git") {
         return common.parent().map(Path::to_path_buf);
     }
     // A bare repository, or a separate git dir: fall back to the top level.
-    let top = crate::process::run("git", &["rev-parse", "--show-toplevel"], dir).ok()?;
+    let top = crate::git::read_bounded(dir, &["rev-parse", "--show-toplevel"]).ok()?;
     Some(PathBuf::from(top.trim()))
 }
 
 /// The worktree `dir` is in (its top level).
 pub fn worktree_of(dir: &Path) -> Option<PathBuf> {
-    let top = crate::process::run("git", &["rev-parse", "--show-toplevel"], dir).ok()?;
+    let top = crate::git::read_bounded(dir, &["rev-parse", "--show-toplevel"]).ok()?;
     let t = top.trim();
     (!t.is_empty()).then(|| PathBuf::from(t))
 }

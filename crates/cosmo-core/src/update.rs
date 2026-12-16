@@ -11,6 +11,17 @@
 //! (`update.channel = preview`) lists the releases through GitHub's
 //! API and takes the newest one, prerelease or not, never an older version.
 //!
+//! The manifest is signed. When this build has an update key
+//! (`packaging/update-key.pub`, built in: [`UpdateKeys`]), a newer version
+//! is offered only if the release's `latest.json.sig` (beside the manifest:
+//! the same download folder on the stable channel, the same release's files
+//! on the preview channel) is an Ed25519 signature of the manifest's exact
+//! bytes by one of those keys; a missing or wrong one refuses it
+//! ([`Refused`]). Only the release workflow holds the private key, so
+//! whoever can change a release's files can't serve a manifest, and through
+//! its SHA-256s a download, of their own. A build without a key checks no
+//! signature (`packaging/README.md`, Update signing).
+//!
 //! An update is downloaded, checked against its SHA-256 and unpacked (in
 //! process) next to the install as `<install>.new` ([`stage`]). It goes in
 //! from the app itself, as it quits ([`apply`]): only renames, each undone
@@ -342,6 +353,108 @@ impl Fetch for Http {
     }
 }
 
+// ---- The manifest's signature ----------------------------------------------------
+
+/// `packaging/update-key.pub`: the keys a release's manifest must be
+/// signed with. One Ed25519 public key per line (64 hex digits), any text
+/// after it a note, `#` lines comments; only comments: no key. The release
+/// signs with `packaging/update-sign` (`cosmo-update-sign sign`).
+const BUILT_IN_KEYS: &str = include_str!("../../../packaging/update-key.pub");
+
+/// The signature beside `latest.json`: a line of 128 hex digits, an Ed25519
+/// signature of the manifest's exact bytes (any line that verifies will do;
+/// `#` lines are comments).
+pub const SIGNATURE_FILE: &str = "latest.json.sig";
+
+/// The public keys a manifest's signature is checked with. None: nothing
+/// is checked. Several (a key being replaced): any one of them will do.
+#[derive(Clone, Debug, Default)]
+pub struct UpdateKeys(Vec<ed25519_dalek::VerifyingKey>);
+
+impl UpdateKeys {
+    /// This build's keys. A line that is not a key is an error (every
+    /// update is then refused), never skipped: skipping could leave no key
+    /// and so no check at all.
+    pub fn built_in() -> Result<Self> {
+        Self::parse(BUILT_IN_KEYS).context("the update key built into this Cosmo (packaging/update-key.pub)")
+    }
+
+    pub fn parse(text: &str) -> Result<Self> {
+        let mut keys = Vec::new();
+        for (line, word) in key_lines(text) {
+            let key = unhex::<32>(word).and_then(|b| ed25519_dalek::VerifyingKey::from_bytes(&b).ok()).filter(|k| !k.is_weak());
+            keys.push(key.ok_or_else(|| anyhow!("line {line}: not an Ed25519 public key (64 hex digits)"))?);
+        }
+        Ok(Self(keys))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// `signature` (the text of `latest.json.sig`) holds a signature of
+    /// `manifest` (`latest.json`'s bytes as read) by one of these keys.
+    pub fn verify(&self, manifest: &[u8], signature: &str) -> Result<()> {
+        let signatures: Vec<ed25519_dalek::Signature> = key_lines(signature).filter_map(|(_, word)| unhex::<64>(word)).map(|b| ed25519_dalek::Signature::from_bytes(&b)).collect();
+        if signatures.is_empty() {
+            bail!("{SIGNATURE_FILE} holds no signature");
+        }
+        if !self.0.iter().any(|k| signatures.iter().any(|s| k.verify_strict(manifest, s).is_ok())) {
+            bail!("its manifest is not signed with Cosmo's update key");
+        }
+        Ok(())
+    }
+}
+
+/// The first word of each line of a key or signature file that is
+/// neither blank nor a `#` comment, with its line number.
+fn key_lines(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.trim_start_matches('\u{feff}').lines().enumerate().filter_map(|(n, line)| {
+        let line = line.trim();
+        (!line.is_empty() && !line.starts_with('#')).then(|| (n + 1, line.split_whitespace().next().unwrap_or_default()))
+    })
+}
+
+/// Exactly `N` bytes of hex (either case).
+fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let s = s.as_bytes();
+    if s.len() != N * 2 {
+        return None;
+    }
+    let mut out = [0u8; N];
+    for (byte, pair) in out.iter_mut().zip(s.chunks(2)) {
+        let digit = |c: u8| (c as char).to_digit(16);
+        *byte = (digit(pair[0])? * 16 + digit(pair[1])?) as u8;
+    }
+    Some(out)
+}
+
+/// An update refused for its signature (missing, unreadable or wrong). The
+/// app says so even after a background check.
+#[derive(Debug)]
+pub struct Refused(pub String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
+/// The release of `version` is signed: `manifest` is `latest.json` as read,
+/// `signature` the URL of the `latest.json.sig` beside it (`None`: the
+/// release has none). Nothing to check without keys.
+fn check_signature(fetch: &dyn Fetch, keys: &UpdateKeys, version: &str, manifest: &str, signature: Option<&str>) -> Result<()> {
+    if keys.is_empty() {
+        return Ok(());
+    }
+    let refused = |why: String| anyhow::Error::new(Refused(format!("the update to Cosmo {version} was refused: {why}")));
+    let url = signature.ok_or_else(|| refused(format!("its release has no signature ({SIGNATURE_FILE})")))?;
+    let text = fetch.text(url).map_err(|e| refused(format!("its signature ({SIGNATURE_FILE}) could not be read: {e:#}")))?;
+    keys.verify(manifest.as_bytes(), &text).map_err(|e| refused(format!("{e:#}")))
+}
+
 // ---- Checking --------------------------------------------------------------------
 
 /// A newer release for this machine.
@@ -365,28 +478,41 @@ pub enum Outcome {
     Held { offer: Offer, until: i64 },
 }
 
-/// The newest release of the channel, if it is newer than `current`, with
-/// the delay applied (`now` in seconds since 1970).
+/// The newest release of the channel, if it is newer than `current` (and
+/// signed, when this build has an update key), with the delay applied
+/// (`now` in seconds since 1970).
 pub fn check(fetch: &dyn Fetch, current: &str, prefs: &UpdatePrefs, now: i64) -> Result<Outcome> {
-    let offer = match prefs.channel {
+    check_with(fetch, current, prefs, now, &UpdateKeys::built_in()?)
+}
+
+/// [`check`] with these update keys.
+pub fn check_with(fetch: &dyn Fetch, current: &str, prefs: &UpdatePrefs, now: i64, keys: &UpdateKeys) -> Result<Outcome> {
+    // The offer, the manifest's text as read, and where its signature is.
+    let (offer, text, signature) = match prefs.channel {
         Channel::Stable => {
             let base = releases_url();
-            let m = Manifest::parse(&fetch.text(&format!("{base}/latest/download/latest.json"))?)?;
+            let text = fetch.text(&format!("{base}/latest/download/latest.json"))?;
+            let m = Manifest::parse(&text)?;
             let page = format!("{base}/tag/v{}", m.version.trim_start_matches('v'));
-            Offer { version: m.version.clone(), notes: m.notes.clone(), date: m.date.as_deref().and_then(parse_time), page, manifest: m }
+            let offer = Offer { version: m.version.clone(), notes: m.notes.clone(), date: m.date.as_deref().and_then(parse_time), page, manifest: m };
+            (offer, text, Some(format!("{base}/latest/download/{SIGNATURE_FILE}")))
         }
         Channel::Preview => {
             let list: Vec<GhRelease> = serde_json::from_str(&fetch.text(&format!("{}/releases?per_page=30", api_url()))?).context("releases")?;
             let Some((r, url)) = newest_release(&list) else { return Ok(Outcome::UpToDate) };
-            let m = Manifest::parse(&fetch.text(&url)?)?;
+            let text = fetch.text(&url)?;
+            let m = Manifest::parse(&text)?;
             let notes = if m.notes.trim().is_empty() || m.notes == format!("Cosmo {}", m.version) { r.body.clone().unwrap_or_default() } else { m.notes.clone() };
             let date = m.date.as_deref().and_then(parse_time).or_else(|| r.published_at.as_deref().and_then(parse_time));
-            Offer { version: m.version.clone(), notes, date, page: r.html_url.clone(), manifest: m }
+            let signature = r.assets.iter().find(|a| a.name == SIGNATURE_FILE).map(|a| a.browser_download_url.clone());
+            (Offer { version: m.version.clone(), notes, date, page: r.html_url.clone(), manifest: m }, text, signature)
         }
     };
     if !newer(&offer.version, current) {
         return Ok(Outcome::UpToDate);
     }
+    // What is offered (held by the delay or not) must be signed.
+    check_signature(fetch, keys, &offer.version, &text, signature.as_deref())?;
     Ok(apply_delay(offer, prefs, now))
 }
 
@@ -1310,20 +1436,22 @@ mod tests {
         let fake = Fake::new(&[(&format!("{base}/latest/download/latest.json"), MANIFEST)]);
         let now = parse_time("2026-12-03T10:00:00Z").unwrap();
         let prefs = UpdatePrefs::default();
-        let Outcome::Available(o) = check(&fake, "0.1.0", &prefs, now).unwrap() else { panic!("not offered") };
+        // No update key here (signatures: the tests further down).
+        let check = |fake: &Fake, current: &str, prefs: &UpdatePrefs| check_with(fake, current, prefs, now, &UpdateKeys::default());
+        let Outcome::Available(o) = check(&fake, "0.1.0", &prefs).unwrap() else { panic!("not offered") };
         assert_eq!((o.version.as_str(), o.notes.contains("Updates")), ("0.2.0", true));
         assert!(o.page.ends_with("/tag/v0.2.0"));
-        assert_eq!(check(&fake, "0.2.0", &prefs, now).unwrap(), Outcome::UpToDate);
-        assert_eq!(check(&fake, "0.3.0", &prefs, now).unwrap(), Outcome::UpToDate);
+        assert_eq!(check(&fake, "0.2.0", &prefs).unwrap(), Outcome::UpToDate);
+        assert_eq!(check(&fake, "0.3.0", &prefs).unwrap(), Outcome::UpToDate);
         // Two days old, a three-day delay: held until day three.
         let delayed = UpdatePrefs { delay_days: 3, ..UpdatePrefs::default() };
-        let Outcome::Held { until, .. } = check(&fake, "0.1.0", &delayed, now).unwrap() else { panic!("not held") };
+        let Outcome::Held { until, .. } = check(&fake, "0.1.0", &delayed).unwrap() else { panic!("not held") };
         assert_eq!(until, parse_time("2026-12-04T10:00:00Z").unwrap());
-        assert!(matches!(check(&fake, "0.1.0", &UpdatePrefs { delay_days: 1, ..UpdatePrefs::default() }, now).unwrap(), Outcome::Available(_)));
+        assert!(matches!(check(&fake, "0.1.0", &UpdatePrefs { delay_days: 1, ..UpdatePrefs::default() }).unwrap(), Outcome::Available(_)));
         // Skip Delay Once.
         let skip = UpdatePrefs { skip_delay_for: Some("0.2.0".into()), ..delayed };
-        assert!(matches!(check(&fake, "0.1.0", &skip, now).unwrap(), Outcome::Available(_)));
-        assert!(check(&Fake::new(&[]), "0.1.0", &prefs, now).is_err());
+        assert!(matches!(check(&fake, "0.1.0", &skip).unwrap(), Outcome::Available(_)));
+        assert!(check(&Fake::new(&[]), "0.1.0", &prefs).is_err());
     }
 
     #[test]
@@ -1347,10 +1475,154 @@ mod tests {
         let rc = r#"{"schema":2,"version":"0.3.0-rc.1","notes":"Cosmo 0.3.0-rc.1"}"#;
         let fake = Fake::new(&[(&format!("{api}/releases?per_page=30"), list), ("https://dl/rc1/latest.json", rc)]);
         let prefs = UpdatePrefs { channel: Channel::Preview, ..Default::default() };
-        let Outcome::Available(o) = check(&fake, "0.2.0", &prefs, 0).unwrap() else { panic!("not offered") };
+        let unsigned = UpdateKeys::default();
+        let Outcome::Available(o) = check_with(&fake, "0.2.0", &prefs, 0, &unsigned).unwrap() else { panic!("not offered") };
         assert_eq!((o.version.as_str(), o.notes.as_str(), o.page.as_str()), ("0.3.0-rc.1", "RC notes", "https://gh/r/rc1"));
         assert_eq!(o.date, parse_time("2026-12-05T00:00:00Z"));
-        assert_eq!(check(&fake, "0.3.0", &prefs, 0).unwrap(), Outcome::UpToDate);
+        assert_eq!(check_with(&fake, "0.3.0", &prefs, 0, &unsigned).unwrap(), Outcome::UpToDate);
+    }
+
+    // ---- Signatures (keys made in memory for each test) ----
+
+    use cosmo_update_sign as signer;
+    use ed25519_dalek::SigningKey;
+
+    fn test_key(n: u8) -> SigningKey {
+        SigningKey::from_bytes(&[n; 32])
+    }
+
+    /// `packaging/update-key.pub` listing these keys.
+    fn keys_of(keys: &[&SigningKey]) -> UpdateKeys {
+        let text: String = keys.iter().map(|k| format!("{}\n", signer::public_line(&k.verifying_key()))).collect();
+        UpdateKeys::parse(&format!("# test keys\n{text}")).unwrap()
+    }
+
+    /// `check_with`'s error, which must be a refused signature.
+    fn refused(fake: &Fake, prefs: &UpdatePrefs, keys: &UpdateKeys) -> String {
+        let e = check_with(fake, "0.1.0", prefs, 0, keys).unwrap_err();
+        assert!(e.downcast_ref::<Refused>().is_some(), "not a refusal: {e:#}");
+        format!("{e:#}")
+    }
+
+    #[test]
+    fn stable_offers_only_a_signed_manifest() {
+        let base = releases_url();
+        let (url, sig_url) = (format!("{base}/latest/download/latest.json"), format!("{base}/latest/download/latest.json.sig"));
+        let (ours, theirs) = (test_key(1), test_key(2));
+        let keys = keys_of(&[&ours]);
+        let prefs = UpdatePrefs::default();
+        // Valid.
+        let good = Fake::new(&[(&url, MANIFEST), (&sig_url, &signer::sign(&ours, MANIFEST.as_bytes()))]);
+        assert!(matches!(check_with(&good, "0.1.0", &prefs, 0, &keys).unwrap(), Outcome::Available(o) if o.version == "0.2.0"));
+        // Held by the delay: checked too, and still held.
+        assert!(matches!(check_with(&good, "0.1.0", &UpdatePrefs { delay_days: 30, ..Default::default() }, 0, &keys).unwrap(), Outcome::Held { .. }));
+        // Invalid: the manifest changed after it was signed (another checksum).
+        let tampered = MANIFEST.replace(r#""sha256": "aa""#, r#""sha256": "a0""#);
+        assert_ne!(tampered, MANIFEST);
+        let e = refused(&Fake::new(&[(&url, &tampered), (&sig_url, &signer::sign(&ours, MANIFEST.as_bytes()))]), &prefs, &keys);
+        assert!(e.contains("Cosmo 0.2.0 was refused") && e.contains("not signed with Cosmo's update key"), "{e}");
+        // Missing.
+        let e = refused(&Fake::new(&[(&url, MANIFEST)]), &prefs, &keys);
+        assert!(e.contains("latest.json.sig") && e.contains("could not be read"), "{e}");
+        assert!(refused(&Fake::new(&[(&url, MANIFEST)]), &UpdatePrefs { delay_days: 30, ..Default::default() }, &keys).contains("could not be read"));
+        // Signed with another key.
+        let e = refused(&Fake::new(&[(&url, MANIFEST), (&sig_url, &signer::sign(&theirs, MANIFEST.as_bytes()))]), &prefs, &keys);
+        assert!(e.contains("not signed"), "{e}");
+        // Not a signature at all.
+        let e = refused(&Fake::new(&[(&url, MANIFEST), (&sig_url, "<html>Not Found</html>")]), &prefs, &keys);
+        assert!(e.contains("holds no signature"), "{e}");
+        // Nothing newer: nothing is offered, so nothing needs a signature.
+        assert_eq!(check_with(&Fake::new(&[(&url, MANIFEST)]), "0.2.0", &prefs, 0, &keys).unwrap(), Outcome::UpToDate);
+    }
+
+    #[test]
+    fn preview_takes_the_signature_from_the_same_release() {
+        let api = api_url();
+        let (ours, theirs) = (test_key(1), test_key(2));
+        let keys = keys_of(&[&ours]);
+        let prefs = UpdatePrefs { channel: Channel::Preview, ..Default::default() };
+        let rc = r#"{"schema":2,"version":"0.3.0-rc.1","notes":"RC"}"#;
+        let stable = r#"{"schema":2,"version":"0.2.0"}"#;
+        // The newest release (and the one before it, signed), with or without its signature.
+        let list = |rc_signed: bool| {
+            let sig = if rc_signed { r#",{"name":"latest.json.sig","browser_download_url":"https://dl/rc1/latest.json.sig"}"# } else { "" };
+            format!(
+                r#"[{{"tag_name":"v0.3.0-rc.1","prerelease":true,"assets":[{{"name":"latest.json","browser_download_url":"https://dl/rc1/latest.json"}}{sig}]}},
+                   {{"tag_name":"v0.2.0","assets":[{{"name":"latest.json","browser_download_url":"https://dl/020/latest.json"}},{{"name":"latest.json.sig","browser_download_url":"https://dl/020/latest.json.sig"}}]}}]"#
+            )
+        };
+        let fake = |rc_signed: bool, rc_sig: &str| {
+            let (signed_list, sig_020) = (list(rc_signed), signer::sign(&ours, stable.as_bytes()));
+            Fake::new(&[
+                (&format!("{api}/releases?per_page=30"), &signed_list),
+                ("https://dl/rc1/latest.json", rc),
+                ("https://dl/rc1/latest.json.sig", rc_sig),
+                ("https://dl/020/latest.json", stable),
+                ("https://dl/020/latest.json.sig", &sig_020),
+            ])
+        };
+        let good = signer::sign(&ours, rc.as_bytes());
+        assert!(matches!(check_with(&fake(true, &good), "0.2.0", &prefs, 0, &keys).unwrap(), Outcome::Available(o) if o.version == "0.3.0-rc.1"));
+        // Its release lists no signature: refused (not an older signed one instead).
+        let e = refused(&fake(false, &good), &prefs, &keys);
+        assert!(e.contains("Cosmo 0.3.0-rc.1") && e.contains("has no signature"), "{e}");
+        // Signed with another key, or the signature of another manifest.
+        assert!(refused(&fake(true, &signer::sign(&theirs, rc.as_bytes())), &prefs, &keys).contains("not signed"));
+        assert!(refused(&fake(true, &signer::sign(&ours, stable.as_bytes())), &prefs, &keys).contains("not signed"));
+    }
+
+    #[test]
+    fn any_listed_key_will_do() {
+        let (old, new, stranger) = (test_key(1), test_key(2), test_key(3));
+        let line = |k: &SigningKey| signer::public_line(&k.verifying_key());
+        let keys = UpdateKeys::parse(&format!("\u{feff}# Cosmo's update keys\n{}  until 2027\n\n  {}  from 2027\n", line(&old), line(&new).to_uppercase())).unwrap();
+        assert_eq!(keys.0.len(), 2);
+        let manifest = MANIFEST.as_bytes();
+        keys.verify(manifest, &signer::sign(&old, manifest)).unwrap();
+        keys.verify(manifest, &signer::sign(&new, manifest)).unwrap();
+        assert!(keys.verify(manifest, &signer::sign(&stranger, manifest)).is_err());
+        // A signature file with several lines: any one that verifies will do.
+        keys.verify(manifest, &format!("# two signatures\n{}{}", signer::sign(&stranger, manifest), signer::sign(&new, manifest))).unwrap();
+        // The later key on its own, through a check.
+        let base = releases_url();
+        let fake = Fake::new(&[(&format!("{base}/latest/download/latest.json"), MANIFEST), (&format!("{base}/latest/download/latest.json.sig"), &signer::sign(&new, manifest))]);
+        assert!(matches!(check_with(&fake, "0.1.0", &UpdatePrefs::default(), 0, &keys).unwrap(), Outcome::Available(_)));
+        // A line that is not a key is an error, never skipped.
+        assert!(UpdateKeys::parse(&format!("{}\nnot-a-key\n", line(&old))).unwrap_err().to_string().contains("line 2"));
+        assert!(UpdateKeys::parse(&line(&old)[..62]).is_err());
+        assert!(UpdateKeys::parse(&"00".repeat(32)).is_err(), "a weak key");
+    }
+
+    #[test]
+    fn without_a_key_nothing_is_checked() {
+        // The built-in file always reads: a bad line there would refuse every update.
+        let built_in = UpdateKeys::built_in().unwrap();
+        let none = UpdateKeys::parse("# no key yet\n\n").unwrap();
+        assert!(none.is_empty());
+        let base = releases_url();
+        let fake = Fake::new(&[(&format!("{base}/latest/download/latest.json"), MANIFEST)]);
+        assert!(matches!(check_with(&fake, "0.1.0", &UpdatePrefs::default(), 0, &none).unwrap(), Outcome::Available(_)));
+        if built_in.is_empty() {
+            // This build has no key (packaging/update-key.pub is comments only): as before.
+            assert!(matches!(check(&fake, "0.1.0", &UpdatePrefs::default(), 0).unwrap(), Outcome::Available(_)));
+        }
+    }
+
+    /// `cosmo-update-sign keygen` then `sign`, as the release does, and the
+    /// app's check: all in memory.
+    #[cfg(unix)]
+    #[test]
+    fn keygen_sign_verify_round_trip() {
+        let made = signer::new_key().unwrap();
+        // What keygen writes and prints, read back as sign and the app read it.
+        let key = signer::parse_private_keys(&signer::private_key_text(&made)).unwrap().remove(0);
+        let keys = UpdateKeys::parse(&format!("{}\n", signer::public_line(&made.verifying_key()))).unwrap();
+        let signature = signer::sign(&key, MANIFEST.as_bytes());
+        keys.verify(MANIFEST.as_bytes(), &signature).unwrap();
+        let base = releases_url();
+        let fake = Fake::new(&[(&format!("{base}/latest/download/latest.json"), MANIFEST), (&format!("{base}/latest/download/latest.json.sig"), &signature)]);
+        assert!(matches!(check_with(&fake, "0.1.0", &UpdatePrefs::default(), 0, &keys).unwrap(), Outcome::Available(_)));
+        assert!(keys.verify(MANIFEST.replace("0.2.0", "0.2.1").as_bytes(), &signature).is_err());
     }
 
     fn scratch(name: &str) -> PathBuf {
@@ -1486,7 +1758,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_appimage_is_replaced_in_one_rename() {
-        let root = scratch("appimage");
+        // (Not "appimage": `install_kind_from_surroundings` uses that folder.)
+        let root = scratch("appimage-swap");
         let file = root.join("Cosmo.AppImage");
         std::fs::write(&file, "old").unwrap();
         std::fs::write(beside(&file, ".new"), "new").unwrap();

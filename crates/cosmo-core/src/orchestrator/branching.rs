@@ -395,16 +395,17 @@ impl Orchestrator {
         Ok((text, restore))
     }
 
-    /// The titles of the other open sessions (idle ones too) in the
-    /// repository of session `ix`, or around it. A file rewind restores
-    /// the whole repository, not only the session's folder: their edits
-    /// since the message would be undone with it.
+    /// The titles of the other open sessions (idle ones too) in the folder
+    /// a file rewind of session `ix` restores, or around it. The rewind
+    /// restores the session's own folder (its worktree, or its working
+    /// directory inside the repository; [`checkpoints::restore`]): their
+    /// edits there since the message would be undone with it.
     fn others_in_repository(&self, ix: usize) -> Vec<String> {
         let h = &self.runs[ix];
-        let top = checkpoints::top_of(&h.info.cwd);
+        let scope = &h.info.cwd;
         self.runs
             .iter()
-            .filter(|o| o.info.id != h.info.id && o.info.state.is_live() && (git::inside(&o.info.cwd, &top) || git::inside(&top, &o.info.cwd)))
+            .filter(|o| o.info.id != h.info.id && o.info.state.is_live() && (git::inside(&o.info.cwd, scope) || git::inside(scope, &o.info.cwd)))
             .map(|o| o.info.title.clone())
             .collect()
     }
@@ -635,9 +636,10 @@ mod tests {
         }
     }
 
-    /// Files are rewound for the whole repository: any other open session
-    /// in it (idle too), or around it, holds the rewind back; stopped
-    /// ones and other repositories do not.
+    /// Files are rewound in the session's own folder: any other open
+    /// session in it (idle too), or around it, holds the rewind back;
+    /// stopped ones, other folders of the repository and other
+    /// repositories do not.
     #[test]
     fn file_rewind_waits_for_other_sessions_in_the_repository() {
         let (mut o, id, root) = claude_session(LINES);
@@ -653,11 +655,13 @@ mod tests {
             o.runs.push(Handle::new(info, RunSpec::default(), Chat::new()));
         };
         other(root.join("docs"), RunState::Idle, "Docs");
+        other(root.join("app").join("ui"), RunState::Idle, "Inside");
         other(root.join("lib"), RunState::Stopped, "Done");
         let elsewhere = std::env::temp_dir().join(new_id("elsewhere"));
         other(elsewhere.clone(), RunState::Working, "Elsewhere");
+        other(root.clone(), RunState::Working, "Top");
         other(root.parent().unwrap().to_path_buf(), RunState::Working, "Around");
-        assert_eq!(o.others_in_repository(ix), ["Docs", "Around"]);
+        assert_eq!(o.others_in_repository(ix), ["Inside", "Top", "Around"]);
         let e = anyhow::Error::from(checkpoints::InUse(o.others_in_repository(ix)));
         assert!(e.downcast_ref::<checkpoints::InUse>().is_some(), "the app names them in its own words");
         let _ = std::fs::remove_dir_all(&root);

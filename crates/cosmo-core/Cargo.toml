@@ -25,6 +25,9 @@ toml = "0.8"
 # build through the script engine's standard library).
 serde_yaml = "0.9"
 sha2 = "0.10"
+# The update manifest's signature (`update::UpdateKeys`, packaging/update-key.pub):
+# Ed25519, already in the lock file through the script engine.
+ed25519-dalek = { version = "3.0.0", default-features = false }
 # Unpacking an update's tarball in process (`update::stage`).
 tar = { version = "0.4", default-features = false }
 flate2 = "1"
@@ -83,6 +86,10 @@ windows = { version = "0.62", features = [
 # Skill folders link to the shared copy with a junction (no admin rights or
 # developer mode needed) on Windows.
 junction = "1"
+
+[dev-dependencies]
+# Update signatures made the way the release makes them (`update` tests).
+cosmo-update-sign = { path = "../../packaging/update-sign" }
 
 [features]
 default = ["terminal"]

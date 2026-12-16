@@ -20,6 +20,9 @@ import { countBadge, logo, SYSTEM_RED, WHITE } from "../lib/shell.js";
 
 export default class Strip extends Surface {
   render(cx) {
+    // The menus this render draws start afresh, as in the other parts
+    // (`tip.js`): the window calls this render, not `Surface.beginRender`.
+    this.escMenus = [];
     const th = this.theme();
     const p = th.colors;
     const props = this.props();

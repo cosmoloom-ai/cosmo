@@ -18,7 +18,7 @@ use crate::store::{read_json, replace_json};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, OnceLock, RwLock};
+use std::sync::{OnceLock, RwLock};
 
 /// The cursor's look: the program's choice (`Default`) or always one shape.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -254,12 +254,11 @@ pub fn get() -> TerminalSettings {
 /// rather than all of them per lookup). Imported themes come first, as in
 /// [`crate::term_themes::find`].
 pub fn chosen_theme() -> Option<crate::term_themes::NamedTheme> {
-    static BUILTIN: LazyLock<Vec<crate::term_themes::NamedTheme>> = LazyLock::new(crate::term_themes::builtin);
     let s = cell().read().ok()?;
     if s.theme.is_empty() {
         return None;
     }
-    s.imported_themes.iter().chain(BUILTIN.iter()).find(|t| t.name == s.theme).cloned()
+    s.imported_themes.iter().chain(crate::term_themes::builtin_shared()).find(|t| t.name == s.theme).cloned()
 }
 
 /// macOS: Option is Alt (read on every key, so without a copy).

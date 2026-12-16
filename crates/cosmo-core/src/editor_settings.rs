@@ -224,7 +224,9 @@ pub fn parse_blame(out: &str) -> Option<Blame> {
 /// Blame line `line` (1-based) of `rel`; `None` outside git or for a new file.
 pub fn blame_line(root: &Path, rel: &str, line: u32) -> Option<Blame> {
     let range = format!("{line},{line}");
-    let out = crate::process::run_limited("git", &["-c", "core.quotepath=false", "blame", "--porcelain", "-L", &range, "--", rel], root, &[], Duration::from_secs(10)).ok()?;
+    // Shown as the cursor moves: no program a repository's config names
+    // (a filesystem monitor, a text conversion) starts for it.
+    let out = crate::git::read_within(root, &["blame", "--porcelain", "-L", &range, "--", rel], Duration::from_secs(10)).ok()?;
     parse_blame(&out)
 }
 

@@ -43,7 +43,7 @@ use crate::providers::AgentKind;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 /// A provider whose accounts Cosmo can keep apart.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -300,13 +300,14 @@ pub fn env_for(provider: Provider, home: &Path) -> Vec<(String, String)> {
     env
 }
 
-static CACHE: Mutex<Option<Accounts>> = Mutex::new(None);
+static CACHE: Mutex<Option<Arc<Accounts>>> = Mutex::new(None);
 
 /// The saved accounts (read once, then kept in memory; every change in
-/// this process goes through [`update`]).
-pub fn get() -> Accounts {
+/// this process goes through [`update`]). Shared, not copied: the chat's
+/// composer asks on every draw.
+pub fn get() -> Arc<Accounts> {
     let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
-    c.get_or_insert_with(|| crate::store::read_json(&file())).clone()
+    c.get_or_insert_with(|| Arc::new(crate::store::read_json(&file()))).clone()
 }
 
 /// Change the saved accounts (under the file's lock) and keep the copy in memory.
@@ -318,7 +319,7 @@ pub fn update<R>(f: impl FnOnce(&mut Accounts) -> R) -> anyhow::Result<R> {
         out = Some(f(a));
         fresh = a.clone();
     })?;
-    *c = Some(fresh);
+    *c = Some(Arc::new(fresh));
     out.ok_or_else(|| anyhow::anyhow!("accounts not updated"))
 }
 

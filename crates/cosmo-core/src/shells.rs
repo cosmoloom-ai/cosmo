@@ -18,7 +18,15 @@
 //!   mode off, the core stopped, a reboot) comes back as a new shell in its
 //!   saved folder, showing the screen it had when the history setting is on
 //!   (opt-in pane history). A folder that is gone keeps the terminal
-//!   with an error until it is closed.
+//!   with an error until it is closed;
+//! - shells start off the UI thread (the workspace's secrets can take
+//!   seconds, the background core may have to start): a terminal is listed
+//!   at once as starting ([`Shells::starting`]) and gets its shell, or its
+//!   error, on a later [`Shells::tick`]. What is typed into it meanwhile
+//!   ([`Shells::input`] and the like) waits and goes in once it runs.
+//!   A workspace restored in the background ([`Shells::restore_waiting`])
+//!   attaches the shells the background core still runs; the others start
+//!   when it is first shown ([`Shells::wake_all`]) or something needs one.
 //!
 //! Terminals can be split (panes, "Split terminal right /
 //! down"): a split opens a new shell in the same folder beside the focused
@@ -35,11 +43,17 @@ use crate::store::Store;
 use crate::term::{self, TermSession};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 const FILE: &str = "runs/terminals.json";
 const LAYOUT_FILE: &str = "runs/terminal-panes.json";
+
+/// A command typed into a shell that just started waits this long, so the
+/// shell's prompt comes first.
+const PROMPT_WAIT: Duration = Duration::from_millis(400);
 
 /// What is saved of a terminal.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -83,6 +97,71 @@ pub struct Shells {
     stopping: bool,
     /// Agents started by hand (or reporting) in these terminals.
     pub agents: crate::shell_agents::ShellAgents,
+    /// Terminals whose shell is being started, by id.
+    pending: HashMap<String, Pending>,
+    /// Where the starts report back (read by [`Self::poll_started`]).
+    started: Arc<Mutex<Started>>,
+    /// The number of the last start (tells a start from a later one).
+    tickets: u64,
+    /// Terminals whose new shell waits until the workspace is shown or
+    /// something needs it ([`Self::wake`]); they count as starting.
+    waiting: std::collections::HashSet<String>,
+}
+
+/// Something to do with a terminal's shell once it runs (typed input).
+type Queued = Box<dyn FnOnce(&Arc<TermSession>) + Send>;
+
+/// A terminal whose shell is being started.
+struct Pending {
+    /// Which start it waits for.
+    ticket: u64,
+    /// Input for it in the meantime, in order.
+    queued: Vec<Queued>,
+}
+
+/// A start's outcome.
+struct Done {
+    id: String,
+    ticket: u64,
+    result: Outcome,
+}
+
+enum Outcome {
+    /// Its shell runs.
+    Up(Arc<TermSession>),
+    /// Why it could not start.
+    Failed(String),
+    /// The background core does not run it, and its new shell waits
+    /// ([`Shells::restore_waiting`]).
+    Waits,
+}
+
+/// What the starts hand back (shared with their threads).
+#[derive(Default)]
+struct Started {
+    done: Vec<Done>,
+    /// The workspace closed (`Some(keep)`: the window went with the
+    /// background core on): a shell that comes up now is not shown. It ends,
+    /// unless it is kept in the core and `keep`.
+    closed: Option<bool>,
+}
+
+/// One shell to start off the UI thread.
+struct Job {
+    id: String,
+    ticket: u64,
+    cwd: PathBuf,
+    /// A program to run instead of the shell (temporary panes).
+    command: Option<(String, Vec<String>)>,
+    /// A kept terminal (saved, in the background core when that is on);
+    /// else a temporary pane.
+    kept: bool,
+    /// Screen history to show above the new shell...
+    history: Vec<u8>,
+    /// ...or the saved one to read first (a restored terminal).
+    history_file: Option<PathBuf>,
+    /// Not attached, a new shell starts; else it waits ([`Outcome::Waits`]).
+    new: bool,
 }
 
 /// The program and arguments of the user's interactive shell (the
@@ -265,37 +344,35 @@ fn history_file(store: &Store, id: &str) -> PathBuf {
     history_dir(store).join(format!("{id}.vt"))
 }
 
-/// What every terminal of the store's workspace starts with
-/// ([`crate::project_env::terminal_env`]), before its own pane id is set
-/// ([`pane_env`]).
-fn workspace_env(store: &Store) -> Vec<(String, String)> {
-    crate::project_env::terminal_env(store.root().parent().unwrap_or(store.root()), "")
-}
-
-/// [`workspace_env`] for terminal `id`: the same variables, its own
-/// `COSMO_PANE_ID`, so the secrets are looked up once, not per terminal.
+/// What every terminal of a workspace starts with
+/// ([`crate::project_env::terminal_env`] with no pane id), for terminal
+/// `id`: the same variables, its own `COSMO_PANE_ID`, so the secrets are
+/// looked up once, not per terminal.
 fn pane_env(base: &[(String, String)], id: &str) -> Vec<(String, String)> {
     base.iter().map(|(k, v)| (k.clone(), if k == "COSMO_PANE_ID" { id.to_string() } else { v.clone() })).collect()
 }
 
-fn start(cwd: &Path, env: &[(String, String)], key: &str, history: &[u8]) -> Result<Arc<TermSession>> {
-    start_in(cwd, None, env, Some((key, history)))
+/// Whether a new shell may start in `cwd`, with `starting` more on their
+/// way: the folder is there and the running-terminal limit (every
+/// terminal on this computer) leaves room.
+fn may_start(cwd: &Path, starting: usize) -> Result<()> {
+    if !cwd.is_dir() {
+        anyhow::bail!("{} is missing", cwd.display());
+    }
+    let limit = crate::term_settings::get().terminal_limit();
+    if term::live_count() + starting >= limit {
+        anyhow::bail!("{}", crate::i18n::tf("term.limit_reached", &[("n", &limit.to_string())]));
+    }
+    Ok(())
 }
 
 /// A shell (`choice`, else the settings'), or `command` instead, in `cwd`.
 /// `env`: pane variables and the project's (see
 /// [`crate::project_env::terminal_env`]). With a key it is a kept
 /// terminal: in the background core when that is on (with its saved
-/// screen history above the new shell).
+/// screen history above the new shell). Blocking: run it off the UI thread.
 fn start_in(cwd: &Path, command: Option<(String, Vec<String>)>, env: &[(String, String)], kept: Option<(&str, &[u8])>) -> Result<Arc<TermSession>> {
-    if !cwd.is_dir() {
-        anyhow::bail!("{} is missing", cwd.display());
-    }
-    // Running-terminal limit (every terminal on this computer).
-    let limit = crate::term_settings::get().terminal_limit();
-    if term::live_count() >= limit {
-        anyhow::bail!("{}", crate::i18n::tf("term.limit_reached", &[("n", &limit.to_string())]));
-    }
+    may_start(cwd, 0)?;
     // A folder on a saved machine (SSH stand-in, WSL share) opens its shell there.
     let (program, args) = command.or_else(|| crate::remote::shell_command(cwd)).unwrap_or_else(default_shell);
     let (cols, rows) = term::start_size();
@@ -305,34 +382,284 @@ fn start_in(cwd: &Path, command: Option<(String, Vec<String>)>, env: &[(String, 
     }
 }
 
+/// Start `jobs` in a thread of their own; their shells come back through
+/// `started`. `attach`: a terminal the background core still runs (one
+/// listing of the core for all of them) is attached again instead.
+fn launch(root: PathBuf, jobs: Vec<Job>, attach: bool, started: Arc<Mutex<Started>>) {
+    if jobs.is_empty() {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("shell-start".into())
+        .spawn(move || {
+            let listed = if attach { term::kept_sessions() } else { vec![] };
+            // The workspace's variables and secrets, resolved once for all
+            // these shells (a secret's lookup can take seconds), and only if
+            // one starts: an attached shell has its own.
+            let mut env: Option<Vec<(String, String)>> = None;
+            for job in jobs {
+                let attached = listed.iter().find(|s| s.key == job.id).and_then(term::attach_kept_listed);
+                let result = match attached {
+                    Some(s) => Outcome::Up(s),
+                    None if !job.new => Outcome::Waits,
+                    None => {
+                        let history = match &job.history_file {
+                            Some(path) => std::fs::read(path).unwrap_or_default(),
+                            None => job.history,
+                        };
+                        let env = env.get_or_insert_with(|| crate::project_env::terminal_env(&root, ""));
+                        let kept = job.kept.then_some((job.id.as_str(), &history[..]));
+                        match start_in(&job.cwd, job.command, &pane_env(env, &job.id), kept) {
+                            Ok(s) => Outcome::Up(s),
+                            Err(e) => Outcome::Failed(format!("{e:#}")),
+                        }
+                    }
+                };
+                hand_back(&started, Done { id: job.id, ticket: job.ticket, result });
+            }
+        })
+        .expect("a thread to start shells");
+}
+
+/// A start's outcome for the next [`Shells::poll_started`]; a shell that
+/// comes up after its workspace closed goes as the others did then.
+fn hand_back(started: &Mutex<Started>, done: Done) {
+    let Ok(mut s) = started.lock() else { return };
+    match s.closed {
+        None => s.done.push(done),
+        Some(keep) => {
+            if let Outcome::Up(t) = &done.result
+                && !(keep && t.is_kept())
+            {
+                t.kill();
+            }
+        }
+    }
+}
+
+/// Run what was typed into a terminal before its shell ran, in order.
+fn flush(session: &Arc<TermSession>, queued: Vec<Queued>) {
+    for f in queued {
+        f(session);
+    }
+}
+
 impl Shells {
     /// The saved terminals: attached again where the background core still
     /// runs their shell, else each started again as a new shell (showing
-    /// its saved screen when the history setting is on).
+    /// its saved screen when the history setting is on). Returns at once:
+    /// they are all starting, and come up on later ticks.
     pub fn restore(store: &Store) -> Shells {
+        Self::restore_with(store, true)
+    }
+
+    /// [`Self::restore`] for a workspace that is not shown (opened in the
+    /// background at startup): the shells the background core still runs
+    /// are attached again; new ones wait ([`Self::waiting`]) until it is
+    /// shown ([`Self::wake_all`]) or one is needed ([`Self::wake`]).
+    pub fn restore_waiting(store: &Store) -> Shells {
+        Self::restore_with(store, false)
+    }
+
+    fn restore_with(store: &Store, new: bool) -> Shells {
         let entries: Vec<ShellEntry> = store.read_json(FILE);
-        // The workspace's variables and secrets, resolved once for all the
-        // shells that start again (a secret's lookup can take seconds), and
-        // only if one does: an attached shell has its own.
-        let mut env: Option<Vec<(String, String)>> = None;
-        let list = entries
-            .into_iter()
-            .filter(|e| !e.id.is_empty())
-            .map(|entry| {
-                if let Some(s) = term::attach_kept(&entry.id) {
-                    return Shell { entry, session: Some(s), error: None, temp: false };
-                }
-                let history = if HISTORY.load(std::sync::atomic::Ordering::Relaxed) { std::fs::read(history_file(store, &entry.id)).unwrap_or_default() } else { vec![] };
-                let env = env.get_or_insert_with(|| workspace_env(store));
-                match start(&entry.cwd, &pane_env(env, &entry.id), &entry.id, &history) {
-                    Ok(s) => Shell { entry, session: Some(s), error: None, temp: false },
-                    Err(e) => Shell { entry, session: None, error: Some(format!("{e:#}")), temp: false },
-                }
-            })
-            .collect();
-        let mut shells = Shells { store: store.clone(), list, layouts: store.read_json(LAYOUT_FILE), successors: Default::default(), stopping: false, agents: Default::default() };
+        let list: Vec<Shell> = entries.into_iter().filter(|e| !e.id.is_empty()).map(|entry| Shell { entry, session: None, error: None, temp: false }).collect();
+        let mut shells = Shells {
+            store: store.clone(),
+            list,
+            layouts: store.read_json(LAYOUT_FILE),
+            successors: Default::default(),
+            stopping: false,
+            agents: Default::default(),
+            pending: HashMap::new(),
+            started: Default::default(),
+            tickets: 0,
+            waiting: Default::default(),
+        };
+        let history = HISTORY.load(std::sync::atomic::Ordering::Relaxed);
+        let saved: Vec<(String, PathBuf)> = shells.list.iter().map(|s| (s.entry.id.clone(), s.entry.cwd.clone())).collect();
+        let mut jobs = Vec::new();
+        for (id, cwd) in saved {
+            let ticket = shells.pend(&id);
+            let history_file = history.then(|| history_file(store, &id));
+            jobs.push(Job { id, ticket, cwd, command: None, kept: true, history: vec![], history_file, new });
+        }
+        launch(shells.workspace_root(), jobs, true, shells.started.clone());
         shells.tidy_layouts();
         shells
+    }
+
+    /// The saved terminal `id`'s new shell, waiting (see
+    /// [`Self::restore_waiting`]), starts now. False when it was not waiting.
+    pub fn wake(&mut self, id: &str) -> bool {
+        if self.stopping || !self.waiting.remove(id) {
+            return false;
+        }
+        let job = self.restart_job(id);
+        launch(self.workspace_root(), job.into_iter().collect(), true, self.started.clone());
+        true
+    }
+
+    /// Every waiting new shell (see [`Self::restore_waiting`]) starts now:
+    /// the workspace is shown.
+    pub fn wake_all(&mut self) {
+        if self.stopping || self.waiting.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = self.waiting.drain().collect();
+        let jobs = ids.iter().filter_map(|id| self.restart_job(id)).collect();
+        launch(self.workspace_root(), jobs, true, self.started.clone());
+    }
+
+    /// A new start of saved terminal `id`'s shell (its saved screen above
+    /// it, with the history setting on).
+    fn restart_job(&mut self, id: &str) -> Option<Job> {
+        let cwd = self.get(id)?.entry.cwd.clone();
+        let ticket = self.pend(id);
+        let history_file = HISTORY.load(std::sync::atomic::Ordering::Relaxed).then(|| history_file(&self.store, id));
+        Some(Job { id: id.to_string(), ticket, cwd, command: None, kept: true, history: vec![], history_file, new: true })
+    }
+
+    /// Whether terminal `id`'s new shell waits (see [`Self::restore_waiting`]).
+    pub fn waiting(&self, id: &str) -> bool {
+        self.waiting.contains(id)
+    }
+
+    /// The workspace's folder (what its terminals' variables are about).
+    fn workspace_root(&self) -> PathBuf {
+        self.store.root().parent().unwrap_or(self.store.root()).to_path_buf()
+    }
+
+    /// Terminal `id` waits for a new start of its shell; returns its ticket.
+    fn pend(&mut self, id: &str) -> u64 {
+        self.tickets += 1;
+        let queued = self.pending.remove(id).map(|p| p.queued).unwrap_or_default();
+        self.pending.insert(id.to_string(), Pending { ticket: self.tickets, queued });
+        self.tickets
+    }
+
+    /// Whether terminal `id`'s shell is being started, or waits to be
+    /// ([`Self::waiting`]): its pane shows nothing yet; input waits for it.
+    pub fn starting(&self, id: &str) -> bool {
+        self.pending.contains_key(id) || self.waiting.contains(id)
+    }
+
+    /// Whether a start is under way (one that waits is not).
+    pub fn any_starting(&self) -> bool {
+        !self.pending.is_empty()
+    }
+
+    /// Whether terminal `id` is up or on its way: its shell runs, or is
+    /// being started (or waits to be, [`Self::waiting`]).
+    pub fn live(&self, id: &str) -> bool {
+        self.starting(id) || self.get(id).and_then(|s| s.session.as_ref()).is_some_and(|t| t.try_wait().is_none())
+    }
+
+    /// Put the shells that finished starting in place, and run what was
+    /// typed into them meanwhile. Returns whether any came. [`Self::tick`]
+    /// does this too; a view showing a starting terminal may call it more
+    /// often.
+    pub fn poll_started(&mut self) -> bool {
+        if self.stopping {
+            return false;
+        }
+        let done = self.started.lock().map(|mut s| std::mem::take(&mut s.done)).unwrap_or_default();
+        let mut any = false;
+        let mut wake = Vec::new();
+        for d in done {
+            let ours = self.pending.get(&d.id).is_some_and(|p| p.ticket == d.ticket);
+            let Some(shell) = self.list.iter_mut().find(|s| s.id() == d.id).filter(|_| ours) else {
+                // Closed while it started: it ends here.
+                if let Outcome::Up(t) = d.result
+                    && !self.list.iter().any(|s| s.id() == d.id)
+                {
+                    t.kill();
+                    t.forget();
+                }
+                continue;
+            };
+            let queued = self.pending.remove(&d.id).map(|p| p.queued).unwrap_or_default();
+            match d.result {
+                Outcome::Up(t) => {
+                    flush(&t, queued);
+                    shell.session = Some(t);
+                    shell.error = None;
+                }
+                Outcome::Failed(e) => {
+                    shell.session = None;
+                    shell.error = Some(e);
+                }
+                Outcome::Waits => {
+                    self.waiting.insert(d.id.clone());
+                    // Something was sent to it meanwhile: it is needed now.
+                    if !queued.is_empty() {
+                        self.pending.insert(d.id.clone(), Pending { ticket: 0, queued });
+                        wake.push(d.id);
+                    }
+                    continue;
+                }
+            }
+            any = true;
+        }
+        for id in wake {
+            self.wake(&id);
+        }
+        any
+    }
+
+    /// Run `f` with terminal `id`'s shell: now when it runs, else once it
+    /// has started (after what was queued before it). False when there is
+    /// no such terminal or its shell is not running.
+    pub fn with_session(&mut self, id: &str, f: impl FnOnce(&Arc<TermSession>) + Send + 'static) -> bool {
+        // A shell that waits is needed now.
+        self.wake(id);
+        if let Some(p) = self.pending.get_mut(id) {
+            p.queued.push(Box::new(f));
+            return true;
+        }
+        match self.get(id).and_then(|s| s.session.clone()) {
+            Some(t) => {
+                f(&t);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Type `bytes` into terminal `id` (see [`Self::with_session`]).
+    pub fn input(&mut self, id: &str, bytes: &[u8]) -> bool {
+        let bytes = bytes.to_vec();
+        self.with_session(id, move |t| t.input(&bytes))
+    }
+
+    /// Paste `text` into terminal `id`, bracketed when its program asked
+    /// for it (see [`Self::with_session`]).
+    pub fn paste(&mut self, id: &str, text: &str) -> bool {
+        let text = text.to_string();
+        self.with_session(id, move |t| t.paste(&text))
+    }
+
+    /// `text` as a message: pasted, then Enter ([`TermSession::send_message`]).
+    pub fn send_message(&mut self, id: &str, text: &str) -> bool {
+        let text = text.to_string();
+        self.with_session(id, move |t| t.send_message(&text))
+    }
+
+    /// Run command `line` in terminal `id`: typed with Enter now, or, while
+    /// its shell starts, a moment after it has, so its prompt comes first.
+    pub fn run_line(&mut self, id: &str, line: &str) -> bool {
+        let typed = format!("{line}\r");
+        if !self.starting(id) {
+            return self.input(id, typed.as_bytes());
+        }
+        self.with_session(id, move |t| {
+            let t = t.clone();
+            std::thread::spawn(move || {
+                // Typed input waits in the pty meanwhile.
+                std::thread::sleep(PROMPT_WAIT);
+                t.input(typed.as_bytes());
+            });
+        })
     }
 
     /// Layouts hold exactly the listed terminals: gone ones leave, any not
@@ -454,15 +781,18 @@ impl Shells {
         self.open_with(cwd, Some(cmd), false)
     }
 
+    /// A new terminal, listed at once; its shell starts off this thread
+    /// (see [`Self::starting`]). A folder that is gone or the running-
+    /// terminal limit refuse it here; other failures show in its pane.
     fn open_with(&mut self, cwd: &Path, command: Option<(String, Vec<String>)>, temp: bool) -> Result<String> {
+        may_start(cwd, self.pending.len())?;
         let id = crate::model::new_id("term");
-        let root = self.store.root().parent().unwrap_or(self.store.root()).to_path_buf();
-        let session = start_in(cwd, command, &crate::project_env::terminal_env(&root, &id), (!temp).then_some((id.as_str(), &[][..])))?;
         let n = (1..).find(|n| !self.list.iter().any(|s| s.entry.n == *n)).unwrap_or(1);
-        let entry = ShellEntry { id, n, cwd: cwd.to_path_buf(), name: None };
-        let id = entry.id.clone();
-        self.list.push(Shell { entry, session: Some(session), error: None, temp });
+        self.list.push(Shell { entry: ShellEntry { id: id.clone(), n, cwd: cwd.to_path_buf(), name: None }, session: None, error: None, temp });
         self.layouts.push(Pane::terminal(id.clone()));
+        let ticket = self.pend(&id);
+        let job = Job { id: id.clone(), ticket, cwd: cwd.to_path_buf(), command, kept: !temp, history: vec![], history_file: None, new: true };
+        launch(self.workspace_root(), vec![job], false, self.started.clone());
         self.save();
         Ok(id)
     }
@@ -535,8 +865,11 @@ impl Shells {
 
     /// Hand terminal `id` over to another workspace (move to
     /// another workspace): it leaves this list and its layout with its
-    /// shell still running. See [`Self::adopt`].
+    /// shell still running. See [`Self::adopt`]. Not while its shell starts.
     pub fn take(&mut self, id: &str) -> Option<Shell> {
+        if self.starting(id) {
+            return None;
+        }
         let i = self.list.iter().position(|s| s.id() == id && !s.temp)?;
         let shell = self.list.remove(i);
         let _ = std::fs::remove_file(history_file(&self.store, id));
@@ -559,6 +892,9 @@ impl Shells {
     /// Close a terminal: its shell and everything it started end now.
     pub fn close(&mut self, id: &str) {
         if let Some(i) = self.list.iter().position(|s| s.id() == id) {
+            // A shell still starting ends when it comes (`poll_started`).
+            self.pending.remove(id);
+            self.waiting.remove(id);
             let shell = self.list.remove(i);
             if let Some(s) = shell.session {
                 s.kill();
@@ -570,32 +906,29 @@ impl Shells {
         }
     }
 
-    /// Drop the terminals whose shell exited (the user typed `exit`).
+    /// Put the shells that finished starting in place ([`Self::poll_started`])
+    /// and drop the terminals whose shell exited (the user typed `exit`).
     /// A kept shell that ended because the background core went away did
-    /// not exit: it starts over in its terminal, below the screen it had,
-    /// and its saved history stays. Returns whether the list changed.
+    /// not exit: it starts over in its terminal (off this thread), below
+    /// the screen it had, and its saved history stays. Returns whether the
+    /// list changed.
     pub fn tick(&mut self) -> bool {
         if self.stopping {
             return false;
         }
-        let mut restarted = false;
-        // Resolved once for every shell that starts over (see `restore`).
-        let mut env: Option<Vec<(String, String)>> = None;
-        for s in self.list.iter_mut().filter(|s| !s.temp && s.session.as_ref().is_some_and(|t| t.lost())) {
-            let screen = s.session.as_ref().and_then(|t| t.with(|vt| vt.snapshot())).filter(|b| b.len() <= HISTORY_MAX_BYTES).unwrap_or_default();
-            let env = env.get_or_insert_with(|| workspace_env(&self.store));
-            match start(&s.entry.cwd, &pane_env(env, &s.entry.id), &s.entry.id, &screen) {
-                Ok(t) => {
-                    s.session = Some(t);
-                    s.error = None;
-                }
-                Err(e) => {
-                    s.session = None;
-                    s.error = Some(format!("{e:#}"));
-                }
-            }
-            restarted = true;
+        let came = self.poll_started();
+        let mut restart = Vec::new();
+        let lost: Vec<usize> = (0..self.list.len()).filter(|&i| !self.list[i].temp && self.list[i].session.as_ref().is_some_and(|t| t.lost())).collect();
+        for i in lost {
+            let id = self.list[i].id().to_string();
+            let ticket = self.pend(&id);
+            let s = &mut self.list[i];
+            let screen = s.session.take().and_then(|t| t.with(|vt| vt.snapshot())).filter(|b| b.len() <= HISTORY_MAX_BYTES).unwrap_or_default();
+            s.error = None;
+            restart.push(Job { id, ticket, cwd: s.entry.cwd.clone(), command: None, kept: true, history: screen, history_file: None, new: true });
         }
+        let restarted = !restart.is_empty();
+        launch(self.workspace_root(), restart, false, self.started.clone());
         let before = self.list.len();
         let (gone, kept): (Vec<Shell>, Vec<Shell>) = std::mem::take(&mut self.list).into_iter().partition(|s| s.session.as_ref().is_some_and(|t| t.try_wait().is_some()));
         self.list = kept;
@@ -610,7 +943,7 @@ impl Shells {
             self.tidy_layouts();
             self.save();
         }
-        changed |= restarted;
+        changed |= restarted || came;
         changed |= self.agents.tick(&self.list);
         changed
     }
@@ -631,6 +964,20 @@ impl Shells {
             return;
         }
         self.stopping = true;
+        // Shells still starting go the same way, now or as they come.
+        let came = self.started.lock().map(|mut s| {
+            s.closed = Some(keep);
+            std::mem::take(&mut s.done)
+        });
+        for d in came.unwrap_or_default() {
+            if let Outcome::Up(t) = d.result
+                && !(keep && t.is_kept())
+            {
+                t.kill();
+            }
+        }
+        self.pending.clear();
+        self.waiting.clear();
         self.save_history();
         for s in &self.list {
             if let Some(t) = &s.session
@@ -667,6 +1014,142 @@ impl Shells {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Instant;
+
+    /// Wait for every start to come back (each terminal running or failed).
+    fn settle(shells: &mut Shells) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !shells.pending.is_empty() {
+            assert!(Instant::now() < deadline, "the shells did not start");
+            shells.poll_started();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn wait_for(what: &str, mut f: impl FnMut() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !f() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A terminal is listed at once while its shell starts off this
+    /// thread; what is typed into it meanwhile goes in once it runs, in
+    /// order (a command line a moment later, after the prompt).
+    #[cfg(unix)]
+    #[test]
+    fn input_waits_for_a_starting_shell() {
+        let root = std::env::temp_dir().join(crate::model::new_id("cosmo-shells-start"));
+        let store = Store::new(&root);
+        std::fs::create_dir_all(store.runs_dir()).unwrap();
+        let mut shells = Shells::restore(&store);
+        assert!(shells.list().is_empty() && shells.pending.is_empty(), "nothing saved, nothing to start");
+        // A folder that is gone is refused at once.
+        assert!(shells.open(&root.join("gone")).is_err());
+        assert!(shells.list().is_empty());
+
+        let id = shells.open_with(&root, Some(("/bin/cat".into(), vec![])), true).unwrap();
+        assert!(shells.starting(&id) && shells.live(&id));
+        assert!(shells.get(&id).is_some_and(|s| s.session.is_none() && s.error.is_none()));
+        assert!(shells.input(&id, b"one\r"));
+        assert!(shells.paste(&id, "two"));
+        assert!(shells.run_line(&id, "three"));
+        assert!(!shells.input("nope", b"x"), "no such terminal");
+        settle(&mut shells);
+        let t = shells.get(&id).and_then(|s| s.session.clone()).expect("it started");
+        assert!(!shells.starting(&id));
+        wait_for("the queued input", || t.lines().join("\n").contains("twothree"));
+        let screen = t.lines().join("\n");
+        assert!(screen.find("one").is_some_and(|a| screen.find("twothree").is_some_and(|b| a < b)), "in order: {screen}");
+        // Now it runs: input goes straight in.
+        assert!(shells.run_line(&id, "four"));
+        wait_for("the direct input", || t.lines().join("\n").contains("four"));
+        shells.close(&id);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A workspace restored in the background attaches what the background
+    /// core still runs; its other terminals wait for a new shell until it
+    /// is shown, or until something is sent to one.
+    #[cfg(unix)]
+    #[test]
+    fn terminals_of_a_workspace_in_the_background_wait() {
+        let root = std::env::temp_dir().join(crate::model::new_id("cosmo-shells-wait"));
+        let store = Store::new(&root);
+        std::fs::create_dir_all(store.runs_dir()).unwrap();
+        let entries: Vec<ShellEntry> = ["a", "b"].iter().enumerate().map(|(i, id)| ShellEntry { id: id.to_string(), n: i as u32 + 1, cwd: root.clone(), name: None }).collect();
+        store.write_json(FILE, &entries).unwrap();
+
+        let mut shells = Shells::restore_waiting(&store);
+        assert!(shells.list().iter().all(|s| shells.starting(s.id()) && shells.live(s.id())));
+        // No background core runs them here: nothing starts.
+        settle(&mut shells);
+        assert!(shells.waiting("a") && shells.waiting("b") && !shells.any_starting());
+        assert!(shells.list().iter().all(|s| s.session.is_none() && s.error.is_none()), "no shell, no error");
+        assert!(shells.take("a").is_none(), "not while it waits");
+        shells.tick();
+        assert_eq!(shells.list().len(), 2, "a terminal that waits is not gone");
+        assert!(!shells.wake("nope"));
+
+        // Something sent to one starts it, and goes in once it runs.
+        assert!(shells.input("a", b"echo woke-$((40+2))\r"));
+        assert!(!shells.waiting("a") && shells.starting("a") && shells.waiting("b"));
+        settle(&mut shells);
+        let a = shells.get("a").and_then(|s| s.session.clone()).expect("a started");
+        wait_for("the input sent while it waited", || a.lines().iter().any(|l| l.trim() == "woke-42"));
+
+        // Shown: the others start.
+        shells.wake_all();
+        assert!(!shells.waiting("b") && shells.starting("b"));
+        settle(&mut shells);
+        assert!(shells.get("b").is_some_and(|s| s.session.is_some()), "b started");
+        shells.shutdown();
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    /// A terminal closed while its shell starts, or a workspace that
+    /// closes meanwhile, ends the shell when it comes.
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_that_comes_after_its_terminal_closed_ends() {
+        fn alive(pid: &str) -> bool {
+            let out = crate::process::run("ps", &["-p", pid, "-o", "stat="], &std::env::temp_dir()).unwrap_or_default();
+            !out.trim().is_empty() && !out.trim_start().starts_with('Z')
+        }
+        let root = std::env::temp_dir().join(crate::model::new_id("cosmo-shells-close"));
+        let store = Store::new(&root);
+        std::fs::create_dir_all(store.runs_dir()).unwrap();
+        let mut shells = Shells::restore(&store);
+        let sleeper = |name: &str| {
+            let pid = root.join(name);
+            (pid.clone(), Some(("/bin/sh".to_string(), vec!["-c".to_string(), format!("echo $$ > '{}'; exec sleep 60", pid.display())])))
+        };
+
+        let (pid_file, cmd) = sleeper("closed.pid");
+        let id = shells.open_with(&root, cmd, true).unwrap();
+        shells.close(&id);
+        assert!(shells.get(&id).is_none() && !shells.starting(&id));
+        wait_for("the start to come back", || shells.started.lock().is_ok_and(|s| !s.done.is_empty()));
+        wait_for("the shell to run", || std::fs::read_to_string(&pid_file).is_ok_and(|p| !p.trim().is_empty()));
+        let pid = std::fs::read_to_string(&pid_file).unwrap().trim().to_string();
+        assert!(!shells.poll_started(), "nothing to show");
+        wait_for("the closed terminal's shell to end", || !alive(&pid));
+
+        // The workspace closes while another starts: ended as it comes
+        // (perhaps before it wrote its pid; then nothing is left to check).
+        let (pid_file, cmd) = sleeper("shutdown.pid");
+        shells.open_with(&root, cmd, true).unwrap();
+        shells.shutdown();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !pid_file.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if let Some(pid) = std::fs::read_to_string(&pid_file).ok().map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+            wait_for("the shell that came after the shutdown to end", || !alive(&pid));
+        }
+        std::fs::remove_dir_all(&root).ok();
+    }
 
     /// Saved layouts come back holding exactly the saved terminals: a gone
     /// one leaves its layout, one in no layout gets its own; closing a
@@ -688,6 +1171,8 @@ mod tests {
         store.write_json(LAYOUT_FILE, &vec![ab, dup]).unwrap();
 
         let mut shells = Shells::restore(&store);
+        assert!(shells.list().iter().all(|s| shells.starting(s.id())), "listed at once, starting");
+        settle(&mut shells);
         assert!(shells.list().iter().all(|s| s.session.is_none() && s.error.is_some()));
         assert_eq!(shells.layout("a").unwrap().terminals(), ["a", "b"]);
         assert_eq!(shells.layout("c").unwrap().terminals(), ["c"], "b is in its first layout only");
@@ -728,6 +1213,8 @@ mod tests {
         ab.split("a", Axis::Row, "b");
         store.write_json(LAYOUT_FILE, &vec![ab, Pane::terminal("c")]).unwrap();
         let mut shells = Shells::restore(&store);
+        assert!(shells.take("c").is_none(), "not while it starts");
+        settle(&mut shells);
 
         // b out to a layout of its own, right after a's.
         assert!(shells.move_pane("b", None));

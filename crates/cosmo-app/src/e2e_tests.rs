@@ -1614,9 +1614,12 @@ fn plain_terminal_opens_closes_and_kills_its_shell() {
     ui.wait("the terminal", 20, |ui| shells(ui).len() == 1);
     let id = shells(&mut ui)[0].clone();
     assert_eq!(ui.place(), crate::state::Place::Terminal);
+    // Its shell starts off the window's thread, a moment after.
+    let started = |ui: &mut Ui| ui.read(|s| s.shells.as_ref().and_then(|x| x.get(&id)).and_then(|t| t.session.clone()));
+    ui.wait("the terminal's shell", 20, |ui| started(ui).is_some());
     assert!(ui.bounds(&format!("shell-view-{id}")).is_some(), "the terminal is on screen");
     assert!(ui.bounds(&format!("shell-{id}")).is_some(), "the sidebar lists it");
-    let session = ui.read(|s| s.shells.as_ref().and_then(|x| x.get(&id)).and_then(|t| t.session.clone())).expect("a running shell");
+    let session = started(&mut ui).expect("a running shell");
 
     // The shell writes its process id, then starts a long-lived program
     // that writes its own.
@@ -1654,9 +1657,33 @@ fn plain_terminal_opens_closes_and_kills_its_shell() {
     assert!(ui.close());
     let mut ui = Ui::open(cfg, &root);
     assert_eq!(shells(&mut ui), vec![id2.clone()], "the terminal came back");
-    let back = ui.read(|s| s.shells.as_ref().and_then(|x| x.get(&id2)).map(|t| t.session.as_ref().is_some_and(|s| s.try_wait().is_none())));
-    assert_eq!(back, Some(true), "with a running shell");
+    // Its shell starts off the window's thread, a moment after.
+    let running = |ui: &mut Ui| ui.read(|s| s.shells.as_ref().and_then(|x| x.get(&id2)).is_some_and(|t| t.session.as_ref().is_some_and(|s| s.try_wait().is_none())));
+    ui.wait("the terminal's shell, running again", 20, running);
     assert!(ui.bounds(&format!("shell-{id2}")).is_some());
+    assert!(ui.close());
+}
+
+/// A custom command of `keybindings.json` with `"type": "pane"` opens a
+/// terminal and runs there: typed in once the shell, which starts off the
+/// window's thread, is up.
+#[test]
+fn a_custom_command_runs_in_a_new_terminal() {
+    let Some(_g) = setup() else { return };
+    let root = repo();
+    let tools = temp("cosmo-ui-tools");
+    let cfg = config(&fake_agent(&tools), &temp("cosmo-ui-wt"));
+    let keys = cosmo_core::keybindings::path();
+    std::fs::create_dir_all(keys.parent().unwrap()).unwrap();
+    std::fs::write(&keys, r#"{"commands":[{"key":"Ctrl+Alt+Shift+F9","command":"echo custom-ran","description":"Custom","type":"pane"}]}"#).unwrap();
+    crate::keymap::load();
+    let mut ui = Ui::open(cfg, &root);
+    ui.cx.update(|w, cx| w.dispatch_action(Box::new(crate::RunCustomCommand(0)), cx));
+    // Its output, not the typed line (which shows the command too).
+    let ran = |ui: &mut Ui| ui.read(|s| s.shells.as_ref().and_then(|x| x.list().first()).and_then(|t| t.session.clone())).is_some_and(|t| t.lines().iter().any(|l| l.trim() == "custom-ran"));
+    ui.wait("the command's output in its new terminal", 20, ran);
+    let _ = std::fs::remove_file(&keys);
+    crate::keymap::load();
     assert!(ui.close());
 }
 
@@ -2029,7 +2056,10 @@ fn several_workspaces_side_by_side() {
     ui.ws_menu(1);
     ui.click("ws-m-terminal");
     assert!(same_path(ui.open_roots().1.as_ref().unwrap(), &b), "the terminal opened in B");
-    let shell = ui.read(|s| s.shells.as_ref().and_then(|x| x.list().first().and_then(|t| t.session.clone()))).expect("B's shell");
+    // Its shell starts off the window's thread, a moment after.
+    let started = |ui: &mut Ui| ui.read(|s| s.shells.as_ref().and_then(|x| x.list().first().and_then(|t| t.session.clone())));
+    ui.wait("B's shell", 20, |ui| started(ui).is_some());
+    let shell = started(&mut ui).expect("B's shell");
     ui.hover("ws-row-1");
     ui.click("ws-close-1");
     assert!(ui.bounds("confirm-ok").is_some(), "asks before closing the terminal");

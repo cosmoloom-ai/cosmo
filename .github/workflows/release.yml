@@ -7,7 +7,8 @@
 # GitHub release: created as a draft, filled, and only then published (one
 # `gh release create` with all files), with
 # latest.json (update manifest) among the files, so nobody sees a
-# version whose files aren't there yet.
+# version whose files aren't there yet. latest.json.sig, its signature, goes
+# with it once packaging/update-key.pub has a key (packaging/README.md).
 #
 # Signing is off for now: the Windows installer is unsigned and Cosmo.app is
 # signed ad hoc (enough for Apple Silicon to run it), not notarized. To turn
@@ -148,6 +149,34 @@ jobs:
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: python3 packaging/release-manifest.py dist "${TAG#v}" "https://github.com/$REPO/releases/download/$TAG" "$RUNNER_TEMP/notes.md"
+      # latest.json.sig, the manifest's signature (packaging/README.md, Update
+      # signing), made with the COSMO_UPDATE_SIGNING_KEY secret. Apps built
+      # with a key in packaging/update-key.pub refuse a release without it,
+      # so a key there without the secret stops the release; neither: no
+      # signature. `sign` also stops on a key that file does not list.
+      - name: Update signing key
+        id: signing
+        env:
+          COSMO_UPDATE_SIGNING_KEY: ${{ secrets.COSMO_UPDATE_SIGNING_KEY }}
+        run: |
+          if [ -n "$COSMO_UPDATE_SIGNING_KEY" ]; then
+            echo "sign=true" >> "$GITHUB_OUTPUT"
+          elif grep -q '^[[:space:]]*[^#[:space:]]' packaging/update-key.pub 2>/dev/null; then
+            echo "::error::packaging/update-key.pub has a key but the COSMO_UPDATE_SIGNING_KEY secret is not set: apps with that key would refuse this release's update"
+            exit 1
+          else
+            echo "No key in packaging/update-key.pub and no COSMO_UPDATE_SIGNING_KEY secret: latest.json is not signed"
+            echo "sign=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        if: steps.signing.outputs.sign == 'true'
+        with:
+          toolchain: ${{ env.RUST_TOOLCHAIN }}
+      - name: Sign the update manifest
+        if: steps.signing.outputs.sign == 'true'
+        env:
+          COSMO_UPDATE_SIGNING_KEY: ${{ secrets.COSMO_UPDATE_SIGNING_KEY }}
+        run: cargo run --locked --quiet -p cosmo-update-sign -- sign dist/latest.json --keys packaging/update-key.pub
       # One command creates the release with every file: gh makes it a draft,
       # uploads the files to that draft by its id and publishes it only after
       # the last upload, so releases/latest/download/latest.json always names

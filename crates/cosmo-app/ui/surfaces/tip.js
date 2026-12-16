@@ -14,6 +14,10 @@ import { BASE, SEMIBOLD, btn, col, enter, ico, kbd, probe, row, shield } from ".
 
 export default class Tip extends Surface {
   render(cx) {
+    // The menus this render draws (kit `escapes`) start afresh, as a
+    // surface's do in `Surface.beginRender`: drawn as a part of the window
+    // (`ui/lib/app.js`), this render is called by the window, not through it.
+    this.escMenus = [];
     const th = this.theme();
     const p = th.colors;
     const { id = "", title = "", body = "", keys = null } = this.props();
