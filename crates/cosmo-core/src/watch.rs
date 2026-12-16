@@ -302,7 +302,7 @@ mod tests {
         for d in ["src/deep", "node_modules/x", ".git/objects/ab", ".git/refs/heads", ".cosmo"] {
             std::fs::create_dir_all(root.join(d)).unwrap();
         }
-        let plan: Vec<(String, bool)> = linux_watches(&root).into_iter().map(|(p, m)| (p.strip_prefix(&root).unwrap().display().to_string(), m == RecursiveMode::Recursive)).collect();
+        let plan: Vec<(String, bool)> = linux_watches(&root).into_iter().map(|(p, m)| (p.strip_prefix(&root).unwrap().display().to_string().replace('\\', "/"), m == RecursiveMode::Recursive)).collect();
         let want: Vec<(String, bool)> = [("", false), (".cosmo", true), (".git", false), (".git/refs", true), ("src", true)].iter().map(|(p, r)| (p.to_string(), *r)).collect();
         assert_eq!(plan, want);
         assert_eq!(new_folder_watch(&root, &root.join("docs")), Some((root.join("docs"), RecursiveMode::Recursive)));

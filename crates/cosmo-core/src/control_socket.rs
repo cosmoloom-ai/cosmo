@@ -306,9 +306,11 @@ pub fn take_cancelled() -> Vec<String> {
 }
 
 /// A new connection's first request comes within this, or it is closed.
+#[cfg(unix)]
 const FIRST_REQUEST_WITHIN: Duration = Duration::from_secs(10);
 /// An answer or an event is written within this, or the connection is
 /// closed (a client that stopped reading).
+#[cfg(unix)]
 const WRITE_WITHIN: Duration = Duration::from_secs(10);
 /// The longest request line read; a longer one closes the connection.
 const MAX_LINE: u64 = 8 << 20;

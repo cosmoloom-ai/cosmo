@@ -151,7 +151,10 @@ fn terminal_panes_drag_to_swap_and_move_out() {
     assert_eq!(selected(&mut ui), b, "the dragged pane keeps the keys");
 
     // Pane move: b out to a tab of its own, its shell still running.
-    let session = ui.read(|s| s.shells.as_ref().and_then(|x| x.get(&b)).and_then(|t| t.session.clone())).unwrap();
+    // Its shell starts off the window's thread (slower on Windows).
+    let started = |ui: &mut Ui| ui.read(|s| s.shells.as_ref().and_then(|x| x.get(&b)).and_then(|t| t.session.clone()));
+    ui.wait("B's shell", 20, |ui| started(ui).is_some());
+    let session = started(&mut ui).unwrap();
     ui.right_click("term-header");
     ui.click("hm-move-new-tab");
     assert_eq!(order(&mut ui, &a), std::slice::from_ref(&a));

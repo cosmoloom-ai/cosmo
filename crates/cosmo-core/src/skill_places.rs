@@ -874,6 +874,8 @@ mod tests {
         let _ = fs::remove_dir_all(base);
     }
 
+    // Unix only: a junction (Windows) is absolute, so it breaks when the project moves.
+    #[cfg(unix)]
     #[test]
     fn project_links_are_relative_and_the_ledger_moves_with_the_project() {
         assert_eq!(relative_path(Path::new("/w/p/.claude/skills"), Path::new("/w/p/.agents/skills/one")), Some(PathBuf::from("../../.agents/skills/one")));
@@ -881,9 +883,7 @@ mod tests {
         assert_eq!(relative_path(Path::new("rel"), Path::new("/b")), None);
         let base = tmp();
         place(Scope::Project, &base, &[skill("one", "v1")], Mode::Install, false).unwrap();
-        let link = claude(&base).join("one");
-        #[cfg(unix)]
-        assert_eq!(fs::read_link(&link).unwrap(), PathBuf::from("../../.agents/skills/one"));
+        assert_eq!(fs::read_link(claude(&base).join("one")).unwrap(), PathBuf::from("../../.agents/skills/one"));
         let ledger = fs::read_to_string(ledger_path(Scope::Project, &base)).unwrap();
         assert!(ledger.contains("\".agents/skills/one/SKILL.md\"") && !ledger.contains(&key(&base)), "{ledger}");
         // Moved: the link and the ledger still hold, nothing to do.
