@@ -89,6 +89,8 @@ pub struct RunSpec {
     pub seat: Seat,
     pub crew_id: Option<String>,
     pub task_id: Option<String>,
+    /// (A placement from a newer Cosmo reads as the default, keeping the run.)
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub placement: Placement,
     /// Work in this folder (e.g. the parent's worktree) instead of deciding.
     pub cwd: Option<PathBuf>,
@@ -3133,7 +3135,7 @@ impl Orchestrator {
             if let Ok(mut c) = h.chat.lock() {
                 c.settle_all(PermissionState::Expired);
                 c.finish_running_tools();
-                c.push(ChatItem::Status { text: "Cosmo's background process stopped, and the agent with it; the conversation resumes with your next message.".into() });
+                c.push(ChatItem::Status { text: crate::i18n::t("chat.core_lost") });
             }
         }
         if !finished.is_empty() {

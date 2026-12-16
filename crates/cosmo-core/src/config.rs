@@ -43,7 +43,11 @@ pub struct ProviderSettings {
     pub ollama_port: Option<std::num::NonZeroU16>,
     #[serde(skip)]
     pub(crate) local_tags: Vec<String>,
+    /// (An effort or permission from a newer Cosmo reads as the default,
+    /// not as a settings file this build cannot open.)
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub default_effort: Effort,
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub default_permission: Permission,
     /// Environment for every launch of this agent (`KEY` → `VALUE`), on top
     /// of Cosmo's own (per-agent launch defaults).
@@ -689,6 +693,14 @@ mod tests {
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(path.exists(), "the file is not set aside");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_providers_effort_or_permission_from_a_newer_cosmo_reads_as_the_default() {
+        let p: ProviderSettings = serde_json::from_str(r#"{"kind":"claude_code","default_effort":"ultra","default_permission":"sandboxed","default_model":"opus"}"#).unwrap();
+        assert_eq!(p.default_effort, Effort::default());
+        assert_eq!(p.default_permission, Permission::default());
+        assert_eq!(p.default_model, "opus", "the rest is kept");
     }
 
     #[test]
