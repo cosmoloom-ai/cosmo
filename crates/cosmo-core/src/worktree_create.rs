@@ -221,14 +221,16 @@ pub fn search_refs(root: &Path, query: &str) -> Vec<RefChoice> {
 /// Fetch a remote branch start point (`origin/feature` → `git fetch origin
 /// feature`) so the worktree starts from its current tip. Others are left.
 pub fn fetch_start(root: &Path, from: &str, cancel: &AtomicBool) -> Result<()> {
-    let remotes: Vec<String> = git(root, &["remote"]).unwrap_or_default().lines().map(str::to_string).collect();
-    if let Some((remote, branch)) = from.split_once('/')
-        && remotes.iter().any(|r| r == remote)
-        && git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{from}")]).is_err()
-    {
-        net(root, cancel).run(&["fetch", "--quiet", "--end-of-options", remote, branch]).map_err(|e| anyhow!("git fetch {remote} {branch} failed: {e}"))?;
-    }
-    Ok(())
+    crate::git::user_asked(|| {
+        let remotes: Vec<String> = git(root, &["remote"]).unwrap_or_default().lines().map(str::to_string).collect();
+        if let Some((remote, branch)) = from.split_once('/')
+            && remotes.iter().any(|r| r == remote)
+            && git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{from}")]).is_err()
+        {
+            net(root, cancel).run(&["fetch", "--quiet", "--end-of-options", remote, branch]).map_err(|e| anyhow!("git fetch {remote} {branch} failed: {e}"))?;
+        }
+        Ok(())
+    })
 }
 
 // ---- base-branch sync -----------------------------------------------------------
@@ -277,25 +279,29 @@ fn no_hooks() -> &'static str {
 /// the remote tip, in one ref transaction (never if the branch moved since
 /// or is checked out). Returns the backup branch.
 pub fn sync_base(root: &Path, d: &Divergence) -> Result<String> {
-    if crate::worktrees::find_branch(root, &d.local).is_some() {
-        bail!("{} is checked out in a worktree", d.local);
-    }
-    let backup = backup_name(root, &d.local);
-    let input = format!("create refs/heads/{backup} {}\nupdate refs/heads/{} {} {}\n", d.local_oid, d.local, d.remote_oid, d.local_oid);
-    let args: Vec<String> = ["-c", no_hooks(), "update-ref", "--no-deref", "-m", &format!("cosmo: sync {} to remote, local commits on {backup}", d.local), "--stdin"].iter().map(|s| s.to_string()).collect();
-    crate::process::run_with_stdin("git", &args, root, &[], &input, std::time::Duration::from_secs(30))?;
-    Ok(backup)
+    crate::git::user_asked(|| {
+        if crate::worktrees::find_branch(root, &d.local).is_some() {
+            bail!("{} is checked out in a worktree", d.local);
+        }
+        let backup = backup_name(root, &d.local);
+        let input = format!("create refs/heads/{backup} {}\nupdate refs/heads/{} {} {}\n", d.local_oid, d.local, d.remote_oid, d.local_oid);
+        let args: Vec<String> = ["-c", no_hooks(), "update-ref", "--no-deref", "-m", &format!("cosmo: sync {} to remote, local commits on {backup}", d.local), "--stdin"].iter().map(|s| s.to_string()).collect();
+        crate::process::run_with_stdin("git", &args, root, &[], &input, std::time::Duration::from_secs(30))?;
+        Ok(backup)
+    })
 }
 
 /// Undo: the base goes back to its old tip if nothing moved it since; the
 /// backup branch stays.
 pub fn undo_sync(root: &Path, d: &Divergence) -> Result<()> {
-    let args: Vec<String> = ["-c", no_hooks(), "update-ref", "--no-deref", "-m", &format!("cosmo: undo sync of {}", d.local), &format!("refs/heads/{}", d.local), &d.local_oid, &d.remote_oid]
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
-    let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    git(root, &a).map_err(|e| anyhow!("{} moved since the sync: {e}", d.local)).map(|_| ())
+    crate::git::user_asked(|| {
+        let args: Vec<String> = ["-c", no_hooks(), "update-ref", "--no-deref", "-m", &format!("cosmo: undo sync of {}", d.local), &format!("refs/heads/{}", d.local), &d.local_oid, &d.remote_oid]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let a: Vec<&str> = args.iter().map(String::as_str).collect();
+        git(root, &a).map_err(|e| anyhow!("{} moved since the sync: {e}", d.local)).map(|_| ())
+    })
 }
 
 // ---- pull requests --------------------------------------------------------------
@@ -313,39 +319,41 @@ struct PrHead {
 /// pull request from this repository (tracking it), `pr-<n>` for one from a
 /// fork. Returns (branch, title). Blocking (gh + git).
 pub fn fetch_pr(root: &Path, n: u64, cancel: &AtomicBool) -> Result<(String, String)> {
-    let num = n.to_string();
-    let out = crate::gh::gh(root, &["pr", "view", &num, "--json", "number,title,headRefName,isCrossRepository"]).map_err(|e| anyhow!("gh pr view {n}: {e}"))?;
-    let pr: PrHead = serde_json::from_str(&out).map_err(|e| anyhow!("unexpected gh output: {e}"))?;
-    if pr.number != n || pr.head_ref_name.is_empty() {
-        bail!("pull request #{n} not found");
-    }
-    let branch = if pr.is_cross_repository { format!("pr-{n}") } else { pr.head_ref_name.clone() };
-    let local = git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok().map(|o| o.trim().to_string());
-    match local {
-        None if pr.is_cross_repository => {
-            net(root, cancel).run(&["fetch", "--quiet", "origin", &format!("pull/{n}/head:{branch}")])?;
+    crate::git::user_asked(|| {
+        let num = n.to_string();
+        let out = crate::gh::gh(root, &["pr", "view", &num, "--json", "number,title,headRefName,isCrossRepository"]).map_err(|e| anyhow!("gh pr view {n}: {e}"))?;
+        let pr: PrHead = serde_json::from_str(&out).map_err(|e| anyhow!("unexpected gh output: {e}"))?;
+        if pr.number != n || pr.head_ref_name.is_empty() {
+            bail!("pull request #{n} not found");
         }
-        None => {
-            net(root, cancel).run(&["fetch", "--quiet", "--end-of-options", "origin", &format!("{0}:{0}", pr.head_ref_name)])?;
-            let _ = net(root, cancel).run(&["fetch", "--quiet", "--end-of-options", "origin", &pr.head_ref_name]);
-            let _ = git(root, &["branch", &format!("--set-upstream-to=origin/{}", pr.head_ref_name), &branch]);
-        }
-        // A `pr-<n>` from an earlier checkout: brought up to the pull
-        // request's head, unless a worktree has it (its work is left alone).
-        Some(old) if pr.is_cross_repository && crate::worktrees::find_branch(root, &branch).is_none() => {
-            net(root, cancel).run(&["fetch", "--quiet", "origin", &format!("pull/{n}/head")])?;
-            let head = git(root, &["rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}"])?.trim().to_string();
-            if head != old {
-                if git(root, &["merge-base", "--is-ancestor", &old, &head]).is_err() {
-                    bail!("the local branch {branch} has commits that are not on pull request #{n} (local work, or the pull request was force-pushed); rename or delete {branch} to check out the pull request as it is now");
-                }
-                let message = format!("cosmo: {branch} to pull request #{n}'s head");
-                git(root, &["update-ref", "-m", &message, &format!("refs/heads/{branch}"), &head, &old])?;
+        let branch = if pr.is_cross_repository { format!("pr-{n}") } else { pr.head_ref_name.clone() };
+        let local = git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok().map(|o| o.trim().to_string());
+        match local {
+            None if pr.is_cross_repository => {
+                net(root, cancel).run(&["fetch", "--quiet", "origin", &format!("pull/{n}/head:{branch}")])?;
             }
+            None => {
+                net(root, cancel).run(&["fetch", "--quiet", "--end-of-options", "origin", &format!("{0}:{0}", pr.head_ref_name)])?;
+                let _ = net(root, cancel).run(&["fetch", "--quiet", "--end-of-options", "origin", &pr.head_ref_name]);
+                let _ = git(root, &["branch", &format!("--set-upstream-to=origin/{}", pr.head_ref_name), &branch]);
+            }
+            // A `pr-<n>` from an earlier checkout: brought up to the pull
+            // request's head, unless a worktree has it (its work is left alone).
+            Some(old) if pr.is_cross_repository && crate::worktrees::find_branch(root, &branch).is_none() => {
+                net(root, cancel).run(&["fetch", "--quiet", "origin", &format!("pull/{n}/head")])?;
+                let head = git(root, &["rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}"])?.trim().to_string();
+                if head != old {
+                    if git(root, &["merge-base", "--is-ancestor", &old, &head]).is_err() {
+                        bail!("the local branch {branch} has commits that are not on pull request #{n} (local work, or the pull request was force-pushed); rename or delete {branch} to check out the pull request as it is now");
+                    }
+                    let message = format!("cosmo: {branch} to pull request #{n}'s head");
+                    git(root, &["update-ref", "-m", &message, &format!("refs/heads/{branch}"), &head, &old])?;
+                }
+            }
+            Some(_) => {}
         }
-        Some(_) => {}
-    }
-    Ok((branch, pr.title))
+        Ok((branch, pr.title))
+    })
 }
 
 /// A branch's open pull request as a worktree card shows it (PR
@@ -535,124 +543,128 @@ fn taken_names(root: &Path) -> Vec<String> {
 }
 
 fn run(id: u64, req: &CreateRequest, cancel: &AtomicBool) -> Result<PathBuf> {
-    let root = &req.root;
-    let step = |s: &str| set(id, |j| j.step = s.to_string());
-    let stop = || cancel.load(Ordering::Relaxed);
-    let mut name = expand_shortcodes(req.name.trim());
-    let mut generated = false;
-    let mut pr_title = None;
-    let branch = if let Some(n) = req.pr {
-        step("fetch");
-        let (b, title) = fetch_pr(root, n, cancel)?;
-        pr_title = Some(title);
-        b
-    } else {
-        if name.is_empty() {
-            name = generated_name(&taken_names(root));
-            generated = true;
-        }
-        issue_branch(&name).map(|(b, _)| b).unwrap_or_else(|| branch_from_name(&name))
-    };
-    set(id, |j| j.branch = branch.clone());
-    if stop() {
-        bail!("cancelled");
-    }
-    if !root.join(".git").exists() && crate::task_folders::is_multi_repo(root) {
-        return run_task_folder(id, req, &name, generated, &branch, cancel);
-    }
-    if req.pr.is_none() && !req.from.is_empty() {
-        step("fetch");
-        fetch_start(root, &req.from, cancel)?;
-    }
-    if stop() {
-        bail!("cancelled");
-    }
-    step("checkout");
-    let existed = crate::git::branches(root).contains(&branch);
-    let (path, created) = match crate::worktrees::find_branch(root, &branch) {
-        Some(w) => (w.path, false),
-        None => {
-            let path = crate::worktrees::free_path_for(&req.base, root, &branch);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
-            let made = crate::git::create_worktree(root, &path, &branch, (req.pr.is_none() && !req.from.is_empty()).then_some(req.from.as_str()))?;
-            (path, made)
-        }
-    };
-    set(id, |j| j.path = Some(path.clone()));
-    if stop() {
-        // Take back what this job made; a worktree it found is the user's.
-        if created {
-            let p = path.to_string_lossy().to_string();
-            let _ = git(root, &["worktree", "remove", "--force", &p]);
-            let _ = git(root, &["worktree", "prune"]);
-            if !existed {
-                let _ = git(root, &["branch", "-D", &branch]);
-            }
-        }
-        bail!("cancelled");
-    }
-    step("copy");
-    crate::git::link_and_copy(root, &path, &req.cfg, |_| {});
-    let store = crate::store::Store::new(root);
-    let _ = worktree_meta::update(&store, &path, |m| {
-        if req.pr.is_some() {
-            m.pr = req.pr;
-            m.origin = Some(Origin::Pr);
-            if m.name.is_none() {
-                m.name = pr_title.clone().map(|t| format!("#{} {t}", req.pr.unwrap_or_default()));
-            }
+    crate::git::user_asked(|| {
+        let root = &req.root;
+        let step = |s: &str| set(id, |j| j.step = s.to_string());
+        let stop = || cancel.load(Ordering::Relaxed);
+        let mut name = expand_shortcodes(req.name.trim());
+        let mut generated = false;
+        let mut pr_title = None;
+        let branch = if let Some(n) = req.pr {
+            step("fetch");
+            let (b, title) = fetch_pr(root, n, cancel)?;
+            pr_title = Some(title);
+            b
         } else {
-            m.origin = Some(req.origin);
-            // A typed name with emoji or capitals stays as typed; a plain one is the branch.
-            if !generated && name != branch {
-                m.name = Some(name.clone());
+            if name.is_empty() {
+                name = generated_name(&taken_names(root));
+                generated = true;
             }
-            m.generated = generated;
+            issue_branch(&name).map(|(b, _)| b).unwrap_or_else(|| branch_from_name(&name))
+        };
+        set(id, |j| j.branch = branch.clone());
+        if stop() {
+            bail!("cancelled");
         }
-        m.parent = req.parent.as_deref().map(worktree_meta::key);
-        m.shown = Some(true);
-        m.focused_at = worktree_meta::now();
-    });
-    if let Some((_, url)) = take_issue_branch(&name) {
-        let _ = crate::work_items::add(&store, &path, &[url]);
-    }
-    if created {
-        crate::worktrees::fire_worktree(root, crate::plugins::Event::WorktreeCreated, &path, Some(&branch));
-    }
-    Ok(path)
+        if !root.join(".git").exists() && crate::task_folders::is_multi_repo(root) {
+            return run_task_folder(id, req, &name, generated, &branch, cancel);
+        }
+        if req.pr.is_none() && !req.from.is_empty() {
+            step("fetch");
+            fetch_start(root, &req.from, cancel)?;
+        }
+        if stop() {
+            bail!("cancelled");
+        }
+        step("checkout");
+        let existed = crate::git::branches(root).contains(&branch);
+        let (path, created) = match crate::worktrees::find_branch(root, &branch) {
+            Some(w) => (w.path, false),
+            None => {
+                let path = crate::worktrees::free_path_for(&req.base, root, &branch);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                let made = crate::git::create_worktree(root, &path, &branch, (req.pr.is_none() && !req.from.is_empty()).then_some(req.from.as_str()))?;
+                (path, made)
+            }
+        };
+        set(id, |j| j.path = Some(path.clone()));
+        if stop() {
+            // Take back what this job made; a worktree it found is the user's.
+            if created {
+                let p = path.to_string_lossy().to_string();
+                let _ = git(root, &["worktree", "remove", "--force", &p]);
+                let _ = git(root, &["worktree", "prune"]);
+                if !existed {
+                    let _ = git(root, &["branch", "-D", &branch]);
+                }
+            }
+            bail!("cancelled");
+        }
+        step("copy");
+        crate::git::link_and_copy(root, &path, &req.cfg, |_| {});
+        let store = crate::store::Store::new(root);
+        let _ = worktree_meta::update(&store, &path, |m| {
+            if req.pr.is_some() {
+                m.pr = req.pr;
+                m.origin = Some(Origin::Pr);
+                if m.name.is_none() {
+                    m.name = pr_title.clone().map(|t| format!("#{} {t}", req.pr.unwrap_or_default()));
+                }
+            } else {
+                m.origin = Some(req.origin);
+                // A typed name with emoji or capitals stays as typed; a plain one is the branch.
+                if !generated && name != branch {
+                    m.name = Some(name.clone());
+                }
+                m.generated = generated;
+            }
+            m.parent = req.parent.as_deref().map(worktree_meta::key);
+            m.shown = Some(true);
+            m.focused_at = worktree_meta::now();
+        });
+        if let Some((_, url)) = take_issue_branch(&name) {
+            let _ = crate::work_items::add(&store, &path, &[url]);
+        }
+        if created {
+            crate::worktrees::fire_worktree(root, crate::plugins::Event::WorktreeCreated, &path, Some(&branch));
+        }
+        Ok(path)
+    })
 }
 
 /// A new workspace in a multi-repo project: a task folder with an aligned
 /// worktree per member repository (see [`crate::task_folders`]).
 fn run_task_folder(id: u64, req: &CreateRequest, name: &str, generated: bool, branch: &str, cancel: &AtomicBool) -> Result<PathBuf> {
-    set(id, |j| j.step = "checkout".into());
-    let tf = crate::task_folders::create(
-        &crate::task_folders::CreateRequest { project: req.root.clone(), base_dir: req.base.clone(), branch: branch.to_string(), base_branch: req.from.clone(), member_bases: HashMap::new() },
-        |_| {},
-    )?;
-    if cancel.load(Ordering::Relaxed) {
-        let _ = crate::task_folders::remove(&tf.task_root, true);
-        bail!("cancelled");
-    }
-    let path = tf.task_root.clone();
-    set(id, |j| {
-        j.branch = tf.branch_name.clone();
-        j.path = Some(path.clone());
-    });
-    let store = crate::store::Store::new(&req.root);
-    let _ = worktree_meta::update(&store, &path, |m| {
-        m.origin = Some(req.origin);
-        if !generated && name != tf.branch_name {
-            m.name = Some(name.to_string());
+    crate::git::user_asked(|| {
+        set(id, |j| j.step = "checkout".into());
+        let tf = crate::task_folders::create(
+            &crate::task_folders::CreateRequest { project: req.root.clone(), base_dir: req.base.clone(), branch: branch.to_string(), base_branch: req.from.clone(), member_bases: HashMap::new() },
+            |_| {},
+        )?;
+        if cancel.load(Ordering::Relaxed) {
+            let _ = crate::task_folders::remove(&tf.task_root, true);
+            bail!("cancelled");
         }
-        m.generated = generated;
-        m.parent = req.parent.as_deref().map(worktree_meta::key);
-        m.shown = Some(true);
-        m.focused_at = worktree_meta::now();
-    });
-    Ok(path)
+        let path = tf.task_root.clone();
+        set(id, |j| {
+            j.branch = tf.branch_name.clone();
+            j.path = Some(path.clone());
+        });
+        let store = crate::store::Store::new(&req.root);
+        let _ = worktree_meta::update(&store, &path, |m| {
+            m.origin = Some(req.origin);
+            if !generated && name != tf.branch_name {
+                m.name = Some(name.to_string());
+            }
+            m.generated = generated;
+            m.parent = req.parent.as_deref().map(worktree_meta::key);
+            m.shown = Some(true);
+            m.focused_at = worktree_meta::now();
+        });
+        Ok(path)
+    })
 }
 
 /// A worktree created from a tracker issue (create-from-issue): the
@@ -680,12 +692,12 @@ fn take_issue_branch(name: &str) -> Option<(String, String)> {
 /// Force-delete branches git kept (Review N Branches). Returns the
 /// ones that could not be deleted, with why.
 pub fn force_delete_branches(root: &Path, branches: &[String]) -> Vec<(String, String)> {
-    branches.iter().filter_map(|b| git(root, &["branch", "-D", b]).err().map(|e| (b.clone(), format!("{e:#}")))).collect()
+    crate::git::user_asked(|| branches.iter().filter_map(|b| git(root, &["branch", "-D", b]).err().map(|e| (b.clone(), format!("{e:#}")))).collect())
 }
 
 /// Rename a worktree's branch (`git branch -m`), e.g. a generated one.
 pub fn rename_branch(worktree: &Path, new: &str) -> Result<()> {
-    git(worktree, &["branch", "-m", new]).map(|_| ())
+    crate::git::user_asked(|| git(worktree, &["branch", "-m", new]).map(|_| ()))
 }
 
 #[cfg(test)]
@@ -729,14 +741,17 @@ mod tests {
         assert_eq!(parse_pr_ref("feature"), None);
     }
 
+    /// The test's own git (setup): asked for, as the user would.
     fn git_ok(dir: &Path, args: &[&str]) {
-        git(dir, args).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        crate::git::user_asked(|| git(dir, args)).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
     }
 
+    /// A trusted repository with a bare "origin" beside it.
     fn repo_with_remote(tag: &str) -> (PathBuf, PathBuf) {
         let base = std::env::temp_dir().join(crate::model::new_id(tag));
         let origin = base.join("origin");
         let root = base.join("repo");
+        crate::git::trust_for_test(&base);
         std::fs::create_dir_all(&origin).unwrap();
         git_ok(&origin, &["init", "-q", "--bare", "-b", "main"]);
         std::fs::create_dir_all(&root).unwrap();

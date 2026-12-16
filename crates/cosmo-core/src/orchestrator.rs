@@ -517,6 +517,10 @@ struct Handle {
     making_workdir: Option<std::sync::mpsc::Receiver<Workdir>>,
     /// That worktree, ready for [`Orchestrator::launch`].
     prepared: Option<Workdir>,
+    /// The user asked for this run (the launcher, a menu): the worktree it
+    /// needs is made even where Cosmo runs no git by itself
+    /// ([`git::user_asked`]). Not for runs an automation or an agent starts.
+    asked: bool,
     next: LaunchMode,
     /// Wait this long before starting the agent: automatic restores start
     /// one agent at a time ([`restore_delay`]).
@@ -627,6 +631,7 @@ impl Handle {
             live_typing: Arc::new(AtomicBool::new(false)),
             making_workdir: None,
             prepared: None,
+            asked: false,
             next: LaunchMode::Fresh,
             launch_delay: Duration::ZERO,
             renamed: false,
@@ -1454,6 +1459,7 @@ impl Orchestrator {
             chat.push(ChatItem::UserMessage { text: shown.trim().to_string() });
         }
         let mut h = Handle::new(info, spec, chat);
+        h.asked = git::asking();
         prep(&mut h);
         self.runs.push(h);
         self.pump_queue();
@@ -2698,9 +2704,9 @@ impl Orchestrator {
         spec.seat = self.config.resolve(&spec.seat);
         let Some(job) = self.workdir_job(&spec) else { return true };
         let (tx, rx) = std::sync::mpsc::channel();
-        let events = self.ws.events.clone();
+        let (events, asked) = (self.ws.events.clone(), self.runs[ix].asked);
         std::thread::spawn(move || {
-            let _ = tx.send(job());
+            let _ = tx.send(git::asked_if(asked, job));
             // The next tick picks it up.
             events.bump(Domain::Runs);
         });
@@ -2864,9 +2870,10 @@ impl Orchestrator {
         self.runs[ix].info.permission = spec.seat.permission;
         let (cwd, branch, note, fresh) = match self.runs[ix].prepared.take() {
             Some(w) => w,
-            None => self.workdir(&spec),
+            None => git::asked_if(self.runs[ix].asked, || self.workdir(&spec)),
         };
         let setup = fresh.then(|| git::worktree_config(&self.ws.store));
+        let asked = self.runs[ix].asked;
         let root = self.ws.root.clone();
         let _ = std::fs::create_dir_all(self.ws.store.runs_dir());
         let agent = spec.seat.agent;
@@ -2991,7 +2998,7 @@ impl Orchestrator {
                 if !cfg.setup.is_empty() || !cfg.include.is_empty() {
                     push("⚙ Preparing worktree (.cosmo/worktree.json)".into());
                 }
-                if !git::prepare_worktree(&root, &cwd, &cfg, &push) {
+                if !git::asked_if(asked, || git::prepare_worktree(&root, &cwd, &cfg, &push)) {
                     return fail(&exit);
                 }
             }

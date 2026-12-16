@@ -257,6 +257,11 @@ pub fn now() -> u64 {
 /// The main checkout of the repository `dir` is in (a worktree's
 /// `--git-common-dir` is the main checkout's `.git`). `None` outside git.
 pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
+    // Where git may not run by itself, from git's files.
+    if !crate::git::may_run(dir) {
+        let top = top_from_files(dir)?;
+        return Some(crate::trust::main_repository(&top.join(".git")).unwrap_or(top));
+    }
     let out = crate::git::read_bounded(dir, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok()?;
     let common = PathBuf::from(out.trim());
     if common.file_name().is_some_and(|n| n == ".git") {
@@ -269,9 +274,20 @@ pub fn main_checkout(dir: &Path) -> Option<PathBuf> {
 
 /// The worktree `dir` is in (its top level).
 pub fn worktree_of(dir: &Path) -> Option<PathBuf> {
+    if !crate::git::may_run(dir) {
+        return top_from_files(dir);
+    }
     let top = crate::git::read_bounded(dir, &["rev-parse", "--show-toplevel"]).ok()?;
     let t = top.trim();
     (!t.is_empty()).then(|| PathBuf::from(t))
+}
+
+/// The nearest folder at or above `dir` with a `.git` (real path), read
+/// without running git.
+fn top_from_files(dir: &Path) -> Option<PathBuf> {
+    let real = std::fs::canonicalize(dir).ok()?;
+    let top = real.ancestors().find(|d| d.join(".git").exists())?;
+    Some(PathBuf::from(top.to_string_lossy().trim_start_matches(r"\\?\").to_string()))
 }
 
 #[cfg(test)]

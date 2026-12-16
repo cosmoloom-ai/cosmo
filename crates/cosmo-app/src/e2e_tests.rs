@@ -129,12 +129,23 @@ fn setup() -> Option<Serial> {
     Some(Serial { _lock: guard })
 }
 
+/// The test's own git (setup): asked for, as the user would, so it runs
+/// in a workspace not trusted too.
 fn git(dir: &Path, args: &[&str]) -> String {
-    cosmo_core::process::run("git", args, dir).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+    cosmo_core::git::user_asked(|| cosmo_core::process::run("git", args, dir)).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
 }
 
-/// A small repository with one commit on `main`.
+/// A small repository with one commit on `main`, trusted (as "Trust"
+/// in the app does): Cosmo reads its git by itself. [`untrusted_repo`]
+/// for one that is not.
 fn repo() -> PathBuf {
+    let root = untrusted_repo();
+    cosmo_core::config::workspace_trust::set_trusted(&root, true).unwrap();
+    root
+}
+
+/// [`repo`], not trusted: Cosmo runs no git there by itself.
+fn untrusted_repo() -> PathBuf {
     let root = temp("cosmo-ui-repo");
     git(&root, &["init", "-q", "-b", "main"]);
     git(&root, &["config", "user.email", "t@example.com"]);
@@ -473,6 +484,13 @@ impl Ui {
     }
 
     /// Start a task from the New task launcher: Ctrl+N, type, pick where, Enter.
+    /// "Trust …?" (a git repository not trusted, just opened) is on
+    /// screen: not now.
+    fn decline_trust(&mut self) {
+        self.wait("the trust question", 15, |ui| ui.bounds("confirm-ok").is_some());
+        self.click("confirm-cancel");
+    }
+
     fn new_task(&mut self, text: &str, worktree: bool) {
         self.keys("ctrl-n");
         self.type_text(text);
@@ -760,11 +778,13 @@ fn question_answered_from_inbox_and_from_chat() {
 #[test]
 fn stop_close_reopen_and_follow_up() {
     let Some(_g) = setup() else { return };
-    let root = repo();
+    // Not trusted: sessions do not start again by themselves on reopening.
+    let root = untrusted_repo();
     let tools = temp("cosmo-ui-tools");
     let cfg = config(&fake_agent(&tools), &temp("cosmo-ui-wt"));
     let gc = exe("gc-fake");
     let mut ui = Ui::open(cfg.clone(), &root);
+    ui.decline_trust();
 
     ui.new_task("Long job [child]", false);
     ui.wait("the grandchild", 60, |_| running(&gc));
@@ -791,6 +811,7 @@ fn stop_close_reopen_and_follow_up() {
 
     // Reopen: all three sessions are back, none running.
     let mut ui = Ui::open(cfg, &root);
+    ui.decline_trust();
     ui.pump(500);
     let runs = ui.runs();
     assert_eq!(runs.len(), 3, "{runs:?}");
@@ -1916,10 +1937,12 @@ fn sidebar_new_worktree_button() {
 #[test]
 fn only_known_sessions_resume_and_only_when_trusted() {
     let Some(_g) = setup() else { return };
-    let root = repo();
+    let root = untrusted_repo();
     let tools = temp("cosmo-ui-tools");
     let cfg = config(&fake_agent(&tools), &temp("cosmo-ui-wt"));
     let mut ui = Ui::open(cfg.clone(), &root);
+    // A git repository not trusted: "Trust …?" is asked; not now.
+    ui.decline_trust();
     // A plain session (it starts again even without a conversation to resume).
     ui.keys("ctrl-shift-t");
     ui.click("pl-main");
@@ -1954,7 +1977,7 @@ fn only_known_sessions_resume_and_only_when_trusted() {
 #[test]
 fn repo_scripts_wait_for_trust_and_worktree_delete_asks() {
     let Some(_g) = setup() else { return };
-    let root = repo();
+    let root = untrusted_repo();
     let tools = temp("cosmo-ui-tools");
     let wt_base = temp("cosmo-ui-wt");
     std::fs::create_dir_all(root.join(".cosmo")).unwrap();
@@ -1995,11 +2018,13 @@ fn repo_scripts_wait_for_trust_and_worktree_delete_asks() {
 fn several_workspaces_side_by_side() {
     use cosmo_core::git::same_path;
     let Some(_g) = setup() else { return };
-    let (a, b) = (repo(), repo());
+    // Not trusted: after a restart no session starts again by itself.
+    let (a, b) = (untrusted_repo(), untrusted_repo());
     let tools = temp("cosmo-ui-tools");
     let mut cfg = config(&fake_agent(&tools), &temp("cosmo-ui-wt"));
     cfg.recent = vec![b.clone()];
     let mut ui = Ui::open(cfg.clone(), &a);
+    ui.decline_trust();
     assert!(ui.bounds("new-term").is_none() && ui.bounds("new-wt").is_none(), "the header has only Add workspace");
 
     // An agent in A asks a question; meanwhile B is added and comes to the front.
@@ -2007,6 +2032,7 @@ fn several_workspaces_side_by_side() {
     let run = ui.titled("Ask job [ask]").expect("the run").id;
     ui.click("add-ws");
     ui.click("ws-recent-0");
+    ui.decline_trust();
     let (open, active) = ui.open_roots();
     assert_eq!(open.len(), 2, "both open: {open:?}");
     assert!(same_path(&open[0], &a) && same_path(&open[1], &b), "in the order they opened");
@@ -2046,6 +2072,9 @@ fn several_workspaces_side_by_side() {
     // A restart restores both, A in front.
     assert!(ui.close());
     let mut ui = Ui::restart(cfg);
+    // Asked again (once per start) about both; not now.
+    ui.decline_trust();
+    ui.decline_trust();
     let (open, active) = ui.open_roots();
     assert_eq!(open.len(), 2, "both came back: {open:?}");
     assert!(same_path(&open[0], &a) && same_path(&open[1], &b));

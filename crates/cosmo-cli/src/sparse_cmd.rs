@@ -52,6 +52,14 @@ fn target(rest: &[String]) -> Result<(PathBuf, PathBuf)> {
 
 pub fn run(rest: &[String]) -> Result<()> {
     let args = plain(rest);
+    // `apply` and `off` change the checkout on request: git runs for them
+    // (finding the worktree too) even in a workspace not trusted; the
+    // reads run only where Cosmo may read git by itself.
+    let asked = matches!(args.first().map(String::as_str), Some("apply" | "off" | "disable"));
+    cosmo_core::git::asked_if(asked, || run_in(rest, &args))
+}
+
+fn run_in(rest: &[String], args: &[String]) -> Result<()> {
     let (wt, repo) = target(rest)?;
     match args.first().map(String::as_str) {
         None | Some("list" | "ls") => {

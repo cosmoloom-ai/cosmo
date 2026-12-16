@@ -222,7 +222,8 @@ impl TasksView {
                 s.toast(e.to_string(), true);
                 return;
             }
-            match s.orch.as_mut().map(|o| o.start_task(&task)) {
+            // Asked for: a worktree it needs is made even where not trusted.
+            match cosmo_core::git::user_asked(|| s.orch.as_mut().map(|o| o.start_task(&task))) {
                 Some(Ok(run)) => {
                     s.selected_run = Some(run);
                     s.place = Place::Agents;

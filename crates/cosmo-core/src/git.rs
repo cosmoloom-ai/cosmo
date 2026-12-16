@@ -8,15 +8,99 @@
 //!
 //! Every function here is blocking (it starts `git` or reads files): call it
 //! off the UI thread, through [`crate::bg::spawn`] or the UI's executor.
+//!
+//! Cosmo starts git by itself only in a workspace the user trusted
+//! ([`may_read`]); elsewhere only for what the user asked for
+//! ([`user_asked`]). [`crate::process`] holds every start to that.
 
 use crate::process;
-use anyhow::{Result, anyhow, bail};
+use anyhow::{Result, bail};
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 fn git(cwd: &Path, args: &[&str]) -> Result<String> {
     process::run("git", &read_args(args), cwd)
+}
+
+// ---- trust ---------------------------------------------------------------------
+
+/// Git (or `gh`, which runs it) was not started: `dir` is in a workspace
+/// the user has not trusted, and nobody asked for it there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NotTrusted(pub PathBuf);
+
+impl std::fmt::Display for NotTrusted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "git was not run: {} is in a workspace you have not trusted", self.0.display())
+    }
+}
+
+impl std::error::Error for NotTrusted {}
+
+/// The error is [`NotTrusted`]: git information is missing because the
+/// workspace is not trusted, not because something went wrong.
+pub fn is_not_trusted(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<NotTrusted>().is_some() || matches!(e.downcast_ref::<process::RunError>(), Some(process::RunError::NotTrusted(_)))
+}
+
+thread_local! {
+    /// How deep this thread is in [`user_asked`] scopes.
+    static ASKED: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Run `f` as something the user asked for (a commit, a push, a worktree
+/// they confirmed, the check right before its deletion): git runs in it
+/// even where the workspace is not trusted. Only for explicit actions;
+/// what Cosmo reads by itself never goes through here. The permission
+/// stays on this thread: git started on another one is not covered.
+pub fn user_asked<T>(f: impl FnOnce() -> T) -> T {
+    struct Leave;
+    impl Drop for Leave {
+        fn drop(&mut self) {
+            ASKED.with(|a| a.set(a.get().saturating_sub(1)));
+        }
+    }
+    ASKED.with(|a| a.set(a.get() + 1));
+    let _leave = Leave;
+    f()
+}
+
+/// May Cosmo start git in `dir` by itself (a refresh, a count, a diff)?
+/// Only inside a workspace the user trusted: its folder and below, a
+/// linked worktree of its repository (found from the worktree's `.git`
+/// file, without running git), or a task folder of a trusted project.
+/// Reads files only.
+pub fn may_read(dir: &Path) -> bool {
+    crate::trust::user_trusts(dir) || crate::task_folders::containing(dir).is_some_and(|tf| crate::task_folders::trusted(&tf))
+}
+
+/// Whether git may start in `dir` now: the user asked for it on this
+/// thread ([`user_asked`]), or [`may_read`].
+pub fn may_run(dir: &Path) -> bool {
+    asking() || may_read(dir)
+}
+
+/// Whether this thread is inside [`user_asked`]: work handed to another
+/// thread (a run's worktree, made later) takes it along with
+/// [`asked_if`].
+pub fn asking() -> bool {
+    ASKED.with(|a| a.get() > 0)
+}
+
+/// `f`, inside [`user_asked`] when `asked` (what [`asking`] said where the
+/// work was asked for).
+pub fn asked_if<T>(asked: bool, f: impl FnOnce() -> T) -> T {
+    if asked { user_asked(f) } else { f() }
+}
+
+/// Tests: trust `dir` (a folder made for the test, created here) as the
+/// user would, so what Cosmo reads by itself there runs.
+#[cfg(test)]
+pub(crate) fn trust_for_test(dir: &Path) {
+    std::fs::create_dir_all(dir).unwrap();
+    crate::config::workspace_trust::set_trusted(dir, true).unwrap();
 }
 
 /// Longest one of the reads Cosmo runs again and again by itself (a
@@ -32,7 +116,7 @@ pub(crate) fn read_bounded(cwd: &Path, args: &[&str]) -> Result<String> {
 
 /// [`read_bounded`] with a limit of its own.
 pub(crate) fn read_within(cwd: &Path, args: &[&str], limit: Duration) -> Result<String> {
-    process::run_limited("git", &read_args(args), cwd, &[], limit).map_err(|e| anyhow!("{e}"))
+    process::run_limited("git", &read_args(args), cwd, &[], limit).map_err(process::RunError::into_error)
 }
 
 /// `git <args>` (`args` start with the subcommand) as Cosmo runs it on its
@@ -782,6 +866,12 @@ pub fn reachable(root: &Path, rev: &str, limit: usize) -> HashSet<String> {
 
 /// Tracked and untracked (not ignored) files of a checkout, sorted.
 pub fn ls_files(path: &Path) -> Vec<String> {
+    // Where git may not run by itself, a bounded walk of the folder.
+    if !may_run(path) {
+        let mut v = crate::manifest::scan::list_files(path);
+        v.sort();
+        return v;
+    }
     let mut v: Vec<String> = out(path, &["ls-files", "--cached", "--others", "--exclude-standard"]).lines().map(str::to_string).collect();
     v.sort();
     v.dedup();
@@ -896,6 +986,7 @@ mod tests {
     #[test]
     fn head_branch_matches_git() {
         let root = std::env::temp_dir().join(crate::model::new_id("cosmo-head"));
+        crate::git::trust_for_test(&root);
         std::fs::create_dir_all(root.join("sub")).unwrap();
         let run = |dir: &Path, args: &[&str]| process::run("git", args, dir).unwrap();
         run(&root, &["init", "-q", "-b", "feature/x"]);
@@ -920,7 +1011,7 @@ mod tests {
     #[test]
     fn reads_start_no_programs_from_the_repository() {
         let root = std::env::temp_dir().join(crate::model::new_id("cosmo-git-reads"));
-        std::fs::create_dir_all(&root).unwrap();
+        crate::git::trust_for_test(&root);
         let run = |args: &[&str]| process::run("git", args, &root).unwrap();
         run(&["init", "-q", "-b", "main"]);
         run(&["config", "user.email", "t@e"]);
@@ -992,6 +1083,7 @@ mod tests {
     fn a_checkout_is_reused_only_for_its_branch() {
         let base = std::env::temp_dir().join(crate::model::new_id("cosmo-git-wt"));
         let root = base.join("repo");
+        crate::git::trust_for_test(&base);
         std::fs::create_dir_all(&root).unwrap();
         let run = |args: &[&str]| process::run("git", args, &root).unwrap();
         run(&["init", "-q", "-b", "main"]);
@@ -1047,5 +1139,184 @@ mod tests {
         let d = parse_diff("@@ -1 +1,3 @@\n ctx\n+a\n+b\n");
         assert_eq!((d[1].old_no, d[1].new_no), (Some(1), Some(1)));
         assert_eq!(d[3].new_no, Some(3));
+    }
+}
+
+/// Git runs by itself only in a workspace the user trusted.
+#[cfg(test)]
+mod trust_tests {
+    use super::*;
+    use crate::config::workspace_trust;
+
+    /// The test's own git (setup): asked for, as the user would.
+    fn setup(dir: &Path, args: &[&str]) -> String {
+        user_asked(|| process::run("git", args, dir)).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+    }
+
+    /// A repository (not trusted) with a commit, a branch, a linked
+    /// worktree outside its folder, and a change; on unix its config names
+    /// a program (filesystem monitor, external diff, text conversion) that
+    /// leaves `ran` behind when git starts it.
+    fn repo(tag: &str) -> (PathBuf, PathBuf, PathBuf) {
+        let base = std::env::temp_dir().join(crate::model::new_id(tag));
+        let root = base.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        setup(&root, &["init", "-q", "-b", "main"]);
+        setup(&root, &["config", "user.email", "t@e"]);
+        setup(&root, &["config", "user.name", "T"]);
+        setup(&root, &["config", "commit.gpgsign", "false"]);
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        setup(&root, &["add", "-A"]);
+        setup(&root, &["commit", "-qm", "one"]);
+        setup(&root, &["branch", "side"]);
+        let wt = base.join("elsewhere").join("wt");
+        setup(&root, &["worktree", "add", "-q", "-b", "linked", &wt.to_string_lossy()]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let tool = base.join("tool.sh");
+            std::fs::write(&tool, format!("#!/bin/sh\ntouch '{}'\nexit 1\n", base.join("ran").display())).unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let t = tool.display().to_string();
+            setup(&root, &["config", "core.fsmonitor", &t]);
+            setup(&root, &["config", "diff.external", &t]);
+            setup(&root, &["config", "diff.conv.textconv", &t]);
+            std::fs::write(root.join(".git/info/attributes"), "*.txt diff=conv\n").unwrap();
+        }
+        std::fs::write(root.join("a.txt"), "one\ntwo\n").unwrap();
+        (base, root, wt)
+    }
+
+    /// Every read Cosmo runs by itself (refreshes, counts, panels, the
+    /// sidebar, cleanup, blame, checkpoints, gh) starts no git in a
+    /// workspace not trusted, and says why; git's own files still show the
+    /// worktrees, without counts.
+    #[test]
+    fn untrusted_reads_start_no_git() {
+        let (base, root, wt) = repo("cosmo-untrusted");
+        assert!(!may_read(&root) && !may_read(&wt) && !may_run(&root));
+        let before = process::git_starts();
+        let err = status(&root).unwrap_err();
+        assert!(is_not_trusted(&err), "{err:#}");
+        assert!(err.to_string().contains("not trusted"), "{err}");
+        assert!(read_bounded(&root, &["status"]).is_err_and(|e| is_not_trusted(&e)));
+        assert!(log(&root, 5).is_err_and(|e| is_not_trusted(&e)));
+        assert!(session_changes(&root, None).is_err() && numstat(&root, None).is_empty());
+        assert_eq!(worktree_status(&root, "main"), WorktreeStatus::default());
+        assert!(current_branch(&root).is_none() && branches(&root).is_empty() && tags(&root).is_empty() && branch_infos(&root, "main").is_empty());
+        assert!(merge_base(&root, "main").is_none() && since_for(&wt, &root, "main").is_none());
+        assert!(diff_all(&root).is_empty() && diff_stat(&root, "main") == (0, 0));
+        assert!(crate::git_ops::line_totals(&root, "HEAD").is_none());
+        assert!(crate::git_ops::show_bytes(&root, "HEAD", "a.txt").is_none());
+        assert!(crate::git_ops::local_branches(&root).is_empty());
+        let branch = crate::source_control::branch_state(&root, &root);
+        assert!(branch.branch.is_none(), "{branch:?}");
+        assert!(crate::source_control::default_base_ref(&root).is_none());
+        assert!(crate::editor_settings::blame_line(&root, "a.txt", 1).is_none());
+        // Which checkout a folder is in: from git's files.
+        let real = |p: &Path| p.canonicalize().unwrap();
+        assert_eq!(crate::worktree_meta::worktree_of(&wt).map(|p| real(&p)), Some(real(&wt)));
+        assert_eq!(crate::worktree_meta::main_checkout(&wt).map(|p| real(&p)), Some(real(&root)));
+        assert_eq!(crate::worktrees::list_from_files(&wt).len(), 2, "a linked worktree's repository's list");
+        assert!(crate::checkpoints::capture(&root, "refs/cosmo/test").is_err() && !crate::checkpoints::exists(&root, "refs/cosmo/test"));
+        assert!(crate::integrations::forge::remote_url(&root).is_none());
+        assert!(matches!(crate::gh::gh(&root, &["pr", "list"]), Err(crate::gh::GhError::NotTrusted | crate::gh::GhError::Missing)));
+        assert!(crate::worktree_create::card_prs(&root).is_empty());
+        let _ = crate::cleanup::git_state(&wt, "main");
+        crate::worktrees::prefetch(&root);
+        // The sidebar: the worktrees from git's files, no counts.
+        let listed = crate::worktrees::with_status(&root);
+        let shown: Vec<(Option<&str>, bool, bool)> = listed.iter().map(|w| (w.branch.as_deref(), w.is_main, w.status.is_some())).collect();
+        assert_eq!(shown, [(Some("main"), true, false), (Some("linked"), false, false)]);
+        assert_eq!(listed[1].path.canonicalize().unwrap(), wt.canonicalize().unwrap());
+        // `@` in the composer: the folder's files, walked.
+        assert!(ls_files(&root).contains(&"a.txt".to_string()));
+        assert_eq!(process::git_starts(), before, "no git (or gh) was started");
+        assert!(!base.join("ran").exists(), "nothing the repository names ran");
+        // The setup is real: git started by hand runs what it names.
+        #[cfg(unix)]
+        {
+            let _ = user_asked(|| process::run("git", &["diff"], &root));
+            assert!(base.join("ran").exists(), "plain git diff starts it");
+        }
+
+        // Trusted: the same reads run (and read what they should).
+        workspace_trust::set_trusted(&root, true).unwrap();
+        assert!(may_read(&root) && may_read(&wt));
+        assert!(status(&root).unwrap().iter().any(|c| c.path == "a.txt"));
+        assert_eq!(current_branch(&wt).as_deref(), Some("linked"));
+        assert!(crate::worktrees::with_status(&root).iter().all(|w| w.status.is_some()));
+        assert!(process::git_starts() > before);
+        workspace_trust::set_trusted(&root, false).unwrap();
+        let _ = setup(&root, &["worktree", "remove", "--force", &wt.to_string_lossy()]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A linked worktree outside the workspace's folder (`~/.cosmo/worktrees`)
+    /// follows its repository's trust, found from its `.git` file; the
+    /// answer follows trust given and taken back at once.
+    #[test]
+    fn a_linked_worktree_follows_its_repositorys_trust() {
+        let (base, root, wt) = repo("cosmo-trust-linked");
+        let sub = wt.join("deep").join("er");
+        std::fs::create_dir_all(&sub).unwrap();
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        assert!(!may_read(&wt) && !may_read(&sub));
+        let generation = workspace_trust::generation();
+        workspace_trust::set_trusted(&root, true).unwrap();
+        assert!(workspace_trust::generation() > generation);
+        assert!(may_read(&root) && may_read(&root.join("sub")) && may_read(&wt) && may_read(&sub));
+        assert!(!may_read(&other) && !may_read(&base), "beside it, or above it, is not covered");
+        assert_eq!(current_branch(&sub).as_deref(), Some("linked"));
+        // A `.git` file pointing at a repository that does not point back
+        // is not that repository's worktree.
+        let fake = base.join("fake");
+        std::fs::create_dir_all(&fake).unwrap();
+        std::fs::write(fake.join(".git"), format!("gitdir: {}\n", root.join(".git").join("worktrees").join("nope").display())).unwrap();
+        assert!(!may_read(&fake));
+        workspace_trust::set_trusted(&root, false).unwrap();
+        assert!(!may_read(&root) && !may_read(&wt) && !may_read(&sub));
+        let _ = setup(&root, &["worktree", "remove", "--force", &wt.to_string_lossy()]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// What the user asks for runs in a workspace not trusted: stage,
+    /// commit, a branch, a push, a worktree made and deleted.
+    #[test]
+    fn explicit_actions_run_untrusted() {
+        let (base, root, wt) = repo("cosmo-untrusted-acts");
+        let origin = base.join("origin.git");
+        std::fs::create_dir_all(&origin).unwrap();
+        setup(&origin, &["init", "-q", "--bare", "-b", "main"]);
+        setup(&root, &["remote", "add", "origin", &origin.to_string_lossy()]);
+        assert!(!may_read(&root));
+        crate::git_ops::stage(&root, &["a.txt".to_string()]).unwrap();
+        crate::source_control::commit_staged(&root, "two").unwrap();
+        crate::git_ops::create_branch(&root, "feature").unwrap();
+        crate::source_control::publish(&root, "origin", "feature").unwrap();
+        std::fs::write(root.join("b.txt"), "b\n").unwrap();
+        crate::source_control::commit_all(&root, "b").unwrap();
+        crate::source_control::push(&root).unwrap();
+        assert!(setup(&origin, &["log", "--format=%s", "feature"]).lines().eq(["b", "two", "one"]));
+        // A worktree the user confirmed, made and deleted.
+        let made = base.join("made");
+        let cfg = WorktreeConfig::default();
+        user_asked(|| create_worktree(&root, &made, "cosmo/made", Some("main"))).unwrap();
+        assert!(user_asked(|| crate::worktrees::inspect_removal(&made)).dirty.is_empty());
+        user_asked(|| crate::worktrees::remove(&root, &made, &cfg, false, true)).unwrap();
+        assert!(!made.exists());
+        // Not asked: the same delete is refused before git runs.
+        let kept = base.join("kept");
+        user_asked(|| create_worktree(&root, &kept, "cosmo/kept", Some("main"))).unwrap();
+        let refused = crate::worktrees::remove(&root, &kept, &cfg, false, true).unwrap_err();
+        assert!(is_not_trusted(&refused) || refused.to_string().contains("not trusted"), "{refused:#}");
+        assert!(kept.exists());
+        // The permission is this thread's alone, and ends with the call.
+        assert!(user_asked(|| asking() && std::thread::spawn(|| !asking()).join().unwrap()));
+        assert!(!asking() && asked_if(true, asking) && !asked_if(false, asking));
+        let _ = setup(&root, &["worktree", "remove", "--force", &wt.to_string_lossy()]);
+        let _ = setup(&root, &["worktree", "remove", "--force", &kept.to_string_lossy()]);
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

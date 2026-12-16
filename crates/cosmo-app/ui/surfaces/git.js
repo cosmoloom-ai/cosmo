@@ -13,7 +13,7 @@ import { Native, t } from "cosmo";
 import { div, uniform_list } from "gpui-kit";
 import { Scrollbar } from "gpui-base";
 import { Surface } from "../lib/surface.js";
-import { BASE, MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, chip, col, cutText, empty, enter, field, fieldText, hit, ico, iconButton, menuRow, muted, row, sectionLabel, seg, statusDot, tag, withTip } from "../lib/kit.js";
+import { BASE, MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, chip, col, cutText, empty, enter, field, fieldText, hit, ico, iconButton, menuRow, muted, row, sectionLabel, seg, statusDot, tag, trustHint, withTip } from "../lib/kit.js";
 import { count, pick, tabStrip, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 const ROW_H = 36;
@@ -64,7 +64,10 @@ export default class Git extends Surface {
 
     let body;
     let detail = null;
-    if (s.view === "changes") body = view("git-changes");
+    // Not trusted: no git read here, the way to trust it instead (other
+    // forges' and trackers' lists stay).
+    if (s.trust_hint && (s.view === "changes" || !s.sources_take_over)) body = trustHint("g-trust", th, () => this.emit("trust"));
+    else if (s.view === "changes") body = view("git-changes");
     else if (s.sources_take_over) body = view("git-sources");
     else {
       switch (s.view) {
@@ -98,7 +101,7 @@ export default class Git extends Surface {
       .id("git-page")
       .size_full()
       .items_start()
-      .when(s.view !== "changes" && !detail, (d) => d.child(this.side(s.side, th)))
+      .when(s.view !== "changes" && !detail && !s.trust_hint, (d) => d.child(this.side(s.side, th)))
       .child(main)
       .when(!!detail, (d) => d.child(detail));
   }

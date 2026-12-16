@@ -200,6 +200,8 @@ pub struct Sidebar {
     /// When each workspace's worktrees were last refreshed, and whether
     /// work its watcher cannot see went on then ([`Sidebar::refresh_due`]).
     passes: HashMap<PathBuf, Pass>,
+    /// Workspaces whose missing git counts (not trusted) were logged, once.
+    untrusted_noted: HashSet<PathBuf>,
     /// Each git workspace's `.cosmo/worktrees/meta.json`.
     meta: HashMap<PathBuf, MetaFile>,
     /// Per workspace (root, worktrees and git revisions, runs) the caches
@@ -317,6 +319,7 @@ impl Sidebar {
             externals: None,
             caches: HashMap::new(),
             passes: HashMap::new(),
+            untrusted_noted: HashSet::new(),
             meta: HashMap::new(),
             seen_rev: vec![],
             jobs_gen: u64::MAX,
@@ -400,6 +403,13 @@ impl Sidebar {
             }
             // A multi-repo project lists its task folders as worktrees.
             if git || cosmo_core::task_folders::is_multi_repo(&root) {
+                // Not trusted: the worktrees show without counts (no git
+                // runs there); said once in the log.
+                if cosmo_core::git::may_read(&root) {
+                    self.untrusted_noted.remove(&root);
+                } else if self.untrusted_noted.insert(root.clone()) {
+                    cosmo_core::store::log_debug(&format!("{}: not trusted, so no git runs there by itself (no worktree counts)", root.display()));
+                }
                 let c = self.caches.entry(root.clone()).or_insert_with(|| Worktrees { cache: WorktreeCache::new(), seen_gen: 0 });
                 c.cache.refresh_busy(&root, busy);
                 self.passes.insert(root.clone(), Pass { at: Instant::now(), unwatched });
@@ -432,7 +442,8 @@ impl Sidebar {
         let prs = self.prs.clone();
         let job = cx.background_executor().spawn(async move {
             for r in roots {
-                let m = wtc::card_prs(&r);
+                // Not trusted: no gh (it runs git) and no PR chips there.
+                let m = if cosmo_core::git::may_read(&r) { wtc::card_prs(&r) } else { Default::default() };
                 if let Ok(mut all) = prs.lock() {
                     all.insert(r, m);
                 }
@@ -443,6 +454,13 @@ impl Sidebar {
             let _ = this.update(cx, |_, cx| cx.notify());
         })
         .detach();
+    }
+
+    /// The worktrees of the workspace at `root` as last read, with their
+    /// counts (`None`: none read).
+    #[cfg(test)]
+    pub(crate) fn worktrees_of(&self, root: &Path) -> Vec<WorktreeInfo> {
+        self.caches.get(root).map(|c| c.cache.get()).unwrap_or_default()
     }
 
     fn card_pr(&self, root: &Path, branch: Option<&str>) -> Option<wtc::CardPr> {
@@ -721,7 +739,9 @@ impl Sidebar {
             let items: Vec<(WorktreeInfo, Removal)> = wts
                 .into_iter()
                 .map(|w| {
-                    let r = worktrees::inspect_removal(&w.path);
+                    // The check before a delete the user asked for: git
+                    // runs even in a workspace not trusted.
+                    let r = cosmo_core::git::user_asked(|| worktrees::inspect_removal(&w.path));
                     (w, r)
                 })
                 .collect();
@@ -773,7 +793,7 @@ impl Sidebar {
             for (wt, removal) in &items {
                 // The user saw what goes (or that git could not tell) and said Force delete.
                 let force = !removal.dirty.is_empty() || removal.unchecked.is_some();
-                match worktrees::remove(&root, &wt.path, &cfg, force, true) {
+                match cosmo_core::git::user_asked(|| worktrees::remove(&root, &wt.path, &cfg, force, true)) {
                     Ok(r) => {
                         done += 1;
                         let _ = worktree_meta::forget(&store, &wt.path);
@@ -783,7 +803,7 @@ impl Sidebar {
                         // Refused although it looked clean (changes came in since):
                         // ask again, now offering Force delete (failure → Force delete).
                         refused |= !force && wt.path.exists() && {
-                            let now = worktrees::inspect_removal(&wt.path);
+                            let now = cosmo_core::git::user_asked(|| worktrees::inspect_removal(&wt.path));
                             now.unchecked.is_some() || !now.dirty.is_empty()
                         };
                         errors.push(format!("{e:#}"));

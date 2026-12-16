@@ -195,6 +195,8 @@ fn worktree_lifecycle() {
     }
     let root = std::env::temp_dir().join(cosmo_core::model::new_id("cosmo-wt"));
     std::fs::create_dir_all(&root).unwrap();
+    // Trusted: Cosmo reads its git by itself (status, diffs below).
+    cosmo_core::config::workspace_trust::set_trusted(&root, true).unwrap();
     let run = |args: &[&str]| cosmo_core::process::run("git", args, &root).unwrap();
     run(&["init", "-q", "-b", "main"]);
     run(&["config", "user.email", "t@example.com"]);

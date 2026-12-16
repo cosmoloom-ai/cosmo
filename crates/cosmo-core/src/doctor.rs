@@ -86,11 +86,14 @@ fn sign_in_probe(kind: AgentKind) -> Option<(&'static [&'static str], &'static s
 pub fn run(root: Option<&Path>, config: &AppConfig) -> Vec<Check> {
     let cwd = root.map(Path::to_path_buf).unwrap_or_else(std::env::temp_dir);
     let mut out = vec![];
+    // `git --version` and `gh auth status` read no repository: run where
+    // none is, asked for (a workspace not trusted runs no git by itself).
+    let neutral = std::env::temp_dir();
 
     // Tools.
     let git = which("git").is_some();
     out.push(if git {
-        let v = run_limited("git", &["--version"], &cwd, &[], PROBE).map(|s| s.trim().to_string()).unwrap_or_default();
+        let v = crate::git::user_asked(|| run_limited("git", &["--version"], &neutral, &[], PROBE)).map(|s| s.trim().to_string()).unwrap_or_default();
         check("tools", "tool.git", Level::Pass, tf("doctor.git_ok", &[("version", &v)]), None)
     } else {
         check("tools", "tool.git", Level::Fail, t("doctor.git_missing"), Some(t("doctor.git_fix")))
@@ -125,7 +128,7 @@ pub fn run(root: Option<&Path>, config: &AppConfig) -> Vec<Check> {
     // GitHub CLI (pull requests, checks, issues).
     out.push(match which("gh") {
         None => check("github", "github.cli", Level::Warn, t("doctor.gh_missing"), Some(t("doctor.gh_fix"))),
-        Some(_) => match run_limited("gh", &["auth", "status"], &cwd, &[], PROBE) {
+        Some(_) => match crate::git::user_asked(|| run_limited("gh", &["auth", "status"], &neutral, &[], PROBE)) {
             Ok(_) => check("github", "github.cli", Level::Pass, t("doctor.gh_ok"), None),
             Err(_) => check("github", "github.cli", Level::Warn, t("doctor.gh_signed_out"), Some(tf("doctor.run", &[("cmd", "gh auth login")]))),
         },
@@ -135,6 +138,9 @@ pub fn run(root: Option<&Path>, config: &AppConfig) -> Vec<Check> {
     if let (Some(root), true) = (root, git) {
         if !root.join(".git").exists() {
             out.push(check("git", "git.repo", Level::Pass, t("doctor.not_repo"), None));
+        } else if !crate::git::may_read(root) {
+            // Its remotes are its own config: read only once it is trusted.
+            out.push(check("git", "git.repo", Level::Warn, t("doctor.not_trusted"), Some(t("doctor.not_trusted_fix"))));
         } else {
             let remotes = run_limited("git", &["remote"], root, &[], PROBE).unwrap_or_default();
             let remote = remotes.lines().map(str::trim).find(|r| *r == "origin").or_else(|| remotes.lines().map(str::trim).find(|r| !r.is_empty())).map(str::to_string);

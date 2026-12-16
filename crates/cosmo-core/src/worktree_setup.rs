@@ -506,6 +506,7 @@ mod tests {
     fn shared_dirs_link_and_includes_copy() {
         let base = scratch("cosmo-wt-share");
         let root = base.join("repo");
+        crate::git::trust_for_test(&base);
         std::fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
         std::fs::create_dir_all(root.join("tracked")).unwrap();
         std::fs::create_dir_all(root.join(".vscode")).unwrap();

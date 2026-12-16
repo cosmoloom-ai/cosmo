@@ -291,7 +291,8 @@ impl ResourceManager {
             for (root, path, name) in items {
                 let Some(store) = stores.get(&root) else { continue };
                 let cfg = cosmo_core::git::worktree_config(store);
-                match cosmo_core::worktrees::remove(&root, &path, &cfg, false, true) {
+                // Confirmed by the user: git runs even where not trusted.
+                match cosmo_core::git::user_asked(|| cosmo_core::worktrees::remove(&root, &path, &cfg, false, true)) {
                     Ok(r) => {
                         removed += 1;
                         let _ = cosmo_core::worktree_meta::forget(store, &path);

@@ -475,10 +475,45 @@ pub mod workspace_trust {
         if cfg!(windows) { s.to_lowercase() } else { s }
     }
 
+    /// What the trust file looked like when [`list`] last read it: its
+    /// path, modification time and size.
+    type Stamp = (PathBuf, Option<(std::time::SystemTime, u64)>);
+
+    fn stamp() -> Stamp {
+        let f = file();
+        let meta = std::fs::metadata(&f).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+        (f, meta)
+    }
+
+    /// The last [`list`], kept while the file stays as it was: git may
+    /// start only where trust allows ([`crate::git::may_run`]), so every
+    /// start asks, and views ask while they draw.
+    static LISTED: std::sync::Mutex<Option<(Stamp, Vec<String>)>> = std::sync::Mutex::new(None);
+
+    /// Moves whenever this process changes trust ([`set_trusted`]).
+    static CHANGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+    /// A number that moves when trust changes here (views showing git
+    /// information refresh, or clear it, then).
+    pub fn generation() -> u64 {
+        CHANGES.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Every trusted workspace root, as [`key`]s.
     pub fn list() -> Vec<String> {
-        let l: TrustList = crate::store::read_json(&file());
-        l.trusted.iter().map(|p| key(p)).collect()
+        let now = stamp();
+        if let Ok(kept) = LISTED.lock()
+            && let Some((then, v)) = kept.as_ref()
+            && *then == now
+        {
+            return v.clone();
+        }
+        let l: TrustList = crate::store::read_json(&now.0);
+        let v: Vec<String> = l.trusted.iter().map(|p| key(p)).collect();
+        if let Ok(mut kept) = LISTED.lock() {
+            *kept = Some((now, v.clone()));
+        }
+        v
     }
 
     /// Every trusted workspace root as it was trusted (for Settings).
@@ -511,13 +546,19 @@ pub mod workspace_trust {
     pub fn set_trusted(root: &Path, trusted: bool) -> anyhow::Result<()> {
         let k = key(root);
         // Under the list's lock; a list that cannot be read is never replaced.
-        crate::store::update_json(&file(), |l: &mut TrustList| {
+        let done = crate::store::update_json(&file(), |l: &mut TrustList| {
             l.trusted.retain(|p| key(p) != k);
             if trusted {
                 let real = root.canonicalize().map(|p| PathBuf::from(p.to_string_lossy().trim_start_matches(r"\\?\"))).unwrap_or_else(|_| root.to_path_buf());
                 l.trusted.push(real);
             }
-        })
+        });
+        // Read again next time, even if the file's time did not move.
+        if let Ok(mut kept) = LISTED.lock() {
+            *kept = None;
+        }
+        CHANGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        done
     }
 }
 

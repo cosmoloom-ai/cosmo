@@ -358,27 +358,29 @@ pub struct CreateRequest {
 /// Make a task folder: an aligned worktree per member repository and links
 /// to the project's loose entries. Blocking (git); rolls back on failure.
 pub fn create(req: &CreateRequest, mut step: impl FnMut(&str)) -> Result<TaskFolder> {
-    let project = &req.project;
-    if in_git_repo(project) {
-        bail!("{} is a Git checkout, not a multi-repo project folder", project.display());
-    }
-    let members = scan_members(project);
-    if members.is_empty() {
-        bail!("no Git repositories in {}", project.display());
-    }
-    if !safe_ref(&req.branch) {
-        bail!("invalid branch name");
-    }
-    let dir = tasks_dir(&req.base_dir, project);
-    let (task_root, branch) = claim_root(&dir, &folder_segment(&req.branch.replace('/', "-")), &req.branch)?;
-    let mut undo = Vec::new();
-    match materialize(req, &members, &task_root, &branch, &mut undo, &mut step) {
-        Ok(tf) => Ok(tf),
-        Err(e) => {
-            rollback(&undo, &task_root);
-            Err(e)
+    crate::git::user_asked(|| {
+        let project = &req.project;
+        if in_git_repo(project) {
+            bail!("{} is a Git checkout, not a multi-repo project folder", project.display());
         }
-    }
+        let members = scan_members(project);
+        if members.is_empty() {
+            bail!("no Git repositories in {}", project.display());
+        }
+        if !safe_ref(&req.branch) {
+            bail!("invalid branch name");
+        }
+        let dir = tasks_dir(&req.base_dir, project);
+        let (task_root, branch) = claim_root(&dir, &folder_segment(&req.branch.replace('/', "-")), &req.branch)?;
+        let mut undo = Vec::new();
+        match materialize(req, &members, &task_root, &branch, &mut undo, &mut step) {
+            Ok(tf) => Ok(tf),
+            Err(e) => {
+                rollback(&undo, &task_root);
+                Err(e)
+            }
+        }
+    })
 }
 
 fn materialize(req: &CreateRequest, members: &[Member], task_root: &Path, branch: &str, undo: &mut Vec<Undo>, step: &mut impl FnMut(&str)) -> Result<TaskFolder> {
@@ -656,37 +658,41 @@ pub fn inspect_removal(tf: &TaskFolder) -> crate::worktrees::Removal {
 /// Commit one member (commit per repository): the staged changes,
 /// or everything when nothing is staged and `stage_all`. Returns the hash.
 pub fn commit_member(m: &MemberCheckout, message: &str, stage_all: bool) -> Result<String> {
-    let msg = message.trim();
-    if msg.is_empty() {
-        bail!("empty commit message");
-    }
-    let staged = git_run(&m.checkout_path, &["diff", "--cached", "--name-only"]).unwrap_or_default();
-    if staged.trim().is_empty() {
-        if !stage_all {
-            bail!("no staged changes to commit");
+    crate::git::user_asked(|| {
+        let msg = message.trim();
+        if msg.is_empty() {
+            bail!("empty commit message");
         }
-        git_run(&m.checkout_path, &["add", "-A"])?;
-    }
-    git_run(&m.checkout_path, &["commit", "-m", msg])?;
-    Ok(git_run(&m.checkout_path, &["rev-parse", "HEAD"])?.trim().to_string())
+        let staged = git_run(&m.checkout_path, &["diff", "--cached", "--name-only"]).unwrap_or_default();
+        if staged.trim().is_empty() {
+            if !stage_all {
+                bail!("no staged changes to commit");
+            }
+            git_run(&m.checkout_path, &["add", "-A"])?;
+        }
+        git_run(&m.checkout_path, &["commit", "-m", msg])?;
+        Ok(git_run(&m.checkout_path, &["rev-parse", "HEAD"])?.trim().to_string())
+    })
 }
 
 /// Push one member's branch (setting its upstream the first time).
 pub fn push_member(m: &MemberCheckout) -> Result<()> {
-    let branch = git::current_branch(&m.checkout_path).filter(|b| b != "HEAD").ok_or_else(|| anyhow!("cannot push a detached HEAD"))?;
-    if git_run(&m.checkout_path, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_ok() {
-        git_net(&m.checkout_path, &["push"])?;
-    } else {
-        let remote = git_run(&m.checkout_path, &["config", &format!("branch.{branch}.pushRemote")])
-            .or_else(|_| git_run(&m.checkout_path, &["config", "remote.pushDefault"]))
-            .map(|r| r.trim().to_string())
-            .unwrap_or_else(|_| "origin".into());
-        if !safe_ref(&remote) {
-            bail!("invalid remote");
+    crate::git::user_asked(|| {
+        let branch = git::current_branch(&m.checkout_path).filter(|b| b != "HEAD").ok_or_else(|| anyhow!("cannot push a detached HEAD"))?;
+        if git_run(&m.checkout_path, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_ok() {
+            git_net(&m.checkout_path, &["push"])?;
+        } else {
+            let remote = git_run(&m.checkout_path, &["config", &format!("branch.{branch}.pushRemote")])
+                .or_else(|_| git_run(&m.checkout_path, &["config", "remote.pushDefault"]))
+                .map(|r| r.trim().to_string())
+                .unwrap_or_else(|_| "origin".into());
+            if !safe_ref(&remote) {
+                bail!("invalid remote");
+            }
+            git_net(&m.checkout_path, &["push", "-u", "--end-of-options", &remote, &format!("HEAD:refs/heads/{branch}")])?;
         }
-        git_net(&m.checkout_path, &["push", "-u", "--end-of-options", &remote, &format!("HEAD:refs/heads/{branch}")])?;
-    }
-    Ok(())
+        Ok(())
+    })
 }
 
 /// One member's pull request in the rollup.
@@ -853,13 +859,17 @@ pub fn remove(task_root: &Path, force: bool) -> Result<Removed> {
 pub fn as_worktrees(project: &Path) -> Vec<crate::worktrees::WorktreeInfo> {
     let mut v = vec![crate::worktrees::WorktreeInfo { path: project.to_path_buf(), is_main: true, ..Default::default() }];
     for tf in list(project) {
-        let mut st = crate::worktrees::Status::default();
-        for s in status(&tf) {
-            st.dirty += s.changes.len() as u32;
-            st.ahead += s.ahead;
-            st.behind += s.behind;
-        }
-        v.push(crate::worktrees::WorktreeInfo { path: tf.task_root.clone(), branch: Some(tf.branch_name.clone()), status: Some(st), ..Default::default() });
+        // Not trusted: no counts (no git runs).
+        let st = trusted(&tf).then(|| {
+            let mut st = crate::worktrees::Status::default();
+            for s in status(&tf) {
+                st.dirty += s.changes.len() as u32;
+                st.ahead += s.ahead;
+                st.behind += s.behind;
+            }
+            st
+        });
+        v.push(crate::worktrees::WorktreeInfo { path: tf.task_root.clone(), branch: Some(tf.branch_name.clone()), status: st, ..Default::default() });
     }
     v
 }
@@ -868,8 +878,9 @@ pub fn as_worktrees(project: &Path) -> Vec<crate::worktrees::WorktreeInfo> {
 mod tests {
     use super::*;
 
+    /// The test's own git (setup): asked for, as the user would.
     fn git_ok(dir: &Path, args: &[&str]) {
-        crate::process::run("git", args, dir).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        git::user_asked(|| crate::process::run("git", args, dir)).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
     }
 
     fn repo(dir: &Path) {
@@ -982,7 +993,8 @@ mod tests {
         assert_eq!(tf.branch_name, "checkout-flow");
         assert!(tf.task_root.ends_with("checkout-flow"));
         for m in tf.git_members() {
-            assert_eq!(git::current_branch(&m.checkout_path).as_deref(), Some("checkout-flow"), "{}", m.member_id);
+            // The test looks, as the user would (not trusted yet).
+            assert_eq!(git::user_asked(|| git::current_branch(&m.checkout_path)).as_deref(), Some("checkout-flow"), "{}", m.member_id);
             assert!(m.branch_created);
         }
         assert!(tf.task_root.join("services").join("web").join("README.md").is_file());
@@ -999,7 +1011,7 @@ mod tests {
         let bad = CreateRequest { branch: "other".into(), member_bases: [("api".to_string(), "nope".to_string())].into(), ..req.clone() };
         assert!(create(&bad, |_| {}).is_err());
         assert!(!tasks_dir(&base, &project).join("other").exists());
-        assert!(!git::branches(&project.join("services").join("web")).contains(&"other".to_string()));
+        assert!(!git::user_asked(|| git::branches(&project.join("services").join("web"))).contains(&"other".to_string()));
 
         // Status sees a change (only once the workspace is trusted); commit
         // it in one member.

@@ -573,9 +573,9 @@ impl CosmoApp {
             let key = format!("ask-remove-{id}");
             asks.extend(self.remove_dialog(root, id, window, cx).map(|d| (key.into(), d)));
         }
-        if let Some((root, code, n)) = self.trust_queue.first().cloned() {
-            let key = format!("ask-trust-{}", root.display());
-            asks.extend(self.trust_dialog(root, code, n, window, cx).map(|d| (key.into(), d)));
+        if let Some(ask) = self.trust_queue.first().cloned() {
+            let key = format!("ask-trust-{}", ask.root.display());
+            asks.extend(self.trust_dialog(ask, window, cx).map(|d| (key.into(), d)));
         }
         if let Some(quit) = self.quit_ask {
             asks.push(("ask-quit".into(), self.quit_dialog(quit, window, cx)));

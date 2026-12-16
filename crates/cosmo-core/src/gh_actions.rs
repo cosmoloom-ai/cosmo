@@ -35,6 +35,7 @@ fn classify(e: RunError) -> GhError {
     match e {
         RunError::NotStarted(_) => GhError::Missing,
         RunError::TimedOut => GhError::TimedOut,
+        RunError::NotTrusted(_) => GhError::NotTrusted,
         RunError::Failed { code, stderr } => {
             let s = stderr.to_ascii_lowercase();
             if code == Some(4) || s.contains("gh auth login") || s.contains("not logged in") {
