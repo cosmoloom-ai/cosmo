@@ -191,14 +191,15 @@ Write the requirements for the target platform below; a requirement about anothe
 /// Pull the first JSON array out of a model reply (tolerates fences/prose).
 pub fn extract_json_array(reply: &str) -> Result<serde_json::Value> {
     let start = reply.find('[').ok_or_else(|| anyhow!("no JSON array in the reply"))?;
-    let end = reply.rfind(']').ok_or_else(|| anyhow!("no JSON array in the reply"))?;
+    // `]` before the first `[` only ("] … [") is no array either.
+    let end = reply.rfind(']').filter(|&e| e > start).ok_or_else(|| anyhow!("no JSON array in the reply"))?;
     Ok(serde_json::from_str(&reply[start..=end])?)
 }
 
 /// Pull the first JSON object out of a model reply.
 pub fn extract_json_object(reply: &str) -> Result<serde_json::Value> {
     let start = reply.find('{').ok_or_else(|| anyhow!("no JSON object in the reply"))?;
-    let end = reply.rfind('}').ok_or_else(|| anyhow!("no JSON object in the reply"))?;
+    let end = reply.rfind('}').filter(|&e| e > start).ok_or_else(|| anyhow!("no JSON object in the reply"))?;
     Ok(serde_json::from_str(&reply[start..=end])?)
 }
 
@@ -1218,6 +1219,13 @@ mod tests {
 
     fn req(id: &str, text: &str) -> Requirement {
         Requirement { id: id.into(), text: text.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn a_closing_bracket_before_the_opening_one_is_no_json() {
+        assert!(extract_json_array("] no array here [").is_err());
+        assert!(extract_json_object("} no object here {").is_err());
+        assert!(parse_requirements("Done] see [the list").is_err());
     }
 
     #[test]

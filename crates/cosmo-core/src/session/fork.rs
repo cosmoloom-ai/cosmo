@@ -35,9 +35,9 @@ fn is_caveat(v: &Value) -> bool {
     v["isMeta"].as_bool() == Some(true) && v["message"]["content"].as_str().is_some_and(|c| c.starts_with(CAVEAT))
 }
 
-fn records(path: &Path) -> anyhow::Result<Vec<(String, Value)>> {
+fn records(path: &Path) -> anyhow::Result<Vec<Value>> {
     let text = std::fs::read_to_string(path)?;
-    Ok(text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok().map(|v| (l.to_string(), v))).collect())
+    Ok(text.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).collect())
 }
 
 /// Where Rewind cuts for prompt `prompt_uuid`: the record before it
@@ -46,7 +46,7 @@ fn records(path: &Path) -> anyhow::Result<Vec<(String, Value)>> {
 /// command. `None` when the prompt is not in the transcript.
 pub fn claude_prompt_parent(path: &Path, prompt_uuid: &str) -> Option<Option<String>> {
     let mut caveat_parent: HashMap<String, Option<String>> = HashMap::new();
-    for (_, v) in records(path).ok()? {
+    for v in records(path).ok()? {
         if v["type"] != "user" {
             continue;
         }
@@ -74,7 +74,7 @@ pub fn claude_prompt_parent(path: &Path, prompt_uuid: &str) -> Option<Option<Str
 pub fn copy_claude_through(src: &Path, through: &str, new_session: &str) -> anyhow::Result<(PathBuf, HashMap<String, String>)> {
     let recs = records(src)?;
     let mut parent_of: HashMap<&str, Option<&str>> = HashMap::new();
-    for (_, v) in &recs {
+    for v in &recs {
         if let Some(u) = v["uuid"].as_str() {
             parent_of.insert(u, v["parentUuid"].as_str().filter(|p| !p.is_empty()));
         }
@@ -90,14 +90,16 @@ pub fn copy_claude_through(src: &Path, through: &str, new_session: &str) -> anyh
         }
         at = parent_of.get(u).copied().flatten();
     }
-    let renamed: HashMap<&str, String> = chain.iter().map(|u| (*u, super::new_uuid())).collect();
+    // The chain is the renamed records (owned ids: the records are moved below).
+    let renamed: HashMap<String, String> = chain.iter().map(|u| (u.to_string(), super::new_uuid())).collect();
     let mut out = String::new();
-    for (_, v) in &recs {
+    for mut v in recs {
         let Some(u) = v["uuid"].as_str() else { continue };
-        if !chain.contains(u) || v["isSidechain"].as_bool() == Some(true) {
+        if !renamed.contains_key(u) || v["isSidechain"].as_bool() == Some(true) {
             continue;
         }
-        let mut v = v.clone();
+        // A link to a record that is not copied is a root now.
+        let orphan = v["parentUuid"].as_str().is_some_and(|p| !renamed.contains_key(p));
         if let Some(obj) = v.as_object_mut() {
             obj.insert("sessionId".into(), Value::String(new_session.to_string()));
             for (k, val) in obj.iter_mut() {
@@ -109,8 +111,7 @@ pub fn copy_claude_through(src: &Path, through: &str, new_session: &str) -> anyh
                     *val = Value::String(n.clone());
                 }
             }
-            // A link to a record that is not copied is a root now.
-            if obj.get("parentUuid").and_then(Value::as_str).is_some_and(|p| !renamed.values().any(|n| n == p)) {
+            if orphan {
                 obj.insert("parentUuid".into(), Value::Null);
             }
         }
@@ -119,7 +120,7 @@ pub fn copy_claude_through(src: &Path, through: &str, new_session: &str) -> anyh
     }
     let dest = src.with_file_name(format!("{new_session}.jsonl"));
     crate::store::write_atomic(&dest, out.as_bytes())?;
-    Ok((dest, renamed.into_iter().map(|(k, v)| (k.to_string(), v)).collect()))
+    Ok((dest, renamed))
 }
 
 /// A chat entry's source key after its record was renamed by

@@ -19,6 +19,9 @@ use std::time::{Duration, Instant};
 /// Looks between exports: from `FAST` while the chat changes, up to `SLOW`.
 const FAST: Duration = Duration::from_secs(2);
 const SLOW: Duration = Duration::from_secs(10);
+/// While no session is found: `FAST` this long after the reader starts,
+/// then slower (an agent nobody typed into yet may have none for a while).
+const SEARCH_FAST: Duration = Duration::from_secs(30);
 /// How long one CLI call may take.
 const LIMIT: Duration = Duration::from_secs(20);
 
@@ -36,6 +39,8 @@ pub struct OpenCodeReader {
     seen: HashSet<String>,
     next: Option<Instant>,
     wait: Duration,
+    /// When the reader started looking for its session.
+    since: Instant,
 }
 
 impl OpenCodeReader {
@@ -50,6 +55,7 @@ impl OpenCodeReader {
             seen: HashSet::new(),
             next: None,
             wait: FAST,
+            since: Instant::now(),
         }
     }
 
@@ -185,8 +191,10 @@ impl SourceReader for OpenCodeReader {
             },
             None => false,
         };
-        // Quick while the conversation moves (or no session yet), slower when still.
-        self.wait = if changed || self.session.is_none() { FAST } else { (self.wait * 2).min(SLOW) };
+        // Quick while the conversation moves (or, for a while, no session
+        // yet: each look runs `session list`), slower when still.
+        let searching = self.session.is_none() && self.since.elapsed() < SEARCH_FAST;
+        self.wait = if changed || searching { FAST } else { (self.wait * 2).min(SLOW) };
         self.next = Some(Instant::now() + self.wait);
         (ops, signals)
     }
@@ -200,6 +208,21 @@ impl SourceReader for OpenCodeReader {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_missing_session_is_looked_for_less_often_after_a_while() {
+        let ctx = crate::session::transcripts::test_context(std::env::temp_dir());
+        let mut r = OpenCodeReader::new("cosmo-test-no-such-opencode", ctx);
+        r.poll();
+        assert_eq!(r.wait, FAST);
+        r.since = Instant::now().checked_sub(SEARCH_FAST).unwrap();
+        for _ in 0..3 {
+            r.next = None;
+            r.poll();
+        }
+        assert!(r.session.is_none());
+        assert_eq!(r.wait, SLOW);
+    }
 
     /// An export as OpenCode 2.4 writes one (shortened).
     fn export() -> Value {

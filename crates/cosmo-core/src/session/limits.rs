@@ -241,8 +241,15 @@ pub fn codex_latest(sessions: &Path) -> Option<RateLimits> {
     let mut files = super::history::files_newer(sessions, crate::model::now() - 7 * 86_400, 4);
     files.sort_by_key(|(_, m)| std::cmp::Reverse(*m));
     for (f, modified) in files.into_iter().take(20) {
-        let text = std::fs::read_to_string(&f).ok()?;
+        // An unreadable rollout (or one with a cut-off character) is
+        // skipped; it does not end the search.
+        let Ok(bytes) = std::fs::read(&f) else { continue };
+        let text = String::from_utf8_lossy(&bytes);
         for line in text.lines().rev() {
+            // Only `token_count` lines carry windows: the rest are not parsed.
+            if !line.contains("rate_limits") {
+                continue;
+            }
             let seen = serde_json::from_str::<Value>(line).ok().and_then(|v| record_time(&v)).unwrap_or(modified);
             if let Some(windows) = codex_rate_limits(line, seen) {
                 return Some(RateLimits { provider: "codex".into(), windows, seen_at: seen, limit: None });
@@ -258,7 +265,8 @@ pub fn claude_latest(projects: &Path, now: i64) -> Option<RateLimits> {
     let mut files = super::history::files_newer(projects, now - 7 * 86_400, 2);
     files.sort_by_key(|(_, m)| std::cmp::Reverse(*m));
     for (f, modified) in files.into_iter().take(40) {
-        let Ok(text) = std::fs::read_to_string(&f) else { continue };
+        let Ok(bytes) = std::fs::read(&f) else { continue };
+        let text = String::from_utf8_lossy(&bytes);
         for line in text.lines().rev() {
             if let Some(limit) = claude_limit_record(line, modified)
                 && limit.resets_at.is_none_or(|r| r > now)

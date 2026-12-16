@@ -13,7 +13,7 @@
 //! `~/.codex` (its hooks live in `hooks.json` there), so approvals come from
 //! the terminal (OSC 7501 / title / screen) and are answered with keys.
 
-use super::{ChatItem, ChatOp, ContextUsage, ReaderContext, Signal, SourceReader, ToolStatus, diff, read_new_lines, summarize_input, tool_key};
+use super::{ChatItem, ChatOp, ContextUsage, ReaderContext, Signal, SourceReader, ToolStatus, diff, read_new_records, summarize_input, tool_key};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
@@ -89,29 +89,40 @@ fn same_dir(a: &str, b: &Path) -> bool {
     n(a) == n(&b.to_string_lossy())
 }
 
+/// Looks for a known session's rollout: every second at first, then less
+/// often while it is missing (each look walks the whole sessions tree).
+const BY_ID_FIRST: Duration = Duration::from_secs(1);
+const BY_ID_MAX: Duration = Duration::from_secs(30);
+
 pub struct CodexReader {
     ctx: ReaderContext,
     file: Option<PathBuf>,
     offset: u64,
     session: Option<String>,
     last_scan: Option<std::time::Instant>,
+    /// Time between looks for the rollout ([`BY_ID_FIRST`] to [`BY_ID_MAX`]).
+    scan_every: Duration,
 }
 
 impl CodexReader {
     pub fn new(ctx: ReaderContext) -> Self {
         let (file, offset) = (ctx.source.clone(), ctx.offset);
         let session = ctx.session.clone();
-        Self { ctx, file, offset, session, last_scan: None }
+        Self { ctx, file, offset, session, last_scan: None, scan_every: BY_ID_FIRST }
     }
 
     fn discover(&mut self) -> Option<PathBuf> {
-        if self.last_scan.is_some_and(|t| t.elapsed() < Duration::from_secs(1)) {
+        if self.last_scan.is_some_and(|t| t.elapsed() < self.scan_every) {
             return None;
         }
         self.last_scan = Some(std::time::Instant::now());
         let root = self.ctx.home.as_ref().map(|h| h.join("sessions")).unwrap_or_else(sessions_dir);
         if let Some(id) = &self.session {
-            return find_by_id(&root, id, 0);
+            let found = find_by_id(&root, id, 0);
+            if found.is_none() {
+                self.scan_every = (self.scan_every * 2).min(BY_ID_MAX);
+            }
+            return found;
         }
         let since = SystemTime::UNIX_EPOCH + Duration::from_secs((self.ctx.started - 2).max(0) as u64);
         let mut files = Vec::new();
@@ -151,10 +162,11 @@ impl SourceReader for CodexReader {
         }
         let mut ops = Vec::new();
         if let Some(f) = &self.file {
-            let (lines, next) = read_new_lines(f, self.offset);
+            let (lines, next) = read_new_records(f, self.offset);
             self.offset = next;
-            for l in lines {
-                parse_line(&l, &mut ops, &mut signals);
+            let tag = file_tag(f);
+            for (at, l) in lines {
+                parse_line(&l, Some(&format!("codex@{tag}:{at}")), &mut ops, &mut signals);
             }
         }
         (ops, signals)
@@ -163,6 +175,15 @@ impl SourceReader for CodexReader {
     fn position(&self) -> (Option<PathBuf>, u64) {
         (self.file.clone(), self.offset)
     }
+}
+
+/// A short tag of a rollout file for the keys of its records: a run may
+/// follow more than one rollout, and their offsets overlap.
+fn file_tag(path: &Path) -> String {
+    let name = path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default();
+    // FNV-1a: stable across builds, as the keys are saved with the chat.
+    let hash = name.bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3));
+    format!("{hash:016x}")
 }
 
 /// Instructions and environment Codex adds as user messages.
@@ -186,9 +207,13 @@ fn usage_limit(v: &Value, message: &str) -> Option<super::limits::UsageLimit> {
     current.then_some(limit)
 }
 
-/// Chat changes from one rollout line.
-pub fn parse_line(line: &str, ops: &mut Vec<ChatOp>, signals: &mut Vec<Signal>) {
+/// Chat changes from one rollout line. `line_key` keys the records that
+/// carry no id of their own (the line's place in the file), so reading the
+/// rollout again from an earlier offset replaces them instead of adding
+/// copies (the saved offset can lag the saved chat).
+pub fn parse_line(line: &str, line_key: Option<&str>, ops: &mut Vec<ChatOp>, signals: &mut Vec<Signal>) {
     let Ok(v) = serde_json::from_str::<Value>(line) else { return };
+    let key = || line_key.map(str::to_string);
     let p = &v["payload"];
     match (v["type"].as_str(), p["type"].as_str()) {
         // Newer Codex emits completed items instead of user_message /
@@ -214,20 +239,20 @@ pub fn parse_line(line: &str, ops: &mut Vec<ChatOp>, signals: &mut Vec<Signal>) 
         (Some("event_msg"), Some("user_message")) => {
             let text = p["message"].as_str().unwrap_or_default();
             if !is_context(text) {
-                ops.push(ChatOp::UserSeen { key: None, text: text.to_string() });
+                ops.push(ChatOp::UserSeen { key: key(), text: text.to_string() });
                 signals.push(Signal::TurnStarted);
             }
         }
         (Some("event_msg"), Some("agent_message")) => {
             let text = p["message"].as_str().unwrap_or_default().trim();
             if !text.is_empty() {
-                ops.push(ChatOp::Upsert(None, ChatItem::AgentText { text: text.to_string() }));
+                ops.push(ChatOp::Upsert(key(), ChatItem::AgentText { text: text.to_string() }));
             }
         }
         (Some("event_msg"), Some("agent_reasoning")) => {
             let text = p["text"].as_str().unwrap_or_default().trim();
             if !text.is_empty() {
-                ops.push(ChatOp::Upsert(None, ChatItem::Thinking { text: text.to_string() }));
+                ops.push(ChatOp::Upsert(key(), ChatItem::Thinking { text: text.to_string() }));
             }
         }
         (Some("event_msg"), Some("task_complete")) => {
@@ -263,7 +288,7 @@ pub fn parse_line(line: &str, ops: &mut Vec<ChatOp>, signals: &mut Vec<Signal>) 
             }
         }
         (Some("event_msg"), Some("turn_aborted")) => {
-            ops.push(ChatOp::Upsert(None, ChatItem::Status { text: "Interrupted".into() }));
+            ops.push(ChatOp::Upsert(key(), ChatItem::Status { text: "Interrupted".into() }));
             signals.push(Signal::TurnEnded);
         }
         (Some("event_msg"), Some("error")) => {
@@ -345,7 +370,7 @@ mod tests {
     #[test]
     fn failed_completion_explains_the_missing_reply() {
         let (mut ops, mut signals) = (vec![], vec![]);
-        parse_line(r#"{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"context too small"}}}"#, &mut ops, &mut signals);
+        parse_line(r#"{"type":"event_msg","payload":{"type":"task_complete","error":{"message":"context too small"}}}"#, None, &mut ops, &mut signals);
         assert!(ops.is_empty(), "the orchestrator shows the failure once");
         assert_eq!(signals, [Signal::TurnFailed("context too small".into())]);
     }
@@ -362,7 +387,7 @@ mod tests {
             r#"{"type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Hello"}}"#,
         ] {
             let mut ops = vec![];
-            parse_line(line, &mut ops, &mut signals);
+            parse_line(line, None, &mut ops, &mut signals);
             chat.apply(ops);
         }
         assert_eq!(chat.entries().len(), 2);
@@ -385,7 +410,7 @@ mod tests {
         ];
         let (mut ops, mut sig) = (Vec::new(), Vec::new());
         for l in lines {
-            parse_line(l, &mut ops, &mut sig);
+            parse_line(l, None, &mut ops, &mut sig);
         }
         let mut chat = Chat::new();
         chat.apply(ops);
@@ -400,13 +425,38 @@ mod tests {
     }
 
     #[test]
+    fn reading_again_from_an_older_offset_adds_nothing() {
+        use crate::session::transcripts::{test_context, test_home};
+        let root = test_home("codex-reread");
+        let file = root.join("rollout-x.jsonl");
+        let lines = [
+            r#"{"type":"event_msg","payload":{"type":"user_message","message":"Add a test"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"agent_reasoning","text":"Planning"}}"#,
+            r#"{"type":"event_msg","payload":{"type":"agent_message","message":"Done."}}"#,
+            r#"{"type":"event_msg","payload":{"type":"turn_aborted"}}"#,
+        ];
+        std::fs::write(&file, lines.iter().map(|l| format!("{l}\n")).collect::<String>()).unwrap();
+        let mut chat = Chat::new();
+        let mut first = CodexReader::new(test_context(root.clone()));
+        first.file = Some(file.clone());
+        chat.apply(first.poll().0);
+        assert_eq!(chat.entries().len(), 4);
+        // A restart that saved the chat but an older offset reads it all again.
+        let mut again = CodexReader::new(test_context(root.clone()));
+        again.file = Some(file);
+        chat.apply(again.poll().0);
+        assert_eq!(chat.entries().len(), 4, "{:?}", chat.entries());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn a_usage_limit_error_is_a_limit_not_a_failure() {
         let (mut ops, mut signals) = (Vec::new(), Vec::new());
         let line = r#"{"type":"event_msg","payload":{"type":"error","message":"You've hit your usage limit. Try again in 3 hours.","codex_error_info":"usage_limit_exceeded"}}"#;
-        parse_line(line, &mut ops, &mut signals);
+        parse_line(line, None, &mut ops, &mut signals);
         assert!(matches!(signals.as_slice(), [Signal::TurnEnded, Signal::UsageLimit(l)] if l.resets_at.is_some()));
         let mut signals = Vec::new();
-        parse_line(r#"{"type":"event_msg","payload":{"type":"error","message":"stream disconnected"}}"#, &mut ops, &mut signals);
+        parse_line(r#"{"type":"event_msg","payload":{"type":"error","message":"stream disconnected"}}"#, None, &mut ops, &mut signals);
         assert!(matches!(signals.as_slice(), [Signal::TurnFailed(_)]));
     }
 }
