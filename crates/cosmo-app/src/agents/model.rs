@@ -594,15 +594,15 @@ impl AgentsView {
             "hint": hint(live.access),
             "items": Permission::LEADER.iter().map(|a| json!({ "label": access_label(*a), "on": *a == r.permission })).collect::<Vec<_>>(),
         });
-        let (queued, paused, usage, plan) = self.state.update(cx, |s, _| match s.chat(&r.id) {
+        let (queued, queued_ids, paused, usage, plan) = self.state.update(cx, |s, _| match s.chat(&r.id) {
             Some(v) => {
                 let plan = v.entries.iter().rev().find_map(|e| match &e.item {
                     ChatItem::Plan { steps } => Some(steps.clone()),
                     _ => None,
                 });
-                (v.queued.clone(), v.queue_paused, v.usage.clone(), plan)
+                (v.queued.clone(), v.queued_ids.clone(), v.queue_paused, v.usage.clone(), plan)
             }
-            None => (vec![], false, None, None),
+            None => (vec![], vec![], false, None, None),
         });
         // The plan panel while some step is still open.
         let plan = plan.filter(|s| s.iter().any(|s| s.status != StepStatus::Completed)).map(|steps| {
@@ -630,7 +630,7 @@ impl AgentsView {
             );
             json!({ "f": f, "pct": format!("{:.0}%", f * 100.), "tip": tip })
         });
-        let queue = self.queue_model(r, &queued, paused);
+        let queue = self.queue_model(r, &queued, &queued_ids, paused);
         let strip = if let Some((_, _, quote)) = self.reply.as_ref().filter(|(id, _, _)| *id == r.id) {
             Some(json!({ "icon": "reply", "label": t("chat.replying"), "body": quote.lines().next().unwrap_or_default().trim_start_matches("> "), "jump": true }))
         } else if self.editing_queued.as_ref().is_some_and(|(id, _)| *id == r.id) {
@@ -661,12 +661,14 @@ impl AgentsView {
 
     /// Queued messages as cards above the composer: each with Steer (into
     /// the running turn), Edit, move and Delete; Send all and Resume above.
-    fn queue_model(&self, r: &RunInfo, queued: &[String], paused: bool) -> Option<Value> {
+    /// Each card carries its message's id (`ids`, in the same order), which
+    /// its controls send back.
+    fn queue_model(&self, r: &RunInfo, queued: &[String], ids: &[u64], paused: bool) -> Option<Value> {
         if queued.is_empty() {
             return None;
         }
         let live = r.state.is_live();
-        let editing = self.editing_queued.as_ref().filter(|(id, _)| *id == r.id).map(|(_, at)| *at);
+        let editing = self.editing_queued.as_ref().filter(|(id, _)| *id == r.id).map(|(_, qid)| *qid);
         let note = if paused {
             t("chat.queue_paused")
         } else if live {
@@ -676,8 +678,9 @@ impl AgentsView {
         };
         let items: Vec<Value> = queued
             .iter()
+            .zip(ids)
             .enumerate()
-            .map(|(i, text)| json!({ "text": cosmo_core::session::clip(text, 600), "editing": editing == Some(i), "steer": live, "up": i > 0, "down": i + 1 < queued.len() }))
+            .map(|(i, (text, id))| json!({ "id": id, "text": cosmo_core::session::clip(text, 600), "editing": editing == Some(*id), "steer": live, "up": i > 0, "down": i + 1 < queued.len() }))
             .collect();
         Some(json!({ "head": format!("{} \u{b7} {note}", tf("chat.queued_n", &[("n", &queued.len().to_string())])), "paused": paused, "send_all": queued.len() > 1, "items": items }))
     }

@@ -34,6 +34,7 @@
   "chat.queue_paused": "Başarısız bir turdan sonra duraklatıldı",
   "chat.queue_note": "{agent} bu turu bitirince gönderilir",
   "chat.queued_n": "{n} sırada",
+  "chat.queued_edit_sent": "Mesaj siz düzenlerken gönderildi; düzenlemeniz mesaj kutusuna geri kondu.",
   "chat.resume_queue": "Sürdür",
   "chat.send_all": "Tümünü gönder",
   "chat.steer": "Çalışan tura yönlendir (Ctrl Enter)",

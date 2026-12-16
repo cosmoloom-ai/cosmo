@@ -34,6 +34,7 @@
   "chat.queue_paused": "Paused after a failed turn",
   "chat.queue_note": "Sends when {agent} finishes this turn",
   "chat.queued_n": "{n} queued",
+  "chat.queued_edit_sent": "That message was sent while you were editing it; your edit is back in the message box.",
   "chat.resume_queue": "Resume",
   "chat.send_all": "Send all",
   "chat.steer": "Steer into the running turn (Ctrl Enter)",

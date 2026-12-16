@@ -144,6 +144,38 @@ back when it closes. The confirmation dialog (`ui/confirm.rs`) takes the keyboar
 keyboard leaves the tree without handing it back, `CosmoApp::focus_lost` gives it to the closest
 focusable element around it, else onboarding, else the open dialog, else the app.
 
+**What a render keeps.** `Surface` wraps every `render`: first the bridge's
+`cosmo.begin_render(sid)`, then `beginRender` (`ui/lib/surface.js`). A script never calls them,
+but they forget what the last renders did not use, and a script has to work with that:
+
+- **Topics.** `cosmo.begin_render(sid)` clears the surface's topic dependencies: from then on
+  it depends only on the topics this render reads (`this.state(topic)`, `this.theme()`), and only
+  a change to one of those renders it again. Read every topic the surface draws from inside
+  `render`, on every render that draws from it. A read in a click handler, a timer or `setup`
+  counts only until the next render starts. To hear about a topic the render does not draw from,
+  `watch` it in `setup` (watches are not cleared). Parts (see [The window](#the-window)) read
+  under the window's surface: their topics are the window's, begun by the window's render.
+- **Enter keys.** `this.entered` (`EnterKeys`, the keys whose `enter` or `fade` animation has
+  started) remembers the render that last used each key: `has` and `add` mark it used. A key no
+  render used for two renders is dropped when the third starts, so the set does not grow by one
+  for every menu, toast or row ever shown. Kit `enter` and `fade` call `has` on every render that
+  draws them: an element drawn on every render keeps its key, and one away for longer animates
+  in again when it comes back. A script that reads `this.entered.has(key)` itself (the sidebar's
+  folds, the strip's slide) must call it on every render for as long as it keeps the key; a key it
+  checks only now and then is dropped and its animation plays again. A slot whose key is
+  replaced for good may `delete` the old one at once (`slotKey` in `ui/surfaces/app.js`).
+- **Text fields.** A field's record in `this.fields` (its text so far, a pending `setField` or
+  `focusField`, its handlers) lives while the field is drawn: one that a render did not draw is
+  pruned when the next render starts, as its Rust input is gone too. Draw a field on every render
+  for as long as it should keep its text, not only on some. A field drawn again after a gap
+  starts afresh from its `value`; `fieldText` of a pruned key is `""`, `setField` and
+  `focusField` on it do nothing, and its events are dropped.
+- **Escape menus.** `this.escMenus` (the menus kit `escapes` noted, by their place in this
+  render) starts empty. A part's `render` is called by the window, not through `beginRender`,
+  so the toasts, the status bar and the tip empty their own at the top of `render`. No part
+  draws a menu: Escape on a menu goes to the window's surface, which runs the window's own
+  `escMenus`, so a part's menu would need the window's list.
+
 ## The window
 
 The whole window is one surface, `ui/surfaces/app.js`. `CosmoApp` (`app.rs`) is its controller:
@@ -201,6 +233,7 @@ to, a dialog opened again load nothing (`perf_root`: 0 loads per place switch an
 | `this.emit(event, payload)` | `.on(event, \|payload, window, cx\| …)` on the surface | The call site's own callbacks. |
 | `this.props()` | `.props(T)` on the surface | The call site's data. |
 | `this.watch(topic, handler, cx)` | (topics) | `handler(cx)` runs as a task on every change: the place to create retained state per item, which `render` may not. |
+| (every render, `Surface`) | `cosmo.begin_render(sid)` | A render starts: the surface's topic dependencies are cleared, so it depends on the topics this render reads and no others (see [What a render keeps](#a-surface)). |
 | (kit `field` handlers) | `bridge::post(cx, sid, event)` from a native | A native tells the script something (a text field's `change`, `enter`, …); every surface listens from `init`. |
 | `Native.new(id, { kind, … })` | `bridge::native(cx, kind, \|props, children, window, cx\| AnyElement)` | A Rust element placed by the script; it may wrap script children. |
 

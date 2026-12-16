@@ -217,6 +217,9 @@ pub struct ChatView {
     pub source: ChatSource,
     /// Messages the agent has not received yet (shown as pending).
     pub queued: Vec<String>,
+    /// Their ids, in the same order: the queue's controls name a message
+    /// by id ([`Orchestrator::remove_queued`]).
+    pub queued_ids: Vec<u64>,
     /// A turn failed: the queue waits for Resume.
     pub queue_paused: bool,
     /// The conversation's context use, as the agent last reported it.
@@ -1043,7 +1046,8 @@ impl Orchestrator {
             revision: c.revision(),
             entries: c.entries().into(),
             source: h.info.chat_source,
-            queued: c.queued().to_vec(),
+            queued: c.queued().iter().map(|q| q.text.clone()).collect(),
+            queued_ids: c.queued().iter().map(|q| q.id).collect(),
             queue_paused: c.queue_paused(),
             usage: c.usage().cloned(),
         })
@@ -1719,43 +1723,46 @@ impl Orchestrator {
         out
     }
 
-    /// Change a queued message (an empty text deletes it).
-    pub fn edit_queued(&mut self, id: &str, at: usize, text: &str) -> bool {
-        self.with_chat(id, |c| c.edit_queued(at, text)).unwrap_or(false)
+    /// Change queued message `qid` (an empty text deletes it). A message
+    /// no longer queued (sent while it was being edited) is left alone: false.
+    pub fn edit_queued(&mut self, id: &str, qid: u64, text: &str) -> bool {
+        self.with_chat(id, |c| c.edit_queued(qid, text)).unwrap_or(false)
     }
 
-    /// Delete a queued message.
-    pub fn remove_queued(&mut self, id: &str, at: usize) -> bool {
-        self.with_chat(id, |c| c.take_queued_at(at).is_some()).unwrap_or(false)
+    /// Delete queued message `qid` (its id, [`ChatView::queued_ids`]). A
+    /// message no longer queued (sent meanwhile) is left alone: false.
+    pub fn remove_queued(&mut self, id: &str, qid: u64) -> bool {
+        self.with_chat(id, |c| c.remove_queued(qid).is_some()).unwrap_or(false)
     }
 
-    /// Move a queued message up or down the queue.
-    pub fn move_queued(&mut self, id: &str, from: usize, to: usize) -> bool {
-        self.with_chat(id, |c| c.move_queued(from, to)).unwrap_or(false)
+    /// Move queued message `qid` `by` places (negative: up, toward the next
+    /// to send). False when it is no longer queued or cannot move.
+    pub fn move_queued(&mut self, id: &str, qid: u64, by: isize) -> bool {
+        self.with_chat(id, |c| c.move_queued(qid, by)).unwrap_or(false)
     }
 
-    /// Steer a queued message into the running turn now (it leaves the
-    /// queue); one the agent cannot take yet stays queued.
-    pub fn steer_queued(&mut self, id: &str, at: usize) -> anyhow::Result<()> {
+    /// Steer queued message `qid` into the running turn now (it leaves the
+    /// queue); one the agent cannot take yet stays queued where it was. One
+    /// no longer queued (sent meanwhile) is left alone.
+    pub fn steer_queued(&mut self, id: &str, qid: u64) -> anyhow::Result<()> {
         let ix = self.ix(id).ok_or_else(|| anyhow::anyhow!("no such session"))?;
-        let Some(text) = self.runs[ix].chat.lock().ok().and_then(|mut c| c.take_queued_at(at)) else { anyhow::bail!("nothing queued there") };
-        if self.type_now(ix, &text) {
+        let Some((at, q)) = self.runs[ix].chat.lock().ok().and_then(|mut c| c.remove_queued(qid)) else { return Ok(()) };
+        if self.type_now(ix, &q.text) {
             return Ok(());
         }
         if self.runs[ix].info.state.is_live() {
             if let Ok(mut c) = self.runs[ix].chat.lock() {
-                c.queue(&text);
-                let last = c.queued().len() - 1;
-                c.move_queued(last, at);
+                c.restore_queued(at, q);
             }
             anyhow::bail!(crate::i18n::t("chat.not_ready"));
         }
-        self.send_to_session(id, &text)
+        self.send_to_session(id, &q.text)
     }
 
     /// Send all: the queue, in order, as one message; it goes in
     /// when the agent can take it (now, when it is idle or finished).
     pub fn send_all_queued(&mut self, id: &str) -> anyhow::Result<()> {
+            self.ws.events.bump(Domain::Chat);
         let ix = self.ix(id).ok_or_else(|| anyhow::anyhow!("no such session"))?;
         if let Ok(mut c) = self.runs[ix].chat.lock() {
             c.merge_queued();
@@ -4365,12 +4372,13 @@ mod stall_tests {
         o.send_from_chat(&id, "second", false).unwrap();
         o.send_from_chat(&id, "third", false).unwrap();
         assert_eq!(o.chat(&id).unwrap().queued, ["first", "second", "third"]);
-        assert!(o.edit_queued(&id, 1, "second, edited"));
-        assert!(o.move_queued(&id, 2, 0));
-        assert!(o.remove_queued(&id, 1));
+        let &[first, second, third] = o.chat(&id).unwrap().queued_ids.as_slice() else { panic!("three ids") };
+        assert!(o.edit_queued(&id, second, "second, edited"));
+        assert!(o.move_queued(&id, third, -2));
+        assert!(o.remove_queued(&id, first));
         assert_eq!(o.chat(&id).unwrap().queued, ["third", "second, edited"]);
-        // Steering with no terminal to type into keeps it queued.
-        assert!(o.steer_queued(&id, 0).is_err());
+        // Steering with no terminal to type into keeps it queued, in its place.
+        assert!(o.steer_queued(&id, third).is_err());
         assert_eq!(o.chat(&id).unwrap().queued, ["third", "second, edited"]);
         o.on_signal(0, Signal::TurnFailed("API Error".into()));
         assert!(o.chat(&id).unwrap().queue_paused, "a failure holds the queue");
@@ -4380,12 +4388,19 @@ mod stall_tests {
         assert_eq!(o.chat(&id).unwrap().queued, ["third\n\nsecond, edited"]);
         std::fs::remove_dir_all(&o.ws.root).ok();
     }
+        assert_eq!(o.chat(&id).unwrap().queued_ids, [third, second]);
 
     /// A plain session takes its agent's own title until the user names it.
     #[test]
     fn sessions_take_the_agents_title_until_renamed() {
         let (mut o, id) = one_session();
         if let Ok(mut c) = o.runs[0].chat.lock() {
+        // Controls drawn before the queue changed name messages that are
+        // gone (sent, merged): they do nothing to the one now in their place.
+        assert!(!o.remove_queued(&id, first) && !o.remove_queued(&id, third));
+        assert!(!o.move_queued(&id, second, -1) && !o.edit_queued(&id, second, "late edit"));
+        o.steer_queued(&id, third).unwrap();
+        assert_eq!(o.chat(&id).unwrap().queued, ["third\n\nsecond, edited"]);
             c.apply(vec![session::ChatOp::Title { text: "Fix the login flow".into(), custom: false }]);
         }
         assert!(o.adopt_titles());

@@ -37,14 +37,16 @@ impl Picker {
     }
 }
 
-/// What a queued card's control does.
+/// What a queued card's control does, to the queued message with this id
+/// (`ChatView::queued_ids`): one sent meanwhile is left alone, never the
+/// one that took its place.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum QueueAction {
-    Steer(usize),
-    Edit(usize),
-    Delete(usize),
-    Up(usize),
-    Down(usize),
+    Steer(u64),
+    Edit(u64),
+    Delete(u64),
+    Up(u64),
+    Down(u64),
     SendAll,
     Resume,
 }
@@ -283,10 +285,10 @@ impl AgentsView {
 
     /// A queued card's control.
     pub(super) fn queue_action(&mut self, run: &str, action: QueueAction, window: &mut Window, cx: &mut Context<Self>) {
-        if let QueueAction::Edit(at) = action {
-            let text = self.state.update(cx, |s, _| s.chat(run).and_then(|c| c.queued.get(at).cloned()));
+        if let QueueAction::Edit(qid) = action {
+            let text = self.state.update(cx, |s, _| s.chat(run).and_then(|c| c.queued_ids.iter().position(|q| *q == qid).and_then(|at| c.queued.get(at).cloned())));
             if let Some(text) = text {
-                self.editing_queued = Some((run.to_string(), at));
+                self.editing_queued = Some((run.to_string(), qid));
                 self.set_composer(text, window, cx);
                 let focus = self.composer.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
@@ -304,17 +306,17 @@ impl AgentsView {
         self.state.update(cx, |s, cx| {
             if let Some(o) = s.orch.as_mut() {
                 let res = match action {
-                    QueueAction::Steer(at) => o.steer_queued(&run, at),
-                    QueueAction::Delete(at) => {
-                        o.remove_queued(&run, at);
+                    QueueAction::Steer(q) => o.steer_queued(&run, q),
+                    QueueAction::Delete(q) => {
+                        o.remove_queued(&run, q);
                         Ok(())
                     }
-                    QueueAction::Up(at) => {
-                        o.move_queued(&run, at, at.saturating_sub(1));
+                    QueueAction::Up(q) => {
+                        o.move_queued(&run, q, -1);
                         Ok(())
                     }
-                    QueueAction::Down(at) => {
-                        o.move_queued(&run, at, at + 1);
+                    QueueAction::Down(q) => {
+                        o.move_queued(&run, q, 1);
                         Ok(())
                     }
                     QueueAction::SendAll => o.send_all_queued(&run),

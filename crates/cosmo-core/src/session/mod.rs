@@ -283,8 +283,12 @@ pub struct Chat {
     skipped: std::collections::HashSet<String>,
     /// Messages for the agent that it has not received yet: its UI is not up
     /// (still starting, or it exited before it was ready). Shown as pending.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    queued: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty", deserialize_with = "saved_queue")]
+    queued: Vec<QueuedMessage>,
+    /// The last id given to a queued message: an id is never given twice
+    /// in a chat, so one a control still holds never finds another message.
+    #[serde(skip_serializing_if = "is_zero")]
+    queued_seq: u64,
     /// A turn failed: queued messages wait for Resume instead of going
     /// into the same failure (paused queue).
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -295,6 +299,43 @@ pub struct Chat {
     /// The agent's own name for the conversation (and whether the user set it there).
     #[serde(skip_serializing_if = "Option::is_none")]
     title: Option<(String, bool)>,
+}
+
+/// A message waiting for the agent ([`Chat::queue`]). Its id stays while it
+/// waits: the queue's controls name it by id, so a click on a row drawn
+/// before the queue changed (the agent took the first message meanwhile)
+/// does nothing rather than act on another message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct QueuedMessage {
+    pub id: u64,
+    pub text: String,
+}
+
+/// A saved queue: `{ id, text }` items, or plain texts saved before queued
+/// messages had ids (those get ids here, in order, after any saved one).
+fn saved_queue<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<QueuedMessage>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Saved {
+        Text(String),
+        Item { id: u64, text: String },
+    }
+    let saved = Vec::<Saved>::deserialize(d)?;
+    let mut last = saved.iter().filter_map(|s| if let Saved::Item { id, .. } = s { Some(*id) } else { None }).max().unwrap_or(0);
+    Ok(saved
+        .into_iter()
+        .map(|s| match s {
+            Saved::Item { id, text } => QueuedMessage { id, text },
+            Saved::Text(text) => {
+                last += 1;
+                QueuedMessage { id: last, text }
+            }
+        })
+        .collect())
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
 }
 
 /// Whitespace-insensitive form for matching echoes.
@@ -430,68 +471,111 @@ impl Chat {
         self.echoes.remove(pos).map(|(_, ix)| ix)
     }
 
-    /// Hold a message until the agent can take it.
-    pub fn queue(&mut self, text: &str) {
-        self.queued.push(text.trim().to_string());
-        self.revision += 1;
+    /// Before messages leave the queue: their ids stay given (a chat saved
+    /// before ids had none counted, its queue got them when it loaded).
+    fn keep_ids(&mut self) {
+        self.queued_seq = self.queued_seq.max(self.queued.iter().map(|q| q.id).max().unwrap_or(0));
     }
 
-    /// Messages waiting for the agent.
-    pub fn queued(&self) -> &[String] {
+    /// A new queued message's id: never one the chat gave before.
+    fn next_queued_id(&mut self) -> u64 {
+        self.keep_ids();
+        self.queued_seq += 1;
+        self.queued_seq
+    }
+
+    /// Hold a message until the agent can take it; its id.
+    pub fn queue(&mut self, text: &str) -> u64 {
+        let id = self.next_queued_id();
+        self.queued.push(QueuedMessage { id, text: text.trim().to_string() });
+        self.revision += 1;
+        id
+    }
+
+    /// Messages waiting for the agent, in order.
+    pub fn queued(&self) -> &[QueuedMessage] {
         &self.queued
     }
 
-    /// Take the waiting messages (to send them now).
+    /// Take the waiting messages' texts (to send them now).
     pub fn take_queued(&mut self) -> Vec<String> {
         if self.queued.is_empty() {
             return vec![];
         }
+        self.keep_ids();
         self.revision += 1;
-        std::mem::take(&mut self.queued)
+        std::mem::take(&mut self.queued).into_iter().map(|q| q.text).collect()
     }
 
-    /// Change a queued message in place (an empty text deletes it).
-    pub fn edit_queued(&mut self, ix: usize, text: &str) -> bool {
+    fn queued_place(&self, id: u64) -> Option<usize> {
+        self.queued.iter().position(|q| q.id == id)
+    }
+
+    /// Change queued message `id` in place (an empty text deletes it).
+    /// False when it is not queued any more.
+    pub fn edit_queued(&mut self, id: u64, text: &str) -> bool {
         let text = text.trim();
-        if ix >= self.queued.len() {
-            return false;
-        }
+        let Some(ix) = self.queued_place(id) else { return false };
         if text.is_empty() {
+            self.keep_ids();
             self.queued.remove(ix);
         } else {
-            self.queued[ix] = text.to_string();
+            self.queued[ix].text = text.to_string();
         }
         self.revision += 1;
         true
     }
 
-    /// Take one queued message out (to delete it, or to steer it in now).
+    /// Take the message at place `ix` out (the next one to send: `0`).
     pub fn take_queued_at(&mut self, ix: usize) -> Option<String> {
         if ix >= self.queued.len() {
             return None;
         }
+        self.keep_ids();
         self.revision += 1;
-        Some(self.queued.remove(ix))
+        Some(self.queued.remove(ix).text)
     }
 
-    /// Move a queued message to another place in the queue.
-    pub fn move_queued(&mut self, from: usize, to: usize) -> bool {
-        if from >= self.queued.len() || from == to {
+    /// Take queued message `id` out (to delete it, or to steer it in now),
+    /// with the place it had. None when it is not queued any more.
+    pub fn remove_queued(&mut self, id: u64) -> Option<(usize, QueuedMessage)> {
+        let ix = self.queued_place(id)?;
+        self.keep_ids();
+        self.revision += 1;
+        Some((ix, self.queued.remove(ix)))
+    }
+
+    /// Put a message [`Chat::remove_queued`] took back at its place, with its id.
+    pub fn restore_queued(&mut self, ix: usize, message: QueuedMessage) {
+        self.queued_seq = self.queued_seq.max(message.id);
+        self.queued.insert(ix.min(self.queued.len()), message);
+        self.revision += 1;
+    }
+
+    /// Move queued message `id` `by` places (negative: up, toward the
+    /// next to send). False when it is not queued any more or cannot move.
+    pub fn move_queued(&mut self, id: u64, by: isize) -> bool {
+        let Some(from) = self.queued_place(id) else { return false };
+        let to = from.saturating_add_signed(by).min(self.queued.len() - 1);
+        if to == from {
             return false;
         }
         let m = self.queued.remove(from);
-        self.queued.insert(to.min(self.queued.len()), m);
+        self.queued.insert(to, m);
         self.revision += 1;
         true
     }
 
-    /// Join the queue, in order, into one message (Send all).
+    /// Join the queue, in order, into one message (Send all). It gets a new
+    /// id: a control still naming one of the parts does nothing.
     pub fn merge_queued(&mut self) -> bool {
         if self.queued.len() < 2 {
             return false;
         }
-        let all = std::mem::take(&mut self.queued).join("\n\n");
-        self.queued.push(all);
+        self.keep_ids();
+        let all = std::mem::take(&mut self.queued).into_iter().map(|q| q.text).collect::<Vec<_>>().join("\n\n");
+        let id = self.next_queued_id();
+        self.queued.push(QueuedMessage { id, text: all });
         self.revision += 1;
         true
     }
@@ -681,6 +765,7 @@ impl Chat {
             return;
         }
         self.entries.truncate(ix);
+        self.keep_ids();
         self.queued.clear();
         self.queue_paused = false;
         self.echoes.clear();
@@ -1345,29 +1430,91 @@ mod tests {
         assert!(live_controls(AgentKind::CODEX).model_command.is_none());
     }
 
+    fn queued_texts(c: &Chat) -> Vec<&str> {
+        c.queued().iter().map(|q| q.text.as_str()).collect()
+    }
+
     #[test]
     fn queue_can_be_edited_reordered_merged_and_paused() {
         let mut c = Chat::new();
-        for m in ["one", "two", "three"] {
-            c.queue(m);
-        }
-        assert!(c.edit_queued(1, "two, edited"));
-        assert!(c.move_queued(2, 0));
-        assert_eq!(c.queued(), ["three", "one", "two, edited"]);
+        let [one, two, three] = ["one", "two", "three"].map(|m| c.queue(m));
+        assert!(c.edit_queued(two, "two, edited"));
+        assert!(c.move_queued(three, -2));
+        assert_eq!(queued_texts(&c), ["three", "one", "two, edited"]);
         assert_eq!(c.take_queued_at(1).as_deref(), Some("one"));
-        assert!(c.edit_queued(0, "  "), "an empty edit deletes");
-        assert_eq!(c.queued(), ["two, edited"]);
+        assert!(c.edit_queued(three, "  "), "an empty edit deletes");
+        assert_eq!(queued_texts(&c), ["two, edited"]);
+        assert!(!c.edit_queued(one, "gone"), "a message sent already is not there to edit");
         c.queue("four");
         assert!(c.merge_queued());
-        assert_eq!(c.queued(), ["two, edited\n\nfour"]);
+        assert_eq!(queued_texts(&c), ["two, edited\n\nfour"]);
         c.set_queue_paused(true);
         assert!(c.queue_paused());
         // The queue (and its pause) survives a restart.
         let back: Chat = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert!(back.queue_paused());
-        assert_eq!(back.queued().len(), 1);
+        assert_eq!(back.queued(), c.queued(), "with its ids");
         c.take_queued();
         assert!(!c.queue_paused(), "nothing waits, nothing is paused");
+    }
+
+    /// A control drawn before the queue changed names its message by id:
+    /// after the agent took the first message, the second row's Delete or
+    /// move still acts on the second message, and a gone one's on nothing.
+    #[test]
+    fn queued_messages_are_named_by_an_id_that_stays() {
+        let mut c = Chat::new();
+        let [first, second, third] = ["first", "second", "third"].map(|m| c.queue(m));
+        assert!(first != second && second != third && first != third);
+        // The agent takes the first one: every place moves up by one.
+        assert_eq!(c.take_queued_at(0).as_deref(), Some("first"));
+        assert!(c.remove_queued(first).is_none(), "a stale id does nothing");
+        assert!(!c.move_queued(first, 1));
+        assert!(!c.edit_queued(first, "x"));
+        assert_eq!(queued_texts(&c), ["second", "third"]);
+        assert_eq!(c.remove_queued(third).map(|(at, q)| (at, q.text)), Some((1, "third".to_string())));
+        assert_eq!(queued_texts(&c), ["second"]);
+        // Moving past either end stays put.
+        let fourth = c.queue("fourth");
+        assert!(!c.move_queued(second, -1) && !c.move_queued(fourth, 1));
+        assert!(c.move_queued(fourth, -5));
+        assert_eq!(queued_texts(&c), ["fourth", "second"]);
+        // Taken out and put back: the same place and id.
+        let (at, q) = c.remove_queued(second).unwrap();
+        c.restore_queued(at, q);
+        assert_eq!(c.queued().iter().map(|q| q.id).collect::<Vec<_>>(), [fourth, second]);
+        // Ids are never given twice, also after the queue emptied and the
+        // chat was saved and loaded again; a merged message has a new one.
+        c.take_queued();
+        let mut back: Chat = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
+        let fifth = back.queue("fifth");
+        assert!(fifth > fourth.max(second).max(third).max(first));
+        let sixth = back.queue("sixth");
+        assert!(back.merge_queued());
+        let merged = back.queued()[0].id;
+        assert!(merged != fifth && merged != sixth);
+        assert!(back.remove_queued(fifth).is_none());
+    }
+
+    /// A chat saved before queued messages had ids still loads: its queue's
+    /// texts get ids, in order, and new ones never repeat them.
+    #[test]
+    fn a_queue_saved_without_ids_loads() {
+        let saved = r#"{"entries":[],"next_seq":0,"skipped":[],"queued":["one","two"],"queue_paused":true}"#;
+        let mut c: Chat = serde_json::from_str(saved).unwrap();
+        assert_eq!(queued_texts(&c), ["one", "two"]);
+        assert!(c.queue_paused());
+        let ids: Vec<u64> = c.queued().iter().map(|q| q.id).collect();
+        assert!(ids[0] != ids[1] && ids.iter().all(|id| *id > 0));
+        // The last one leaves; a new message does not take its id.
+        assert!(c.remove_queued(ids[1]).is_some());
+        let three = c.queue("three");
+        assert!(!ids.contains(&three));
+        assert!(c.remove_queued(ids[0]).is_some());
+        assert_eq!(queued_texts(&c), ["three"]);
+        // Saved now, it has ids; a chat with no queue at all still loads.
+        assert!(serde_json::to_string(&c).unwrap().contains(&format!(r#"{{"id":{three},"text":"three"}}"#)));
+        assert!(serde_json::from_str::<Chat>(r#"{"entries":[]}"#).unwrap().queued().is_empty());
     }
 
     #[test]

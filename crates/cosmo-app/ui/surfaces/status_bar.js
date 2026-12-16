@@ -18,6 +18,10 @@ import { MEDIUM, hit, ico, probe, row } from "../lib/kit.js";
 
 export default class StatusBar extends Surface {
   render(_cx) {
+    // The menus this render draws (kit `escapes`) start afresh, as a
+    // surface's do in `Surface.beginRender`: drawn as a part of the window
+    // (`ui/lib/app.js`), this render is called by the window, not through it.
+    this.escMenus = [];
     const p = this.theme().colors;
     const s = this.props();
     const pill = (id, icon, text) =>

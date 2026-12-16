@@ -101,8 +101,8 @@ pub struct AgentsView {
     /// again: new files and skills show up).
     mention_files: HashMap<std::path::PathBuf, (std::time::Instant, Vec<(String, bool)>)>,
     slash_rows: HashMap<(String, std::path::PathBuf), (std::time::Instant, Vec<cosmo_core::session::composer::SlashItem>)>,
-    /// A queued message being edited in the composer: (run, place in the queue).
-    editing_queued: Option<(String, usize)>,
+    /// A queued message being edited in the composer: (run, its id).
+    editing_queued: Option<(String, u64)>,
     /// Replying to a message: (run, chat item, quote).
     reply: Option<(String, usize, String)>,
     /// Up / Down recall: the sent prompt shown now (index into them).
@@ -239,7 +239,12 @@ enum Op {
     Account { id: Option<String> },
     StripClose,
     StripJump,
-    Queue { action: String, i: usize },
+    /// `id`: the queued message's id (0 for Send all and Resume).
+    Queue {
+        action: String,
+        #[serde(default)]
+        id: u64,
+    },
     PlanFold,
     Pick { i: usize },
     Unattach { path: String },
@@ -520,24 +525,35 @@ impl AgentsView {
         let attached = self.extras.attachments.remove(&run.id).unwrap_or_default();
         let text = annotate::with_attachments(&text, &attached);
         if text.is_empty() {
-            if steer {
-                self.queue_action(&run.id, composer::QueueAction::Steer(0), window, cx);
+            // Ctrl+Enter on an empty draft steers the first queued message.
+            if steer && let Some(first) = self.state.update(cx, |s, _| s.chat(&run.id).and_then(|c| c.queued_ids.first().copied())) {
+                self.queue_action(&run.id, composer::QueueAction::Steer(first), window, cx);
             }
             return;
         }
         let draft = self.composer.read(cx).value().to_string();
         self.set_composer(String::new(), window, cx);
         self.recall = None;
-        if let Some((rid, at)) = self.editing_queued.take()
+        if let Some((rid, qid)) = self.editing_queued.take()
             && rid == run.id
         {
-            self.state.update(cx, |s, cx| {
-                if let Some(o) = s.orch.as_mut() {
-                    o.edit_queued(&rid, at, &text);
+            let edited = self.state.update(cx, |s, cx| {
+                let edited = s.orch.as_mut().is_some_and(|o| o.edit_queued(&rid, qid, &text));
+                if !edited {
+                    // Sent (or merged) while it was being edited: the edit
+                    // goes back in the box, never lost and never sent unasked.
+                    s.toast(t("chat.queued_edit_sent"), false);
                 }
                 s.changed();
                 cx.notify();
+                edited
             });
+            if !edited {
+                if !attached.is_empty() {
+                    self.extras.attachments.insert(run.id.clone(), attached);
+                }
+                self.set_composer(draft, window, cx);
+            }
             return;
         }
         let reply = self.reply.take();
@@ -841,13 +857,13 @@ impl AgentsView {
                     cx.notify();
                 }
             }
-            Op::Queue { action, i } => {
+            Op::Queue { action, id } => {
                 let a = match action.as_str() {
-                    "steer" => composer::QueueAction::Steer(i),
-                    "edit" => composer::QueueAction::Edit(i),
-                    "delete" => composer::QueueAction::Delete(i),
-                    "up" => composer::QueueAction::Up(i),
-                    "down" => composer::QueueAction::Down(i),
+                    "steer" => composer::QueueAction::Steer(id),
+                    "edit" => composer::QueueAction::Edit(id),
+                    "delete" => composer::QueueAction::Delete(id),
+                    "up" => composer::QueueAction::Up(id),
+                    "down" => composer::QueueAction::Down(id),
                     "send_all" => composer::QueueAction::SendAll,
                     _ => composer::QueueAction::Resume,
                 };
