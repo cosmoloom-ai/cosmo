@@ -226,10 +226,12 @@ split_debug_info() {
 # (libcef, its graphics libraries, V8's snapshot), its resources (*.pak,
 # icudtl.dat, locales/) and cosmo-web-helper, all in one folder (the app
 # looks for them beside itself, or in ../lib/cosmo-desktop). Not shipped:
-# the import library, CEF's sample bootstrap programs and chrome-sandbox
-# (Cosmo runs Chromium without its sandbox: it shows the user's own pages
-# and the pages they browse to, as wry's web views did). macOS: the
-# framework and the five helper bundles, for Contents/Frameworks.
+# the import library, CEF's sample bootstrap programs and chrome-sandbox.
+# Chromium's sandbox (ui/web_engine.rs, `sandbox`): on Linux the namespace
+# one, which needs no setuid chrome-sandbox; on Windows it would need CEF's
+# bootstrap program as cosmo-desktop.exe, not done yet. macOS: the
+# framework (its Libraries/libcef_sandbox.dylib is the sandbox the helpers
+# enter) and the five helper bundles, for Contents/Frameworks.
 chromium() {
   rm -rf "$chromium" && mkdir -p "$chromium"
   case $os in

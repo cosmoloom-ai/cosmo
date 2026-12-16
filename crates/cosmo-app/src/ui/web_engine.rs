@@ -244,13 +244,10 @@ fn dev_bundle(exe: &Path, cef_dir: &Path) -> std::io::Result<PathBuf> {
     write_if_changed(&contents.join("Info.plist"), &app_plist(&name.to_string_lossy(), ID))?;
     let program = contents.join("MacOS").join(name);
     link_fresh(exe, &program)?;
-    let fw = frameworks.join(FRAMEWORK);
-    if std::fs::symlink_metadata(&fw).is_err() {
-        // CEF's own layout (packaging/cef/fetch) has it in Release/; the
-        // cef crate's download moves Release/'s contents up.
-        let release = cef_dir.join("Release").join(FRAMEWORK);
-        std::os::unix::fs::symlink(if release.exists() { release } else { cef_dir.join(FRAMEWORK) }, &fw)?;
-    }
+    // CEF's own layout (packaging/cef/fetch) has it in Release/; the cef
+    // crate's download moves Release/'s contents up.
+    let release = cef_dir.join("Release").join(FRAMEWORK);
+    framework_copy(&if release.exists() { release } else { cef_dir.join(FRAMEWORK) }, &frameworks.join(FRAMEWORK))?;
     let helper_bin = dir.join("cosmo-web-helper");
     for kind in HELPER_KINDS {
         let helper = format!("{HELPER}{kind}");
@@ -262,6 +259,40 @@ fn dev_bundle(exe: &Path, cef_dir: &Path) -> std::io::Result<PathBuf> {
         }
     }
     Ok(program)
+}
+
+/// The framework in the dev bundle: a copy of `from` (a clone on APFS: no
+/// time, no space), not a link. Chromium's sandbox lets a helper read only
+/// inside the app's bundle, and a link out of it ends in a folder it may
+/// not read. Made again when `from` changes (another CEF version);
+/// `.cef-source` beside it says where it came from.
+#[cfg(target_os = "macos")]
+fn framework_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn clonefile(src: *const std::ffi::c_char, dst: *const std::ffi::c_char, flags: u32) -> i32;
+    }
+    let mark = to.with_file_name(".cef-source");
+    let source = from.to_string_lossy();
+    let is_copy = std::fs::symlink_metadata(to).is_ok_and(|m| m.is_dir());
+    if is_copy && std::fs::read_to_string(&mark).is_ok_and(|s| s == source) {
+        return Ok(());
+    }
+    match std::fs::symlink_metadata(to) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(to)?,
+        Ok(_) => std::fs::remove_file(to)?,
+        Err(_) => {}
+    }
+    let (src, dst) = (std::ffi::CString::new(from.as_os_str().as_bytes())?, std::ffi::CString::new(to.as_os_str().as_bytes())?);
+    // SAFETY: two NUL-terminated paths; `clonefile` copies the whole tree.
+    if unsafe { clonefile(src.as_ptr(), dst.as_ptr(), 0) } != 0 {
+        // Not APFS (or across volumes): a plain copy, once.
+        let status = std::process::Command::new("/bin/cp").arg("-R").arg(from).arg(to).status()?;
+        if !status.success() {
+            return Err(std::io::Error::other(format!("could not copy {}", from.display())));
+        }
+    }
+    std::fs::write(mark, source.as_bytes())
 }
 
 /// `to` the same file as `from` (a hard link, else a copy) unless it is.
@@ -379,7 +410,7 @@ fn start_now() -> anyhow::Result<()> {
     let _ = std::fs::create_dir_all(&dir);
     let s = |p: &Path| CefString::from(p.to_string_lossy().as_ref());
     let mut settings = Settings {
-        no_sandbox: 1,
+        no_sandbox: i32::from(!sandbox::usable(&files)),
         external_message_pump: 1,
         multi_threaded_message_loop: 0,
         // The app's own arguments (a folder to open) are not Chromium's.
@@ -426,6 +457,141 @@ fn start_now() -> anyhow::Result<()> {
         std::thread::sleep(Duration::from_millis(2));
     }
     Ok(())
+}
+
+/// Chromium's sandbox: the pages' processes (renderers, GPU, network) run
+/// locked down, so a page that breaks into its renderer still cannot reach
+/// the user's files or programs.
+/// - macOS: each helper enters it before anything is loaded
+///   (`bin/cosmo-web-helper.rs`), from the framework's `libcef_sandbox.dylib`.
+/// - Linux: Chromium's namespace sandbox, where the system lets a program
+///   make user namespaces (Chromium stops the whole app when it finds no
+///   sandbox, so it is asked for only then). Ubuntu 23.10 and later allow
+///   them only to programs an AppArmor rule names.
+/// - Windows: Chromium's sandbox needs CEF's bootstrap program as the app's
+///   own executable; not yet, so it is off there.
+///
+/// `COSMO_WEB_NO_SANDBOX` turns it off (to tell a sandbox problem apart).
+mod sandbox {
+    use super::Files;
+
+    pub fn usable(files: &Files) -> bool {
+        if std::env::var_os("COSMO_WEB_NO_SANDBOX").is_some() {
+            eprintln!("cosmo: COSMO_WEB_NO_SANDBOX is set: web pages run without Chromium's sandbox");
+            return false;
+        }
+        let ok = here(files);
+        if !ok {
+            eprintln!("cosmo: web pages run without Chromium's sandbox: {}", why_not());
+        }
+        ok
+    }
+
+    #[cfg(target_os = "macos")]
+    fn here(files: &Files) -> bool {
+        files.framework.join("Libraries/libcef_sandbox.dylib").is_file()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn why_not() -> &'static str {
+        "the Chromium framework has no libcef_sandbox.dylib"
+    }
+
+    #[cfg(target_os = "linux")]
+    fn here(_: &Files) -> bool {
+        // SAFETY: plain id query.
+        if unsafe { libc::geteuid() } == 0 {
+            // Chromium refuses to run as root with its sandbox.
+            return false;
+        }
+        user_namespaces()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn why_not() -> &'static str {
+        // SAFETY: plain id query.
+        if unsafe { libc::geteuid() } == 0 {
+            "Cosmo runs as root"
+        } else {
+            "this system does not let programs make user namespaces (on Ubuntu 23.10 and later an AppArmor rule must allow it)"
+        }
+    }
+
+    /// Can this process start one in a new user namespace that maps its own
+    /// ids and makes one more inside? The check Chromium makes before it
+    /// picks its namespace sandbox (`Credentials::CanCreateProcessInNewUserNS`);
+    /// a child process tries, so this one is never changed.
+    #[cfg(target_os = "linux")]
+    pub(super) fn user_namespaces() -> bool {
+        // SAFETY: plain id queries.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        // Everything the child writes is made before the fork: after it the
+        // child calls only async-signal-safe system calls.
+        let uid_map = format!("{uid} {uid} 1\n");
+        let gid_map = format!("{gid} {gid} 1\n");
+        // SAFETY: the child (pid 0) makes only system calls and `_exit`s;
+        // the parent waits for it.
+        unsafe {
+            match libc::fork() {
+                -1 => false,
+                0 => {
+                    let ok = libc::unshare(libc::CLONE_NEWUSER) == 0
+                        && (write(c"/proc/self/setgroups", b"deny") || *libc::__errno_location() == libc::ENOENT)
+                        && write(c"/proc/self/gid_map", gid_map.as_bytes())
+                        && write(c"/proc/self/uid_map", uid_map.as_bytes())
+                        && libc::unshare(libc::CLONE_NEWUSER) == 0;
+                    libc::_exit(if ok { 0 } else { 1 })
+                }
+                pid => {
+                    let mut status = 0;
+                    loop {
+                        if libc::waitpid(pid, &mut status, 0) == pid {
+                            break libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0;
+                        }
+                        if *libc::__errno_location() != libc::EINTR {
+                            break false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Write `data` to the file at `path` (system calls only).
+    #[cfg(target_os = "linux")]
+    unsafe fn write(path: &std::ffi::CStr, data: &[u8]) -> bool {
+        // SAFETY: a NUL-terminated path and a buffer of `data.len()` bytes.
+        unsafe {
+            let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+            if fd < 0 {
+                return false;
+            }
+            let n = libc::write(fd, data.as_ptr().cast(), data.len());
+            libc::close(fd);
+            n == data.len() as isize
+        }
+    }
+
+    #[cfg(windows)]
+    fn here(_: &Files) -> bool {
+        false
+    }
+
+    #[cfg(windows)]
+    fn why_not() -> &'static str {
+        "Windows builds do not start through CEF's bootstrap program yet"
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    mod tests {
+        /// The check agrees with util-linux's `unshare` (a user namespace
+        /// with ids mapped, and one more inside it), where that is here.
+        #[test]
+        fn user_namespaces_are_found_as_unshare_finds_them() {
+            let Ok(out) = std::process::Command::new("unshare").args(["--user", "--map-root-user", "unshare", "--user", "true"]).output() else { return };
+            assert_eq!(super::user_namespaces(), out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
 }
 
 /// A build run from cargo's `target/` (cargo marks the folder with
