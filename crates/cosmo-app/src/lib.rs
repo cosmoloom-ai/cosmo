@@ -128,7 +128,7 @@ pub fn run() {
     if let Some(report) = std::env::var_os("COSMO_WEB_SELFTEST") {
         ui::web_selftest::run(report.into());
     }
-        // macOS/Linux launchers give a bare PATH: take the login shell's, so
+    // macOS/Linux launchers give a bare PATH: take the login shell's, so
     // agent CLIs (Homebrew, npm, nvm…) are found. Before any thread starts.
     cosmo_core::shells::import_login_shell_path();
     // Linux, COSMO_X11 set: the window goes through X11 (XWayland on a

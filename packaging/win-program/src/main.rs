@@ -489,7 +489,7 @@ mod resources {
 
     /// Every (type, name, language) of the given types in `file`.
     fn existing(file: &std::path::Path, types: &[u16]) -> Result<Vec<(u16, Name, u16)>, String> {
-        unsafe extern "system" fn each_name(module: HMODULE, kind: *const u16, name: *mut u16, found: isize) -> i32 {
+        unsafe extern "system" fn each_name(module: HMODULE, kind: *const u16, name: *const u16, found: isize) -> i32 {
             // SAFETY: `found` is the list passed below; `name` is a number
             // or a NUL-terminated string, valid during the call.
             unsafe {

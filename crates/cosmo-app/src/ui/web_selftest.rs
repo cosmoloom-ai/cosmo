@@ -227,7 +227,7 @@ mod processes {
 
     /// `all` (pid, parent pid, what else) narrowed to this process's
     /// descendants, in the order found.
-    fn below<T>(all: Vec<(u32, u32, T)>) -> Vec<(u32, T)> {
+    fn below<T>(all: Vec<(u32, u32, T)>) -> Vec<(u32, u32, T)> {
         let mut pids = vec![std::process::id()];
         let mut rest = all;
         let mut found = Vec::new();
@@ -236,9 +236,9 @@ mod processes {
             let parent = pids[i];
             let (children, others): (Vec<_>, Vec<_>) = rest.into_iter().partition(|(_, ppid, _)| *ppid == parent);
             rest = others;
-            for (pid, _, t) in children {
+            for (pid, ppid, t) in children {
                 pids.push(pid);
-                found.push((pid, t));
+                found.push((pid, ppid, t));
             }
             i += 1;
         }
@@ -247,7 +247,10 @@ mod processes {
 
     /// The processes below this one (Linux: from `/proc`). A page's is in
     /// a PID namespace of its own (two ids: ours, its own) under a seccomp
-    /// filter (mode 2).
+    /// filter (mode 2). Page processes are forked from Chromium's zygote
+    /// and keep its command line (`--type=zygote`): a zygote process with
+    /// none below it is one, unless it comes from the zygote kept out of
+    /// the sandbox (`--no-zygote-sandbox`, for the GPU and utilities).
     #[cfg(target_os = "linux")]
     pub fn list() -> Vec<Found> {
         let mut all = Vec::new();
@@ -259,11 +262,21 @@ mod processes {
             let args = std::fs::read(e.path().join("cmdline")).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
             all.push((pid, ppid, (field("NSpid:"), field("Seccomp:"), args)));
         }
-        below(all)
+        let found = below(all);
+        let parents: std::collections::HashSet<u32> = found.iter().map(|(_, ppid, _)| *ppid).collect();
+        found
             .into_iter()
-            .map(|(pid, (nspid, seccomp, args))| {
+            .map(|(pid, _, (nspid, seccomp, args))| {
                 let own_ns = nspid.split_whitespace().count() > 1;
-                Found { pid, kind: kind_of(&args), sandbox: format!("pid namespace {}, seccomp mode {seccomp}", if own_ns { "own" } else { "shared" }), sandboxed: own_ns && seccomp == "2" }
+                let mut kind = kind_of(&args);
+                let mut how = String::new();
+                if kind == "zygote" && args.contains("--no-zygote-sandbox") {
+                    how = "unsandboxed zygote's, ".into();
+                } else if kind == "zygote" && !parents.contains(&pid) {
+                    kind = "renderer".into();
+                    how = "forked from the zygote, ".into();
+                }
+                Found { pid, kind, sandbox: format!("{how}pid namespace {}, seccomp mode {seccomp}", if own_ns { "own" } else { "shared" }), sandboxed: own_ns && seccomp == "2" }
             })
             .collect()
     }
@@ -285,7 +298,7 @@ mod processes {
             .collect();
         below(all)
             .into_iter()
-            .map(|(pid, args)| {
+            .map(|(pid, _, args)| {
                 let seatbelt = args.contains("--seatbelt-client=");
                 Found { pid, kind: kind_of(&args), sandbox: if seatbelt { "seatbelt client".into() } else { "no seatbelt".into() }, sandboxed: seatbelt }
             })
@@ -351,7 +364,7 @@ mod processes {
         };
         below(all)
             .into_iter()
-            .map(|(pid, exe)| {
+            .map(|(pid, _, exe)| {
                 let (sandbox, sandboxed) = match integrity(pid) {
                     Ok(rid) => {
                         let name = match rid {
