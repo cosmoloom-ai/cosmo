@@ -160,12 +160,31 @@ pub fn includes(f: &Formatter, root: &Path, rel: &str) -> bool {
 }
 
 /// Run the formatter on `text`; `Ok(None)` when it does not cover the file.
+///
+/// The formatter must read the text on stdin and print the result. One that
+/// rewrites the file `${file}` names instead (`rustfmt ${file}`,
+/// `black ${file}`) prints nothing, and saving that would empty the file, so
+/// its result is refused: no output for text that is not blank, or a file on
+/// disk that changed while it ran (the file is put back as it was).
 pub fn format(f: &Formatter, root: &Path, rel: &str, text: &str) -> Result<Option<String>> {
     if !includes(f, root, rel) {
         return Ok(None);
     }
-    let argv = formatter_argv(&f.command, &root.join(rel), rel)?;
-    let out = crate::process::run_with_stdin(&argv[0], &argv[1..], root, &[], text, Duration::from_secs(15))?;
+    let path = root.join(rel);
+    let argv = formatter_argv(&f.command, &path, rel)?;
+    let before = std::fs::read(&path).ok();
+    let out = crate::process::run_with_stdin(&argv[0], &argv[1..], root, &[], text, Duration::from_secs(15));
+    if std::fs::read(&path).ok() != before {
+        // In place (not a new file): the file keeps its permissions.
+        if let Some(b) = &before {
+            let _ = std::fs::write(&path, b);
+        }
+        bail!(crate::i18n::t("editor.formatter_write"));
+    }
+    let out = out?;
+    if out.trim().is_empty() && !text.trim().is_empty() {
+        bail!(crate::i18n::t("editor.formatter_write"));
+    }
     Ok(Some(out))
 }
 
@@ -232,6 +251,24 @@ mod tests {
         assert!(!includes(&f, &root, "src/a.rs"));
         let f = Formatter { command: "x".into(), include: vec!["**/*.rs".into()] };
         assert!(includes(&f, &root, "src/a.rs"));
+    }
+
+    /// A formatter that prints nothing, or rewrites the file itself, never
+    /// hands back text that would empty the file.
+    #[cfg(unix)]
+    #[test]
+    fn formatter_output_is_guarded() {
+        let root = std::env::temp_dir().join(format!("cosmo-fmt-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.md"), "on disk\n").unwrap();
+        let run = |command: &str| format(&Formatter { command: command.into(), include: vec![] }, &root, "a.md", "typed\n");
+        assert_eq!(run("cat").unwrap().as_deref(), Some("typed\n"));
+        assert!(run("sh -c 'cat > /dev/null'").is_err(), "no output");
+        assert!(run("sh -c 'cat > /dev/null; printf formatted > \"$1\"' sh ${file}").is_err(), "rewrote the file");
+        assert_eq!(std::fs::read_to_string(root.join("a.md")).unwrap(), "on disk\n", "put back");
+        assert_eq!(format(&Formatter { command: "sh -c 'cat > /dev/null'".into(), include: vec![] }, &root, "a.md", " \n").unwrap().as_deref(), Some(""));
+        assert_eq!(run("sh -c 'cat > /dev/null; printf x'").unwrap().as_deref(), Some("x"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

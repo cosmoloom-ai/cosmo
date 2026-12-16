@@ -178,7 +178,12 @@ fn duration(secs: i64) -> String {
 
 impl AgentsPlace {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
-        let sub = cx.observe(&state, |this, _, cx| {
+        // Drawn again only while it is on screen (a page of the main window,
+        // or the board's own window): elsewhere nothing reads it.
+        let sub = cx.observe(&state, |this, state, cx| {
+            if this.fixed.is_none() && !matches!(state.read(cx).place, Place::Hub(_)) {
+                return;
+            }
             this.reload_crews(cx);
             cx.notify();
         });
@@ -415,10 +420,11 @@ impl Render for AgentsPlace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let tab = self.tab(cx);
         self.tab_view(tab, window, cx);
-        let runs = self.state.read(cx).runs.clone();
+        // Read in place, not copied: every session's info, on every draw.
+        let runs = &self.state.read(cx).runs;
         let mut sessions = Sessions::default();
         if tab == HubTab::Sessions {
-            for r in &runs {
+            for r in runs {
                 if r.state.is_live() {
                     sessions.live.push(Self::session_row(r));
                 } else {
@@ -426,11 +432,12 @@ impl Render for AgentsPlace {
                 }
             }
         }
+        let (n_runs, n_live) = (runs.len(), runs.iter().filter(|r| r.state.is_live()).count());
         let props = Props {
             tab: tab_key(tab),
             fixed: self.fixed.is_some(),
-            n_runs: runs.len(),
-            n_live: self.state.read(cx).runs.iter().filter(|r| r.state.is_live()).count(),
+            n_runs,
+            n_live,
             broadcast: if sessions.live.is_empty() { Broadcast::default() } else { self.broadcast_props(cx) },
             sessions,
             crews: self.crew_rows(),

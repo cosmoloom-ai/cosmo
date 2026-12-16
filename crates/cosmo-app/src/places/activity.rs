@@ -37,6 +37,9 @@ pub struct ActivityView {
     filter: Filter,
     /// What `entries` were collected from (sessions, states, chat revisions).
     key: Option<u64>,
+    /// What the rows read of the sessions and the clock when last drawn
+    /// (see [`shown_key`]); `None` while the page is not shown.
+    shown_key: Option<u64>,
     loading: bool,
     _sub: Subscription,
 }
@@ -94,6 +97,17 @@ struct OpenArg {
     run: String,
 }
 
+/// Moves when what the page shows of the sessions (titles, states, the
+/// agents) changed, and every 15 s for the rows' times ("5m ago").
+fn shown_key(s: &AppState) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for r in &s.runs {
+        (&r.id, &r.title, r.agent, natives::status_key(Status::of_run(r))).hash(&mut h);
+    }
+    (cosmo_core::model::now() / 15).hash(&mut h);
+    h.finish()
+}
+
 /// Moves whenever a session, its state or its chat changed.
 fn sources_key(s: &AppState) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -105,11 +119,19 @@ fn sources_key(s: &AppState) -> u64 {
 
 impl ActivityView {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
+        // The topic is built again on every notify (up to `activity::MAX`
+        // rows): only when the page is shown and what it shows moved.
         let sub = cx.observe(&state, |this, state, cx| {
-            if state.read(cx).place == Place::Hub(HubTab::Activity) {
-                this.reload(cx);
+            if state.read(cx).place != Place::Hub(HubTab::Activity) {
+                this.shown_key = None;
+                return;
             }
-            cx.notify();
+            this.reload(cx);
+            let key = shown_key(state.read(cx));
+            if this.shown_key != Some(key) {
+                this.shown_key = Some(key);
+                cx.notify();
+            }
         });
         natives::ensure(cx);
         let weak = cx.weak_entity();
@@ -121,7 +143,7 @@ impl ActivityView {
                 bridge::watch(cx, "activity", &this);
             }
         });
-        let mut this = Self { state, entries: vec![], shown: vec![], filter: Filter::All, key: None, loading: false, _sub: sub };
+        let mut this = Self { state, entries: vec![], shown: vec![], filter: Filter::All, key: None, shown_key: None, loading: false, _sub: sub };
         this.reload(cx);
         this
     }

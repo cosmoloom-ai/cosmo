@@ -203,7 +203,9 @@ impl Orchestrator {
         if let Some(t) = h.term() {
             t.kill();
         }
-        if let Some(f) = &h.follower {
+        // Taken, not only finished: left in place, its last position (the
+        // old account's file) would be copied back over the new source.
+        if let Some(f) = h.follower.take() {
             f.finish();
         }
         h.info.state = RunState::Stopped;
@@ -361,34 +363,26 @@ impl Orchestrator {
     }
 
     /// "Rewind to here": the conversation goes back to before the
-    /// prompt at chat item `at` (Claude resumes a copy cut there), the
-    /// prompt's text is returned for the composer, and with `files` the
-    /// workspace files go back to the snapshot taken before it.
-    pub fn rewind(&mut self, id: &str, at: usize, files: bool) -> anyhow::Result<String> {
+    /// prompt at chat item `at` (Claude resumes a copy cut there) and the
+    /// prompt's text is returned for the composer. With `files` the
+    /// workspace files go back to the snapshot taken before it: that is
+    /// returned as a job to run off the UI thread ([`checkpoints::Restore`]),
+    /// its outcome shown with [`Orchestrator::note`].
+    pub fn rewind(&mut self, id: &str, at: usize, files: bool) -> anyhow::Result<(String, Option<checkpoints::Restore>)> {
         let check = self.rewind_check(id, at)?;
         let ix = self.ix(id).ok_or_else(|| anyhow::anyhow!("no such session"))?;
         if files {
             if !check.files {
                 anyhow::bail!(crate::i18n::t("rewind.no_snapshot"));
             }
-            let cwd = self.runs[ix].info.cwd.clone();
-            let busy = self.runs.iter().any(|o| o.info.id != id && o.info.state.is_live() && o.info.state != RunState::Idle && git::inside(&o.info.cwd, &cwd));
-            if busy {
-                anyhow::bail!(crate::i18n::t("rewind.others_working"));
+            let others = self.others_in_repository(ix);
+            if !others.is_empty() {
+                return Err(checkpoints::InUse(others).into());
             }
         }
         let (text, seq, next) = self.cut_conversation(ix, at)?;
         let h = &mut self.runs[ix];
-        if files {
-            let cwd = h.info.cwd.clone();
-            let note = match checkpoints::restore(&cwd, &checkpoints::ref_name(id, seq)) {
-                Ok(n) => ChatItem::Status { text: crate::i18n::tf("rewind.files_done", &[("n", &n.to_string())]) },
-                Err(e) => ChatItem::Error { text: crate::i18n::tf("rewind.files_failed", &[("error", &format!("{e:#}"))]) },
-            };
-            if let Ok(mut c) = h.chat.lock() {
-                c.push(note);
-            }
-        }
+        let restore = files.then(|| checkpoints::Restore::new(&h.info.cwd, id, seq));
         // The agent comes back idle on the cut conversation (no turn spent).
         let plain = h.spec.plain;
         match next {
@@ -398,7 +392,30 @@ impl Orchestrator {
         }
         self.ws.events.bump(Domain::Chat);
         self.ws.events.bump(Domain::Runs);
-        Ok(text)
+        Ok((text, restore))
+    }
+
+    /// The titles of the other open sessions (idle ones too) in the
+    /// repository of session `ix`, or around it. A file rewind restores
+    /// the whole repository, not only the session's folder: their edits
+    /// since the message would be undone with it.
+    fn others_in_repository(&self, ix: usize) -> Vec<String> {
+        let h = &self.runs[ix];
+        let top = checkpoints::top_of(&h.info.cwd);
+        self.runs
+            .iter()
+            .filter(|o| o.info.id != h.info.id && o.info.state.is_live() && (git::inside(&o.info.cwd, &top) || git::inside(&top, &o.info.cwd)))
+            .map(|o| o.info.title.clone())
+            .collect()
+    }
+
+    /// Add Cosmo's own note (a status or an error) to a session's chat:
+    /// how a rewind's file restore went ([`Orchestrator::rewind`]).
+    pub fn note(&mut self, id: &str, item: ChatItem) {
+        if let Some(Ok(mut c)) = self.handle(id).map(|h| h.chat.lock()) {
+            c.push(item);
+        }
+        self.ws.events.bump(Domain::Chat);
     }
 
     /// The conversation part of a rewind: the agent stops, the session
@@ -432,7 +449,9 @@ impl Orchestrator {
         if let Some(t) = h.term() {
             t.kill();
         }
-        if let Some(f) = &h.follower {
+        // Taken, not only finished: left in place, its last position (the
+        // uncut transcript) would be copied back over the cut copy.
+        if let Some(f) = h.follower.take() {
             f.finish();
         }
         if h.info.state.is_live() {
@@ -590,11 +609,59 @@ mod tests {
         assert_eq!(items, 3, "two items before the prompt and the note");
         // The kept prompt still rewinds (its key follows the copy); to the
         // first prompt there is no conversation left.
+        // The reader of the uncut transcript is let go with it: its last
+        // position never comes back over the cut session's.
+        o.runs[ix].follower = Some(Follower::start(Box::new(Uncut), o.runs[ix].chat.clone()));
         let (text, _, none) = o.cut_conversation(ix, 0).unwrap_or_else(|e| panic!("{e}"));
         assert_eq!(text, "fix the bug");
         assert!(none.is_none());
         assert!(o.runs[ix].info.session.is_none());
+        o.follow_sessions();
+        assert!(o.runs[ix].follower.is_none());
+        assert_eq!(o.runs[ix].source, (None, 0));
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A reader still on the transcript from before a rewind.
+    struct Uncut;
+
+    impl SourceReader for Uncut {
+        fn poll(&mut self) -> (Vec<session::ChatOp>, Vec<Signal>) {
+            (vec![], vec![])
+        }
+
+        fn position(&self) -> (Option<PathBuf>, u64) {
+            (Some(PathBuf::from("s0.jsonl")), 99)
+        }
+    }
+
+    /// Files are rewound for the whole repository: any other open session
+    /// in it (idle too), or around it, holds the rewind back; stopped
+    /// ones and other repositories do not.
+    #[test]
+    fn file_rewind_waits_for_other_sessions_in_the_repository() {
+        let (mut o, id, root) = claude_session(LINES);
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let ix = o.ix(&id).unwrap();
+        o.runs[ix].info.cwd = root.join("app");
+        std::fs::create_dir_all(root.join("app")).unwrap();
+        let mut other = |cwd: PathBuf, state: RunState, title: &str| {
+            std::fs::create_dir_all(&cwd).unwrap();
+            let mut info = RunInfo::test(&new_id("run"), state, false);
+            info.cwd = cwd;
+            info.title = title.into();
+            o.runs.push(Handle::new(info, RunSpec::default(), Chat::new()));
+        };
+        other(root.join("docs"), RunState::Idle, "Docs");
+        other(root.join("lib"), RunState::Stopped, "Done");
+        let elsewhere = std::env::temp_dir().join(new_id("elsewhere"));
+        other(elsewhere.clone(), RunState::Working, "Elsewhere");
+        other(root.parent().unwrap().to_path_buf(), RunState::Working, "Around");
+        assert_eq!(o.others_in_repository(ix), ["Docs", "Around"]);
+        let e = anyhow::Error::from(checkpoints::InUse(o.others_in_repository(ix)));
+        assert!(e.downcast_ref::<checkpoints::InUse>().is_some(), "the app names them in its own words");
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&elsewhere);
     }
 
     #[test]

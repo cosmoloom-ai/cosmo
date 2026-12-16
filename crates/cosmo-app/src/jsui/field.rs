@@ -277,7 +277,7 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
     let id = SharedString::from(format!("jsui-field-{sid}-{key}"));
     let state = window.use_keyed_state(id, cx, |window, cx| Field::new(p, sid, key.clone(), window, cx));
     let (rev, focus) = (prop(p, "rev"), prop(p, "focus"));
-    let (value, placeholder, masked) = (text(p, "value"), text(p, "placeholder"), flag(p, "masked"));
+    let (placeholder, masked) = (text(p, "placeholder"), flag(p, "masked"));
     #[cfg(test)]
     tests::note(&key, &state);
     let share = text(p, "share");
@@ -286,11 +286,13 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
     }
     let send = flag(p, "send");
     let (edit, set, refocus, relabel, remask) = state.update(cx, |f, _| {
-        let set = f.rev != rev;
+        // The text is read only when it is to be set: `value` may be a whole
+        // document (a note's body), copied for nothing on every frame.
+        let set = (f.rev != rev).then(|| text(p, "value"));
         let refocus = f.focus != focus;
         let relabel = f.placeholder != placeholder;
         let remask = f.masked != masked;
-        if set {
+        if let Some(value) = &set {
             // The script knows the text it sets.
             f.last = value.clone();
         }
@@ -300,7 +302,7 @@ pub(super) fn field(p: &HostValue, window: &mut Window, cx: &mut App) -> AnyElem
         f.masked = masked;
         (f.edit.clone(), set, refocus, relabel, remask)
     });
-    if set {
+    if let Some(value) = set {
         let edit = edit.clone();
         window.defer(cx, move |window, cx| edit.set_value(value, window, cx));
     }

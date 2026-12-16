@@ -78,8 +78,23 @@ impl Palette {
     }
 }
 
+/// `s` as XML text: escaped, and without the control characters XML does
+/// not allow (a label pasted from a terminal), which would make the whole
+/// document unreadable.
 fn esc(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    let mut out = String::with_capacity(s.len());
+    for ch in s.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\t' | '\n' | '\r' => out.push(ch),
+            c if (c as u32) < 0x20 || c == '\u{FFFE}' || c == '\u{FFFF}' => {}
+            c => out.push(c),
+        }
+    }
+    out
 }
 
 fn color(p: &Palette, paint: Paint) -> String {
@@ -213,8 +228,8 @@ fn nest(markup: &str, r: &Rect) -> String {
     let head = &s[4..end];
     // drop the root's own size and position, keep everything else (viewBox, fill …)
     let mut attrs = String::new();
-    let re = regex::Regex::new(r#"([\w:-]+)\s*=\s*("[^"]*"|'[^']*')"#).expect("attr regex");
-    for c in re.captures_iter(head) {
+    static ATTR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r#"([\w:-]+)\s*=\s*("[^"]*"|'[^']*')"#).expect("attr regex"));
+    for c in ATTR.captures_iter(head) {
         let k = &c[1];
         if matches!(k, "x" | "y" | "width" | "height" | "class" | "style") {
             continue;

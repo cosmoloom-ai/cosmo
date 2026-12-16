@@ -83,13 +83,40 @@ impl Drop for Listener {
     }
 }
 
+/// Most connections served at once; one more is closed as it comes. A
+/// client that opens connection after connection (or many that hang) gets
+/// no more threads than this.
+const MAX_CONNECTIONS: usize = 64;
+
 /// Listen on `endpoint`; `handler` runs on a thread of its own for every
-/// connection.
+/// connection (up to [`MAX_CONNECTIONS`] at a time).
 pub fn serve(endpoint: &str, handler: impl Fn(Stream) + Send + Sync + 'static) -> io::Result<Listener> {
+    use std::sync::atomic::AtomicUsize;
+    /// Gives a connection's place back however its handler ends.
+    struct Leave(Arc<AtomicUsize>);
+    impl Drop for Leave {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
     let stop = Arc::new(AtomicBool::new(false));
-    let handler = Arc::new(handler);
+    let live = Arc::new(AtomicUsize::new(0));
+    let handler = Arc::new(move |s: Stream| {
+        let _leave = Leave(live.clone());
+        if live.fetch_add(1, Ordering::SeqCst) < MAX_CONNECTIONS {
+            handler(s);
+        }
+    });
     imp::serve(endpoint, stop.clone(), handler)?;
     Ok(Listener { endpoint: endpoint.to_string(), stop })
+}
+
+/// Run a connection's handler on a thread of its own; when the system has
+/// no thread to give, the connection is closed instead (the accept loop
+/// goes on).
+fn spawn_handler(handler: &Arc<dyn Fn(Stream) + Send + Sync>, conn: Stream) {
+    let h = handler.clone();
+    let _ = std::thread::Builder::new().name("cosmo-control-conn".into()).spawn(move || h(conn));
 }
 
 /// Open a connection to `endpoint`.
@@ -146,8 +173,7 @@ mod imp {
                     break;
                 }
                 if let Ok(conn) = conn {
-                    let h = handler.clone();
-                    std::thread::spawn(move || h(conn));
+                    spawn_handler(&handler, conn);
                 }
             }
         })?;
@@ -211,8 +237,7 @@ mod imp {
                 }
                 // SAFETY: the File owns the connected handle from here.
                 let file = unsafe { std::fs::File::from_raw_handle(h as RawHandle) };
-                let hd = handler.clone();
-                std::thread::spawn(move || hd(file));
+                spawn_handler(&handler, file);
             }
         })?;
         Ok(())
@@ -240,24 +265,62 @@ mod imp {
 use crate::control::{ErrorBody, Request, Response};
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::Mutex;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
 use std::time::Duration;
 
-/// Set when a request arrived on the socket: the app answers at once
-/// instead of at its next quarter-second poll.
-static WAKE: AtomicBool = AtomicBool::new(false);
+/// Called (on the connection's thread) when a request arrived on the
+/// socket: the app answers at once instead of at its next quarter-second
+/// poll, and needs no faster timer to notice.
+static WAKER: Mutex<Option<Box<dyn Fn() + Send>>> = Mutex::new(None);
 
-/// Did a socket request arrive since the last call?
-pub fn take_wake() -> bool {
-    WAKE.swap(false, Ordering::SeqCst)
+/// What to call when a socket request arrives (the app wakes its poll);
+/// replaces the one set before.
+pub fn set_waker(wake: impl Fn() + Send + 'static) {
+    *WAKER.lock().unwrap_or_else(|e| e.into_inner()) = Some(Box::new(wake));
 }
+
+fn wake() {
+    if let Some(w) = WAKER.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        w();
+    }
+}
+
+/// How request ids given to the app begin: `sock-<connection>-<n>`.
+const ID_PREFIX: &str = "sock-";
+
+/// Connections numbered across every [`Side`] of the process, so request
+/// ids never repeat (cancellations are process-wide).
+static CONNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Socket requests whose client went away after the app took them, for
+/// the app to drop their waits ([`take_cancelled`]).
+static CANCELLED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The requests (ids the app got) whose socket client went away before
+/// their answer; each is given once. The app drops the waits it parked
+/// for them instead of working them out until their deadline.
+pub fn take_cancelled() -> Vec<String> {
+    std::mem::take(&mut *CANCELLED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// A new connection's first request comes within this, or it is closed.
+const FIRST_REQUEST_WITHIN: Duration = Duration::from_secs(10);
+/// An answer or an event is written within this, or the connection is
+/// closed (a client that stopped reading).
+const WRITE_WITHIN: Duration = Duration::from_secs(10);
+/// The longest request line read; a longer one closes the connection.
+const MAX_LINE: u64 = 8 << 20;
+/// Events a subscriber may fall behind by; one further behind is dropped.
+const BACKLOG: usize = 256;
 
 /// An `events.subscribe` connection: its subscriptions and where its events go.
 struct Sub {
+    /// The connection's number: it removes its subscription as it ends.
+    conn: u64,
     filters: Vec<Value>,
-    tx: Sender<Value>,
+    tx: SyncSender<Value>,
 }
 
 /// A request the app has not answered yet.
@@ -277,7 +340,6 @@ struct Hub {
     waiting: Mutex<HashMap<String, Waiter>>,
     subs: Mutex<Vec<Sub>>,
     stop: AtomicBool,
-    conns: std::sync::atomic::AtomicU64,
 }
 
 /// The socket half of the app's control server.
@@ -303,9 +365,10 @@ impl Side {
         self.hub.queue.lock().map(|mut q| std::mem::take(&mut *q)).unwrap_or_default()
     }
 
-    /// Answer a socket request; false when `resp` is not one.
+    /// Answer a socket request; false when `resp` is not one. The answer to
+    /// a request whose client went away goes nowhere (still true).
     pub fn respond(&self, resp: &Response) -> bool {
-        let Some(w) = self.hub.waiting.lock().ok().and_then(|mut w| w.remove(&resp.id)) else { return false };
+        let Some(w) = self.hub.waiting.lock().ok().and_then(|mut w| w.remove(&resp.id)) else { return resp.id.starts_with(ID_PREFIX) };
         if let Some(sub) = w.sub.filter(|_| resp.error.is_none())
             && let Ok(mut subs) = self.hub.subs.lock()
         {
@@ -318,9 +381,11 @@ impl Side {
     }
 
     /// Push an event (`{event, data}`) to every subscriber that asked for it.
+    /// A subscriber that went, or is [`BACKLOG`] events behind (not
+    /// reading), is dropped; its connection then closes.
     pub fn emit(&self, event: &Value) {
         if let Ok(mut subs) = self.hub.subs.lock() {
-            subs.retain(|s| !matches_any(&s.filters, event) || s.tx.send(event.clone()).is_ok());
+            subs.retain(|s| !matches_any(&s.filters, event) || s.tx.try_send(event.clone()).is_ok());
         }
     }
 
@@ -354,22 +419,93 @@ fn write_line(w: &mut Stream, v: &impl serde::Serialize) -> bool {
     w.write_all(text.as_bytes()).and_then(|_| w.flush()).is_ok()
 }
 
-/// One client: requests one per line, each answered before the next is
-/// read; after a successful `events.subscribe` only events go out.
+/// Whether the client at the other end of `s` is still there, asked
+/// without waiting (nothing else tells a thread that waits for the app).
+/// With `drain`, what the client sent meanwhile is read and thrown away (a
+/// subscription reads nothing more); without, it stays for the next read.
+#[cfg(unix)]
+fn still_there(s: &Stream, drain: bool) -> bool {
+    use std::os::fd::AsRawFd;
+    let mut buf = [0u8; 4096];
+    let (len, flags) = if drain { (buf.len(), libc::MSG_DONTWAIT) } else { (1, libc::MSG_DONTWAIT | libc::MSG_PEEK) };
+    // A client that keeps sending is there; a few reads tell.
+    for _ in 0..16 {
+        // SAFETY: a connected socket we own and a buffer at least `len` long.
+        let n = unsafe { libc::recv(s.as_raw_fd(), buf.as_mut_ptr().cast(), len, flags) };
+        match n {
+            // Closed by the client.
+            0 => return false,
+            n if n > 0 && drain => continue,
+            n if n > 0 => return true,
+            _ => {
+                let e = io::Error::last_os_error();
+                return matches!(e.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted);
+            }
+        }
+    }
+    true
+}
+
+#[cfg(windows)]
+fn still_there(s: &Stream, drain: bool) -> bool {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+    let mut avail = 0u32;
+    // SAFETY: a pipe handle we own; only the count of waiting bytes is asked for.
+    let ok = unsafe { PeekNamedPipe(s.as_raw_handle() as _, std::ptr::null_mut(), 0, std::ptr::null_mut(), &mut avail, std::ptr::null_mut()) } != 0;
+    if !ok {
+        // The client closed its end.
+        return false;
+    }
+    if drain && avail > 0 {
+        // Exactly what is waiting: the read does not block.
+        let mut buf = vec![0u8; avail.min(64 * 1024) as usize];
+        let _ = (&*s).read(&mut buf);
+    }
+    true
+}
+
+/// One client (one connection): its requests are served, then any
+/// subscription it made goes with it, so the app stops working out events
+/// for nobody.
 fn connection(s: Stream, hub: &Arc<Hub>) {
+    let conn = CONNS.fetch_add(1, Ordering::SeqCst);
+    serve_client(s, hub, conn);
+    if let Ok(mut subs) = hub.subs.lock() {
+        subs.retain(|s| s.conn != conn);
+    }
+}
+
+/// Requests one per line, each answered before the next is read; after a
+/// successful `events.subscribe` only events go out.
+fn serve_client(s: Stream, hub: &Hub, conn: u64) {
+    // Pipes have no time limits on Windows.
+    #[cfg(unix)]
+    {
+        let _ = s.set_read_timeout(Some(FIRST_REQUEST_WITHIN));
+        let _ = s.set_write_timeout(Some(WRITE_WITHIN));
+    }
     let Ok(read) = try_clone(&s) else { return };
     let mut reader = BufReader::new(read);
     let mut w = s;
-    let conn = hub.conns.fetch_add(1, Ordering::SeqCst);
     let mut n = 0u64;
     loop {
         let mut line = String::new();
-        match reader.read_line(&mut line) {
+        match (&mut reader).take(MAX_LINE).read_line(&mut line) {
             Ok(0) | Err(_) => return,
             Ok(_) => {}
         }
+        if line.len() as u64 >= MAX_LINE && !line.ends_with('\n') {
+            let _ = write_line(&mut w, &Response::err("", "invalid_request", format!("a request is at most {} MiB", MAX_LINE >> 20)));
+            return;
+        }
         if line.trim().is_empty() {
             continue;
+        }
+        // It asked something: it may now take its time between requests.
+        #[cfg(unix)]
+        if n == 0 {
+            let _ = w.set_read_timeout(None);
         }
         let v: Value = match serde_json::from_str(&line) {
             Ok(v) => v,
@@ -389,31 +525,33 @@ fn connection(s: Stream, hub: &Arc<Hub>) {
             continue;
         };
         n += 1;
-        let id = format!("sock-{conn}-{n}");
+        let id = format!("{ID_PREFIX}{conn}-{n}");
         let params = if v["params"].is_null() { json!({}) } else { v["params"].clone() };
         let (tx, rx) = channel();
-        let (etx, erx) = channel();
-        let sub = (method == "events.subscribe").then(|| Sub { filters: params["subscriptions"].as_array().cloned().unwrap_or_default(), tx: etx });
+        let (sub, events) = if method == "events.subscribe" {
+            let (etx, erx) = sync_channel(BACKLOG);
+            (Some(Sub { conn, filters: params["subscriptions"].as_array().cloned().unwrap_or_default(), tx: etx }), Some(erx))
+        } else {
+            (None, None)
+        };
         if let Ok(mut wt) = hub.waiting.lock() {
             wt.insert(id.clone(), Waiter { client_id, tx, sub });
         }
         let workspace = v["workspace"].as_str().map(std::path::PathBuf::from);
         if let Ok(mut q) = hub.queue.lock() {
-            q.push(Request { id: id.clone(), method: method.clone(), params: params.clone(), workspace });
+            q.push(Request { id: id.clone(), method, params, workspace });
         }
-        WAKE.store(true, Ordering::SeqCst);
-        let Some(resp) = recv(&rx, hub) else {
-            if let Ok(mut wt) = hub.waiting.lock() {
-                wt.remove(&id);
-            }
+        wake();
+        let Some(resp) = recv(&rx, hub, || still_there(&w, false)) else {
+            give_up(hub, &id);
             return;
         };
         let ok = resp.error.is_none();
         if !write_line(&mut w, &resp) {
             return;
         }
-        if method == "events.subscribe" && ok {
-            while let Some(ev) = recv(&erx, hub) {
+        if let Some(erx) = events.filter(|_| ok) {
+            while let Some(ev) = recv(&erx, hub, || still_there(&w, true)) {
                 if !write_line(&mut w, &ev) {
                     return;
                 }
@@ -423,12 +561,35 @@ fn connection(s: Stream, hub: &Arc<Hub>) {
     }
 }
 
-/// The next message, or `None` once the app stopped or the sender went.
-fn recv<T>(rx: &Receiver<T>, hub: &Hub) -> Option<T> {
+/// A request whose client went away (or whose app stopped) before the
+/// answer: forgotten here; still queued, it never reaches the app; taken
+/// already, the app hears of it ([`take_cancelled`]).
+fn give_up(hub: &Hub, id: &str) {
+    if let Ok(mut wt) = hub.waiting.lock() {
+        wt.remove(id);
+    }
+    let queued = hub.queue.lock().is_ok_and(|mut q| {
+        let before = q.len();
+        q.retain(|r| r.id != id);
+        q.len() < before
+    });
+    if !queued {
+        let mut gone = CANCELLED.lock().unwrap_or_else(|e| e.into_inner());
+        // Read every poll; a bound for an app that stopped reading.
+        if gone.len() >= 4096 {
+            gone.drain(..1024);
+        }
+        gone.push(id.to_string());
+    }
+}
+
+/// The next message; `None` once the app stopped, the sender went, or
+/// `here` (asked every half second while nothing comes) says the client left.
+fn recv<T>(rx: &Receiver<T>, hub: &Hub, mut here: impl FnMut() -> bool) -> Option<T> {
     loop {
         match rx.recv_timeout(Duration::from_millis(500)) {
             Ok(v) => return Some(v),
-            Err(RecvTimeoutError::Timeout) if !hub.stop.load(Ordering::SeqCst) => continue,
+            Err(RecvTimeoutError::Timeout) if !hub.stop.load(Ordering::SeqCst) && here() => continue,
             Err(_) => return None,
         }
     }
@@ -462,7 +623,12 @@ pub fn call(endpoint: &str, req: &Request, timeout: Duration) -> Result<Response
         Ok(Ok(line)) if !line.trim().is_empty() => serde_json::from_str(&line).map_err(|e| CallFailure::Io(io::Error::other(e))),
         Ok(Ok(_)) => Err(CallFailure::Io(io::Error::new(io::ErrorKind::UnexpectedEof, "the app closed the connection"))),
         Ok(Err(e)) => Err(CallFailure::Io(e)),
-        Err(_) => Err(CallFailure::Timeout),
+        Err(_) => {
+            // Closed, so the app stops waiting on it too (and the read ends).
+            #[cfg(unix)]
+            let _ = w.shutdown(std::net::Shutdown::Both);
+            Err(CallFailure::Timeout)
+        }
     }
 }
 
@@ -558,6 +724,9 @@ mod tests {
         let app = side.clone();
         let stop = Arc::new(AtomicBool::new(false));
         let st = stop.clone();
+        let woken = Arc::new(AtomicBool::new(false));
+        let w = woken.clone();
+        set_waker(move || w.store(true, Ordering::SeqCst));
         // The "app": answers pings, acknowledges subscriptions.
         let t = std::thread::spawn(move || {
             while !st.load(Ordering::SeqCst) {
@@ -579,7 +748,7 @@ mod tests {
         assert_eq!(resp.result.unwrap()["pong"], true);
         let resp = call(&ep, &req("nope"), Duration::from_secs(5)).ok().unwrap();
         assert_eq!(resp.error.unwrap().code, "unknown_method");
-        assert!(take_wake());
+        assert!(woken.load(Ordering::SeqCst), "a request wakes the app");
         let (tx, rx) = channel();
         let ep2 = ep.clone();
         std::thread::spawn(move || {
@@ -594,6 +763,68 @@ mod tests {
         assert_eq!(ev["event"], "terminal.opened", "only what it asked for");
         stop.store(true, Ordering::SeqCst);
         t.join().unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Wait up to five seconds for `done`.
+    fn soon(mut done: impl FnMut() -> bool) -> bool {
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while std::time::Instant::now() < until {
+            if done() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    /// A client that leaves is noticed without any answer or event for it:
+    /// its subscription goes (no events worked out for nobody), its waiting
+    /// request is handed to the app as cancelled, and one the app has not
+    /// taken yet never reaches it.
+    #[test]
+    fn clients_that_leave_are_let_go() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-gone"));
+        let side = Side::start(&endpoint(&dir, std::process::id() + 11)).unwrap();
+        let send = |line: &str| {
+            let c = connect(side.endpoint()).unwrap();
+            try_clone(&c).unwrap().write_all(format!("{line}\n").as_bytes()).unwrap();
+            c
+        };
+        let taken = |method: &str| -> Option<String> {
+            let mut id = None;
+            soon(|| {
+                id = side.take().into_iter().find(|r| r.method == method).map(|r| r.id);
+                id.is_some()
+            });
+            id
+        };
+
+        // A subscription whose filter nothing matches.
+        let c = send(r#"{"id":"s","method":"events.subscribe","params":{"subscriptions":[{"event":"never"}]}}"#);
+        let id = taken("events.subscribe").expect("the subscription reached the app");
+        assert!(side.respond(&Response::ok(&id, json!({"subscribed": true}))));
+        let mut ack = String::new();
+        BufReader::new(try_clone(&c).unwrap()).read_line(&mut ack).unwrap();
+        assert!(side.has_subscribers());
+        drop(c);
+        assert!(soon(|| !side.has_subscribers()), "the subscription went with its client");
+
+        // A request the app took and parked.
+        let c = send(r#"{"id":"w","method":"pane.wait"}"#);
+        let id = taken("pane.wait").unwrap();
+        drop(c);
+        let mut cancelled = Vec::new();
+        assert!(soon(|| {
+            cancelled.extend(take_cancelled());
+            cancelled.contains(&id)
+        }));
+        assert!(side.respond(&Response::ok(&id, json!({}))), "a late answer goes nowhere, not to a file");
+
+        // Gone before the app looked.
+        drop(send(r#"{"id":"q","method":"app.ping"}"#));
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(side.take().is_empty(), "never reached the app");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

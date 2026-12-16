@@ -32,6 +32,8 @@ export function fileList(view, m, th) {
       c = c.child(fileRow(view, n, s.area, r, m.tree, th));
       n += 1;
     }
+    // A long section lists its first rows only; the rest are counted.
+    if (s.more) c = c.child(row().h(24).px(8).text_size(12).text_color(p.fg4).child(s.more));
   }
   return c;
 }

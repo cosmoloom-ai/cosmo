@@ -57,8 +57,12 @@ impl StatusBar {
         Self { state, ports: vec![], scanning: false, scanned: None, pill: None, _sub: sub }
     }
 
-    /// Scan the ports again when due (or `now`).
+    /// Scan the ports again when due (or `now`). Not while the app is in the
+    /// background: the next look after it comes back is due at once.
     pub fn refresh_ports(&mut self, now: bool, cx: &mut Context<Self>) {
+        if !now && !crate::app::app_active(cx) {
+            return;
+        }
         let root = self.state.read(cx).ws.as_ref().map(|w| w.root.clone());
         let due = match &self.scanned {
             None => true,

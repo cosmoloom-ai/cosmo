@@ -258,7 +258,9 @@ pub enum ChatOp {
     Title { text: String, custom: bool },
 }
 
-/// How many entries a session keeps (oldest go first).
+/// How many entries a session keeps (oldest go first). A chat may run a
+/// tenth over before it is trimmed back to this, so it is trimmed once per
+/// chunk instead of on every push.
 pub const MAX_ENTRIES: usize = 5000;
 /// Tool output kept per call.
 pub const MAX_OUTPUT: usize = 4000;
@@ -346,10 +348,17 @@ impl Chat {
 
     fn touch(&mut self) {
         self.revision += 1;
-        if self.entries.len() > MAX_ENTRIES {
+        // Trimmed in chunks: a trim moves every entry and rebuilds the key
+        // index, too much to do on every push of a long chat (the follower
+        // holds the chat's lock meanwhile and the UI waits on it).
+        if self.entries.len() > MAX_ENTRIES + MAX_ENTRIES / 10 {
             let drop = self.entries.len() - MAX_ENTRIES;
             self.entries.drain(..drop);
-            self.echoes.clear();
+            // Echoes still expected keep pointing at their entries. One whose
+            // entry is gone still skips the agent's copy: it was shown once.
+            for (_, ix) in self.echoes.iter_mut() {
+                *ix = ix.and_then(|i| i.checked_sub(drop));
+            }
             self.reindex();
         }
     }
@@ -1147,9 +1156,24 @@ pub fn result_text(v: &serde_json::Value) -> String {
     }
 }
 
+/// Most bytes one poll of a record file reads; the rest comes next time.
+const READ_CAP: u64 = 8 << 20;
+
 /// Read complete lines appended to `path` since `offset`. Returns the
 /// lines and the new offset (a partial last line stays for next time).
 pub fn read_new_lines(path: &std::path::Path, offset: u64) -> (Vec<String>, u64) {
+    let (lines, next) = read_new_records(path, offset);
+    (lines.into_iter().map(|(_, l)| l).collect(), next)
+}
+
+/// [`read_new_lines`] with the byte offset each line starts at: a stable
+/// key for a record that carries no id of its own (reading the file again
+/// from an earlier offset gives the same keys).
+pub fn read_new_records(path: &std::path::Path, offset: u64) -> (Vec<(u64, String)>, u64) {
+    read_records_capped(path, offset, READ_CAP)
+}
+
+fn read_records_capped(path: &std::path::Path, offset: u64, cap: u64) -> (Vec<(u64, String)>, u64) {
     use std::io::{Read, Seek, SeekFrom};
     let Ok(mut f) = std::fs::File::open(path) else { return (vec![], offset) };
     let len = f.metadata().map(|m| m.len()).unwrap_or(0);
@@ -1157,14 +1181,50 @@ pub fn read_new_lines(path: &std::path::Path, offset: u64) -> (Vec<String>, u64)
     if len == offset || f.seek(SeekFrom::Start(offset)).is_err() {
         return (vec![], offset);
     }
-    // At most 8 MB per poll; the rest comes next time.
     let mut buf = Vec::new();
-    if f.take(8 << 20).read_to_end(&mut buf).is_err() {
+    if (&mut f).take(cap).read_to_end(&mut buf).is_err() {
         return (vec![], offset);
     }
-    let Some(end) = buf.iter().rposition(|b| *b == b'\n') else { return (vec![], offset) };
-    let lines = String::from_utf8_lossy(&buf[..end]).lines().map(|l| l.trim_end_matches('\r').to_string()).collect();
+    let Some(end) = buf.iter().rposition(|b| *b == b'\n') else {
+        // One line longer than a whole read would be read again on every
+        // poll and never got past: skip it once it is complete.
+        if buf.len() as u64 == cap
+            && let Some(next) = past_line(&mut f, offset + cap)
+        {
+            crate::store::log_warn(&format!("skipped a {} byte line of {} (too long to read)", next - offset, path.display()));
+            return (vec![], next);
+        }
+        return (vec![], offset);
+    };
+    let mut lines = Vec::new();
+    let mut at = offset;
+    for raw in buf[..=end].split_inclusive(|b| *b == b'\n') {
+        let line = String::from_utf8_lossy(raw);
+        let line = line.trim_end_matches('\n').trim_end_matches('\r');
+        if !line.is_empty() {
+            lines.push((at, line.to_string()));
+        }
+        at += raw.len() as u64;
+    }
     (lines, offset + end as u64 + 1)
+}
+
+/// The offset just past the newline of the line `f` is in the middle of
+/// (its read position is `pos`), read in small pieces; `None` while that
+/// line is not complete yet.
+fn past_line(f: &mut std::fs::File, mut pos: u64) -> Option<u64> {
+    use std::io::Read;
+    let mut chunk = vec![0u8; 64 << 10];
+    loop {
+        let n = f.read(&mut chunk).ok()?;
+        if n == 0 {
+            return None;
+        }
+        if let Some(i) = chunk[..n].iter().position(|b| *b == b'\n') {
+            return Some(pos + i as u64 + 1);
+        }
+        pos += n as u64;
+    }
 }
 
 #[cfg(test)]
@@ -1346,6 +1406,59 @@ mod tests {
         c.apply(vec![ChatOp::Usage(u.clone())]);
         assert!(c.revision() > rev);
         assert_eq!(c.usage(), Some(&u));
+    }
+
+    #[test]
+    fn long_chats_trim_in_chunks_and_keep_their_echoes() {
+        let mut c = Chat::new();
+        c.user_message("first prompt");
+        let mut n = 0;
+        let mut item = |c: &mut Chat| {
+            c.upsert(Some(format!("k{n}")), ChatItem::AgentText { text: n.to_string() });
+            n += 1;
+        };
+        for _ in 0..MAX_ENTRIES {
+            item(&mut c);
+        }
+        c.user_message("second prompt");
+        // Over the limit, but not by a whole chunk yet: nothing went.
+        assert_eq!(c.entries().len(), MAX_ENTRIES + 2);
+        let rev = c.revision();
+        while c.entries().len() > MAX_ENTRIES {
+            item(&mut c);
+        }
+        assert!(c.revision() > rev);
+        assert!(!c.entries().iter().any(|e| e.item == ChatItem::UserMessage { text: "first prompt".into() }));
+        // The agent's copies of both prompts are not shown again.
+        c.apply(vec![
+            ChatOp::UserSeen { key: Some("u1".into()), text: "first prompt".into() },
+            ChatOp::UserSeen { key: Some("u2".into()), text: "second prompt".into() },
+        ]);
+        assert_eq!(c.entries().len(), MAX_ENTRIES);
+        let second = c.entries().iter().find(|e| e.item == ChatItem::UserMessage { text: "second prompt".into() }).expect("kept");
+        assert_eq!(second.key.as_deref(), Some("u2"));
+        // Keys still find their (moved) entries.
+        let last = format!("k{}", n - 1);
+        c.upsert(Some(last.clone()), ChatItem::AgentText { text: "changed".into() });
+        assert_eq!(c.entries().len(), MAX_ENTRIES);
+        assert_eq!(c.entries().last().map(|e| (e.key.clone(), e.item.clone())), Some((Some(last), ChatItem::AgentText { text: "changed".into() })));
+    }
+
+    #[test]
+    fn new_lines_come_with_their_offsets_and_a_huge_line_is_skipped() {
+        let dir = transcripts::test_home("read-lines");
+        let path = dir.join("r.jsonl");
+        std::fs::write(&path, "one\r\ntwo\n\nthr").unwrap();
+        let (lines, next) = read_records_capped(&path, 0, 1 << 10);
+        assert_eq!(lines, [(0, "one".to_string()), (5, "two".to_string())]);
+        assert_eq!(next, 10, "the partial last line waits");
+        // A line longer than one read: skipped once it is complete.
+        std::fs::write(&path, format!("{}\nnext\n", "x".repeat(100))).unwrap();
+        assert_eq!(read_records_capped(&path, 0, 16), (vec![], 101));
+        assert_eq!(read_records_capped(&path, 101, 16), (vec![(101, "next".to_string())], 106));
+        std::fs::write(&path, "x".repeat(100)).unwrap();
+        assert_eq!(read_records_capped(&path, 0, 16), (vec![], 0), "still being written");
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

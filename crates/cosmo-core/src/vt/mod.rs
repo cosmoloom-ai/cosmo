@@ -125,7 +125,9 @@ pub struct Vt {
 
 // SAFETY: libghostty-vt has no thread affinity; a terminal must only not be
 // used from two threads at once, which `&mut self` (and the session's mutex)
-// guarantees. The callbacks only touch the inbox, owned by the same `Vt`.
+// guarantees. The callbacks only touch the inbox and (the render hold) the
+// renderer's render state, both owned by the same `Vt` and only reached
+// through a write, which takes `&mut self` too.
 unsafe impl Send for Vt {}
 
 impl Vt {
@@ -361,7 +363,9 @@ impl Vt {
 
 impl Drop for Vt {
     fn drop(&mut self) {
-        // Everything that refers to the terminal goes before it.
+        // Everything that refers to the terminal goes before it. A render
+        // hold ending as it goes would find no render state to capture into.
+        self.inbox.capture = None;
         unsafe {
             self.finder.release();
             self.gestures.release(self.term);

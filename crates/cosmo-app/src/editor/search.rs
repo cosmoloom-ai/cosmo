@@ -49,6 +49,14 @@ pub struct SearchPanel {
     generation: u64,
 }
 
+/// A closed panel stops its search (ripgrep, or the walker) instead of
+/// letting it run to the end for nobody.
+impl Drop for SearchPanel {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
 impl SearchPanel {
     pub fn new(root: PathBuf, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
         Self {

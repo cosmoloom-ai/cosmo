@@ -332,6 +332,21 @@ mod tests {
         assert_eq!(parse_csv("a;b", ';', 10).0, vec![vec!["a", "b"]]);
     }
 
+    /// The table parse is pure and owned, so it can run in the background
+    /// job that read the file (the view only takes the result).
+    #[test]
+    fn tables_parse_off_the_ui_thread() {
+        let (doc, rows) = std::thread::spawn(|| {
+            let doc = crate::editor::csv_doc::CsvDoc::parse("n\n10\n9\n", ',');
+            let rows = doc.values();
+            (doc, rows)
+        })
+        .join()
+        .unwrap();
+        assert_eq!((doc.columns(), sorted_order(&rows, 0, false)), (1, vec![0, 2, 1]));
+        assert_eq!(std::thread::spawn(|| parse_csv("a\nb\n", ',', 1)).join().unwrap(), (vec![vec!["a".to_string()]], true));
+    }
+
     #[test]
     fn delimiter_detection() {
         assert_eq!(Delimiter::Auto.resolve("x.tsv", "a,b"), '\t');

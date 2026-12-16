@@ -60,6 +60,7 @@
   "chat.reopened": "Reopened the session",
   "chat.resumed": "Resumed the conversation",
   "chat.started_again": "Started {agent} again",
+  "chat.core_lost": "Cosmo's background process stopped, and the agent with it; the conversation resumes with your next message.",
   "chat.started_member": "Started {to}: {title}",
   "chat.stopped": "Stopped",
   "chat.hibernated": "Stopped after idling out of sight; opening it resumes the conversation",

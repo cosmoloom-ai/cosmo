@@ -33,7 +33,7 @@ use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 mod branching;
@@ -89,6 +89,8 @@ pub struct RunSpec {
     pub seat: Seat,
     pub crew_id: Option<String>,
     pub task_id: Option<String>,
+    /// (A placement from a newer Cosmo reads as the default, keeping the run.)
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub placement: Placement,
     /// Work in this folder (e.g. the parent's worktree) instead of deciding.
     pub cwd: Option<PathBuf>,
@@ -299,9 +301,10 @@ struct Follower {
     out: Arc<Mutex<FollowerOut>>,
     /// Set when the thread has read for the last time.
     done: Arc<AtomicBool>,
+    /// The thread, woken by [`Follower::finish`] for its last read.
+    thread: std::thread::Thread,
 }
 
-#[derive(Default)]
 struct FollowerOut {
     signals: Vec<Signal>,
     position: (Option<PathBuf>, u64),
@@ -310,10 +313,12 @@ struct FollowerOut {
 impl Follower {
     fn start(mut reader: Box<dyn SourceReader>, chat: Arc<Mutex<Chat>>) -> Follower {
         let stop = Arc::new(AtomicBool::new(false));
-        let out = Arc::new(Mutex::new(FollowerOut::default()));
+        // Where the reader starts, until its first read says more: taking
+        // the position before then must not lose the saved one.
+        let out = Arc::new(Mutex::new(FollowerOut { signals: Vec::new(), position: reader.position() }));
         let done = Arc::new(AtomicBool::new(false));
         let (stop2, out2, done2) = (stop.clone(), out.clone(), done.clone());
-        std::thread::spawn(move || {
+        let thread = std::thread::spawn(move || {
             loop {
                 let last = stop2.load(Ordering::Relaxed);
                 let (ops, signals) = reader.poll();
@@ -329,35 +334,52 @@ impl Follower {
                 if last {
                     break;
                 }
-                // 300 ms between reads; a finish ends the wait early.
-                for _ in 0..6 {
-                    if stop2.load(Ordering::Relaxed) {
+                // 300 ms between reads; a finish ends the wait at once.
+                let until = Instant::now() + Duration::from_millis(300);
+                while !stop2.load(Ordering::Relaxed) {
+                    let left = until.saturating_duration_since(Instant::now());
+                    if left.is_zero() {
                         break;
                     }
-                    std::thread::sleep(Duration::from_millis(50));
+                    std::thread::park_timeout(left);
                 }
             }
-            done2.store(true, Ordering::Relaxed);
-        });
-        Follower { stop, out, done }
+            done2.store(true, Ordering::Release);
+        })
+        .thread()
+        .clone();
+        Follower { stop, out, done, thread }
     }
 
     fn take(&self) -> (Vec<Signal>, (Option<PathBuf>, u64)) {
         self.out.lock().map(|mut o| (std::mem::take(&mut o.signals), o.position.clone())).unwrap_or_default()
     }
 
+    /// How far the reader has read (its signals stay for [`Follower::take`]).
+    fn position(&self) -> Option<(Option<PathBuf>, u64)> {
+        self.out.lock().ok().map(|o| o.position.clone())
+    }
+
     /// Read what is left, then end.
     fn finish(&self) {
         self.stop.store(true, Ordering::Relaxed);
+        self.thread.unpark();
     }
 
-    /// Finish, and wait (briefly) for that last read: what an agent wrote
-    /// just before it exited (its SessionStart, its last messages) counts.
-    fn finish_and_wait(&self) {
-        self.finish();
+    fn is_done(&self) -> bool {
+        self.done.load(Ordering::Acquire)
+    }
+
+    /// Finish these followers and wait (at most 500 ms for all of them
+    /// together) for their last reads: what an agent wrote just before it
+    /// exited (its SessionStart, its last messages) counts.
+    fn finish_and_wait(followers: &[&Follower]) {
+        for f in followers {
+            f.finish();
+        }
         let since = Instant::now();
-        while !self.done.load(Ordering::Relaxed) && since.elapsed() < Duration::from_millis(500) {
-            std::thread::sleep(Duration::from_millis(5));
+        while followers.iter().any(|f| !f.is_done()) && since.elapsed() < Duration::from_millis(500) {
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 }
@@ -514,6 +536,8 @@ struct Handle {
     checkpointed: Option<u64>,
     /// Persistence: what was last saved.
     saved: SaveKey,
+    /// And the rest of that record ([`meta_print`]).
+    saved_print: u64,
     last_save: Instant,
 }
 
@@ -528,10 +552,17 @@ impl Handle {
     }
 
     fn chat_revision(&self) -> u64 {
-        self.chat.lock().map(|c| c.revision()).unwrap_or_default()
+        self.chat.lock().unwrap_or_else(PoisonError::into_inner).revision()
     }
 
     fn record(&self) -> RunRecord {
+        // A reader that panicked mid-change leaves the lock poisoned: its
+        // chat is still the session's history, never an empty one.
+        RunRecord { chat: self.chat.lock().unwrap_or_else(PoisonError::into_inner).clone(), ..self.record_meta() }
+    }
+
+    /// The record without its chat.
+    fn record_meta(&self) -> RunRecord {
         RunRecord {
             id: self.info.id.clone(),
             spec: self.spec.clone(),
@@ -550,7 +581,7 @@ impl Handle {
             renamed: self.renamed,
             hibernated: self.info.hibernated,
             account: self.account.clone(),
-            chat: self.chat.lock().map(|c| c.clone()).unwrap_or_default(),
+            chat: Chat::default(),
         }
     }
 
@@ -603,6 +634,7 @@ impl Handle {
             carry: None,
             checkpointed: None,
             saved: SaveKey::default(),
+            saved_print: 0,
             last_save: Instant::now(),
         }
     }
@@ -646,6 +678,18 @@ impl Handle {
 
 /// (state, chat revision, session id, session file and offset).
 type SaveKey = (RunState, u64, Option<String>, (Option<PathBuf>, u64));
+
+/// A fingerprint of a record without its chat: what the save key does not
+/// cover (the spec, the account, flags). Quitting writes only the records
+/// whose key or fingerprint changed since they were saved.
+fn meta_print(record: &mut RunRecord) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let chat = std::mem::take(&mut record.chat);
+    let mut h = std::hash::DefaultHasher::new();
+    serde_json::to_vec(&*record).unwrap_or_default().hash(&mut h);
+    record.chat = chat;
+    h.finish()
+}
 
 /// Saved sessions loaded when a workspace opens (newest first).
 pub const MAX_LOADED_SESSIONS: usize = 200;
@@ -795,6 +839,8 @@ impl Orchestrator {
         // worktrees (listed only when a record points elsewhere).
         let mut places: Option<Vec<PathBuf>> = None;
         for mut r in records {
+            // As it is on disk, before the changes below.
+            let print = meta_print(&mut r);
             let foreign = !git::inside(&r.cwd, &self.ws.root)
                 && !places
                     .get_or_insert_with(|| worktrees::list(&self.ws.root).into_iter().filter(|w| !w.prunable).map(|w| w.path).collect())
@@ -865,6 +911,7 @@ impl Orchestrator {
             h.interrupted = interrupted;
             h.foreign_cwd = foreign;
             h.saved = h.save_key();
+            h.saved_print = print;
             self.runs.push(h);
             if let Some(term) = kept {
                 self.reattach(self.runs.len() - 1, term);
@@ -1405,7 +1452,8 @@ impl Orchestrator {
     /// Remove a session from the list for good, with its crew members (runs
     /// whose `parent` it is): stop the ones still running (process tree and
     /// terminal end), forget them and delete their files in `.cosmo/runs/`
-    /// (record with the chat, log, brief, hook log, messages). Worktrees,
+    /// (record with the chat, log, brief, hook log, messages) and
+    /// `.cosmo/bus/` (mailbox, permission answers). Worktrees,
     /// branches, tasks and the agent's own conversation files stay. Returns
     /// the ids removed (empty when `id` is unknown).
     pub fn remove(&mut self, id: &str) -> Vec<String> {
@@ -1449,14 +1497,13 @@ impl Orchestrator {
         }
         // A save queued before this must not bring a record back.
         self.saver.flush();
-        let dir = self.ws.store.runs_dir();
-        remove_run_files(&dir, &ids);
+        remove_run_files(&self.ws.store, &ids);
         if was_live {
             // The agent's watcher may still note its exit in the log.
-            let ids = ids.clone();
+            let (store, ids) = (self.ws.store.clone(), ids.clone());
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(2));
-                remove_run_files(&dir, &ids);
+                remove_run_files(&store, &ids);
             });
         }
         self.ws.events.bump(Domain::Runs);
@@ -1493,14 +1540,22 @@ impl Orchestrator {
             {
                 t.kill();
             }
-            if let Some(f) = &h.follower {
-                f.finish();
+        }
+        // Their last reads, then how far they got: the offset saved with a
+        // chat is where its reader stopped, so the next start does not read
+        // (and show) the same records again.
+        let live: Vec<usize> = (0..self.runs.len()).filter(|&ix| self.runs[ix].info.state.is_live()).collect();
+        Follower::finish_and_wait(&live.iter().filter_map(|&ix| self.runs[ix].follower.as_ref()).collect::<Vec<_>>());
+        for &ix in &live {
+            if let Some(position) = self.runs[ix].follower.as_ref().and_then(Follower::position) {
+                self.runs[ix].source = position;
             }
         }
         // Synchronously, after anything still queued: the saver thread may
-        // not outlive the app.
+        // not outlive the app. A record already saved as it is now is not
+        // written again (each holds a whole conversation).
         self.saver.flush();
-        for h in &self.runs {
+        for h in self.runs.iter().filter(|h| h.save_key() != h.saved || meta_print(&mut h.record_meta()) != h.saved_print) {
             if let Ok(text) = serde_json::to_string(&h.record()) {
                 let _ = crate::store::write_atomic(&self.record_path(&h.info.id), text.as_bytes());
             }
@@ -1989,9 +2044,12 @@ impl Orchestrator {
             if key == h.saved || (!all && h.last_save.elapsed() < Duration::from_secs(1) && key.0 == h.saved.0) {
                 continue;
             }
-            self.saver.save(self.record_path(&h.info.id), h.record());
+            let mut record = h.record();
+            let print = meta_print(&mut record);
+            self.saver.save(self.record_path(&h.info.id), record);
             let h = &mut self.runs[ix];
             h.saved = key;
+            h.saved_print = print;
             h.last_save = Instant::now();
         }
     }
@@ -2704,7 +2762,9 @@ impl Orchestrator {
             if let Some(existing) = worktrees::find_branch(&root, &branch) {
                 return (existing.path, Some(branch), None, false);
             }
-            let path = worktrees::path_for(&base, &root, &branch);
+            // A folder another branch's worktree (or something else) took
+            // is skipped: git would reuse it for this branch.
+            let path = worktrees::free_path_for(&base, &root, &branch);
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
@@ -3034,21 +3094,48 @@ impl Orchestrator {
     /// Collect finished processes.
     fn reap(&mut self) -> bool {
         let mut finished = Vec::new();
+        let mut lost = Vec::new();
         for (ix, h) in self.runs.iter_mut().enumerate() {
             let exit = h.exit.lock().ok().and_then(|x| *x);
             let Some(ok) = exit else { continue };
             if matches!(h.info.state, RunState::Working | RunState::Waiting | RunState::WaitingOnAgent | RunState::Idle) {
-                h.info.state = if ok { RunState::Done } else { RunState::Failed };
-                h.info.ended = Some(now());
-                finished.push(ix);
-                if let Some(f) = &h.follower {
-                    f.finish_and_wait();
+                // The background core went away (crashed, was killed) and
+                // took the agent with it: the agent did not fail. As for a
+                // session running when Cosmo quit, it is interrupted:
+                // stopped, its conversation resumable, nothing reported.
+                if !ok && h.term().is_some_and(|t| t.lost()) {
+                    h.info.state = RunState::Stopped;
+                    h.interrupted = true;
+                    lost.push(ix);
+                } else {
+                    h.info.state = if ok { RunState::Done } else { RunState::Failed };
+                    finished.push(ix);
                 }
+                h.info.ended = Some(now());
             } else if h.info.ended.is_none() {
                 h.info.ended = Some(now());
             }
             if let Some(f) = &h.follower {
                 f.finish();
+            }
+        }
+        // One wait for the last reads of every run that ended this tick (the
+        // followers wake at once to read; this runs on the UI thread).
+        Follower::finish_and_wait(&finished.iter().chain(&lost).filter_map(|&ix| self.runs[ix].follower.as_ref()).collect::<Vec<_>>());
+        if !lost.is_empty() {
+            self.follow_sessions();
+        }
+        for &ix in &lost {
+            let h = &mut self.runs[ix];
+            h.perms.clear();
+            h.open_asks.clear();
+            h.info.starting = false;
+            h.info.screen_prompt = false;
+            h.info.resumable = h.conversation_exists();
+            if let Ok(mut c) = h.chat.lock() {
+                c.settle_all(PermissionState::Expired);
+                c.finish_running_tools();
+                c.push(ChatItem::Status { text: crate::i18n::t("chat.core_lost") });
             }
         }
         if !finished.is_empty() {
@@ -3114,10 +3201,10 @@ impl Orchestrator {
                 let _ = self.continue_session(ix, &pending.join("\n\n"));
             }
         }
-        if !finished.is_empty() {
+        if !finished.is_empty() || !lost.is_empty() {
             self.persist(true);
         }
-        !finished.is_empty()
+        !finished.is_empty() || !lost.is_empty()
     }
 
     /// Mark runs that stopped making progress and tell the user once.
@@ -3629,14 +3716,20 @@ fn holds_parent(state: RunState) -> bool {
 }
 
 /// Delete every file of these runs in the runs folder (`<id>.run.json`,
-/// `<id>.log`, `<id>.prompt.md`, `<id>.hooks.jsonl`, `<id>.message-*.md`…).
-fn remove_run_files(dir: &std::path::Path, ids: &[String]) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().to_string();
-        if ids.iter().any(|id| name.starts_with(&format!("{id}."))) && e.path().is_file() {
-            let _ = std::fs::remove_file(e.path());
+/// `<id>.log`, `<id>.prompt.md`, `<id>.hooks.jsonl`, `<id>.message-*.md`…)
+/// and the bus folder (mailbox, read cursor, permission answers).
+fn remove_run_files(store: &crate::store::Store, ids: &[String]) {
+    if let Ok(rd) = std::fs::read_dir(store.runs_dir()) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if ids.iter().any(|id| name.starts_with(&format!("{id}."))) && e.path().is_file() {
+                let _ = std::fs::remove_file(e.path());
+            }
         }
+    }
+    for id in ids {
+        bus::forget_run(store, id);
+        crate::coordinator::forget_run(store, id);
     }
 }
 
@@ -3952,6 +4045,42 @@ mod stall_tests {
         h.ready = true;
         o.runs.push(h);
         id
+    }
+
+    /// A reader that adds one chat item per read and is as far as it read.
+    struct Counter(u64);
+
+    impl SourceReader for Counter {
+        fn poll(&mut self) -> (Vec<session::ChatOp>, Vec<Signal>) {
+            self.0 += 1;
+            (vec![session::ChatOp::Upsert(Some(format!("k{}", self.0)), ChatItem::AgentText { text: self.0.to_string() })], vec![])
+        }
+
+        fn position(&self) -> (Option<PathBuf>, u64) {
+            (Some(PathBuf::from("r.jsonl")), self.0)
+        }
+    }
+
+    /// Quitting saves where the reader stopped with the chat it made, so
+    /// the next start does not read the same records again; a record that
+    /// did not change since it was saved is not written again.
+    #[test]
+    fn quitting_saves_the_readers_last_position_with_its_chat() {
+        let (mut o, id) = one_session();
+        let idle = add_session(&mut o, None, RunState::Stopped);
+        o.persist(true);
+        o.saver.flush();
+        let idle_path = o.record_path(&idle);
+        std::fs::remove_file(&idle_path).unwrap();
+        o.runs[0].follower = Some(Follower::start(Box::new(Counter(0)), o.runs[0].chat.clone()));
+        std::thread::sleep(Duration::from_millis(50));
+        o.shut_down = false;
+        o.shutdown();
+        let saved: RunRecord = crate::store::read_json(&o.record_path(&id));
+        assert!(saved.source_offset > 0);
+        assert_eq!(saved.source_offset, saved.chat.entries().len() as u64);
+        assert!(!idle_path.exists(), "saved already, not written again");
+        std::fs::remove_dir_all(&o.ws.root).ok();
     }
 
     /// Quitting ends the agents but not their sessions: the next Cosmo

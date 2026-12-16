@@ -3,7 +3,7 @@
 //! terminal soft-wrapped, including rows scrolled into the history.
 
 use super::Vt;
-use super::grid::{Width, soft_wraps, text_at, width_at};
+use super::grid::{Width, push_text_at, soft_wraps, width_at};
 use ghostty_sys::*;
 use std::ops::Range;
 
@@ -137,9 +137,8 @@ impl Vt {
                 continue;
             }
             let byte = line.text.len();
-            match text_at(&r) {
-                t if t.is_empty() => line.text.push(' '),
-                t => line.text.push_str(&t),
+            if !push_text_at(&r, &mut line.text) {
+                line.text.push(' ');
             }
             line.glyphs.push(Glyph { row: y, col, cols: width.columns(), byte, uri: hyperlink_at(&r) });
         }

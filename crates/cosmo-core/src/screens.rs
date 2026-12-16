@@ -367,7 +367,8 @@ Then set its `updated` in `.cosmo/ui/screens.json` to the current Unix time (kee
 pub fn extract_html(reply: &str) -> Result<String> {
     let lower = reply.to_ascii_lowercase();
     let start = lower.find("<!doctype").or_else(|| lower.find("<html")).ok_or_else(|| anyhow!("no HTML document in the reply"))?;
-    let end = lower.rfind("</html>").map(|i| i + "</html>".len()).unwrap_or(reply.len());
+    // The document's own end: a `</html>` before its start (in prose) is not it.
+    let end = lower[start..].rfind("</html>").map(|i| start + i + "</html>".len()).unwrap_or(reply.len());
     Ok(reply[start..end].to_string())
 }
 
@@ -509,11 +510,11 @@ pub fn render_thumb(store: &Store, s: &Screen) -> Option<PathBuf> {
     let browser = headless_browser()?;
     let out = thumb_path(store, s);
     let _ = fs::create_dir_all(out.parent()?);
-    // Drop older thumbnails of this screen.
+    // Drop older thumbnails of this screen (not those of "home-page" when
+    // this is "home").
     if let Ok(entries) = fs::read_dir(out.parent()?) {
         for e in entries.flatten() {
-            let n = e.file_name().to_string_lossy().to_string();
-            if n.starts_with(&format!("{}-", s.name)) && e.path() != out {
+            if is_thumb_of(&e.file_name().to_string_lossy(), &s.name) && e.path() != out {
                 let _ = fs::remove_file(e.path());
             }
         }
@@ -532,26 +533,31 @@ pub fn render_thumb(store: &Store, s: &Screen) -> Option<PathBuf> {
         }
         None => (file_url(&page), w),
     };
-    let status = crate::process::command(&browser.to_string_lossy())
-        .args([
-            "--headless=new",
-            "--disable-gpu",
-            "--hide-scrollbars",
-            "--no-first-run",
-            "--virtual-time-budget=4000",
-            &format!("--window-size={window_w},{h}"),
-            &format!("--screenshot={}", out.display()),
-            &url,
-        ])
-        .status()
-        .ok()?;
+    // A page that never settles, or a browser stuck on its first run, must
+    // not hold the job (and its thread) for good: past the limit the
+    // browser and everything it started are killed.
+    let (size, shot) = (format!("--window-size={window_w},{h}"), format!("--screenshot={}", out.display()));
+    let args = ["--headless=new", "--disable-gpu", "--hide-scrollbars", "--no-first-run", "--virtual-time-budget=4000", size.as_str(), shot.as_str(), url.as_str()];
+    let ok = crate::process::run_captured(&browser.to_string_lossy(), &args, out.parent()?, &[], None, THUMB_LIMIT).is_ok_and(|c| c.success);
     if let Some(f) = &frame {
         let _ = fs::remove_file(f);
-        if status.success() {
+        if ok {
             crop_to(&out, w, h);
         }
     }
-    (status.success() && out.exists()).then_some(out)
+    (ok && out.exists()).then_some(out)
+}
+
+/// How long a thumbnail's headless browser may take.
+const THUMB_LIMIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether `file` is one of screen `name`'s thumbnails ([`thumb_path`]:
+/// `<name>-<updated>.png`, or the frame page drawn beside it).
+fn is_thumb_of(file: &str, name: &str) -> bool {
+    let Some(rest) = file.strip_prefix(name).and_then(|r| r.strip_prefix('-')) else { return false };
+    let stamp = rest.strip_suffix(".png").or_else(|| rest.strip_suffix(".frame.html")).unwrap_or("");
+    let stamp = stamp.strip_prefix('-').unwrap_or(stamp);
+    !stamp.is_empty() && stamp.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Narrower than this, a screen is drawn in an iframe (see [`render_thumb`]).
@@ -582,6 +588,15 @@ pub fn file_url(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_screens_old_thumbnails_are_its_own() {
+        assert!(super::is_thumb_of("home-1712000000.png", "home"));
+        assert!(super::is_thumb_of("home-17.frame.html", "home"));
+        assert!(!super::is_thumb_of("home-page-1712000000.png", "home"), "another screen's");
+        assert!(!super::is_thumb_of("home-.png", "home"));
+        assert!(!super::is_thumb_of("homepage-1.png", "home"));
+    }
     use super::*;
 
     #[test]

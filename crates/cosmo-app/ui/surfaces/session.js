@@ -207,7 +207,8 @@ export default class Session extends Surface {
           .size_full()
           .child(div().h_full().min_w_0().flex_basis("60%").flex_grow(1).flex().child(code))
           .child(div().w(1).h_full().bg(p.sheet_line))
-          .child(div().h_full().min_w_0().flex_basis("40%").flex_grow(1).flex().child(this.chatColumn(cx, mm.chat, r, th)));
+          // An agent that needs its own screen (Gemini, Aider) has no rows: its terminal.
+          .child(div().h_full().min_w_0().flex_basis("40%").flex_grow(1).flex().child(mm.chat.kind === "cli" ? this.cli(cx, mm.chat, r, th) : this.chatColumn(cx, mm.chat, r, th)));
       }
       case "terminal":
         return this.terminal(cx, mm, r, th);
@@ -307,6 +308,8 @@ export default class Session extends Surface {
 
   /** Keep the transcript's list in step with the rows (outside render). */
   syncRows(cx, mm) {
+    // A model without a transcript (a terminal-chat agent's) changes nothing.
+    if (!Array.isArray(mm.rows)) return;
     const rows = mm.rows;
     const keys = rows.map((r) => r.k);
     const old = this.shown.map((r) => r.k);

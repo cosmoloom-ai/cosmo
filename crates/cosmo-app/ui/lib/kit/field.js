@@ -32,9 +32,11 @@ import { probe } from "./base.js";
 export function field(view, key, opts = {}) {
   let f = view.fields.get(key);
   if (!f) {
-    f = { text: opts.value ?? "", n: 0, set: null, focusN: 0, rev: null };
+    f = { text: opts.value ?? "", n: 0, set: null, focusN: 0, rev: null, seen: 0 };
     view.fields.set(key, f);
   }
+  // Drawn in this render: kept (`Surface.beginRender` drops the rest).
+  f.seen = view.renderN ?? 0;
   Object.assign(f, { onChange: opts.onChange, onEnter: opts.onEnter, onEscape: opts.onEscape, onFocus: opts.onFocus, onBlur: opts.onBlur, rev: opts.rev ?? null });
   // A `setField` holds until the caller's own `rev` moves on.
   if (f.set && f.set.rev !== f.rev) f.set = null;

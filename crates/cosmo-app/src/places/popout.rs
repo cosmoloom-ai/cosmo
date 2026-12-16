@@ -17,10 +17,13 @@ use std::time::Duration;
 pub struct Popout {
     content: AnyView,
     _watch: Task<()>,
+    _active: Subscription,
 }
 
 impl Popout {
     fn new(content: AnyView, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        // A pop-out in front counts as the app in front (`app::app_active`).
+        let active = cx.observe_window_activation(window, |_, window, cx| crate::app::note_window_active(window, cx));
         // Gone with the main window (the app's state goes with it).
         let main = crate::places::tabs::main_window(cx);
         let watch = cx.spawn_in(window, async move |_, cx| {
@@ -33,7 +36,7 @@ impl Popout {
                 }
             }
         });
-        Self { content, _watch: watch }
+        Self { content, _watch: watch, _active: active }
     }
 }
 

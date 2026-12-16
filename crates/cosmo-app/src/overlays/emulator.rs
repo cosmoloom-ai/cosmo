@@ -69,9 +69,22 @@ impl EmulatorPane {
                 cx.background_executor().timer(Duration::from_millis(1200)).await;
             }
         });
+        cx.on_release(|this, cx| this.set_screen(None, cx)).detach();
         let mut this = Self { state, focus: cx.focus_handle(), devices: None, adb: true, device: None, screen: None, error: None, busy: false, landscape: false, bounds: Rc::new(Cell::new(None)), _poll: poll };
         this.load(cx);
         this
+    }
+
+    /// Show another screenshot (or none). GPUI keeps every decoded picture
+    /// until it is released, and a new one comes every 1.2 s: the one
+    /// replaced is released at once.
+    fn set_screen(&mut self, screen: Option<(Arc<Image>, u32, u32)>, cx: &mut App) {
+        if let Some((image, _, _)) = &screen {
+            image.claim_asset(cx);
+        }
+        if let Some((old, _, _)) = std::mem::replace(&mut self.screen, screen) {
+            old.release_asset(cx);
+        }
     }
 
     pub fn focus_target(&self) -> FocusHandle {
@@ -113,7 +126,7 @@ impl EmulatorPane {
                 match res {
                     Some(Ok(bytes)) => {
                         if let Some((w, h)) = png_size(&bytes) {
-                            this.screen = Some((Arc::new(Image::from_bytes(ImageFormat::Png, bytes)), w, h));
+                            this.set_screen(Some((Arc::new(Image::from_bytes(ImageFormat::Png, bytes)), w, h)), cx);
                             this.error = None;
                         }
                     }
@@ -167,7 +180,7 @@ impl EmulatorPane {
             Msg::Device { i } => {
                 if let Some(d) = self.devices.as_ref().and_then(|l| l.get(i)).cloned() {
                     self.device = Some(d);
-                    self.screen = None;
+                    self.set_screen(None, cx);
                     self.capture(cx);
                 }
             }

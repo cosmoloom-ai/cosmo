@@ -92,12 +92,19 @@ pub struct NotebookView {
     /// Drawn Markdown by the hash of its text.
     md: HashMap<u64, Entity<TextViewState>>,
     images: HashMap<u64, Option<Picture>>,
+    /// How many drawn Markdown texts and pictures may be kept before the
+    /// ones no longer shown are dropped at a frame.
+    prune_at: usize,
     edit_gen: u64,
     // Running.
     pythons: Vec<Python>,
     python: usize,
     py_menu: bool,
     kernel: Option<Kernel>,
+    /// Moves on with every kernel started: a poll loop of an older kernel
+    /// (restarted, another interpreter) stops instead of running beside
+    /// the new one.
+    kernel_gen: u64,
     kstate: KernelState,
     queue: VecDeque<u64>,
     running: Option<u64>,
@@ -142,10 +149,12 @@ impl NotebookView {
             focus_editor: false,
             md: HashMap::new(),
             images: HashMap::new(),
+            prune_at: 256,
             edit_gen: 0,
             python: 0,
             py_menu: false,
             kernel: None,
+            kernel_gen: 0,
             kstate: KernelState::Off,
             queue: VecDeque::new(),
             running: None,
@@ -156,6 +165,7 @@ impl NotebookView {
             notice: None,
             _subs: subs,
         };
+        cx.on_release(|this, cx| this.prune(true, cx)).detach();
         this.load(text, cx);
         this
     }
@@ -184,7 +194,34 @@ impl NotebookView {
                 self.error = Some(e);
             }
         }
+        self.prune(false, cx);
         cx.notify();
+    }
+
+    /// Drop the drawn Markdown and the pictures the notebook no longer shows
+    /// (`all`: every one, the view is going). GPUI keeps a decoded picture
+    /// until it is released, so outputs replaced by runs would pile up.
+    fn prune(&mut self, all: bool, cx: &mut App) {
+        let (mut md, mut pictures) = (HashSet::new(), HashSet::new());
+        for cell in self.nb.as_ref().filter(|_| !all).map(|nb| nb.cells.as_slice()).unwrap_or_default() {
+            if cell.kind == CellKind::Markdown {
+                md.insert(hash(&cell.source));
+            }
+            for shown in cell.outputs.iter().flat_map(notebook::shown) {
+                match shown {
+                    Shown::Markdown(text) => md.insert(hash(&text)),
+                    Shown::Image { b64: data, .. } | Shown::Svg(data) => pictures.insert(hash(&data)),
+                    Shown::Text { .. } => false,
+                };
+            }
+        }
+        self.md.retain(|k, _| md.contains(k));
+        let gone: Vec<u64> = self.images.keys().filter(|k| !pictures.contains(*k)).copied().collect();
+        for k in gone {
+            if let Some(Some((image, _))) = self.images.remove(&k) {
+                image.release_asset(cx);
+            }
+        }
     }
 
     /// Tell the Code place soon (typing is batched).
@@ -254,6 +291,7 @@ impl NotebookView {
             nb.cells.get(i + 1).or_else(|| i.checked_sub(1).and_then(|j| nb.cells.get(j))).map(|c| c.uid)
         });
         self.mutate(cx, |nb| nb.delete(uid));
+        self.prune(false, cx);
         self.selected = next;
     }
 
@@ -328,8 +366,9 @@ impl NotebookView {
         match Kernel::start(&py, &cwd) {
             Ok(k) => {
                 self.kernel = Some(k);
+                self.kernel_gen += 1;
                 self.kstate = KernelState::Starting;
-                self.poll_loop(cx);
+                self.poll_loop(self.kernel_gen, cx);
             }
             Err(e) => {
                 self.notice = Some(tf("nb.start_failed", &[("error", &e.to_string())]));
@@ -338,11 +377,11 @@ impl NotebookView {
         }
     }
 
-    fn poll_loop(&mut self, cx: &mut Context<Self>) {
+    fn poll_loop(&mut self, generation: u64, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(Duration::from_millis(40)).await;
-                let alive = this.update(cx, |this, cx| this.poll(cx)).unwrap_or(false);
+                let alive = this.update(cx, |this, cx| this.poll(generation, cx)).unwrap_or(false);
                 if !alive {
                     break;
                 }
@@ -351,8 +390,12 @@ impl NotebookView {
         .detach();
     }
 
-    /// Take the kernel's frames; `false` once there is no kernel.
-    fn poll(&mut self, cx: &mut Context<Self>) -> bool {
+    /// Take the kernel's frames; `false` once there is no kernel, or it is
+    /// not the one `generation` started.
+    fn poll(&mut self, generation: u64, cx: &mut Context<Self>) -> bool {
+        if generation != self.kernel_gen {
+            return false;
+        }
         let Some(k) = &self.kernel else { return false };
         let Some(frames) = k.poll() else {
             self.kernel_gone(String::new(), cx);
@@ -361,7 +404,7 @@ impl NotebookView {
         if frames.is_empty() {
             return true;
         }
-        let mut dirty = false;
+        let (mut dirty, mut finished) = (false, false);
         for f in frames {
             match f {
                 Frame::Ready => self.kstate = KernelState::Ready,
@@ -400,6 +443,7 @@ impl NotebookView {
                         cell.execution_count = execution_count;
                         dirty = true;
                     }
+                    finished = true;
                     self.clear_next = false;
                     // Jupyter stops a run of cells at the first error.
                     if status != "ok" {
@@ -415,6 +459,11 @@ impl NotebookView {
         self.send_next(cx);
         if dirty {
             self.changed(cx);
+        }
+        // Runs replaced their cells' outputs: the old pictures can go (once
+        // the queue is done, not after every cell of Run All).
+        if finished && self.running.is_none() && self.queue.is_empty() {
+            self.prune(false, cx);
         }
         cx.notify();
         self.kernel.is_some()
@@ -504,7 +553,7 @@ impl NotebookView {
         e
     }
 
-    fn image(&mut self, b64: &str, format: &str) -> Option<Picture> {
+    fn image(&mut self, b64: &str, format: &str, cx: &mut App) -> Option<Picture> {
         let key = hash(b64);
         self.images
             .entry(key)
@@ -518,7 +567,10 @@ impl NotebookView {
                     _ => ImageFormat::Png,
                 };
                 let size = super::viewers::image_size(&bytes);
-                Some((Arc::new(Image::from_bytes(fmt, bytes)), size))
+                let image = Arc::new(Image::from_bytes(fmt, bytes));
+                // Held until `prune` releases it (another view may show the same picture).
+                image.claim_asset(cx);
+                Some((image, size))
             })
             .clone()
     }
@@ -611,13 +663,13 @@ impl NotebookView {
                 let md = self.markdown(&text, cx);
                 div().w_full().px(px(10.)).child(TextView::new(&md).markdown_extensions(super::viewers::extensions()).selectable(true).w_full()).into_any_element()
             }
-            Shown::Image { b64, format } => self.image_el(&b64, format),
-            Shown::Svg(svg) => self.image_el(&svg, "svg"),
+            Shown::Image { b64, format } => self.image_el(&b64, format, cx),
+            Shown::Svg(svg) => self.image_el(&svg, "svg", cx),
         }
     }
 
-    fn image_el(&mut self, data: &str, format: &str) -> AnyElement {
-        match self.image(data, format) {
+    fn image_el(&mut self, data: &str, format: &str, cx: &mut App) -> AnyElement {
+        match self.image(data, format, cx) {
             Some((img_, Some((w, h)))) => {
                 let scale = (720. / w.max(1) as f32).min(1.);
                 div().px(px(10.)).child(img(img_).w(px(w as f32 * scale)).h(px(h as f32 * scale))).into_any_element()
@@ -695,7 +747,10 @@ impl NotebookView {
             }
             Msg::Interrupt => self.interrupt(cx),
             Msg::Restart => self.restart(cx),
-            Msg::Clear => self.mutate(cx, |nb| nb.clear_outputs(None)),
+            Msg::Clear => {
+                self.mutate(cx, |nb| nb.clear_outputs(None));
+                self.prune(false, cx);
+            }
             Msg::Add { code } => self.add_cell(if code { CellKind::Code } else { CellKind::Markdown }, cx),
             Msg::PyMenu => {
                 self.pythons = kernel::interpreters(&self.path, &self.root);
@@ -865,12 +920,12 @@ impl Render for NotebookView {
             let h = self.editor.read(cx).focus_handle(cx);
             window.focus(&h, cx);
         }
-        // Drawn Markdown no longer in the notebook goes.
-        if self.md.len() > 512 {
-            self.md.clear();
-        }
-        if self.images.len() > 256 {
-            self.images.clear();
+        // Edited Markdown cells leave drawn versions behind (outputs are
+        // pruned as runs finish). A notebook that shows more than the limit
+        // raises it, so this does not run every frame.
+        if self.md.len() + self.images.len() > self.prune_at {
+            self.prune(false, cx);
+            self.prune_at = (self.md.len() + self.images.len()).max(128) * 2;
         }
         let me = cx.entity().downgrade();
         register_natives(&me, cx);

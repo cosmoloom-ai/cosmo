@@ -75,7 +75,16 @@ pub fn detect() -> Vec<Editor> {
 /// Open `path` in an editor (its launcher, detached).
 pub fn open(editor: &Editor, path: &Path) -> Result<()> {
     let exe = editor.exe.to_string_lossy().to_string();
-    crate::process::command(&exe).arg(path).current_dir(path).spawn().map(|_| ()).map_err(|e| anyhow!("{}: {e}", editor.label))
+    launch(crate::process::command(&exe).arg(path).current_dir(path)).map_err(|e| anyhow!("{}: {e}", editor.label))
+}
+
+/// Start an editor's launcher and let it run on its own. Most launchers
+/// hand the folder to a running editor and exit at once; a thread waits
+/// for each, so none stays behind as a zombie (Unix) until Cosmo quits.
+fn launch(cmd: &mut std::process::Command) -> std::io::Result<()> {
+    let mut child = cmd.spawn()?;
+    let _ = std::thread::Builder::new().name("open-in".into()).spawn(move || child.wait());
+    Ok(())
 }
 
 /// "Open a remote workspace": the arguments that make `editor`
@@ -140,7 +149,7 @@ pub fn open_at(editor: &Editor, path: &Path) -> Result<()> {
     if let Some(crate::remote::Place::Ssh { machine, path: remote }) = crate::remote::place_of(path) {
         let args = remote_args(editor.id, &machine, &remote).map_err(|e| anyhow!("{}: {e}", editor.label))?;
         let exe = editor.exe.to_string_lossy().to_string();
-        return crate::process::command(&exe).args(&args).spawn().map(|_| ()).map_err(|e| anyhow!("{}: {e}", editor.label));
+        return launch(crate::process::command(&exe).args(&args)).map_err(|e| anyhow!("{}: {e}", editor.label));
     }
     open(editor, path)
 }

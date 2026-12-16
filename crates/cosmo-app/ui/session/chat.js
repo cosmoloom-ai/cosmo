@@ -406,7 +406,28 @@ export class Rows {
               )
               .child(nums(r.added, r.removed, th)),
           )
-          .child(Native.new(`diff-${r.ix}`, { kind: "ses_diff", lines: r.lines }));
+          .child(Native.new(`diff-${r.ix}`, { kind: "ses_diff", lines: r.lines }))
+          // A long diff shows its first lines; the whole file opens in the code viewer.
+          .when(!!r.more, (d) =>
+            d.child(
+              row()
+                .h(30)
+                .px(12)
+                .gap(8)
+                .border_t_1()
+                .border_color(p.card_line)
+                .text_size(12)
+                .child(div().flex_1().min_w_0().truncate().text_color(p.fg3).child(r.more.label))
+                .child(
+                  hit(`diff-open-${r.ix}`)
+                    .text_color(p.accent_text)
+                    .cursor_pointer()
+                    .hover((s) => s.text_color(p.accent))
+                    .child(r.more.open)
+                    .on_click(() => this.op("open_diff", { ix: r.ix })),
+                ),
+            ),
+          );
       case "approval":
         return this.approval(r);
       case "ask":

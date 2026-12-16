@@ -43,7 +43,11 @@ pub struct ProviderSettings {
     pub ollama_port: Option<std::num::NonZeroU16>,
     #[serde(skip)]
     pub(crate) local_tags: Vec<String>,
+    /// (An effort or permission from a newer Cosmo reads as the default,
+    /// not as a settings file this build cannot open.)
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub default_effort: Effort,
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub default_permission: Permission,
     /// Environment for every launch of this agent (`KEY` → `VALUE`), on top
     /// of Cosmo's own (per-agent launch defaults).
@@ -307,10 +311,24 @@ impl AppConfig {
         Ok(self.provider(self.default_agent))
     }
 
-    pub fn touch_recent(&mut self, path: &Path) {
+    /// Put `path` first in the recent folders. Returns whether the list changed.
+    pub fn touch_recent(&mut self, path: &Path) -> bool {
+        let before = self.recent.clone();
         self.recent.retain(|p| normalize(p) != normalize(path));
         self.recent.insert(0, path.to_path_buf());
         self.recent.truncate(8);
+        self.recent != before
+    }
+
+    /// Save only the recent folders, leaving every other setting as it is
+    /// on disk: switching workspaces never writes back settings another
+    /// Cosmo changed meanwhile. A settings file not there yet is written whole.
+    pub fn save_recent(&self) -> Result<()> {
+        let file = Self::file();
+        if !file.exists() {
+            return self.save();
+        }
+        crate::store::set_json_fields(&file, &[("recent", serde_json::to_value(&self.recent)?)])
     }
 }
 
@@ -675,6 +693,14 @@ mod tests {
         assert_eq!(warnings.len(), 2, "{warnings:?}");
         assert!(path.exists(), "the file is not set aside");
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_providers_effort_or_permission_from_a_newer_cosmo_reads_as_the_default() {
+        let p: ProviderSettings = serde_json::from_str(r#"{"kind":"claude_code","default_effort":"ultra","default_permission":"sandboxed","default_model":"opus"}"#).unwrap();
+        assert_eq!(p.default_effort, Effort::default());
+        assert_eq!(p.default_permission, Permission::default());
+        assert_eq!(p.default_model, "opus", "the rest is kept");
     }
 
     #[test]

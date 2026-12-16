@@ -232,7 +232,10 @@ pub fn import(root: &Path, src: &Path, dir: &str) -> Result<String> {
     }
     let dest = resolve(root, &rel)?;
     if src.is_dir() {
-        if dest.starts_with(src) {
+        // Compared as the file system resolves them: through a symlink, or
+        // in another case on a case-insensitive disk, a folder copied into
+        // itself would copy forever.
+        if real_path(&dest).starts_with(real_path(src)) {
             bail!(crate::i18n::t("files.move_into_self"));
         }
         copy_tree(src, &dest)?;
@@ -243,6 +246,47 @@ pub fn import(root: &Path, src: &Path, dir: &str) -> Result<String> {
         std::fs::copy(src, &dest)?;
     }
     Ok(rel)
+}
+
+/// `path` as the file system resolves it (symlinks followed, the case it
+/// has on disk), through its nearest existing folder when it does not
+/// exist yet.
+fn real_path(path: &Path) -> PathBuf {
+    let mut rest = Vec::new();
+    let mut at = path;
+    loop {
+        if let Ok(real) = at.canonicalize() {
+            return rest.iter().rev().fold(real, |p, name| p.join(name));
+        }
+        match (at.parent(), at.file_name()) {
+            (Some(parent), Some(name)) => {
+                rest.push(name.to_os_string());
+                at = parent;
+            }
+            _ => return path.to_path_buf(),
+        }
+    }
+}
+
+/// Write a file the user edits: into a temp file beside it, renamed over
+/// it, so a crash or a full disk leaves the old file whole, never half the
+/// new one. A symlink stays a link (the file it points at is written), the
+/// file keeps its permissions (a script stays executable), and a file with
+/// other hard links is written in place (a rename would split it from them).
+pub fn save_file(path: &Path, bytes: &[u8]) -> Result<()> {
+    let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let meta = std::fs::metadata(&target).ok();
+    #[cfg(unix)]
+    if meta.as_ref().is_some_and(|m| std::os::unix::fs::MetadataExt::nlink(m) > 1) {
+        std::fs::write(&target, bytes)?;
+        return Ok(());
+    }
+    crate::store::write_atomic(&target, bytes)?;
+    if let Some(m) = meta {
+        // The temp file was made with the default permissions.
+        let _ = std::fs::set_permissions(&target, m.permissions());
+    }
+    Ok(())
 }
 
 fn copy_tree(src: &Path, dest: &Path) -> Result<()> {
@@ -542,6 +586,40 @@ mod tests {
         assert!(l.contains(&Entry { path: "lib/b.rs".into(), dir: false }));
         delete_permanently(&root.join("lib")).unwrap();
         assert!(!root.join("lib").exists());
+    }
+
+    /// A folder reached through a symlink is still not copied into itself.
+    #[cfg(unix)]
+    #[test]
+    fn import_refuses_a_folder_into_itself_through_a_link() {
+        let root = tmp("self-link");
+        std::fs::create_dir_all(root.join("lib")).unwrap();
+        let link = tmp("self-link-out").join("to-root");
+        std::os::unix::fs::symlink(&root, &link).unwrap();
+        assert!(import(&root, &link, "lib").is_err());
+        assert!(!root.join("lib/to-root").exists());
+    }
+
+    /// A save keeps a symlink a link and the file's permissions.
+    #[cfg(unix)]
+    #[test]
+    fn saving_keeps_links_and_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = tmp("save");
+        let real = root.join("run.sh");
+        std::fs::write(&real, "old").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = root.join("link.sh");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        save_file(&link, b"new").unwrap();
+        assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "new");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o755);
+        // A file with another hard link is written in place: both see it.
+        let other = root.join("hard.sh");
+        std::fs::hard_link(&real, &other).unwrap();
+        save_file(&real, b"both").unwrap();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "both");
     }
 
     #[test]

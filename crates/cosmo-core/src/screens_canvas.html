@@ -377,14 +377,29 @@ function startMove(e, f) {
     f.el.style.left = f.s.x + "px";
     f.el.style.top = f.s.y + "px";
   };
-  const up = () => {
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
+  follow(move, () => {
     stage.classList.remove("busy");
     if (moved) send({ type: "move", name: f.s.name, x: f.s.x, y: f.s.y });
+  });
+}
+
+/** Follow the pointer with `move` until the button comes up, then `end`.
+ *  A drag also ends when the button came up where this page could not see
+ *  it (outside the view, or after the window lost the focus): it never
+ *  stays stuck to the pointer. */
+function follow(move, end) {
+  const onMove = (ev) => { if (ev.buttons === 0) done(); else move(ev); };
+  const done = () => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", done);
+    window.removeEventListener("pointercancel", done);
+    window.removeEventListener("blur", done);
+    end();
   };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", done);
+  window.addEventListener("pointercancel", done);
+  window.addEventListener("blur", done);
 }
 
 // ---- the wheel: zoom at the pointer; Shift + wheel pans --------------------
@@ -446,13 +461,7 @@ stage.addEventListener("pointerdown", (e) => {
   const start = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
   stage.classList.add("panning", "busy");
   const move = (ev) => { auto = false; view.x = start.vx + ev.clientX - start.x; view.y = start.vy + ev.clientY - start.y; apply(); };
-  const up = () => {
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
-    stage.classList.remove("panning", "busy");
-  };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
+  follow(move, () => stage.classList.remove("panning", "busy"));
 });
 window.addEventListener("resize", () => { if (full.name) showFull(false); else if (auto) fit(); else apply(); });
 

@@ -183,10 +183,8 @@ fn pass(sch: &mut Scheduler, s: &mut AppState) -> bool {
                     b.skip(&a, slot, RunStatus::SkippedUnavailable, &t("automations.err_not_open"), now);
                 }
                 Due::Run(slot) => {
-                    // At most one scheduled run waits behind one still starting.
-                    let starting = b.runs_of(&a.id).iter().any(|r| r.status == RunStatus::Pending);
-                    if starting {
-                        b.skip(&a, slot, RunStatus::SkippedUnavailable, &t("automations.err_queued"), now);
+                    if let Some(why) = busy(b, &a.id) {
+                        b.skip(&a, slot, RunStatus::SkippedUnavailable, &t(why), now);
                     } else {
                         let run = b.new_run(&a, slot, Trigger::Scheduled, now);
                         starts.push(if a.precheck.is_some() { Start::Precheck(a.clone(), run) } else { Start::Dispatch(a.clone(), run) });
@@ -218,6 +216,21 @@ fn pass(sch: &mut Scheduler, s: &mut AppState) -> bool {
         }
     }
     true
+}
+
+/// Why a scheduled slot of automation `id` cannot start: its last run is
+/// still starting, or its agent still works (dispatched runs that finished
+/// were settled just before). One run at a time; a slot is never stacked
+/// on a live one.
+fn busy(b: &Book, id: &str) -> Option<&'static str> {
+    let runs = b.runs_of(id);
+    if runs.iter().any(|r| r.status == RunStatus::Pending) {
+        Some("automations.err_queued")
+    } else if runs.iter().any(|r| r.status == RunStatus::Dispatched) {
+        Some("automations.err_still_running")
+    } else {
+        None
+    }
 }
 
 /// What [`settle_dispatched`] needs of a session.
@@ -311,9 +324,12 @@ fn start_precheck(sch: &mut Scheduler, a: &Automation, run: &Run) {
         finish(sch, &run.id, RunStatus::DispatchFailed, tf("automations.err_folder", &[("path", &cwd.display().to_string())]), None);
         return;
     }
-    let env = cosmo_core::project_env::resolve(&a.workspace);
+    let workspace = a.workspace.clone();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
+        // The project's variables may come from a secrets tool: looked up
+        // here, never on the UI thread.
+        let env = cosmo_core::project_env::resolve(&workspace);
         let _ = tx.send(automations::precheck::run(&p.command, &cwd, &env, p.timeout_secs));
     });
     sch.prechecks.push(Pending { run: run.id.clone(), rx });
@@ -467,6 +483,22 @@ mod tests {
         assert_eq!(st(&idle_old), RunStatus::Completed);
         assert_eq!(st(&done), RunStatus::Completed);
         assert_eq!(st(&gone), RunStatus::Completed);
+    }
+
+    #[test]
+    fn a_slot_waits_for_the_last_run_to_finish() {
+        let mut b = Book::default();
+        let a = b
+            .create(&Draft { name: "n".into(), prompt: "p".into(), workspace: PathBuf::from("/w"), schedule: "FREQ=HOURLY;BYMINUTE=0".into(), enabled: true, ..Default::default() }, 0)
+            .unwrap();
+        assert_eq!(busy(&b, &a.id), None);
+        let r = b.new_run(&a, 1, Trigger::Scheduled, 1);
+        b.run_mut(&r.id).unwrap().status = RunStatus::Pending;
+        assert_eq!(busy(&b, &a.id), Some("automations.err_queued"));
+        b.run_mut(&r.id).unwrap().status = RunStatus::Dispatched;
+        assert_eq!(busy(&b, &a.id), Some("automations.err_still_running"), "its agent still works");
+        b.run_mut(&r.id).unwrap().status = RunStatus::Completed;
+        assert_eq!(busy(&b, &a.id), None);
     }
 
     #[test]

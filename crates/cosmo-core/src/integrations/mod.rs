@@ -84,6 +84,10 @@ pub struct Request {
     pub url: String,
     pub headers: Vec<(String, String)>,
     pub body: Option<String>,
+    /// Keep only this many bytes at the end of the answer (a long log):
+    /// read without a size cap, and with a limit on each read instead of
+    /// on the whole answer.
+    pub tail: Option<usize>,
 }
 
 impl Request {
@@ -136,8 +140,11 @@ pub struct Ureq;
 
 impl Http for Ureq {
     fn send(&self, req: &Request) -> std::result::Result<Response, String> {
-        let agent = ureq::AgentBuilder::new().timeout(LIMIT).user_agent("Cosmo").build();
-        let mut r = agent.request(req.method, &req.url);
+        let agent = match req.tail {
+            Some(_) => ureq::AgentBuilder::new().timeout_connect(LIMIT).timeout_read(LIMIT),
+            None => ureq::AgentBuilder::new().timeout(LIMIT),
+        };
+        let mut r = agent.user_agent("Cosmo").build().request(req.method, &req.url);
         for (k, v) in &req.headers {
             r = r.set(k, v);
         }
@@ -148,7 +155,12 @@ impl Http for Ureq {
         match res {
             Ok(resp) => {
                 let status = resp.status();
-                Ok(Response { status, body: resp.into_string().map_err(|e| e.to_string())? })
+                // `into_string` refuses answers over 10 MB.
+                let body = match req.tail {
+                    Some(keep) => crate::process::read_tail(resp.into_reader(), Some(keep)).map(|b| String::from_utf8_lossy(&b).into_owned()).map_err(|e| e.to_string())?,
+                    None => resp.into_string().map_err(|e| e.to_string())?,
+                };
+                Ok(Response { status, body })
             }
             Err(ureq::Error::Status(status, resp)) => Ok(Response { status, body: resp.into_string().unwrap_or_default() }),
             Err(ureq::Error::Transport(t)) => Err(t.to_string()),
@@ -194,7 +206,10 @@ impl Http for Recorded {
         self.rules
             .iter()
             .find(|(m, frag, _)| m.is_none_or(|m| m == req.method) && (req.url.contains(frag.as_str()) || req.body.as_deref().is_some_and(|b| b.contains(frag.as_str()))))
-            .map(|(_, _, r)| r.clone())
+            .map(|(_, _, r)| match req.tail {
+                Some(keep) => Response { status: r.status, body: String::from_utf8_lossy(&crate::process::read_tail(r.body.as_bytes(), Some(keep)).unwrap_or_default()).into_owned() },
+                None => r.clone(),
+            })
             .ok_or_else(|| format!("no recorded answer for {} {}", req.method, req.url))
     }
 }
@@ -497,8 +512,14 @@ impl SecretStore for Keychain {
             return v;
         }
         let _p = crate::perf::probe("keychain", || slot.to_string());
-        let v = keyring::Entry::new(SERVICE, &format!("integration.{slot}")).ok().and_then(|e| e.get_password().ok()).filter(|s| !s.is_empty());
-        if let Ok(mut c) = cache().lock() {
+        let read = keyring::Entry::new(SERVICE, &format!("integration.{slot}")).and_then(|e| e.get_password());
+        let v = read.as_ref().ok().filter(|s| !s.is_empty()).cloned();
+        // Only an answer is remembered: a token, or "none saved". A keychain
+        // that is locked or busy right now is asked again next time, not
+        // taken as "no token" until Cosmo restarts.
+        if matches!(read, Ok(_) | Err(keyring::Error::NoEntry))
+            && let Ok(mut c) = cache().lock()
+        {
             c.insert(slot.to_string(), v.clone());
         }
         v

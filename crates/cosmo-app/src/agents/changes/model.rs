@@ -4,7 +4,7 @@
 //! toolbar, the Create PR composer, the pull request page, the conflict
 //! review and the action recipes. The diff itself is a native (`ch_diff`).
 
-use super::files::{Area, dir_of, file_of};
+use super::files::{Area, SECTION_ROWS, dir_of, file_of};
 use super::pr::{Got, Sub, check_key, event_label};
 use super::scm::{Tab, pr_state};
 use super::{ChangesPanel, status_letter};
@@ -340,11 +340,14 @@ impl ChangesPanel {
                 let n = rows.len();
                 let rows: Vec<Value> = rows
                     .into_iter()
+                    .take(SECTION_ROWS)
                     .map(|r| {
                         json!({ "path": r.path, "dir": dir_of(&r.path), "file": file_of(&r.path), "letter": r.letter.to_string(), "color": letter_color(r.letter), "added": r.added, "removed": r.removed, "sel": self.selected.as_deref() == Some(r.path.as_str()) })
                     })
                     .collect();
-                json!({ "area": area_key, "label": format!("{label} \u{b7} {n}"), "rows": rows })
+                // The rest are counted, not listed (see `SECTION_ROWS`).
+                let more = (n > SECTION_ROWS).then(|| tf("trust.more", &[("n", &(n - SECTION_ROWS).to_string())]));
+                json!({ "area": area_key, "label": format!("{label} \u{b7} {n}"), "rows": rows, "more": more })
             })
             .collect();
         json!({ "sections": sections })

@@ -554,10 +554,7 @@ pub struct Live {
 /// Merged pull requests of the repository by head branch (`gh pr list`;
 /// empty without `gh` or a GitHub remote). Blocking.
 pub fn merged_prs(root: &Path) -> HashMap<String, (u64, String)> {
-    if !crate::gh::available() {
-        return HashMap::new();
-    }
-    crate::process::run("gh", &["pr", "list", "--state", "merged", "--limit", "100", "--json", "number,headRefName,headRefOid"], root).map(|out| parse_merged_prs(&out)).unwrap_or_default()
+    crate::gh::gh(root, &["pr", "list", "--state", "merged", "--limit", "100", "--json", "number,headRefName,headRefOid"]).map(|out| parse_merged_prs(&out)).unwrap_or_default()
 }
 
 /// `gh pr list --json number,headRefName,headRefOid` output by branch.

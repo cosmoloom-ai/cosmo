@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 pub use crate::computer::{Error, Result};
 
@@ -59,27 +61,92 @@ pub fn adb() -> Option<PathBuf> {
     std::env::split_paths(&path).map(|d| d.join(exe)).find(|p| p.is_file())
 }
 
+/// How long one adb or simctl call may take: an offline device or a wedged
+/// adb server must not hold an agent's command, or the emulator pane, for good.
+const LIMIT: Duration = Duration::from_secs(10);
+
+/// Whether `xcrun simctl` works, asked once: the emulator pane and every
+/// command that finds no device ask again, and on a Mac without the
+/// developer tools each `xcrun` call is slow (and may offer to install them).
 fn simctl_available() -> bool {
-    cfg!(target_os = "macos") && crate::process::run("xcrun", &["simctl", "help"], Path::new(".")).is_ok()
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| cfg!(target_os = "macos") && simctl(&["help"], LIMIT).is_ok())
 }
 
-fn run_adb(serial: Option<&str>, args: &[&str]) -> Result<String> {
+fn simctl(args: &[&str], limit: Duration) -> Result<String> {
+    let all: Vec<&str> = std::iter::once("simctl").chain(args.iter().copied()).collect();
+    crate::process::run_limited("xcrun", &all, &std::env::temp_dir(), &[], limit).map_err(|x| e("simctl_failed", x.to_string()))
+}
+
+/// Run `program` within `limit`; its stdout as bytes (a screenshot is a
+/// PNG). Not [`crate::process::run_limited`]: that ends the program's whole
+/// process tree, and the adb server an `adb` call starts on first use joins
+/// that tree on Windows (its job object); ending it would drop every
+/// device. Only the program itself is killed at the limit here.
+fn run_bounded(program: &str, args: &[&str], limit: Duration) -> std::result::Result<Vec<u8>, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::sync::mpsc::{Receiver, channel};
+    fn drain(pipe: Option<impl Read + Send + 'static>) -> Receiver<Vec<u8>> {
+        let (tx, rx) = channel();
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            let _ = tx.send(buf);
+        });
+        rx
+    }
+    let mut child = crate::process::command(program)
+        .args(args)
+        .current_dir(std::env::temp_dir())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|x| format!("could not start {program}: {x}"))?;
+    let (out, err) = (drain(child.stdout.take()), drain(child.stderr.take()));
+    // A caller's duration (a swipe's) cannot push the deadline out of range.
+    let deadline = Instant::now() + limit.min(Duration::from_secs(3600));
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("timed out after {} s", limit.as_secs()));
+            }
+            Err(x) => return Err(x.to_string()),
+        }
+    };
+    // A helper it left running could hold the pipes open: what was written
+    // by the deadline is the answer.
+    let rest = || deadline.saturating_duration_since(Instant::now()).max(Duration::from_millis(500));
+    if !status.success() {
+        return Err(String::from_utf8_lossy(&err.recv_timeout(rest()).unwrap_or_default()).trim().to_string());
+    }
+    Ok(out.recv_timeout(rest()).unwrap_or_default())
+}
+
+fn adb_bytes(serial: Option<&str>, args: &[&str], limit: Duration) -> Result<Vec<u8>> {
     let adb = adb().ok_or_else(|| e("adb_unavailable", "adb was not found (install Android platform-tools, or set ANDROID_HOME); Cosmo does not install it"))?;
     let mut all: Vec<&str> = vec![];
     if let Some(s) = serial {
         all.extend(["-s", s]);
     }
     all.extend_from_slice(args);
-    crate::process::run(&adb.to_string_lossy(), &all, &std::env::temp_dir()).map_err(|x| e("adb_failed", format!("{x:#}")))
+    run_bounded(&adb.to_string_lossy(), &all, limit).map_err(|x| e("adb_failed", x))
 }
 
-fn adb_bytes(serial: &str, args: &[&str]) -> Result<Vec<u8>> {
-    let adb = adb().ok_or_else(|| e("adb_unavailable", "adb was not found"))?;
-    let out = crate::process::command(&adb.to_string_lossy()).arg("-s").arg(serial).args(args).stdin(std::process::Stdio::null()).output().map_err(|x| e("adb_failed", x.to_string()))?;
-    if !out.status.success() {
-        return Err(e("adb_failed", String::from_utf8_lossy(&out.stderr).trim().to_string()));
-    }
-    Ok(out.stdout)
+/// An adb call that may take `limit` (a long swipe, much text).
+fn run_adb_for(serial: Option<&str>, args: &[&str], limit: Duration) -> Result<String> {
+    adb_bytes(serial, args, limit).map(|out| String::from_utf8_lossy(&out).into_owned())
+}
+
+fn run_adb(serial: Option<&str>, args: &[&str]) -> Result<String> {
+    run_adb_for(serial, args, LIMIT)
 }
 
 /// `adb devices -l` → devices.
@@ -128,7 +195,7 @@ pub fn parse_simctl(json: &str) -> Vec<Device> {
 pub fn devices() -> Vec<Device> {
     let mut v = run_adb(None, &["devices", "-l"]).map(|t| parse_adb_devices(&t)).unwrap_or_default();
     if simctl_available()
-        && let Ok(t) = crate::process::run("xcrun", &["simctl", "list", "devices", "--json"], Path::new("."))
+        && let Ok(t) = simctl(&["list", "devices", "--json"], LIMIT)
     {
         v.extend(parse_simctl(&t));
     }
@@ -305,7 +372,7 @@ pub fn screenshot(d: &Device) -> Result<PathBuf> {
     let path = dir.join(format!("{}.png", crate::model::slug(&d.id)));
     match d.platform {
         Platform::Android => {
-            let png = adb_bytes(&d.id, &["exec-out", "screencap", "-p"])?;
+            let png = adb_bytes(Some(&d.id), &["exec-out", "screencap", "-p"], LIMIT)?;
             if !png.starts_with(b"\x89PNG") {
                 return Err(e("adb_failed", "screencap returned no PNG"));
             }
@@ -313,7 +380,7 @@ pub fn screenshot(d: &Device) -> Result<PathBuf> {
         }
         Platform::Ios => {
             let p = path.to_string_lossy().to_string();
-            crate::process::run("xcrun", &["simctl", "io", &d.id, "screenshot", &p], Path::new(".")).map_err(|x| e("simctl_failed", x.to_string()))?;
+            simctl(&["io", &d.id, "screenshot", &p], LIMIT)?;
         }
     }
     Ok(path)
@@ -360,9 +427,9 @@ pub fn execute(command: &str, p: &Value) -> Result<Value> {
                 "swipe" => {
                     let (w, h) = android_size(&d)?;
                     let pts = [to_px(num(p, "x1")?, w)?, to_px(num(p, "y1")?, h)?, to_px(num(p, "x2")?, w)?, to_px(num(p, "y2")?, h)?];
-                    let ms = p.get("duration").and_then(Value::as_u64).unwrap_or(300).to_string();
+                    let ms = p.get("duration").and_then(Value::as_u64).unwrap_or(300);
                     let a: Vec<String> = pts.iter().map(u32::to_string).collect();
-                    run_adb(s, &["shell", "input", "swipe", &a[0], &a[1], &a[2], &a[3], &ms])?;
+                    run_adb_for(s, &["shell", "input", "swipe", &a[0], &a[1], &a[2], &a[3], &ms.to_string()], LIMIT + Duration::from_millis(ms))?;
                     Ok(json!({}))
                 }
                 "gesture" => {
@@ -372,13 +439,14 @@ pub fn execute(command: &str, p: &Value) -> Result<Value> {
                     let ms = p.get("duration").and_then(Value::as_u64).unwrap_or(400) as u32;
                     for ((x1, y1), (x2, y2), t) in gesture_swipes(&pts, ms)? {
                         let a = [to_px(x1, w)?, to_px(y1, h)?, to_px(x2, w)?, to_px(y2, h)?].map(|v| v.to_string());
-                        run_adb(s, &["shell", "input", "swipe", &a[0], &a[1], &a[2], &a[3], &t.to_string()])?;
+                        run_adb_for(s, &["shell", "input", "swipe", &a[0], &a[1], &a[2], &a[3], &t.to_string()], LIMIT + Duration::from_millis(u64::from(t)))?;
                     }
                     Ok(json!({}))
                 }
                 "type" => {
                     let t = param(p, "text").ok_or_else(|| e("invalid_argument", "text is required"))?;
-                    run_adb(s, &["shell", "input", "text", &adb_text(t)])?;
+                    // `input text` types key by key: long text takes a while.
+                    run_adb_for(s, &["shell", "input", "text", &adb_text(t)], LIMIT + Duration::from_millis(20 * t.len() as u64))?;
                     Ok(json!({}))
                 }
                 "key" => {
@@ -404,7 +472,8 @@ pub fn execute(command: &str, p: &Value) -> Result<Value> {
                 }
                 Platform::Android => return Err(e("invalid_argument", format!("{} is a real device; only emulators are shut down", d.name))),
                 Platform::Ios => {
-                    crate::process::run("xcrun", &["simctl", "shutdown", &d.id], Path::new(".")).map_err(|x| e("simctl_failed", x.to_string()))?;
+                    // Shutting a simulator down waits for it to stop.
+                    simctl(&["shutdown", &d.id], LIMIT * 3)?;
                 }
             }
             let _ = set_attached(&worktree, None);

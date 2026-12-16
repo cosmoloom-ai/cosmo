@@ -33,6 +33,9 @@ pub(super) struct Review {
     pub armed: bool,
     /// Moves when the blocks scroll to `at` (the script's list follows).
     pub jump: u64,
+    /// An Accept is being written: others wait for it (block numbers are
+    /// those of the text shown, which it is about to change).
+    pub busy: bool,
 }
 
 impl ChangesPanel {
@@ -45,7 +48,7 @@ impl ChangesPanel {
     pub(super) fn open_conflicts(&mut self, path: Option<String>, cx: &mut Context<Self>) {
         let files: Vec<(String, String)> = self.status.iter().filter(|c| git_ops::is_conflict(&c.code)).map(|c| (c.path.clone(), c.code.clone())).collect();
         let selected = path.filter(|p| files.iter().any(|(f, _)| f == p)).or_else(|| files.first().map(|(f, _)| f.clone()));
-        self.conflicts = Some(Review { files, taken: Instant::now(), selected: None, text: None, loaded_for: None, at: None, armed: false, jump: 0 });
+        self.conflicts = Some(Review { files, taken: Instant::now(), selected: None, text: None, loaded_for: None, at: None, armed: false, jump: 0, busy: false });
         if let Some(p) = selected {
             self.select_conflict(p, cx);
         }
@@ -82,24 +85,37 @@ impl ChangesPanel {
         .detach();
     }
 
-    /// Accept a side for one block (`None`: every block of the file).
+    /// Accept a side for one block (`None`: every block of the file), on
+    /// the text shown: when the file changed since, nothing is written and
+    /// it is read again.
     pub(super) fn accept(&mut self, block: Option<usize>, choice: Choice, cx: &mut Context<Self>) {
-        let (Some(cwd), Some(path)) = (self.cwd.clone(), self.conflicts.as_ref().and_then(|r| r.selected.clone())) else { return };
+        let (Some(cwd), Some(r)) = (self.cwd.clone(), self.conflicts.as_mut()) else { return };
+        let (Some(path), Some(shown)) = (r.selected.clone(), r.text.clone()) else { return };
+        if r.busy || r.loaded_for.as_deref() != Some(path.as_str()) {
+            return;
+        }
+        r.busy = true;
         let file = cwd.join(&path);
-        let job = blocking(cx, move || -> anyhow::Result<()> {
-            let text = std::fs::read_to_string(&file)?;
-            let next = match block {
-                Some(i) => mc::resolve(&text, i, choice).ok_or_else(|| anyhow::anyhow!("conflict #{} is gone", i + 1))?,
-                None => mc::resolve_all(&text, choice),
-            };
-            std::fs::write(&file, next)?;
-            Ok(())
-        });
+        let job = blocking(cx, move || mc::resolve_file(&file, &shown, block, choice));
         cx.spawn(async move |this, cx| {
             let res = job.await.unwrap_or_else(|| Err(anyhow::anyhow!("interrupted")));
             let _ = this.update(cx, |this, cx| {
-                if let Err(e) = res {
-                    this.toast(format!("{e:#}"), true, cx);
+                if let Some(r) = this.conflicts.as_mut() {
+                    r.busy = false;
+                    // The file holds this now: the next Accept acts on it
+                    // without waiting for the read below.
+                    if let Ok(Some(next)) = &res
+                        && r.selected.as_deref() == Some(path.as_str())
+                    {
+                        let total = mc::blocks(next).len();
+                        r.at = r.at.filter(|a| *a < total).or((total > 0).then_some(0));
+                        r.text = Some(next.clone());
+                    }
+                }
+                match res {
+                    Ok(Some(_)) => {}
+                    Ok(None) => this.toast(t("conflict.changed_reloaded"), true, cx),
+                    Err(e) => this.toast(format!("{e:#}"), true, cx),
                 }
                 this.load_conflict(cx);
                 this.reload(cx);

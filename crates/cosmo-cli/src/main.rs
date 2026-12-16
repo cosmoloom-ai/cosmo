@@ -92,9 +92,11 @@ WORKSPACE AND APP (add --json for JSON output)
                                      run a cosmo command on a saved machine (needs `cosmo` there)
   cosmo mcp list | add | rm | enable | disable | import
                                      this computer's MCP servers, handed to new agent sessions
-  cosmo mcp serve [--workspace PATH] Cosmo's own MCP server (stdio): the app, tasks, memory,
+  cosmo mcp serve [--workspace PATH] [--access full|plan]
+                                     Cosmo's own MCP server (stdio): the app, tasks, memory,
                                      requirements, manifest, diagrams and questions as tools;
-                                     every agent session Cosmo starts gets it
+                                     every agent session Cosmo starts gets it (`plan`: only
+                                     the tools that read and ask)
   cosmo gate create --question TEXT [--task ID] [--options a,b] | resolve <id> <answer> | list [--open] | wait <id>
   cosmo search <query> [--agent claude|codex] [--since 7d|24h|N] [--folder PATH] [--limit N]
                                      search the agents' past sessions

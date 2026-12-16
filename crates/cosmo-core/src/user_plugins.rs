@@ -573,18 +573,18 @@ fn build(home: &Home, m: &PluginManifest, root: &Path) -> Result<()> {
             cmd.env_remove(name);
         }
         let head = format!("{} [build {}/{steps}] {}: {shown}", plugins::unix_secs(), n + 1, m.id);
-        let out = match cmd.output() {
+        let out = match plugins::run_bounded(cmd, BUILD_LIMIT) {
             Ok(out) => out,
             Err(e) => {
                 plugins::append_log(&log, &format!("{head} → error: {e}\n"));
                 return Err(failed(format!("error: failed to start: {e}")));
             }
         };
-        let status = out.status.code().map_or_else(|| "killed".to_owned(), |c| format!("exit {c}"));
+        let status = out.status_text(BUILD_LIMIT);
         let stderr = plugins::cap_output(&out.stderr);
         let stderr = if stderr.is_empty() { stderr } else { format!(" | stderr: {stderr}") };
         plugins::append_log(&log, &format!("{head} → {status}: {}{stderr}\n", plugins::cap_output(&out.stdout)));
-        if !out.status.success() {
+        if !out.success() {
             let tail = |bytes: &[u8], label: &str| {
                 let text = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(BUILD_OUTPUT_KEPT)..]).trim_end().to_owned();
                 if text.is_empty() { text } else { format!("\n\n{label}:\n{text}") }
@@ -629,6 +629,13 @@ fn plugin_skills(root: &Path, id: &str) -> Vec<Skill> {
     skills::read_dir_skills(root.join("skills"), SkillSource::Plugin(id.to_owned()))
 }
 
+/// How long one plugin `[[build]]` step may run before it is killed.
+const BUILD_LIMIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
+/// How long one git command may run (a fetch that still moves but crawls;
+/// one that stalls is stopped sooner by `http.lowSpeedTime`).
+const GIT_LIMIT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
+
 /// Check out `reference` (default: the remote's HEAD) of `url` into
 /// `checkout`, shallow and detached; git never asks for credentials.
 pub(crate) fn git_checkout(url: &str, reference: Option<&str>, checkout: &Path) -> Result<()> {
@@ -645,14 +652,19 @@ pub(crate) fn git_checkout(url: &str, reference: Option<&str>, checkout: &Path) 
     Ok(())
 }
 
-/// Run git in `cwd` without a terminal prompt; its trimmed output.
+/// Run git in `cwd` without a terminal prompt; its trimmed output. A
+/// transfer slower than 1 KB/s for 30 s is given up, and no command runs
+/// past [`GIT_LIMIT`] (it is killed with what it started).
 pub(crate) fn git(cwd: &Path, args: &[&str]) -> Result<String> {
-    let out = crate::process::command("git").args(args).current_dir(cwd).stdin(std::process::Stdio::null()).env("GIT_TERMINAL_PROMPT", "0").output().context("could not start git")?;
-    let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_owned();
-    if !out.status.success() {
-        bail!("git {} failed: {}", args.first().copied().unwrap_or_default(), text(&out.stderr));
+    use crate::process::RunError;
+    let all: Vec<&str> = ["-c", "http.lowSpeedLimit=1000", "-c", "http.lowSpeedTime=30"].into_iter().chain(args.iter().copied()).collect();
+    let what = args.iter().find(|a| !a.starts_with('-') && !a.contains('=')).copied().unwrap_or_default();
+    match crate::process::run_limited("git", &all, cwd, &[("GIT_TERMINAL_PROMPT", "0")], GIT_LIMIT) {
+        Ok(out) => Ok(out.trim().to_owned()),
+        Err(RunError::NotStarted(e)) => Err(anyhow!("could not start git: {e}")),
+        Err(RunError::TimedOut) => bail!("git {what} did not finish within {} minutes", GIT_LIMIT.as_secs() / 60),
+        Err(RunError::Failed { stderr, .. }) => bail!("git {what} failed: {}", stderr.trim()),
     }
-    Ok(text(&out.stdout))
 }
 
 /// A new folder in `parent` named `name`, else `name-1`, `name-2`…:

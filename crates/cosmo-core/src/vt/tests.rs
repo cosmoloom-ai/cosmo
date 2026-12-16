@@ -632,3 +632,33 @@ mod images {
         assert_eq!(vt.frame().cursor_cell, Some((0, 7)));
     }
 }
+
+/// While a program holds the screen (synchronized output, mode 2026) frames
+/// show the last finished one, never a half-drawn one; the new one shows
+/// when it lets go, and a hold never let go ends on its own.
+#[test]
+fn synchronized_output_shows_only_finished_frames() {
+    let mut vt = Vt::new(20, 3);
+    feed(&mut vt, "first");
+    assert_eq!(vt.frame().text_rows()[0], "first");
+    // The hold starts with the finished frame; what follows is half drawn.
+    feed(&mut vt, "\x1b[?2026h\x1b[2J\x1b[Hhalf");
+    let f = vt.frame();
+    assert!(f.held);
+    assert_eq!(f.text_rows()[0], "first");
+    feed(&mut vt, " done\x1b[?2026l");
+    let f = vt.frame();
+    assert!(!f.held);
+    assert_eq!(f.text_rows()[0], "half done");
+    // Released and held again within one write: the frame in between is
+    // the one shown, not the one before.
+    feed(&mut vt, "\x1b[?2026h\x1b[2J\x1b[Hnext\x1b[?2026l\x1b[?2026h\x1b[2J\x1b[Hpart");
+    let f = vt.frame();
+    assert!(f.held);
+    assert_eq!(f.text_rows()[0], "next");
+    // A program that never lets go is let go of.
+    std::thread::sleep(std::time::Duration::from_millis(1100));
+    let f = vt.frame();
+    assert!(!f.held);
+    assert_eq!(f.text_rows()[0], "part");
+}

@@ -221,7 +221,7 @@ fn to_json_repaired(text: &str) -> Result<(Value, Vec<usize>)> {
 /// `{ a: x, description: text {with} braces }` → the text quoted.
 fn quote_inline_text(line: &str) -> Option<String> {
     let open = line.find('{')?;
-    let close = line.rfind('}')?;
+    let close = line.rfind('}').filter(|&c| c > open)?;
     let key = ["description: ", "summary: ", "title: ", "example: "].iter().filter_map(|k| line[open..close].find(k).map(|i| open + i + k.len())).min()?;
     let value = line[key..close].trim_end();
     if value.starts_with('\'') || value.starts_with('"') {
@@ -706,6 +706,16 @@ fn asyncapi(root: &Value, version: &str) -> Doc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closing_brace_before_the_opening_one_is_not_repaired() {
+        assert_eq!(quote_inline_text("x: } description: y {"), None);
+        assert_eq!(
+            quote_inline_text("  schema: { type: string, description: a {b} c }").as_deref(),
+            Some("  schema: { type: string, description: 'a {b} c' }")
+        );
+        assert!(to_json("x: } description: y {\n").is_err());
+    }
 
     const OPENAPI: &str = r#"openapi: 3.1.0
 info:

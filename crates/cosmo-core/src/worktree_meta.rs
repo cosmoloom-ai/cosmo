@@ -89,7 +89,8 @@ pub struct Meta {
     /// The parent workspace's key (only nests it in the sidebar).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parent: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// (One from a newer Cosmo reads as none.)
+    #[serde(skip_serializing_if = "Option::is_none", deserialize_with = "crate::store::or_default")]
     pub origin: Option<Origin>,
     /// A worktree Cosmo did not create: shown (`Some(true)`) or hidden.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -106,10 +107,17 @@ fn is_zero(n: &u64) -> bool {
     *n == 0
 }
 
+fn setup_or_ask<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<SetupPolicy, D::Error> {
+    Ok(crate::store::lenient(d)?.unwrap_or(SetupPolicy::Ask))
+}
+
 /// The whole file.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MetaFile {
+    /// (A policy from a newer Cosmo asks: the careful reading of one this
+    /// build does not know.)
+    #[serde(deserialize_with = "setup_or_ask")]
     pub setup: SetupPolicy,
     pub worktrees: BTreeMap<String, Meta>,
 }
@@ -334,5 +342,17 @@ mod tests {
         let f = load(&store);
         assert!(f.worktrees.is_empty(), "{f:?}");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// An origin or setup policy from a newer Cosmo: the file stays
+    /// readable; an unknown policy asks, an unknown origin is none.
+    #[test]
+    fn values_from_a_newer_cosmo_keep_the_file_readable() {
+        let f: MetaFile = serde_json::from_str(r#"{"setup": "once", "worktrees": {"/w": {"origin": "mcp", "pinned": true}}}"#).unwrap();
+        assert_eq!(f.setup, SetupPolicy::Ask);
+        assert_eq!(f.worktrees["/w"].origin, None);
+        assert!(f.worktrees["/w"].pinned);
+        let f: MetaFile = serde_json::from_str(r#"{"setup": "skip"}"#).unwrap();
+        assert_eq!(f.setup, SetupPolicy::Skip);
     }
 }

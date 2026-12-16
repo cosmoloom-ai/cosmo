@@ -63,10 +63,10 @@ impl Workspace {
     }
 
     /// Take this workspace for this app (see the module docs). `Err` holds
-    /// the process id of the running Cosmo that has it open. A lock left by
-    /// a Cosmo that is gone is taken over; one this process holds already
-    /// is taken again. When the lock cannot be written at all (a read-only
-    /// folder) the workspace opens without one.
+    /// the process id of the running Cosmo that has it open (0 when it
+    /// cannot be told). A lock left by a Cosmo that is gone is taken over;
+    /// one this process holds already is shared. When the lock cannot be
+    /// written at all (a read-only folder) the workspace opens without one.
     pub fn lock(&self) -> std::result::Result<WorkspaceLock, u32> {
         WorkspaceLock::acquire(&self.store.path(LOCK_FILE))
     }
@@ -89,80 +89,153 @@ impl RepoCode {
 
 const LOCK_FILE: &str = "app.lock";
 
-/// `.cosmo/app.lock`, held while this app has the workspace open: the
-/// process id and a token of this hold. Removed when dropped (only if it
-/// is still this hold's).
+/// `.cosmo/app.lock`, held while this app has the workspace open.
+///
+/// What counts is the operating system's lock on the open file: it goes
+/// with the process however that ends, so a file left by a crash (whose
+/// process id may belong to another program after a restart) never keeps
+/// a workspace shut. The file names the holder's process, for the message.
+/// On a file system without such locks the process id in the file decides
+/// while that process runs. Every hold of one workspace in this process
+/// shares the lock; the last one dropped lets go.
 #[derive(Debug)]
 pub struct WorkspaceLock {
+    /// `None` when the lock could not be written at all.
+    _hold: Option<std::sync::Arc<Hold>>,
+}
+
+#[derive(Debug)]
+struct Hold {
     path: PathBuf,
-    /// What this hold wrote; empty when the lock could not be written.
+    /// The file, locked; `None` on a file system without locks (the
+    /// process id in the file alone).
+    file: Option<std::fs::File>,
+    /// What this hold wrote.
     text: String,
 }
 
 impl WorkspaceLock {
     fn acquire(path: &Path) -> std::result::Result<WorkspaceLock, u32> {
-        use std::io::Write;
+        use std::io::{Seek, Write};
+        use std::sync::{Arc, Mutex, Weak};
         use std::sync::atomic::{AtomicU64, Ordering};
+        /// This process's holds, so a workspace opened again shares its lock.
+        static HELD: Mutex<Vec<Weak<Hold>>> = Mutex::new(Vec::new());
         static HOLDS: AtomicU64 = AtomicU64::new(0);
+        let unlocked = WorkspaceLock { _hold: None };
+        let mut held = HELD.lock().unwrap_or_else(|e| e.into_inner());
+        held.retain(|w| w.strong_count() > 0);
+        if let Some(hold) = held.iter().filter_map(Weak::upgrade).find(|h| h.path == path) {
+            return Ok(WorkspaceLock { _hold: Some(hold) });
+        }
         let me = std::process::id();
         let text = format!("{me} {}\n", HOLDS.fetch_add(1, Ordering::Relaxed));
-        let unlocked = || WorkspaceLock { path: path.to_path_buf(), text: String::new() };
-        for _ in 0..20 {
-            match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
-                Ok(mut f) => {
-                    if f.write_all(text.as_bytes()).and_then(|_| f.sync_all()).is_err() {
-                        drop(f);
-                        let _ = std::fs::remove_file(path);
-                        return Ok(unlocked());
-                    }
-                    return Ok(WorkspaceLock { path: path.to_path_buf(), text });
+        let mut file = match std::fs::OpenOptions::new().read(true).write(true).create(true).truncate(false).open(path) {
+            Ok(f) => f,
+            Err(e) => {
+                crate::store::log_warn(&format!("could not lock {}: {e}", path.display()));
+                return Ok(unlocked);
+            }
+        };
+        // A lock just let go can linger a moment in a process being started
+        // (it shares the open file until it runs its program): a few tries.
+        let mut tries = 0;
+        let locked = loop {
+            match file.try_lock() {
+                Err(std::fs::TryLockError::WouldBlock) if tries < 10 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_millis(20));
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let held = std::fs::read_to_string(path).unwrap_or_default();
-                    match held.split_whitespace().next().and_then(|p| p.parse::<u32>().ok()) {
-                        // This process (a workspace opened again): take it.
-                        Some(pid) if pid == me => {
-                            if crate::store::write_atomic(path, text.as_bytes()).is_err() {
-                                return Ok(unlocked());
-                            }
-                            return Ok(WorkspaceLock { path: path.to_path_buf(), text });
-                        }
-                        Some(pid) if process_alive(pid) => return Err(pid),
-                        // Its Cosmo is gone: stale.
-                        Some(_) => remove_if_unchanged(path, &held),
-                        // Being written right now, or damaged: stale once old.
-                        None => {
-                            let old = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age.as_secs() >= 2);
-                            if old {
-                                remove_if_unchanged(path, &held);
-                            } else {
-                                std::thread::sleep(std::time::Duration::from_millis(100));
-                            }
-                        }
-                    }
+                other => break other,
+            }
+        };
+        let file = match locked {
+            Ok(()) => {
+                let written = file.set_len(0).and_then(|_| file.rewind()).and_then(|_| file.write_all(text.as_bytes())).and_then(|_| file.sync_all());
+                if written.is_err() {
+                    return Ok(unlocked);
                 }
-                Err(e) => {
-                    crate::store::log_warn(&format!("could not lock {}: {e}", path.display()));
-                    return Ok(unlocked());
+                Some(file)
+            }
+            Err(std::fs::TryLockError::WouldBlock) => return Err(holder(path)),
+            // No locks here (some network file systems): the process id decides.
+            Err(std::fs::TryLockError::Error(_)) => {
+                drop(file);
+                if let Some(pid) = live_writer(path).filter(|p| *p != me) {
+                    return Err(pid);
+                }
+                if crate::store::write_atomic(path, text.as_bytes()).is_err() {
+                    return Ok(unlocked);
+                }
+                None
+            }
+        };
+        let hold = Arc::new(Hold { path: path.to_path_buf(), file, text });
+        held.push(Arc::downgrade(&hold));
+        Ok(WorkspaceLock { _hold: Some(hold) })
+    }
+}
+
+/// The process holding the lock file at `path`: the id it wrote just after
+/// taking the lock (an empty file is read again for a moment), else the
+/// running app that has the workspace open (on Windows the lock keeps
+/// others from reading the file); 0 when neither says.
+fn holder(path: &Path) -> u32 {
+    for _ in 0..10 {
+        let Ok(text) = std::fs::read_to_string(path) else { break };
+        if let Some(pid) = text.split_whitespace().next().and_then(|p| p.parse().ok()) {
+            return pid;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let root = path.parent().and_then(Path::parent);
+    root.and_then(|r| crate::control::instances().into_iter().find(|i| i.workspaces.iter().any(|w| crate::git::same_path(w, r)))).map_or(0, |i| i.pid)
+}
+
+/// The process that wrote the lock file, if it still runs: a process with
+/// that id that started after the file was written is another program.
+fn live_writer(path: &Path) -> Option<u32> {
+    let pid: u32 = std::fs::read_to_string(path).ok()?.split_whitespace().next()?.parse().ok()?;
+    let written = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;
+    let written = written.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs() as i64;
+    started_by(pid, written).then_some(pid)
+}
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        match &self.file {
+            // Still locked: nobody else wrote it. Emptied (and left in place:
+            // removing a file another process may have open and be about to
+            // lock would let two take it); the lock goes with the handle.
+            Some(f) => {
+                let _ = f.set_len(0);
+            }
+            None => {
+                if std::fs::read_to_string(&self.path).unwrap_or_default() == self.text {
+                    let _ = std::fs::remove_file(&self.path);
                 }
             }
         }
-        Ok(unlocked())
     }
 }
 
-fn remove_if_unchanged(path: &Path, seen: &str) {
-    if std::fs::read_to_string(path).unwrap_or_default() == seen {
-        let _ = std::fs::remove_file(path);
-    }
+/// Unix time process `pid` started, as the system tells it (`None` when it
+/// does not: not running, or another user's process it will not show).
+pub fn process_started(pid: u32) -> Option<i64> {
+    use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
+    let pid = Pid::from_u32(pid);
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::Some(&[pid]), ProcessRefreshKind::new());
+    sys.process(pid).map(|p| p.start_time() as i64).filter(|t| *t > 0)
 }
 
-impl Drop for WorkspaceLock {
-    fn drop(&mut self) {
-        if !self.text.is_empty() {
-            remove_if_unchanged(&self.path, &self.text);
-        }
-    }
+/// Is process `pid` running, and the one that was already running at Unix
+/// time `at` (when it wrote something)? A process with that id that started
+/// later is another program that got the id after the writer ended (after a
+/// restart, say). When the start time is unknown, running is enough.
+pub fn started_by(pid: u32, at: i64) -> bool {
+    // Start times are whole seconds, and clocks round: a little slack.
+    process_alive(pid) && process_started(pid).is_none_or(|t| t <= at + 2)
 }
 
 /// Is process `pid` running?
@@ -200,35 +273,64 @@ pub fn process_alive(pid: u32) -> bool {
 mod tests {
     use super::*;
 
+    /// The operating system's lock decides, not a process id in a file:
+    /// a file left behind is taken over (even when its id is a running
+    /// program's now), a workspace opened again in this process shares the
+    /// hold, and a hold on the file elsewhere keeps the workspace shut.
     #[test]
     fn one_app_per_workspace_and_stale_locks_are_taken_over() {
+        use std::io::Write;
         let root = std::env::temp_dir().join(crate::model::new_id("cosmo-ws-lock"));
         std::fs::create_dir_all(&root).unwrap();
         let ws = Workspace::open(&root).unwrap();
         let file = ws.store.path(LOCK_FILE);
-        let first = ws.lock().expect("free");
-        assert!(std::fs::read_to_string(&file).unwrap().starts_with(&format!("{} ", std::process::id())));
-        // This process again (the workspace reopened): taken; the older hold
-        // no longer removes it.
-        let second = ws.lock().expect("ours");
-        drop(first);
-        assert!(file.exists());
-        drop(second);
-        assert!(!file.exists(), "released");
+        // On Windows a lock keeps the file from being read, even here.
+        let content = || if cfg!(unix) { std::fs::read_to_string(&file).unwrap() } else { String::new() };
+        let me = format!("{} ", std::process::id());
 
-        // Another running process holds it.
+        // Left by an app that is gone; its id now a running program's.
         let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "sh" })
             .args(if cfg!(windows) { ["/C", "ping -n 30 127.0.0.1 >NUL"] } else { ["-c", "sleep 30"] })
             .spawn()
             .unwrap();
         std::fs::write(&file, format!("{} 0\n", child.id())).unwrap();
-        assert_eq!(ws.lock().unwrap_err(), child.id());
+        let first = ws.lock().expect("an id in a file is no hold");
         child.kill().unwrap();
         child.wait().unwrap();
-        // Its process is gone: stale, taken over.
-        let third = ws.lock().expect("stale lock taken over");
-        assert!(std::fs::read_to_string(&file).unwrap().starts_with(&format!("{} ", std::process::id())));
-        drop(third);
+        assert!(cfg!(windows) || content().starts_with(&me));
+
+        // This process again (the workspace reopened): the same hold.
+        let second = ws.lock().expect("ours");
+        drop(first);
+        let elsewhere = || std::fs::OpenOptions::new().read(true).write(true).open(&file).unwrap();
+        assert!(matches!(elsewhere().try_lock(), Err(std::fs::TryLockError::WouldBlock)), "still held");
+        drop(second);
+        assert_eq!(content(), "", "released");
+
+        // Held elsewhere (as another app would). A process another test is
+        // starting may share the file a moment longer: a few tries.
+        let other = elsewhere();
+        let mut tries = 0;
+        while other.try_lock().is_err() && tries < 100 {
+            tries += 1;
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        (&other).write_all(b"4242 0\n").unwrap();
+        let refused = ws.lock().unwrap_err();
+        assert!(cfg!(windows) || refused == 4242, "{refused}");
+        drop(other);
+        drop(ws.lock().expect("free once the other lets go"));
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A process id is only the writer's while that process started before
+    /// the write.
+    #[test]
+    fn a_reused_process_id_is_not_the_writer() {
+        let me = std::process::id();
+        let started = process_started(me).expect("this process's start time");
+        assert!(started <= crate::model::now() + 2);
+        assert!(started_by(me, crate::model::now()));
+        assert!(!started_by(me, started - 60), "started after the write: another program");
     }
 }

@@ -73,6 +73,10 @@ pub struct Frame {
     pub scrollbar: Scrollbar,
     /// Search matches on the viewport.
     pub search_spans: Vec<SearchSpan>,
+    /// The program holds the screen (synchronized output): this is the
+    /// last finished frame, shown until it lets go (or the hold times out,
+    /// which only a later frame notices).
+    pub held: bool,
 }
 
 impl Frame {
@@ -341,12 +345,31 @@ impl Renderer {
     }
 }
 
+/// DEC private mode 2026: synchronized output.
+const MODE_SYNC_OUTPUT: GhosttyMode = 2026;
+/// A program holding the screen longer than this is let go: a crash or a
+/// forgotten reset would freeze it.
+const HOLD_LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+
 impl Vt {
-    /// The viewport as cells to draw, with the cursor and colours.
+    /// The viewport as cells to draw, with the cursor and colours. While
+    /// the program holds the screen (synchronized output) it is the frame
+    /// it left before it began drawing the next one, never a half-drawn one.
     pub fn frame(&mut self) -> Frame {
         let term = self.term;
+        // Drawn from now on: holds capture their frame (see `callbacks`).
+        self.inbox.capture.get_or_insert(self.renderer.state);
+        if self.inbox.hold.is_some_and(|at| at.elapsed() >= HOLD_LIMIT) {
+            // Setting the mode directly does not call back.
+            let off = GhosttyTerminalModeConfig { mode: MODE_SYNC_OUTPUT, value: false };
+            unsafe { ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_MODE, super::ffi::ptr(&off)) };
+            self.inbox.hold = None;
+        }
+        let held = self.inbox.hold.is_some();
         let renderer = &mut self.renderer;
-        unsafe { ghostty_render_state_update(renderer.state, term) };
+        if !held {
+            unsafe { ghostty_render_state_update(renderer.state, term) };
+        }
         let colors = fetch(sized!(GhosttyRenderStateColors), |p| unsafe { ghostty_render_state_get(renderer.state, GHOSTTY_RENDER_STATE_DATA_COLORS, p) }).unwrap_or_default();
         let pen = Pen { fg: colors.foreground.into(), bg: colors.background.into(), palette: &colors.palette, selection: self.theme.selection_bg, minimum_contrast: self.theme.minimum_contrast };
         let rows = renderer.read_rows(self.cols as usize).iter().map(|row| row.iter().map(|raw| paint(raw, &pen)).collect()).collect();
@@ -363,6 +386,7 @@ impl Vt {
             alt_screen: self.alt_screen(),
             scrollbar: self.scrollbar(),
             search_spans: self.finder.spans().to_vec(),
+            held,
         }
     }
 }

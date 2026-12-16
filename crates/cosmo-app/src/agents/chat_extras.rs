@@ -11,7 +11,9 @@
 use super::AgentsView;
 use crate::theme::pal;
 use crate::ui::*;
+use cosmo_core::checkpoints::{InUse, Restore, Restored};
 use cosmo_core::orchestrator::RunInfo;
+use cosmo_core::session::ChatItem;
 use cosmo_core::session::fork::{self, ForkCommand};
 use gpui_kit::*;
 use std::collections::{HashMap, HashSet};
@@ -19,6 +21,10 @@ use std::sync::Arc;
 
 /// A Mermaid picture: the image and its size at 100 %.
 type Picture = (Arc<Image>, (u32, u32));
+
+/// Mermaid pictures kept past which those not on screen are let go (see
+/// [`ChatExtras::diagrams`]).
+const DIAGRAMS_KEPT: usize = 64;
 
 /// Rewind to here asked on a message, waiting for the user's choice.
 #[derive(Clone, Debug)]
@@ -34,12 +40,20 @@ pub(crate) struct RewindAsk {
 #[derive(Default)]
 pub(crate) struct ChatExtras {
     /// Mermaid pictures by (text hash, dark theme); `None`: not a notation
-    /// Cosmo draws (the code stays).
-    diagrams: HashMap<(u64, bool), Option<Picture>>,
+    /// Cosmo draws (the code stays). With each, the `round` it was last
+    /// asked for in.
+    diagrams: HashMap<(u64, bool), (Option<Picture>, u64)>,
+    /// Counts the times the chat's rows were made: a picture asked for in
+    /// the latest is on screen, and stays past the bound (dropping it
+    /// would draw it again, and again).
+    round: u64,
     pending: HashSet<(u64, bool)>,
     /// Diagrams the user flipped to their code.
     code_shown: HashSet<u64>,
     rewind: Option<RewindAsk>,
+    /// Sessions whose files a rewind is restoring now (off the UI thread):
+    /// another rewind of them waits until it is done.
+    restoring: HashSet<String>,
     /// The image being annotated.
     pub(crate) annotate: Option<super::annotate::Annotation>,
     /// Images pasted into a session's message box, waiting to go with the
@@ -51,7 +65,7 @@ impl ChatExtras {
     /// A drawn Mermaid picture by the key the model gave the script.
     pub(crate) fn picture(&self, key: &str) -> Option<Picture> {
         let (hash, dark) = key.split_once('-')?;
-        self.diagrams.get(&(hash.parse().ok()?, dark == "d")).cloned().flatten()
+        self.diagrams.get(&(hash.parse().ok()?, dark == "d")).and_then(|(p, _)| p.clone())
     }
 
     /// The diagram with this key shows its code from now on.
@@ -76,6 +90,43 @@ impl ChatExtras {
     pub(crate) fn cancel_rewind(&mut self) {
         self.rewind = None;
     }
+
+    /// The chat's rows are being made (see `round`).
+    pub(crate) fn next_round(&mut self) {
+        self.round += 1;
+    }
+
+    /// What of these the chat's rows show (Rewind asked, diagrams shown as
+    /// code or drawn): the rows are made again when it moves.
+    pub(crate) fn hash_shown(&self, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        self.rewind.as_ref().map(|a| (&a.run, a.at, a.files_available, a.files)).hash(h);
+        let mut code: Vec<u64> = self.code_shown.iter().copied().collect();
+        code.sort_unstable();
+        code.hash(h);
+        let mut drawn: Vec<((u64, bool), bool)> = self.diagrams.iter().map(|(k, (p, _))| (*k, p.is_some())).collect();
+        drawn.sort_unstable();
+        drawn.hash(h);
+    }
+}
+
+/// The chat note on a rewind's file restore: the count, what could not be
+/// restored, and where the files from before it are kept.
+fn restore_note(res: anyhow::Result<Restored>) -> ChatItem {
+    let done = match res {
+        Ok(done) => done,
+        Err(e) => return ChatItem::Error { text: tf("rewind.files_failed", &[("error", &format!("{e:#}"))]) },
+    };
+    let mut text = if done.failed.is_empty() {
+        tf("rewind.files_done", &[("n", &done.changed.to_string())])
+    } else {
+        tf("chat.rewind_files_partial", &[("error", &done.failed.join("; "))])
+    };
+    if let Some(undo) = &done.undo {
+        text.push(' ');
+        text.push_str(&tf("chat.rewind_files_undo", &[("ref", undo)]));
+    }
+    if done.failed.is_empty() { ChatItem::Status { text } } else { ChatItem::Error { text } }
 }
 
 /// The key of a Mermaid picture for the script.
@@ -96,7 +147,9 @@ impl AgentsView {
     pub(super) fn diagram(&mut self, code: &str, cx: &mut Context<Self>) -> Option<Picture> {
         let dark = pal(cx).dark;
         let key = (text_hash(code), dark);
-        if let Some(found) = self.extras.diagrams.get(&key) {
+        let round = self.extras.round;
+        if let Some((found, seen)) = self.extras.diagrams.get_mut(&key) {
+            *seen = round;
             return found.clone();
         }
         if self.extras.pending.insert(key) {
@@ -106,7 +159,14 @@ impl AgentsView {
                 let res = job.await.flatten();
                 let _ = this.update(cx, |this, cx| {
                     this.extras.pending.remove(&key);
-                    this.extras.diagrams.insert(key, res);
+                    // Kept for the chat looked at now, not every diagram
+                    // ever drawn (each is a picture): past the bound those
+                    // not on screen are let go.
+                    let now = this.extras.round;
+                    if this.extras.diagrams.len() >= DIAGRAMS_KEPT {
+                        this.extras.diagrams.retain(|_, (_, seen)| *seen == now);
+                    }
+                    this.extras.diagrams.insert(key, (res, now));
                     cx.notify();
                 });
             })
@@ -155,6 +215,9 @@ impl AgentsView {
     }
 
     pub(super) fn ask_rewind(&mut self, run: &str, at: usize, cx: &mut Context<Self>) {
+        if self.extras.restoring.contains(run) {
+            return;
+        }
         let check = self.state.read(cx).orch.as_ref().map(|o| o.rewind_check(run, at));
         match check {
             Some(Ok(c)) => self.extras.rewind = Some(RewindAsk { run: run.to_string(), at, files_available: c.files, files: false }),
@@ -166,6 +229,9 @@ impl AgentsView {
 
     pub(super) fn do_rewind(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ask) = self.extras.rewind.take() else { return };
+        if self.extras.restoring.contains(&ask.run) {
+            return;
+        }
         let res = self.state.update(cx, |s, cx| {
             let res = match s.orch.as_mut() {
                 Some(o) => o.rewind(&ask.run, ask.at, ask.files),
@@ -176,15 +242,47 @@ impl AgentsView {
             res
         });
         match res {
-            Ok(text) => {
+            Ok((text, restore)) => {
                 // The message comes back to the composer to edit and resend.
                 self.set_composer(text, window, cx);
                 let focus = self.composer.read(cx).focus_handle(cx);
                 window.focus(&focus, cx);
+                if let Some(job) = restore {
+                    self.restore_files(ask.run, job, cx);
+                }
             }
-            Err(e) => self.state.update(cx, |s, _| s.toast(format!("{e}"), true)),
+            Err(e) => {
+                let text = match e.downcast_ref::<InUse>() {
+                    Some(InUse(names)) => tf("chat.rewind_others_open", &[("names", &names.join(", "))]),
+                    None => format!("{e}"),
+                };
+                self.state.update(cx, |s, _| s.toast(text, true));
+            }
         }
         cx.notify();
+    }
+
+    /// The file part of a rewind, off the UI thread (git reads the whole
+    /// working tree); how it went shows in the session's chat.
+    fn restore_files(&mut self, run: String, job: Restore, cx: &mut Context<Self>) {
+        self.extras.restoring.insert(run.clone());
+        let task = blocking(cx, move || job.run());
+        cx.spawn(async move |this, cx| {
+            let res = task.await.unwrap_or_else(|| Err(anyhow::anyhow!("interrupted")));
+            let _ = this.update(cx, |this, cx| {
+                this.extras.restoring.remove(&run);
+                this.state.update(cx, |s, cx| {
+                    if let Some(o) = s.orch.as_mut() {
+                        o.note(&run, restore_note(res));
+                    }
+                    s.files_changed();
+                    s.changed();
+                    cx.notify();
+                });
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Is the draft `/btw …` or `/side …` (a side chat)?

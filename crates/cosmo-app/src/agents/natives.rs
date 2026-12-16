@@ -70,11 +70,13 @@ fn session(cx: &App, p: &HostValue) -> Option<Entity<AgentsView>> {
     cx.try_global::<Sessions>()?.0.get(&v)?.upgrade()
 }
 
-/// Scroll positions of `ses_scroll` boxes, by key, and the last move asked.
-#[derive(Default)]
-struct Scrolls(HashMap<String, (ScrollHandle, f64)>);
-
-impl Global for Scrolls {}
+/// A `ses_scroll` box's scroll position and the last move asked of it:
+/// element state, so it lives while the box is drawn (a map by key kept
+/// one for every box ever shown).
+struct ScrollBox {
+    handle: ScrollHandle,
+    moved: f64,
+}
 
 /// The find-match tint and the inline-code tint of chat text.
 fn find_ranges(text: &str, needle: &str) -> Vec<std::ops::Range<usize>> {
@@ -186,7 +188,6 @@ pub(super) fn register(cx: &mut App) {
         return;
     }
     cx.set_global(Sessions::default());
-    cx.set_global(Scrolls::default());
 
     bridge::native(cx, "ses_view", |p, _, _, cx| {
         let Some(view) = session(cx, p) else { return div().into_any_element() };
@@ -194,7 +195,7 @@ pub(super) fn register(cx: &mut App) {
         let el: Option<AnyElement> = {
             let v = view.read(cx);
             match text(p, "view").as_str() {
-                "terminal" => v.terminals.get(&run).map(|t| t.clone().into_any_element()),
+                "terminal" => v.terminals.get(&run).map(|(_, t)| t.clone().into_any_element()),
                 "code" => v.code.clone().map(|c| c.into_any_element()),
                 "changes" => Some(v.changes.clone().into_any_element()),
                 _ => None,
@@ -346,20 +347,19 @@ pub(super) fn register(cx: &mut App) {
         selectable_text(id, &text(p, "text"), &text(p, "needle"), flag(p, "code"), cx)
     });
 
-    bridge::native(cx, "ses_scroll", |p, children, _, cx| {
+    bridge::native(cx, "ses_scroll", |p, children, window, cx| {
         let key = text(p, "key");
         let to = p.get("to").and_then(|v| v.as_array()).and_then(|a| Some((a.first()?.as_number()?, a.get(1)?.as_number()?)));
-        let handle = {
-            let all = &mut cx.global_mut::<Scrolls>().0;
-            let entry = all.entry(key.clone()).or_insert_with(|| (ScrollHandle::new(), 0.));
+        let state = window.use_keyed_state(SharedString::from(format!("ses-scroll-{key}")), cx, |_, _| ScrollBox { handle: ScrollHandle::new(), moved: 0. });
+        let handle = state.update(cx, |b, _| {
             if let Some((n, ix)) = to
-                && n != entry.1
+                && n != b.moved
             {
-                entry.1 = n;
-                entry.0.scroll_to_item(ix.max(0.) as usize);
+                b.moved = n;
+                b.handle.scroll_to_item(ix.max(0.) as usize);
             }
-            entry.0.clone()
-        };
+            b.handle.clone()
+        });
         let mut d = div().id(SharedString::from(key)).flex().flex_col().overflow_y_scroll().track_scroll(&handle);
         if let Some(h) = num(p, "max_h") {
             d = d.max_h(px(h));

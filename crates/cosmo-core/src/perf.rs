@@ -9,6 +9,7 @@
 //! else.
 
 use std::cell::Cell;
+use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -91,14 +92,19 @@ pub fn every_read(on: bool) {
     EVERY.with(|f| f.set(on));
 }
 
-fn hits_store() -> &'static Mutex<Vec<Hit>> {
-    static H: OnceLock<Mutex<Vec<Hit>>> = OnceLock::new();
-    H.get_or_init(|| Mutex::new(Vec::new()))
+/// The most hits kept for [`take_hits`]. Only tests take them; an app run
+/// with `COSMO_PERF_TRACE` set records for hours (the file or stderr has
+/// them all), so past this the oldest go.
+const KEEP: usize = 10_000;
+
+fn hits_store() -> &'static Mutex<VecDeque<Hit>> {
+    static H: OnceLock<Mutex<VecDeque<Hit>>> = OnceLock::new();
+    H.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
-/// Everything recorded so far (and forgets it).
+/// Everything recorded so far, up to the last [`KEEP`] (and forgets it).
 pub fn take_hits() -> Vec<Hit> {
-    hits_store().lock().map(|mut h| std::mem::take(&mut *h)).unwrap_or_default()
+    hits_store().lock().map(|mut h| std::mem::take(&mut *h).into()).unwrap_or_default()
 }
 
 /// A timed piece of blocking work; recorded when dropped.
@@ -155,7 +161,10 @@ fn record(what: &'static str, detail: String, took: Duration) {
         None => {}
     }
     if let Ok(mut h) = hits_store().lock() {
-        h.push(hit);
+        if h.len() >= KEEP {
+            h.pop_front();
+        }
+        h.push_back(hit);
     }
 }
 

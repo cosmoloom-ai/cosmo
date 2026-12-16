@@ -76,6 +76,13 @@ const SCROLLBAR_W: f32 = 12.0;
 const COPIED_FOR: Duration = Duration::from_millis(1200);
 /// Copy Context: the recent transcript, bounded.
 const CONTEXT_LINES: usize = 400;
+/// How often a view looks for new output: every frame while its terminal
+/// is focused or busy, less often the longer it stays quiet (a hidden or
+/// idle terminal costs next to nothing), at most this rarely.
+const POLL_FAST: Duration = Duration::from_millis(16);
+const POLL_SLOW: Duration = Duration::from_millis(250);
+/// Quiet looks (about a second's worth) before slowing down.
+const POLL_QUIET: u32 = 60;
 
 /// The bundled Nerd Font symbols come first, as in Ghostty, so icons never
 /// fall to a system font's look-alike (or a box). Windows' DirectWrite only
@@ -223,6 +230,10 @@ pub enum PaneAction {
 
 pub enum TerminalEvent {
     Pane(PaneAction),
+    /// What an owner shows of the view (the image chips) changed. Output
+    /// alone never says this: an owner that redrew on every change of the
+    /// view would redraw with every frame of output.
+    Changed,
 }
 
 impl EventEmitter<TerminalEvent> for TerminalView {}
@@ -405,6 +416,14 @@ pub struct TerminalView {
     images: Vec<PathBuf>,
     /// Inline images uploaded for drawing (`images`).
     kitty_images: HashMap<ImageKey, Arc<RenderImage>>,
+    /// The view has the keyboard: it looks for output every frame.
+    has_focus: bool,
+    /// Looks in a row that found nothing new (the poll slows down).
+    quiet_polls: u32,
+    /// The program holds the screen (synchronized output): the frame drawn
+    /// last stays until it lets go or the hold times out.
+    frame_held: bool,
+    poll: Task<()>,
     _tasks: Vec<Task<()>>,
     _subs: Vec<Subscription>,
 }
@@ -443,47 +462,27 @@ impl TerminalView {
             cx.on_focus(&focus, window, |this, _, cx| {
                 this.blink_on = true;
                 this.report_focus(true);
+                this.has_focus = true;
+                // Typing is coming: look for its echo every frame from now.
+                if this.quiet_polls >= POLL_QUIET {
+                    this.quiet_polls = 0;
+                    this.poll = Self::poll_task(cx);
+                }
                 cx.notify();
             }),
             cx.on_blur(&focus, window, |this, _, cx| {
                 this.report_focus(false);
+                this.has_focus = false;
                 cx.notify();
             }),
-        ];
-        // Redraw when the program wrote something (checked every frame-ish);
-        // its clipboard writes (OSC 52) go to the clipboard.
-        let poll = cx.spawn(async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_millis(16)).await;
-                let alive = this.update(cx, |this, cx| {
-                    let generation = this.session.generation();
-                    if generation != this.seen || term_settings::generation() != this.settings_gen {
-                        // A link hover ends when the text under it may have
-                        // changed (link hover).
-                        if generation != this.seen {
-                            this.hover = None;
-                            this.hover_cell = None;
-                        }
-                        this.seen = generation;
-                        cx.notify();
-                    }
-                    if let Some([clip, primary]) = this.session.with(|vt| vt.take_clipboard()) {
-                        if let Some(text) = clip {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
-                        }
-                        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
-                        if let Some(text) = primary {
-                            cx.write_to_primary(ClipboardItem::new_string(text));
-                        }
-                        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
-                        let _ = primary;
-                    }
-                });
-                if alive.is_err() {
-                    break;
+            // Uploaded inline images leave the GPU with the view.
+            cx.on_release(|this, cx| {
+                for (_, image) in this.kitty_images.drain() {
+                    cx.drop_image(image, None);
                 }
-            }
-        });
+            }),
+        ];
+        let poll = Self::poll_task(cx);
         let blink = cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor().timer(BLINK).await;
@@ -538,9 +537,75 @@ impl TerminalView {
             copied_at: None,
             images: Vec::new(),
             kitty_images: HashMap::new(),
-            _tasks: vec![poll, blink],
+            has_focus: false,
+            quiet_polls: 0,
+            frame_held: false,
+            poll,
+            _tasks: vec![blink],
             _subs: subs,
         }
+    }
+
+    /// Redraw when the program wrote something: looked for every frame
+    /// while the terminal is focused or busy, then less and less often
+    /// ([`POLL_FAST`] to [`POLL_SLOW`]) while nothing changes.
+    fn poll_task(cx: &mut Context<Self>) -> Task<()> {
+        cx.spawn(async move |this, cx| {
+            let mut wait = POLL_FAST;
+            loop {
+                cx.background_executor().timer(wait).await;
+                match this.update(cx, |this, cx| this.poll(cx)) {
+                    Ok(next) => wait = next,
+                    Err(_) => break,
+                }
+            }
+        })
+    }
+
+    /// One look: a redraw when the screen or the settings changed, the
+    /// program's clipboard writes (OSC 52, set while its output was read)
+    /// to the clipboard. Returns when to look again.
+    fn poll(&mut self, cx: &mut Context<Self>) -> Duration {
+        let generation = self.session.generation();
+        let settings = term_settings::generation() != self.settings_gen;
+        if generation != self.seen {
+            // A link hover ends when the text under it may have changed
+            // (link hover).
+            self.hover = None;
+            self.hover_cell = None;
+            self.seen = generation;
+            self.quiet_polls = 0;
+            if let Some([clip, primary]) = self.session.with(|vt| vt.take_clipboard()) {
+                if let Some(text) = clip {
+                    cx.write_to_clipboard(ClipboardItem::new_string(text));
+                }
+                #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+                if let Some(text) = primary {
+                    cx.write_to_primary(ClipboardItem::new_string(text));
+                }
+                #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+                let _ = primary;
+            }
+            cx.notify();
+        } else {
+            self.quiet_polls = self.quiet_polls.saturating_add(1);
+            // A held frame is drawn again until its hold ends or times out.
+            if settings || self.frame_held {
+                cx.notify();
+            }
+        }
+        if self.has_focus || self.quiet_polls < POLL_QUIET {
+            POLL_FAST
+        } else {
+            let doublings = ((self.quiet_polls - POLL_QUIET) / 30).min(4);
+            (POLL_FAST * (1 << doublings)).min(POLL_SLOW)
+        }
+    }
+
+    /// Whether this view shows `session` (an owner that replaced a
+    /// terminal's session makes a new view).
+    pub fn shows(&self, session: &Arc<TermSession>) -> bool {
+        Arc::ptr_eq(&self.session, session)
     }
 
     pub fn set_live(&mut self, live: bool) {
@@ -689,7 +754,7 @@ impl TerminalView {
             _ => None,
         });
         if let Some(paths) = files {
-            self.paste_paths(&paths);
+            self.paste_paths(&paths, cx);
         } else if let Some(text) = item.text() {
             self.session.paste(&text);
         } else if key_for_image && item.entries().iter().any(|e| matches!(e, ClipboardEntry::Image(_))) {
@@ -702,13 +767,17 @@ impl TerminalView {
 
     /// Files typed in as the shell reads them (agents read a dropped image
     /// that way); never with Enter. Images are kept for the pane's chips.
-    fn paste_paths(&mut self, paths: &[PathBuf]) {
+    fn paste_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+        let before = self.images.clone();
         for p in paths.iter().filter(|p| is_image(p)) {
             self.images.retain(|x| x != p);
             self.images.push(p.clone());
         }
         if self.images.len() > 16 {
             self.images.drain(..self.images.len() - 16);
+        }
+        if self.images != before {
+            cx.emit(TerminalEvent::Changed);
         }
         let paths: Vec<String> = paths.iter().map(|p| p.to_string_lossy().into_owned()).collect();
         if let Some(text) = cosmo_core::term::quote_paths(&paths, cfg!(windows)) {
@@ -719,7 +788,7 @@ impl TerminalView {
     fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         if self.live {
             window.focus(&self.focus, cx);
-            self.paste_paths(paths.paths());
+            self.paste_paths(paths.paths(), cx);
             cx.notify();
         }
     }
@@ -1045,7 +1114,16 @@ impl TerminalView {
             }
             Item::Find => self.open_find(window, cx),
             Item::CopyContext => {
-                let text = self.session.with(|vt| vt.history_text()).unwrap_or_default();
+                // Only the rows the context can use are formatted, never the
+                // whole history (a long one would hold up the UI).
+                let text = self
+                    .session
+                    .with(|vt| {
+                        let last = vt.screen_rows().saturating_sub(1);
+                        let from = last.saturating_sub((CONTEXT_LINES * 4) as u32);
+                        vt.rows_text(from, last, false, true)
+                    })
+                    .unwrap_or_default();
                 let lines: Vec<&str> = text.lines().collect();
                 let recent = lines[lines.len().saturating_sub(CONTEXT_LINES)..].join("\n");
                 if !recent.trim().is_empty() {
@@ -1066,17 +1144,23 @@ impl TerminalView {
             }
             Item::CopyText(text) => self.write_clipboard(text, cx),
             Item::Clear => {
-                self.session.with(|vt| vt.clear_keep_line());
+                self.session.edit(|vt| vt.clear_keep_line());
             }
             Item::EditScrollback => {
                 if self.pane_menu {
                     cx.emit(TerminalEvent::Pane(PaneAction::EditScrollback));
-                } else if let Some(path) = self.dump_scrollback() {
-                    crate::ui::system::open(&path, cx);
+                } else {
+                    let dump = self.dump_scrollback(cx);
+                    cx.spawn(async move |_, cx| {
+                        if let Some(path) = dump.await {
+                            cx.update(|cx| crate::ui::system::open(&path, cx));
+                        }
+                    })
+                    .detach();
                 }
             }
             Item::Reset => {
-                self.session.with(|vt| vt.reset_input_modes());
+                self.session.edit(|vt| vt.reset_input_modes());
             }
             Item::CopyMode => self.enter_copy_mode(cx),
             Item::RightClicks => self.right_clicks = !self.right_clicks,
@@ -1094,12 +1178,16 @@ impl TerminalView {
         cx.notify();
     }
 
-    /// The history in a temporary file (edit scrollback).
-    pub fn dump_scrollback(&self) -> Option<PathBuf> {
-        let text = self.session.with(|vt| vt.history_text())?;
-        let path = std::env::temp_dir().join(format!("cosmo-scrollback-{}.txt", cosmo_core::model::new_id("t")));
-        std::fs::write(&path, text + "\n").ok()?;
-        Some(path)
+    /// The history in a temporary file (edit scrollback), written off the
+    /// UI thread: a long history takes a while to format and write.
+    pub fn dump_scrollback(&self, cx: &App) -> Task<Option<PathBuf>> {
+        let session = self.session.clone();
+        cx.background_spawn(async move {
+            let text = session.with(|vt| vt.history_text())?;
+            let path = std::env::temp_dir().join(format!("cosmo-scrollback-{}.txt", cosmo_core::model::new_id("t")));
+            std::fs::write(&path, text + "\n").ok()?;
+            Some(path)
+        })
     }
 
     fn quick_commands(&self) -> Vec<cosmo_core::term_settings::QuickCommand> {
@@ -1797,6 +1885,7 @@ impl Render for TerminalView {
         let theme = theme_for(p.dark);
         let m = self.metrics(window);
         let frame = self.session.frame(&theme);
+        self.frame_held = frame.held;
         self.cursor_cell = frame.cursor_cell;
         self.cursor_blinks = frame.cursor.is_some_and(|c| c.blinking);
         let focused = self.focus.is_focused(window);

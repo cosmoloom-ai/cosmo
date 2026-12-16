@@ -105,6 +105,9 @@ pub fn register(cx: &mut App) {
         ESC_MENUS.with(|l| {
             let mut l = l.borrow_mut();
             if !l.iter().any(|m| m.entity_id() == id) {
+                // Menus no longer drawn go first: Escape alone pruned them,
+                // and a menu closed by a click is never followed by one.
+                l.retain(|m| m.upgrade().is_some());
                 l.push(menu.downgrade());
             }
         });

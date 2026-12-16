@@ -561,8 +561,8 @@ export default class Git extends Surface {
     const header = col().gap(12).child(this.titleBlock(d.title, d.url, meta, p)).child(actions);
     const body = [];
     if (d.editing) {
-      const tk = `it-${d.edit_n}`;
-      const bk = `ib-${d.edit_n}`;
+      const tk = `it-${d.number}-${d.edit_n}`;
+      const bk = `ib-${d.number}-${d.edit_n}`;
       body.push(
         col()
           .gap(8)
@@ -593,7 +593,8 @@ export default class Git extends Surface {
       const cm = this.comments(d.comments, p);
       if (cm) body.push(cm);
     }
-    const ck = `ic-${d.comment_n}`;
+    // Per issue: a comment begun on one is never shown (or sent) on the next.
+    const ck = `ic-${d.number}-${d.comment_n}`;
     body.push(
       col()
         .gap(6)

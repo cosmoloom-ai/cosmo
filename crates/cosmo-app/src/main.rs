@@ -156,7 +156,18 @@ fn main() {
         theme::apply(config.theme, None, cx);
 
         bind_keys(cx);
-        cx.on_action(|_: &Quit, cx| cx.quit());
+        // `Quit` from a pop-out window (the main window's view takes its
+        // own): asked in the main window, as there.
+        cx.on_action(|_: &Quit, cx| app::quit_anywhere(cx));
+        // App-wide, not on the window's view: they run however the main
+        // window went (`app::on_quit`), and closing it quits the app
+        // (`app::window_closed`).
+        cx.on_app_quit(|cx| {
+            app::on_quit(cx);
+            async {}
+        })
+        .detach();
+        cx.on_window_closed(app::window_closed).detach();
         // MacOS menu bar (File, Edit, View, Window, Help).
         #[cfg(target_os = "macos")]
         cx.set_menus(menus::app_menus());

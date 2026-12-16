@@ -46,6 +46,8 @@ pub(crate) enum Tool {
 }
 
 pub(crate) struct Annotation {
+    /// The session whose next message the image is for.
+    run: String,
     /// The path as the draft names it.
     source: String,
     /// The file it names (a relative name is under the session's folder).
@@ -68,14 +70,9 @@ pub(crate) struct Annotation {
 fn render_png(source: &Path, size: (u32, u32), marks: &[Mark]) -> anyhow::Result<Vec<u8>> {
     let href = source.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let svg = an::svg(&href, size, marks);
-    let mut opt = resvg::usvg::Options { resources_dir: source.parent().map(Path::to_path_buf), ..Default::default() };
-    {
-        let db = opt.fontdb_mut();
-        for f in crate::fonts::FILES {
-            db.load_font_data(f.to_vec());
-        }
-        db.load_system_fonts();
-    }
+    // The shared font database: scanning the system's fonts for every
+    // picture took longer than drawing it.
+    let opt = resvg::usvg::Options { resources_dir: source.parent().map(Path::to_path_buf), fontdb: crate::editor::mermaid::system_fonts(), ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(&svg, &opt)?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size.0.max(1), size.1.max(1)).ok_or_else(|| anyhow::anyhow!("image too large"))?;
     resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());
@@ -177,21 +174,36 @@ impl AgentsView {
         self.run(cx).map(|r| r.cwd.join(path)).unwrap_or_else(|| path.to_path_buf())
     }
 
+    /// Open the annotation view on an image, read off the UI thread (a
+    /// screenshot is megabytes).
     pub(super) fn open_annotation(&mut self, path: String, cx: &mut Context<Self>) {
+        let Some(run) = self.run(cx).map(|r| r.id) else { return };
         let file = self.image_file(Path::new(&path), cx);
-        let read = std::fs::read(&file);
-        let loaded = read.ok().and_then(|bytes| {
+        let (read_file, name) = (file.clone(), path.clone());
+        let job = blocking(cx, move || {
+            let bytes = std::fs::read(&read_file).ok()?;
             let size = crate::editor::viewers::image_size(&bytes)?;
-            let format = crate::editor::viewers::image_format(&path)?;
-            Some((Arc::new(Image::from_bytes(format, bytes)), size))
+            let format = crate::editor::viewers::image_format(&name)?;
+            Some((bytes, size, format))
         });
-        match loaded {
-            Some((image, size)) => {
-                self.extras.annotate = Some(Annotation { source: path, file, image, size, marks: vec![], next_mark: 0, tool: Tool::Pin, drag: None, bounds: Rc::new(Cell::new(Bounds::default())), saving: false });
-            }
-            None => self.state.update(cx, |s, _| s.toast(t("chat.annotate_unreadable"), true)),
-        }
-        cx.notify();
+        cx.spawn(async move |this, cx| {
+            let loaded = job.await.flatten();
+            let _ = this.update(cx, |this, cx| {
+                // Another session is shown now: its composer is not this image's.
+                if this.shown_run.as_deref() != Some(run.as_str()) {
+                    return;
+                }
+                match loaded {
+                    Some((bytes, size, format)) => {
+                        let image = Arc::new(Image::from_bytes(format, bytes));
+                        this.extras.annotate = Some(Annotation { run, source: path, file, image, size, marks: vec![], next_mark: 0, tool: Tool::Pin, drag: None, bounds: Rc::new(Cell::new(Bounds::default())), saving: false });
+                    }
+                    None => this.state.update(cx, |s, _| s.toast(t("chat.annotate_unreadable"), true)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// Image pixels under a window point.
@@ -242,7 +254,7 @@ impl AgentsView {
         a.saving = true;
         let marks: Vec<Mark> = a.marks.iter().map(|(shape, note, _)| Mark { shape: *shape, note: note.clone() }).collect();
         let (source, size) = (a.file.clone(), a.size);
-        let original = a.source.clone();
+        let (original, run) = (a.source.clone(), a.run.clone());
         let dir = self.state.read(cx).ws.as_ref().map(|w| w.store.runs_dir()).unwrap_or_else(std::env::temp_dir);
         let job = blocking(cx, move || -> anyhow::Result<(PathBuf, String)> {
             let png = render_png(&source, size, &marks)?;
@@ -253,22 +265,35 @@ impl AgentsView {
         cx.spawn_in(window, async move |this, cx| {
             let res = job.await.unwrap_or_else(|| Err(anyhow::anyhow!("stopped")));
             let _ = this.update_in(cx, |this, window, cx| {
+                // The session the image was opened for, even when another
+                // is shown now (its draft is then kept aside, see `drafts`).
+                let here = this.shown_run.as_deref() == Some(run.as_str());
+                let mine = this.extras.annotate.as_ref().is_some_and(|a| a.saving && a.run == run);
                 match res {
                     Ok((out, text)) => {
-                        let pasted = this.run(cx).map(|r| r.id).and_then(|r| this.extras.attachments.get_mut(&r)).and_then(|list| list.iter_mut().find(|a| a.path == Path::new(&original)));
+                        let pasted = this.extras.attachments.get_mut(&run).and_then(|list| list.iter_mut().find(|a| a.path == Path::new(&original)));
                         match pasted {
                             Some(a) => *a = Attachment { path: out, text },
-                            None => {
+                            None if here => {
                                 let draft = this.composer.read(cx).value().to_string();
                                 this.set_composer(an::replace_in_draft(&draft, &original, &text), window, cx);
                             }
+                            None => {
+                                if let Some(draft) = this.drafts.get_mut(&run) {
+                                    *draft = an::replace_in_draft(draft, &original, &text);
+                                }
+                            }
                         }
-                        this.extras.annotate = None;
-                        let focus = this.composer.read(cx).focus_handle(cx);
-                        window.focus(&focus, cx);
+                        if mine {
+                            this.extras.annotate = None;
+                        }
+                        if here {
+                            let focus = this.composer.read(cx).focus_handle(cx);
+                            window.focus(&focus, cx);
+                        }
                     }
                     Err(e) => {
-                        if let Some(a) = this.extras.annotate.as_mut() {
+                        if mine && let Some(a) = this.extras.annotate.as_mut() {
                             a.saving = false;
                         }
                         this.state.update(cx, |s, _| s.toast(format!("{e:#}"), true));

@@ -12,6 +12,7 @@ use crate::jsui;
 use crate::places::natives::{self, on};
 use crate::state::AppState;
 use crate::ui::*;
+use cosmo_core::events::Domain;
 use cosmo_core::plugins::{self, Plugin};
 use cosmo_core::skill_places::{self, Action, Plan, Reason, Scope};
 use cosmo_core::skills::{self, Skill, SkillSource};
@@ -51,8 +52,39 @@ pub struct SkillsPage {
     review: Option<(Plan, BTreeSet<PathBuf>)>,
     reviews: u64,
     focus: FocusHandle,
-    rev: u64,
+    watch: Watch,
+    /// Moves on with every read of the plugins and skills: only the latest
+    /// background read is kept.
+    loads: u64,
     _subs: Vec<Subscription>,
+}
+
+/// When a Project page reads its files again. The app's revision moves on
+/// every change in the project (constantly while agents edit code); a page
+/// reads again only when its own domain moved, or when the app said files
+/// changed with nothing moving on disk (it wrote some itself).
+pub(super) struct Watch {
+    domain: Domain,
+    revision: u64,
+    domains: [u64; Domain::ALL.len()],
+}
+
+impl Watch {
+    pub(super) fn new(domain: Domain, s: &AppState) -> Self {
+        Self { domain, revision: s.revision, domains: Domain::ALL.map(|d| s.domain(d)) }
+    }
+
+    /// Whether the page should read again since it last asked.
+    pub(super) fn moved(&mut self, s: &AppState) -> bool {
+        if s.revision == self.revision {
+            return false;
+        }
+        let now = Self::new(self.domain, s);
+        let i = Domain::ALL.iter().position(|d| *d == self.domain).unwrap_or(0);
+        let moved = now.domains[i] != self.domains[i] || now.domains == self.domains;
+        *self = now;
+        moved
+    }
 }
 
 #[derive(Serialize)]
@@ -199,9 +231,11 @@ fn review_props(plan: &Plan, replace: &BTreeSet<PathBuf>, n: u64) -> Review {
 impl SkillsPage {
     pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         natives::ensure(cx);
+        // Skills and plugins live under `.cosmo` (the design domain).
+        let watch = Watch::new(Domain::Design, state.read(cx));
         let sub = cx.observe(&state, |this, state, cx| {
-            if state.read(cx).revision != this.rev {
-                this.reload(cx);
+            if this.watch.moved(state.read(cx)) {
+                this.refresh(cx);
             }
         });
         let focus = cx.focus_handle();
@@ -219,7 +253,8 @@ impl SkillsPage {
             review: None,
             reviews: 0,
             focus,
-            rev: 0,
+            watch,
+            loads: 0,
             _subs: vec![sub],
         };
         this.reload(cx);
@@ -227,13 +262,34 @@ impl SkillsPage {
         this
     }
 
+    /// Read the plugins and skills now (the page changed them, or opened).
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.rev = self.state.read(cx).revision;
+        self.loads += 1;
         if let Some(w) = ws(&self.state, cx) {
             self.plugins = plugins::load(&w.store);
             self.skills = plugins::active_skills(&w.store);
         }
         cx.notify();
+    }
+
+    /// Read them in the background (they changed on disk), so a page in a
+    /// hidden tab never stalls the window; a newer read wins.
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = ws(&self.state, cx).map(|w| w.store) else { return };
+        self.loads += 1;
+        let n = self.loads;
+        let job = blocking(cx, move || (plugins::load(&store), plugins::active_skills(&store)));
+        cx.spawn(async move |this, cx| {
+            if let Some((plugins, skills)) = job.await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.loads == n {
+                        (this.plugins, this.skills) = (plugins, skills);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
     }
 
     /// The skills changed (a plugin, a workspace skill): refresh Cosmo's own

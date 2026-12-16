@@ -43,7 +43,7 @@ use serde::Serialize;
 use gpui_kit::*;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 actions!(
@@ -256,9 +256,12 @@ pub struct TerminalPlace {
 impl TerminalPlace {
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         let sub = cx.observe(&state, |this, state, cx| {
-            // Views of closed terminals go.
-            let alive: Vec<String> = state.read(cx).shells.as_ref().map(|s| s.list().iter().map(|x| x.id().to_string()).collect()).unwrap_or_default();
-            this.views.retain(|id, _| alive.contains(id));
+            // Views of closed terminals go, and those of a terminal whose
+            // shell started over (its background core went away).
+            let shells = state.read(cx).shells.as_ref();
+            let alive: Vec<String> = shells.map(|s| s.list().iter().map(|x| x.id().to_string()).collect()).unwrap_or_default();
+            let current = |id: &str, view: &Entity<TerminalView>| shells.and_then(|s| s.get(id)?.session.as_ref()).is_none_or(|t| view.read(cx).shows(t));
+            this.views.retain(|id, (view, _)| alive.contains(id) && current(id, view));
             if this.zoomed.as_ref().is_some_and(|z| !alive.contains(z)) {
                 this.zoomed = None;
             }
@@ -488,8 +491,20 @@ impl TerminalPlace {
     /// Edit scrollback: the history in a temporary file, opened in
     /// `$EDITOR` in a temporary zoomed pane that goes when the editor ends.
     fn edit_scrollback(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(file) = self.views.get(id).and_then(|(v, _)| v.read(cx).dump_scrollback()) else { return };
-        let cmd = editor_command(&file);
+        let Some(dump) = self.views.get(id).map(|(v, _)| v.read(cx).dump_scrollback(cx)) else { return };
+        let id = id.to_string();
+        cx.spawn(async move |this, cx| {
+            if let Some(file) = dump.await {
+                let _ = this.update(cx, |this, cx| this.open_scrollback(&id, &file, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// The dumped history `file` in `$EDITOR`, in a temporary zoomed pane
+    /// beside terminal `id`.
+    fn open_scrollback(&mut self, id: &str, file: &Path, cx: &mut Context<Self>) {
+        let cmd = editor_command(file);
         let cwd = file.parent().map(|p| p.to_path_buf());
         let id = id.to_string();
         let mut opened = None;
@@ -717,11 +732,13 @@ impl TerminalPlace {
             this.select(pane.clone(), cx);
         });
         let pane = id.to_string();
+        // Only what the place shows of the view (its image chips) redraws
+        // the place, not every frame of the terminal's output.
         let event_sub = cx.subscribe_in(&view, window, move |this, _, ev: &TerminalEvent, window, cx| match ev {
             TerminalEvent::Pane(action) => this.pane_action(pane.clone(), *action, window, cx),
+            TerminalEvent::Changed => cx.notify(),
         });
-        let notify_sub = cx.observe(&view, |_, _, cx| cx.notify());
-        self.views.insert(id.to_string(), (view.clone(), vec![focus_sub, event_sub, notify_sub]));
+        self.views.insert(id.to_string(), (view.clone(), vec![focus_sub, event_sub]));
         Some(view)
     }
 

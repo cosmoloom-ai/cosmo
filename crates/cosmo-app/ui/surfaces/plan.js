@@ -23,7 +23,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, checkBox, chip, code, col, crewGlyph, dialog, dot, field, hit, ico, iconButton, menuLabel, menuRow, menuSep, muted, probe, row, sectionLabel, seg, segmented, segs, statusDot, withTip } from "../lib/kit.js";
+import { MEDIUM, SEMIBOLD, agentGlyph, btn, btnIcon, busy, checkBox, chip, code, col, crewGlyph, dialog, dot, field, hit, ico, iconButton, menuLabel, menuRow, menuSep, muted, probe, row, sectionLabel, seg, segmented, segs, setField, statusDot, withTip } from "../lib/kit.js";
 import { badge, grid, marker, pick, select, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 export default class Plan extends Surface {
@@ -489,7 +489,12 @@ export default class Plan extends Surface {
             field(this, `new-req-${rq.adding_n}`, {
               placeholder: t("flow.add_req"),
               autofocus: true,
-              onEnter: (text) => this.emit("add_req", { text }),
+              // Added: the box empties for the next one (another Enter would add it twice).
+              onEnter: (text, cx) => {
+                if (!text.trim()) return;
+                this.emit("add_req", { text });
+                setField(this, cx, `new-req-${rq.adding_n}`, "");
+              },
               onBlur: () => this.emit("adding", { on: false }),
               onEscape: () => this.emit("adding", { on: false }),
             }),

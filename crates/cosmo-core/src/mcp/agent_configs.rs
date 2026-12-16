@@ -559,7 +559,8 @@ fn changed_meanwhile() -> anyhow::Error {
 fn cut_json(doc: &mut Value, key_path: &[String]) -> Result<()> {
     let (last, parents) = key_path.split_last().ok_or_else(changed_meanwhile)?;
     let parent = parents.iter().try_fold(doc, |v, k| v.get_mut(k.as_str())).ok_or_else(changed_meanwhile)?;
-    parent.as_object_mut().and_then(|o| o.remove(last)).map(drop).ok_or_else(changed_meanwhile)
+    // `shift_remove`: the other keys keep their order in the user's file.
+    parent.as_object_mut().and_then(|o| o.shift_remove(last)).map(drop).ok_or_else(changed_meanwhile)
 }
 
 fn cut_toml(doc: &mut toml_edit::DocumentMut, key_path: &[String]) -> Result<()> {
@@ -569,9 +570,19 @@ fn cut_toml(doc: &mut toml_edit::DocumentMut, key_path: &[String]) -> Result<()>
 }
 
 /// Take entries out of one file, keeping the rest (TOML with its own
-/// formatting and comments; a byte-order mark and final newline kept).
+/// formatting and comments; a byte-order mark and final newline kept). A
+/// linked file (dotfiles) is changed where it really is, the link stays;
+/// the new text replaces it atomically with its permissions, and only if
+/// nothing changed it since it was read.
 fn cut_entries(path: &Path, format: Format, entries: &[&[String]]) -> Result<()> {
-    let original = std::fs::read_to_string(path)?;
+    use crate::trust::Located;
+    let target = match crate::trust::locate(path) {
+        Located::At(target) => target,
+        Located::Absent => return Err(changed_meanwhile()),
+        Located::Broken => bail!("cannot read {}", path.display()),
+    };
+    let raw = std::fs::read(&target)?;
+    let original = std::str::from_utf8(&raw).with_context(|| format!("{} is not UTF-8", path.display()))?;
     let bom = original.starts_with('\u{feff}');
     let body = original.trim_start_matches('\u{feff}');
     let mut out = match format {
@@ -594,15 +605,20 @@ fn cut_entries(path: &Path, format: Format, entries: &[&[String]]) -> Result<()>
             doc.to_string()
         }
     };
-    let backup_name = format!("{}.bak", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
-    std::fs::copy(path, path.with_file_name(backup_name)).with_context(|| format!("back up {}", path.display()))?;
     if bom {
         out.insert(0, '\u{feff}');
     }
     if out.is_empty() && !body.is_empty() {
         bail!("refusing to write an empty file over {}", path.display());
     }
-    crate::store::write_atomic(path, out.as_bytes())
+    // The `.bak` copy the UI promises, beside the name the user knows.
+    let backup_name = format!("{}.bak", path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default());
+    std::fs::copy(&target, path.with_file_name(backup_name)).with_context(|| format!("back up {}", path.display()))?;
+    match crate::trust::swap_in(&target, out.as_bytes(), Some(&raw), 0o600) {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(changed_meanwhile()),
+        Err(e) => Err(anyhow::Error::from(e).context(format!("write {}", path.display()))),
+    }
 }
 
 #[cfg(test)]
@@ -736,6 +752,48 @@ mod tests {
         assert!(!codex.contains("[mcp_servers.linear]") && codex.contains("# my codex config") && codex.contains("[mcp_servers.docs]"), "{codex}");
         assert_eq!(std::fs::read_to_string(h.home.join(".claude.json.bak")).unwrap(), CLAUDE);
         assert_eq!(std::fs::read_to_string(h.home.join(".codex").join("config.toml.bak")).unwrap(), CODEX);
+    }
+
+    #[test]
+    fn move_keeps_a_linked_file_its_key_order_and_its_permissions() {
+        let h = homes("move-link");
+        let real = h.home.join("dotfiles").join("claude.json");
+        let order = "{\n  \"zeta\": 1,\n  \"mcpServers\": {\n    \"linear\": {\"type\": \"http\", \"url\": \"https://mcp.linear.app/mcp\"},\n    \"b\": {\"command\": \"b\"},\n    \"a\": {\"command\": \"a\"}\n  },\n  \"alpha\": 2\n}\n";
+        write(&real, order);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
+            std::os::unix::fs::symlink(&real, h.home.join(".claude.json")).unwrap();
+        }
+        #[cfg(not(unix))]
+        write(&h.home.join(".claude.json"), order);
+        let store = McpStore::at(test_dir("move-link-store"));
+        let rows = discover(&h, &store);
+        move_to(&store, rows.iter().find(|r| r.name == "linear").unwrap()).unwrap();
+        let file = h.home.join(".claude.json");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert_eq!(text, "{\n  \"zeta\": 1,\n  \"mcpServers\": {\n    \"b\": {\n      \"command\": \"b\"\n    },\n    \"a\": {\n      \"command\": \"a\"\n    }\n  },\n  \"alpha\": 2\n}\n");
+        assert_eq!(std::fs::read_to_string(h.home.join(".claude.json.bak")).unwrap(), order);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert!(std::fs::symlink_metadata(&file).unwrap().file_type().is_symlink(), "the link stays a link");
+            assert_eq!(std::fs::read_to_string(&real).unwrap(), text);
+            assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+    }
+
+    #[test]
+    fn move_refuses_a_file_changed_meanwhile() {
+        let h = homes("move-race");
+        write(&h.home.join(".claude.json"), CLAUDE);
+        let store = McpStore::at(test_dir("move-race-store"));
+        let rows = discover(&h, &store);
+        let linear = rows.iter().find(|r| r.name == "linear").unwrap();
+        write(&h.home.join(".claude.json"), "{\"mcpServers\": {}}\n");
+        assert!(move_to(&store, linear).is_err(), "the entry is gone: nothing to take out");
+        assert_eq!(std::fs::read_to_string(h.home.join(".claude.json")).unwrap(), "{\"mcpServers\": {}}\n");
     }
 
     #[test]

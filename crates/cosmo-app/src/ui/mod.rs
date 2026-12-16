@@ -180,13 +180,18 @@ pub fn busy(label: impl Into<SharedString>, cx: &App) -> Div {
     row().gap(px(10.)).text_size(px(13.)).text_color(p.fg2).child(working_dots(cx)).child(label.into())
 }
 
+/// How often a looping busy marker (working dots, a spinner) redraws: an
+/// animation that never ends would otherwise draw its window again on every
+/// display frame for as long as an agent works.
+pub const BUSY_FPS: f32 = 12.;
+
 /// Three accent dots in a loop: each in turn brightens and lifts a little,
 /// left to right (drawn still when motion is reduced).
 pub fn working_dots(cx: &App) -> Div {
     let p = pal(cx);
     let accent = p.accent;
     row().h(px(8.)).gap(px(3.)).flex_none().items_center().children((0..3usize).map(move |i| {
-        dot(accent, 4.).with_animation(("working-dot", i), Animation::new(std::time::Duration::from_millis(1200)).repeat(), move |d, t| {
+        dot(accent, 4.).with_animation(("working-dot", i), Animation::new(std::time::Duration::from_millis(1200)).repeat().with_max_fps(BUSY_FPS), move |d, t| {
             let k = dot_wave(t - i as f32 * 0.18);
             d.opacity(0.3 + 0.7 * k).relative().top(px(-2. * k))
         })

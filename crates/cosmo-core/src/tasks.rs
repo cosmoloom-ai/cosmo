@@ -44,6 +44,8 @@ pub struct Task {
     pub id: String,
     pub title: String,
     pub detail: String,
+    /// (A status or placement from a newer Cosmo reads as the default.)
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub status: TaskStatus,
     /// Requirement ids this task implements (e.g. `R-003`).
     pub requirements: Vec<String>,
@@ -51,6 +53,7 @@ pub struct Task {
     pub crew: Option<String>,
     /// The single agent's choice (agent, model, effort, permission); `None` = the default agent.
     pub agent: Option<crate::crew::Seat>,
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub placement: Placement,
     /// Where the task came from, e.g. `issue #42`.
     pub source: Option<String>,
@@ -259,6 +262,22 @@ mod tests {
         assert_eq!((all[0].detail.as_str(), all[0].status), ("second", TaskStatus::Review));
         remove(&store, &t.id).unwrap();
         assert!(load(&store).is_empty());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// A status or placement from a newer Cosmo reads as the default: the
+    /// rest of the task list stays readable (and is not kept aside). Typed
+    /// input is still checked.
+    #[test]
+    fn values_from_a_newer_cosmo_keep_the_list_readable() {
+        let dir = std::env::temp_dir().join(new_id("cosmo-tasks-newer"));
+        let store = Store::new(&dir);
+        store.ensure().unwrap();
+        fs::write(store.path(FILE), r#"[{"id": "a", "title": "A", "status": "blocked", "placement": "container"}, {"id": "b", "title": "B", "status": "review", "placement": "main"}]"#).unwrap();
+        let all = load(&store);
+        assert_eq!(all.iter().map(|t| (t.id.as_str(), t.status, t.placement)).collect::<Vec<_>>(), [("a", TaskStatus::Todo, Placement::Worktree), ("b", TaskStatus::Review, Placement::Main)]);
+        assert!(store.path(FILE).exists());
+        assert!(serde_json::from_str::<TaskStatus>(r#""blocked""#).is_err());
         fs::remove_dir_all(dir).ok();
     }
 }

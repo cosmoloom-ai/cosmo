@@ -281,7 +281,7 @@ impl ProjectPlace {
         let plan = self.plan(window, cx);
         let (page, items) = {
             let p = plan.read(cx);
-            (p.page(), p.page_items(cx))
+            (p.page(), p.page_items())
         };
         let plan_items = items.into_iter().map(|item| PlanItem { sel: current == ProjectView::Plan && Page::from_key(&item.page) == Some(page), item }).collect();
         let contracts = self.contracts(window, cx);

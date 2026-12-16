@@ -83,7 +83,8 @@ pub struct GitPlace {
     selected: Option<String>,
     detail: Option<CommitDetail>,
     file: Option<String>,
-    diff: Vec<DiffLine>,
+    /// Shared with the list that draws it: a draw does not copy the diff.
+    diff: std::rc::Rc<[DiffLine]>,
     only_branch: Option<String>,
     /// Commits reachable from `only_branch`.
     branch_hashes: Option<std::collections::HashSet<String>>,
@@ -101,7 +102,14 @@ pub struct GitPlace {
     acting: Option<&'static str>,
     ask: Option<GitAsk>,
     issue_edit: IssueEdit,
-    rev: u64,
+    /// The app's and the repository's revisions last loaded for
+    /// (`AppState::revision`, `Domain::Git`).
+    rev: (u64, u64),
+    /// The history is being read; `log_again`: the repository moved
+    /// meanwhile, so it is read once more when this read ends (one read at
+    /// a time: an older one never lands after a newer one).
+    log_loading: bool,
+    log_again: bool,
     changes: Entity<ChangesPanel>,
     /// Linear, Jira, GitHub Projects and the other forges (`sources`).
     sources: Entity<crate::places::sources::Sources>,
@@ -148,7 +156,7 @@ impl GitPlace {
         let me = cx.weak_entity();
         // The open commit's diff.
         bridge::native(cx, "git_diff", move |_, _, _, cx| match me.upgrade() {
-            Some(this) => crate::agents::diff_list("commit-diff", &this.read(cx).diff),
+            Some(this) => crate::agents::diff_list_shared("commit-diff", this.read(cx).diff.clone()),
             None => Empty.into_any_element(),
         });
         let issue_edit = IssueEdit { editing: false, title: String::new(), body: String::new(), edit_n: 0, comment_n: 0, activity: None };
@@ -157,7 +165,7 @@ impl GitPlace {
         let subs = vec![
             cx.observe(&sources, |_, _, cx| cx.notify()),
             cx.observe(&state, |this, state, cx| {
-                if state.read(cx).revision != this.rev {
+                if Self::revs(state.read(cx)) != this.rev {
                     this.reload(cx);
                 }
                 cx.notify();
@@ -173,7 +181,7 @@ impl GitPlace {
             selected: None,
             detail: None,
             file: None,
-            diff: vec![],
+            diff: Vec::new().into(),
             only_branch: None,
             branch_hashes: None,
             search: String::new(),
@@ -187,7 +195,9 @@ impl GitPlace {
             acting: None,
             ask: None,
             issue_edit,
-            rev: 0,
+            rev: (0, 0),
+            log_loading: false,
+            log_again: false,
             changes,
             sources,
             _subs: subs,
@@ -207,15 +217,34 @@ impl GitPlace {
         self.state.read(cx).ws.as_ref().map(|w| w.root.clone())
     }
 
+    /// What the page reloads on: files the app wrote (`revision`) and the
+    /// repository (`Domain::Git`, which `revision` leaves out).
+    fn revs(s: &AppState) -> (u64, u64) {
+        (s.revision, s.domain(cosmo_core::events::Domain::Git))
+    }
+
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.rev = self.state.read(cx).revision;
+        self.rev = Self::revs(self.state.read(cx));
         let Some(w) = self.state.read(cx).ws.clone() else { return };
         self.is_repo = w.is_git();
         if !self.is_repo {
             cx.notify();
             return;
         }
-        let root = w.root.clone();
+        self.load_log(cx);
+        if !matches!(self.view(cx), GitView::History | GitView::Changes) && !self.remote.loaded {
+            self.load_remote(cx);
+        }
+    }
+
+    /// The branch, history, branches and tags, off the UI thread.
+    fn load_log(&mut self, cx: &mut Context<Self>) {
+        if self.log_loading {
+            self.log_again = true;
+            return;
+        }
+        let Some(root) = self.root(cx) else { return };
+        self.log_loading = true;
         let job = blocking(cx, move || {
             let branch = git::current_branch(&root).unwrap_or_default();
             let commits = git::log(&root, LOG_LIMIT).unwrap_or_default();
@@ -223,8 +252,10 @@ impl GitPlace {
             (branch, commits, branches, git::tags(&root))
         });
         cx.spawn(async move |this, cx| {
-            if let Some((branch, commits, branches, tags)) = job.await {
-                let _ = this.update(cx, |this, cx| {
+            let res = job.await;
+            let _ = this.update(cx, |this, cx| {
+                this.log_loading = false;
+                if let Some((branch, commits, branches, tags)) = res {
                     this.branch = branch;
                     this.commits = commits;
                     this.branches = branches;
@@ -234,14 +265,14 @@ impl GitPlace {
                     {
                         this.select(first, cx);
                     }
-                    cx.notify();
-                });
-            }
+                }
+                if std::mem::take(&mut this.log_again) {
+                    this.load_log(cx);
+                }
+                cx.notify();
+            });
         })
         .detach();
-        if !matches!(self.view(cx), GitView::History | GitView::Changes) && !self.remote.loaded {
-            self.load_remote(cx);
-        }
     }
 
     fn load_remote(&mut self, cx: &mut Context<Self>) {
@@ -287,7 +318,7 @@ impl GitPlace {
                     if this.selected.as_deref() == Some(d.hash.as_str()) || this.selected.as_deref().is_some_and(|s| d.hash.starts_with(s)) {
                         this.detail = Some(d);
                         this.file = first;
-                        this.diff = diff;
+                        this.diff = diff.into();
                     }
                     cx.notify();
                 });
@@ -324,7 +355,7 @@ impl GitPlace {
         cx.spawn(async move |this, cx| {
             if let Some(diff) = job.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.diff = diff;
+                    this.diff = diff.into();
                     cx.notify();
                 });
             }

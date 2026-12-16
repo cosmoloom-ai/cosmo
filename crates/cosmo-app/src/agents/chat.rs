@@ -373,20 +373,35 @@ impl AgentsView {
         cx.notify();
     }
 
-    /// Open a Claude subagent's transcript (the Task / Agent call `tool`).
+    /// Open a Claude subagent's transcript (the Task / Agent call `tool`),
+    /// read off the UI thread (a long one is megabytes of JSON lines).
     pub(super) fn open_subagent(&mut self, r: &RunInfo, tool: &str, title: String, cx: &mut Context<Self>) {
         let Some(session) = r.session.clone() else { return };
-        let transcript = cosmo_core::session::claude::transcript_path(&r.cwd, &session);
-        let found = cosmo_core::session::history::subagents(&transcript).into_iter().find(|s| s.tool_use == tool);
-        match found {
-            Some(sub) => {
-                let turns = cosmo_core::session::history::subagent_turns(&sub.path);
-                let title = if sub.description.is_empty() { title } else { sub.description };
-                self.subagent = Some((r.id.clone(), title, turns));
-            }
-            None => self.state.update(cx, |s, _| s.toast(t("chat.no_subagent"), false)),
-        }
-        cx.notify();
+        let (cwd, tool, run) = (r.cwd.clone(), tool.to_string(), r.id.clone());
+        let job = blocking(cx, move || {
+            let transcript = cosmo_core::session::claude::transcript_path(&cwd, &session);
+            let sub = cosmo_core::session::history::subagents(&transcript).into_iter().find(|s| s.tool_use == tool)?;
+            let turns = cosmo_core::session::history::subagent_turns(&sub.path);
+            Some((sub.description, turns))
+        });
+        cx.spawn(async move |this, cx| {
+            let found = job.await.flatten();
+            let _ = this.update(cx, |this, cx| {
+                // The view went to another session meanwhile: not shown there.
+                if this.shown_run.as_deref() != Some(run.as_str()) {
+                    return;
+                }
+                match found {
+                    Some((description, turns)) => {
+                        let title = if description.is_empty() { title } else { description };
+                        this.subagent = Some((run, title, turns));
+                    }
+                    None => this.state.update(cx, |s, _| s.toast(t("chat.no_subagent"), false)),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The chat while the agent needs its own screen: one line, the live
@@ -483,8 +498,14 @@ pub fn diff_rows(lines: &[DiffLine], cx: &App) -> Vec<AnyElement> {
 /// (a lock file) costs a frame what a short one does (laying out every
 /// row took ~18 µs a line, 90 ms a frame for 5000 lines in a debug
 /// build). Rows are one height here, hunk headers too.
+#[cfg(test)]
 pub fn diff_list(id: impl Into<ElementId>, lines: &[DiffLine]) -> AnyElement {
-    let lines: std::rc::Rc<[DiffLine]> = lines.into();
+    diff_list_shared(id, lines.into())
+}
+
+/// A diff list (see `diff_list`) of lines the caller keeps shared: the list takes them
+/// without copying the whole diff on every draw.
+pub fn diff_list_shared(id: impl Into<ElementId>, lines: std::rc::Rc<[DiffLine]>) -> AnyElement {
     uniform_list(id, lines.len(), move |range, _window, cx| {
         let p = pal(cx);
         range

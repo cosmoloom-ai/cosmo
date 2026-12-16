@@ -37,7 +37,10 @@ listed and open the release page instead.
 SHA256SUMS, every file in DIST in `sha256sum -c` format.
 
 A download is listed only for a platform that has its archive; files that
-fit no pattern (symbols, checksums) are left out of the manifest.
+fit no pattern (symbols, checksums) are left out of the manifest, and dot
+files (packaging/package's records) out of both. Two files of one kind for
+one platform (an old build's .deb beside the new one) stop it: which one to
+list is not for it to guess.
 
 --merge OLD_LATEST_JSON keeps the downloads of OLD (the release's manifest
 as published) for every platform DIST has nothing for: adding the macOS files
@@ -98,6 +101,13 @@ def build(dist: pathlib.Path, version: str, base_url: str, notes: str, now: date
     files = sorted(p for p in dist.iterdir() if p.is_file())
     found = [(p, classify(p.name)) for p in files]
     found = [(p, c) for p, c in found if c is not None]
+    by_kind: dict[tuple[str, str], list[str]] = {}
+    for p, c in found:
+        by_kind.setdefault(c, []).append(p.name)
+    twice = sorted((c, names) for c, names in by_kind.items() if len(names) > 1)
+    if twice:
+        listed = "; ".join(f"{platform} {kind}: {', '.join(names)}" for (platform, kind), names in twice)
+        raise SystemExit(f"release-manifest: more than one file of a kind in {dist} ({listed}); remove the stale ones")
     with_archive = {platform for _, (platform, kind) in found if kind == "archive"}
     if not with_archive:
         raise SystemExit(f"release-manifest: no cosmo-<os>-<arch>.tar.gz in {dist}")
@@ -155,7 +165,7 @@ def main(argv: list[str]) -> None:
         manifest = merge(manifest, old)
     text = json.dumps(manifest, indent=2, ensure_ascii=False) + "\n"
     (dist / "latest.json").write_text(text, encoding="utf-8", newline="\n")
-    sums = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(dist.iterdir()) if p.is_file() and p.name != "SHA256SUMS")
+    sums = "".join(f"{digest(p)}  {p.name}\n" for p in sorted(dist.iterdir()) if p.is_file() and p.name != "SHA256SUMS" and not p.name.startswith("."))
     (dist / "SHA256SUMS").write_text(sums, encoding="utf-8", newline="\n")
     sys.stdout.write(text)
 

@@ -141,7 +141,7 @@ pub(super) fn register(me: &WeakEntity<Sidebar>, cx: &mut App) {
     bridge::native(cx, "side_spin", |p, _, _, cx| {
         let key = text(p, "key");
         ico(IconName::LoaderCircle, num(p, "size").unwrap_or(14.), pal(cx).accent_text)
-            .with_animation(SharedString::from(format!("spin-{key}")), Animation::new(Duration::from_millis(900)).repeat(), |i, v| i.rotate(percentage(v)))
+            .with_animation(SharedString::from(format!("spin-{key}")), Animation::new(Duration::from_millis(900)).repeat().with_max_fps(crate::ui::BUSY_FPS), |i, v| i.rotate(percentage(v)))
             .into_any_element()
     });
 

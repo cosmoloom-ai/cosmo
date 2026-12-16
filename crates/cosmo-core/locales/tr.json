@@ -60,6 +60,7 @@
   "chat.reopened": "Oturum yeniden açıldı",
   "chat.resumed": "Konuşma sürdürüldü",
   "chat.started_again": "{agent} yeniden başlatıldı",
+  "chat.core_lost": "Cosmo'nun arka plan süreci durdu, ajan da onunla birlikte; konuşma bir sonraki mesajınızla sürüyor.",
   "chat.started_member": "{to} başlatıldı: {title}",
   "chat.stopped": "Durduruldu",
   "chat.hibernated": "Görünmezken boşta kaldığı için durduruldu; açınca konuşma sürer",

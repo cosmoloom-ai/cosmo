@@ -236,6 +236,19 @@ fn comparable(p: &Path) -> String {
     if cfg!(windows) { s.to_lowercase() } else { s }
 }
 
+/// Whether a command line names `folder` (or a path inside it) as a whole
+/// path: `/work/app` is in `node /work/app/server.js` but not in
+/// `node /work/app-old/server.js` or `/home/me/work/app`, so Stop never
+/// reaches another project's server.
+fn names_folder(cmd: &str, folder: &str) -> bool {
+    !folder.is_empty()
+        && cmd.match_indices(folder).any(|(i, _)| {
+            let before = cmd[..i].chars().next_back();
+            let after = cmd[i + folder.len()..].chars().next();
+            !before.is_some_and(|c| c.is_alphanumeric() || matches!(c, '.' | '-' | '_')) && after.is_none_or(|c| c.is_whitespace() || matches!(c, '/' | '"' | '\'' | ',' | ';' | ':'))
+        })
+}
+
 /// Attribution: the deepest folder that holds the process's working
 /// directory, else the deepest one named in its command line.
 pub fn attribute(list: Vec<Listener>, folders: &[PathBuf]) -> Vec<WorkspacePort> {
@@ -250,7 +263,7 @@ pub fn attribute(list: Vec<Listener>, folders: &[PathBuf]) -> Vec<WorkspacePort>
                 return Some(WorkspacePort { owner: (*f).clone(), matched: "cwd", listener: l });
             }
             let cmd = if cfg!(windows) { l.command.replace('\\', "/").to_lowercase() } else { l.command.clone() };
-            let by_cmd = keyed.iter().find(|(k, _)| !cmd.is_empty() && cmd.contains(k.as_str()));
+            let by_cmd = keyed.iter().find(|(k, _)| names_folder(&cmd, k));
             by_cmd.map(|(_, f)| WorkspacePort { owner: (*f).clone(), matched: "command", listener: l.clone() })
         })
         .collect()
@@ -308,6 +321,24 @@ mod tests {
         assert_eq!((got[1].listener.port, &got[1].owner, got[1].matched), (5173, &wt, "command"));
         // A sibling whose name only starts the same is not inside.
         assert!(attribute(vec![l(1, Some(PathBuf::from(format!("{}x", repo.display()))), "")], std::slice::from_ref(&repo)).is_empty());
+    }
+
+    #[test]
+    fn a_command_names_a_folder_only_as_a_whole_path() {
+        assert!(names_folder("node /work/app/server.js", "/work/app"));
+        assert!(names_folder("vite --root \"/work/app\"", "/work/app"));
+        assert!(names_folder("serve --dir=/work/app", "/work/app"));
+        assert!(names_folder("python -m http.server -d /work/app", "/work/app"));
+        assert!(!names_folder("node /work/app-old/server.js", "/work/app"));
+        assert!(!names_folder("node /work/apps/server.js", "/work/app"));
+        assert!(!names_folder("node /home/me/work/app/server.js", "/work/app"));
+        assert!(!names_folder("node /", ""));
+        // A later, whole mention still counts.
+        assert!(names_folder("node /work/app-old/x.js /work/app/y.js", "/work/app"));
+        let app = PathBuf::from(if cfg!(windows) { r"C:\work\app" } else { "/work/app" });
+        let cmd = if cfg!(windows) { r"node C:\work\app-old\server.js" } else { "node /work/app-old/server.js" };
+        let l = Listener { port: 3000, command: cmd.into(), ..Listener::default() };
+        assert!(attribute(vec![l], &[app]).is_empty());
     }
 
     #[test]

@@ -74,7 +74,9 @@ export default class Strip extends Surface {
       .flex_none()
       .gap(8)
       .pl(pad)
-      .child(logo(24, p))
+      // While the sidebar slides the window draws the mark, staying put
+      // (app.js `sideMark`); this one would ride off with the page.
+      .child(logo(24, p).opacity(props.side_sliding ? 0 : 1))
       .child(this.stripButton("show-side", "panel-left", 14, false, t("sidebar.show"), p).on_click(() => this.emit("show_side")));
     return div()
       .id(key)

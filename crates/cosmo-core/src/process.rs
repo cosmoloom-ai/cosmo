@@ -13,9 +13,10 @@
 
 use anyhow::{Context, Result, bail};
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 /// Find an executable on PATH (honours PATHEXT on Windows; on Unix only
@@ -281,6 +282,10 @@ pub fn command(program: &str) -> Command {
         // to refresh git's stat cache, or a `git add` or commit that starts
         // at that moment fails with "index.lock: File exists".
         cmd.env("GIT_OPTIONAL_LOCKS", "0");
+        // Nobody reads git's terminal: a credential prompt (a fetch, an LFS
+        // filter) would wait on the terminal Cosmo was started from, or
+        // forever, instead of failing.
+        cmd.env("GIT_TERMINAL_PROMPT", "0");
     }
     hide_window(&mut cmd);
     own_group(&mut cmd);
@@ -362,7 +367,67 @@ pub fn run_limited_input(
     input: Option<&str>,
     limit: Duration,
 ) -> std::result::Result<String, RunError> {
-    let c = run_captured(program, args, cwd, env, input, limit)?;
+    stdout_of(run_captured(program, args, cwd, env, input, limit)?)
+}
+
+/// [`run_limited`] that also ends early once `cancel` is set (a Cancel
+/// button), killing the program and everything it started; it then fails
+/// with "cancelled".
+pub fn run_cancellable(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)], limit: Duration, cancel: &AtomicBool) -> std::result::Result<String, RunError> {
+    stdout_of(captured(program, args, cwd, env, None, limit, Bounds { cancel: Some(cancel), ..Bounds::default() })?)
+}
+
+/// [`run_limited`] keeping only the last `keep` bytes of what the program
+/// prints, from a line's start (a long log's end), however much it prints.
+pub fn run_limited_tail(program: &str, args: &[&str], cwd: &Path, env: &[(&str, &str)], limit: Duration, keep: usize) -> std::result::Result<String, RunError> {
+    stdout_of(captured(program, args, cwd, env, None, limit, Bounds { tail: Some(keep), ..Bounds::default() })?)
+}
+
+/// What else bounds a run besides its time limit.
+#[derive(Clone, Copy, Default)]
+struct Bounds<'a> {
+    /// End it early once this is set.
+    cancel: Option<&'a AtomicBool>,
+    /// Keep only this many bytes at the end of each output.
+    tail: Option<usize>,
+}
+
+/// Everything `reader` gives, or with `keep` only its last `keep` bytes,
+/// starting at a line (memory stays near `keep` however long it is).
+pub fn read_tail(mut reader: impl Read, keep: Option<usize>) -> std::io::Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    let Some(keep) = keep else {
+        reader.read_to_end(&mut buf)?;
+        return Ok(buf);
+    };
+    let mut chunk = vec![0u8; 64 * 1024];
+    let mut cut = false;
+    loop {
+        let n = match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        buf.extend_from_slice(&chunk[..n]);
+        if buf.len() > keep.saturating_mul(2) {
+            buf.drain(..buf.len() - keep);
+            cut = true;
+        }
+    }
+    if buf.len() > keep {
+        buf.drain(..buf.len() - keep);
+        cut = true;
+    }
+    if cut && let Some(nl) = buf.iter().position(|b| *b == b'\n') {
+        buf.drain(..=nl);
+    }
+    Ok(buf)
+}
+
+/// Standard output of a run that succeeded; a failure with its stderr (or
+/// stdout when stderr is empty).
+fn stdout_of(c: Captured) -> std::result::Result<String, RunError> {
     if !c.success {
         let stderr = if c.stderr.trim().is_empty() { c.stdout } else { c.stderr };
         return Err(RunError::Failed { code: c.code, stderr });
@@ -381,8 +446,19 @@ pub fn run_captured(
     input: Option<&str>,
     limit: Duration,
 ) -> std::result::Result<Captured, RunError> {
+    captured(program, args, cwd, env, input, limit, Bounds::default())
+}
+
+fn captured(
+    program: &str,
+    args: &[&str],
+    cwd: &Path,
+    env: &[(&str, &str)],
+    input: Option<&str>,
+    limit: Duration,
+    bounds: Bounds<'_>,
+) -> std::result::Result<Captured, RunError> {
     let _p = crate::perf::probe("run", || format!("{program} {}", args.join(" ")));
-    use std::io::Read;
     use std::time::Instant;
     let mut child = command(program)
         .args(args)
@@ -397,17 +473,11 @@ pub fn run_captured(
     // Both pipes are drained on their own threads so a chatty program never
     // blocks, and stdin is written on a third: a program that answers while
     // it reads (or never reads) cannot stall Cosmo past the limit.
-    fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
-        std::thread::spawn(move || {
-            let mut buf = Vec::new();
-            if let Some(mut p) = pipe {
-                let _ = p.read_to_end(&mut buf);
-            }
-            buf
-        })
+    fn drain(pipe: Option<impl Read + Send + 'static>, keep: Option<usize>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || pipe.and_then(|p| read_tail(p, keep).ok()).unwrap_or_default())
     }
-    let out = drain(child.stdout.take());
-    let err = drain(child.stderr.take());
+    let out = drain(child.stdout.take(), bounds.tail);
+    let err = drain(child.stderr.take(), bounds.tail);
     if let (Some(text), Some(mut stdin)) = (input, child.stdin.take()) {
         let text = text.to_string();
         // A program that exits without reading closes the pipe; that is not an error here.
@@ -416,10 +486,11 @@ pub fn run_captured(
         });
     }
     let deadline = Instant::now() + limit;
+    let cancelled = || bounds.cancel.is_some_and(|c| c.load(Ordering::Relaxed));
     let status = loop {
         match child.try_wait() {
             Ok(Some(s)) => break Some(s),
-            Ok(None) if Instant::now() >= deadline => break None,
+            Ok(None) if Instant::now() >= deadline || cancelled() => break None,
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
             Err(e) => return Err(RunError::NotStarted(e.to_string())),
         }
@@ -433,7 +504,7 @@ pub fn run_captured(
     let Some(status) = status else {
         kill(&mut child);
         let _ = child.wait();
-        return Err(RunError::TimedOut);
+        return Err(if cancelled() { RunError::Failed { code: None, stderr: "cancelled".into() } } else { RunError::TimedOut });
     };
     // Whatever it left running would hold the pipes open (and the reads
     // with them); what it wrote stays readable.
@@ -607,6 +678,8 @@ mod tests {
         let env = |p: &str| command(p).get_envs().find(|(k, _)| *k == "GIT_OPTIONAL_LOCKS").and_then(|(_, v)| v.map(|v| v.to_os_string()));
         assert_eq!(env("git"), Some("0".into()));
         assert_eq!(env("cargo"), None);
+        let prompt = command("git").get_envs().find(|(k, _)| *k == "GIT_TERMINAL_PROMPT").and_then(|(_, v)| v.map(|v| v.to_os_string()));
+        assert_eq!(prompt, Some("0".into()), "git never waits on a terminal prompt");
     }
 
     fn crlf(lines: &[&str]) -> String {
@@ -751,6 +824,31 @@ mod tests {
         let started = Instant::now();
         let r = run_with_stdin(program, &args, &std::env::temp_dir(), &[], "never read", Duration::from_millis(500));
         assert!(r.is_err_and(|e| e.to_string().contains("did not finish")));
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    #[test]
+    fn a_tail_keeps_whole_last_lines() {
+        let text: String = (0..10_000).map(|i| format!("line {i}\n")).collect();
+        let all = read_tail(text.as_bytes(), None).unwrap();
+        assert_eq!(all.len(), text.len());
+        let tail = String::from_utf8(read_tail(text.as_bytes(), Some(100)).unwrap()).unwrap();
+        assert!(tail.len() <= 100 && tail.starts_with("line ") && tail.ends_with("line 9999\n"), "{tail}");
+        assert_eq!(read_tail("short\n".as_bytes(), Some(100)).unwrap(), b"short\n");
+    }
+
+    #[test]
+    fn a_cancelled_run_stops_at_once() {
+        let (program, args) = sleeper();
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let flag = cancel.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            flag.store(true, Ordering::Relaxed);
+        });
+        let started = Instant::now();
+        let r = run_cancellable(program, &args, &std::env::temp_dir(), &[], Duration::from_secs(60), &cancel);
+        assert!(matches!(&r, Err(RunError::Failed { stderr, .. }) if stderr == "cancelled"), "{r:?}");
         assert!(started.elapsed() < Duration::from_secs(10));
     }
 

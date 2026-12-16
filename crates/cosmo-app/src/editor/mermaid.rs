@@ -7,7 +7,7 @@ use cosmo_core::diagrams::layout;
 use cosmo_core::diagrams::scene::{self, Icon};
 use cosmo_core::diagrams::svg::{Palette, to_svg};
 use gpui_kit::*;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 /// Scale of the raster (sharp on high-DPI screens and when zoomed).
 const SCALE: f32 = 2.;
@@ -23,15 +23,24 @@ fn icon_markup(icon: &Icon, color: u32) -> Option<String> {
     }
 }
 
-fn rasterize(svg: &str) -> Option<(Vec<u8>, (u32, u32))> {
-    let mut opt = resvg::usvg::Options::default();
-    {
-        let db = opt.fontdb_mut();
+/// Cosmo's own fonts and the system's, for drawing SVG text (Mermaid
+/// previews, diagram export, annotated screenshots). Loaded once and shared:
+/// scanning the system fonts takes tens to hundreds of milliseconds, too
+/// slow to repeat for every picture.
+pub fn system_fonts() -> Arc<resvg::usvg::fontdb::Database> {
+    static FONTS: LazyLock<Arc<resvg::usvg::fontdb::Database>> = LazyLock::new(|| {
+        let mut db = resvg::usvg::fontdb::Database::new();
         for f in crate::fonts::FILES {
             db.load_font_data(f.to_vec());
         }
         db.load_system_fonts();
-    }
+        Arc::new(db)
+    });
+    FONTS.clone()
+}
+
+fn rasterize(svg: &str) -> Option<(Vec<u8>, (u32, u32))> {
+    let opt = resvg::usvg::Options { fontdb: system_fonts(), ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(svg, &opt).ok()?;
     let size = tree.size();
     let s = SCALE.min(8192. / size.width().max(1.)).min(8192. / size.height().max(1.));
@@ -42,7 +51,9 @@ fn rasterize(svg: &str) -> Option<(Vec<u8>, (u32, u32))> {
 }
 
 /// The picture of a Mermaid text and its size in pixels at 100 %; `None`
-/// when the notation is not one Cosmo reads.
+/// when the notation is not one Cosmo reads. GPUI keeps every picture it
+/// drew until told otherwise: the holder calls `release_asset` on the one
+/// it replaces or drops.
 pub fn render(text: &str, dark: bool) -> Option<(Arc<Image>, (u32, u32))> {
     let d = cosmo_core::mermaid_parse::parse(text)?;
     if d.nodes.is_empty() {

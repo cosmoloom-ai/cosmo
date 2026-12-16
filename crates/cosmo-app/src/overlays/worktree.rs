@@ -85,8 +85,10 @@ pub struct NewWorktree {
     name: String,
     name_rev: u64,
     name_focus: u64,
-    /// The picker's search.
+    /// The picker's search, and its round: only the latest search's refs
+    /// are shown.
     search: String,
+    search_gen: u64,
     /// What the app focuses when the dialog opens (the field takes over).
     focus: FocusHandle,
     from: String,
@@ -115,6 +117,7 @@ impl NewWorktree {
             name_rev: 0,
             name_focus: 0,
             search: String::new(),
+            search_gen: 0,
             focus: cx.focus_handle(),
             from,
             base: String::new(),
@@ -157,7 +160,10 @@ impl NewWorktree {
                     } else if this.from.is_empty() {
                         this.from = base;
                     }
-                    this.refs = refs;
+                    // Typed into the picker meanwhile: that search's refs stand.
+                    if this.search_gen == 0 {
+                        this.refs = refs;
+                    }
                     this.has_setup = has_setup;
                     this.policy = policy;
                     this.check_sync(cx);
@@ -219,17 +225,23 @@ impl NewWorktree {
         .detach();
     }
 
+    /// Search the refs once typing pauses (each search runs git); a result
+    /// that arrives after a newer search started is dropped.
     fn search_refs(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.state.read(cx).ws.as_ref().map(|w| w.root.clone()) else { return };
+        self.search_gen += 1;
+        let generation = self.search_gen;
         let q = self.search.clone();
-        let job = blocking(cx, move || wtc::search_refs(&root, &q));
         cx.spawn(async move |this, cx| {
-            if let Some(refs) = job.await {
-                let _ = this.update(cx, |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(150)).await;
+            let Ok(Some(job)) = this.update(cx, |this, cx| (this.search_gen == generation).then(|| blocking(cx, move || wtc::search_refs(&root, &q)))) else { return };
+            let Some(refs) = job.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.search_gen == generation {
                     this.refs = refs;
                     cx.notify();
-                });
-            }
+                }
+            });
         })
         .detach();
     }

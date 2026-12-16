@@ -173,8 +173,25 @@ pub struct DiagramsPage {
     source_n: u64,
     icons: Rc<Icons>,
     save_gen: u64,
-    rev: u64,
+    /// When the diagrams on disk are read again: on a change among them
+    /// (the design domain), not on every save in the project.
+    watch: super::skills::Watch,
+    /// Moves on with every read of the list: only the latest one is kept.
+    loads: u64,
     _subs: Vec<Subscription>,
+}
+
+/// The diagrams on disk, and the open one's file: its text, or whether it
+/// still exists when it cannot be read.
+#[derive(Default)]
+struct DiagramsRead {
+    list: Vec<(diagrams::Key, Diagram)>,
+    file: Option<Result<String, bool>>,
+}
+
+fn read_diagrams(store: &cosmo_core::store::Store, open: Option<String>) -> DiagramsRead {
+    let file = open.and_then(|k| diagrams::path_of(store, &k).ok()).map(|p| std::fs::read_to_string(&p).map_err(|_| p.exists()));
+    DiagramsRead { list: diagrams::list(store), file }
 }
 
 pub fn kind_icon(k: Kind) -> &'static str {
@@ -245,9 +262,10 @@ pub fn node_icon(t: &str) -> &'static str {
 impl DiagramsPage {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         natives::ensure(cx);
+        let watch = super::skills::Watch::new(cosmo_core::events::Domain::Design, state.read(cx));
         let subs = vec![cx.observe(&state, |this, state, cx| {
-            if state.read(cx).revision != this.rev {
-                this.reload(cx);
+            if this.watch.moved(state.read(cx)) {
+                this.refresh(cx);
             }
         })];
         canvas::register(&cx.weak_entity(), cx);
@@ -293,7 +311,8 @@ impl DiagramsPage {
             source_n: 0,
             icons: Rc::new(Icons::default()),
             save_gen: 0,
-            rev: 0,
+            watch,
+            loads: 0,
             _subs: subs,
         };
         let _ = window;
@@ -324,22 +343,58 @@ impl DiagramsPage {
         .detach();
     }
 
-    /// Re-read the list; the open diagram is replaced when its file changed on disk.
+    /// Read the list again now (after the page's own save or delete, which
+    /// open what they wrote at once); the open diagram is replaced when its
+    /// file changed on disk.
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.rev = self.state.read(cx).revision;
-        self.list = ws(&self.state, cx).map(|w| diagrams::list(&w.store)).unwrap_or_default();
-        if let (Some(key), Some(w)) = (self.selected.clone(), ws(&self.state, cx))
-            && let Ok(path) = diagrams::path_of(&w.store, &key)
-        {
-            match std::fs::read_to_string(&path) {
-                Ok(text) if text != self.last_text && self.drag.is_none() => {
+        self.loads += 1;
+        let key = self.selected.clone();
+        let read = ws(&self.state, cx).map(|w| read_diagrams(&w.store, key.clone()));
+        self.take_read(key, read, cx);
+    }
+
+    /// [`Self::reload`] in the background: for changes on disk, which come
+    /// while agents write (a large folder of diagrams is not parsed on the
+    /// UI thread).
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        self.loads += 1;
+        let n = self.loads;
+        let key = self.selected.clone();
+        let Some(store) = ws(&self.state, cx).map(|w| w.store.clone()) else {
+            self.take_read(key, None, cx);
+            return;
+        };
+        let job = blocking(cx, {
+            let key = key.clone();
+            move || read_diagrams(&store, key)
+        });
+        cx.spawn(async move |this, cx| {
+            let Some(read) = job.await else { return };
+            let _ = this.update(cx, |this, cx| {
+                if this.loads == n {
+                    this.take_read(key, Some(read), cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Put a read of the diagrams on the page. `key` is the diagram that was
+    /// open when it was read: its file's text counts only if it still is.
+    fn take_read(&mut self, key: Option<String>, read: Option<DiagramsRead>, cx: &mut Context<Self>) {
+        let (list, file) = read.map(|r| (r.list, r.file)).unwrap_or_default();
+        self.list = list;
+        if let Some(key) = key.filter(|k| self.selected.as_ref() == Some(k)) {
+            match file {
+                Some(Ok(text)) if text != self.last_text && self.drag.is_none() => {
                     if let Some((_, d)) = self.list.iter().find(|(k, _)| *k == key).cloned() {
                         self.last_text = text;
                         self.show(d, false);
                         self.insp_n += 1;
                     }
                 }
-                Err(_) if !path.exists() => {
+                // The open diagram's file is gone.
+                Some(Err(false)) => {
                     self.doc = None;
                     self.selected = None;
                     self.creating = self.list.is_empty();

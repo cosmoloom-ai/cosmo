@@ -505,11 +505,13 @@ impl CosmoApp {
 
     /// The confirmations open over the window (each a full-window layer).
     fn dialogs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        let mut out = vec![];
+        // Each pending confirmation, under an id of its own.
+        let mut asks: Vec<(ElementId, AnyElement)> = vec![];
         if let Some(repo) = self.repo_offer.clone() {
             let name = repo.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| repo.display().to_string());
             let folder = self.state.read(cx).ws.as_ref().map(|w| w.name()).unwrap_or_default();
-            out.push(
+            asks.push((
+                "ask-repo".into(),
                 confirm_dialog(
                     Confirm {
                         title: t("wt.in_repo_title"),
@@ -529,7 +531,7 @@ impl CosmoApp {
                     cx,
                 )
                 .into_any_element(),
-            );
+            ));
         }
         if let Some(root) = self.close_ask.clone() {
             let busy = self.state.read(cx).busy(&root);
@@ -539,7 +541,8 @@ impl CosmoApp {
                 (a, 0) => tf("ws.close_body_agents", &[("name", &name), ("agents", &a.to_string())]),
                 (a, t) => tf("ws.close_body_both", &[("name", &name), ("agents", &a.to_string()), ("terminals", &t.to_string())]),
             };
-            out.push(
+            asks.push((
+                format!("ask-close-{}", root.display()).into(),
                 confirm_dialog(
                     Confirm { title: tf("ws.close_title", &[("name", &name)]), body, action: t("ws.close_stop"), danger: true },
                     cx.listener(|this, _, _, cx| {
@@ -551,17 +554,31 @@ impl CosmoApp {
                     cx,
                 )
                 .into_any_element(),
-            );
+            ));
         }
-        out.extend(self.remove_ask.clone().and_then(|(root, id)| self.remove_dialog(root, id, window, cx)));
-        out.extend(self.trust_queue.first().cloned().and_then(|(root, code, n)| self.trust_dialog(root, code, n, window, cx)));
-        out.extend(self.quit_ask.map(|quit| self.quit_dialog(quit, window, cx)));
+        if let Some((root, id)) = self.remove_ask.clone() {
+            let key = format!("ask-remove-{id}");
+            asks.extend(self.remove_dialog(root, id, window, cx).map(|d| (key.into(), d)));
+        }
+        if let Some((root, code, n)) = self.trust_queue.first().cloned() {
+            let key = format!("ask-trust-{}", root.display());
+            asks.extend(self.trust_dialog(root, code, n, window, cx).map(|d| (key.into(), d)));
+        }
+        if let Some(quit) = self.quit_ask {
+            asks.push(("ask-quit".into(), self.quit_dialog(quit, window, cx)));
+        }
         if let Some(n) = self.stop_all_ask {
-            out.push(self.stop_all_dialog(n, window, cx));
+            asks.push(("ask-stop-all".into(), self.stop_all_dialog(n, window, cx)));
         }
         if self.quit_all_ask {
-            out.push(self.quit_all_dialog(window, cx));
+            asks.push(("ask-quit-all".into(), self.quit_all_dialog(window, cx)));
         }
+        // One at a time: the last asked, which is the one drawn on top. Two
+        // drawn together would share one script view (the same place among
+        // the window's element ids), its props flipping between them every
+        // frame. Under its own id, the next one comes as a fresh dialog,
+        // which takes the keyboard.
+        let mut out: Vec<AnyElement> = asks.pop().map(|(id, d)| div().id(id).child(d).into_any_element()).into_iter().collect();
         if let Some((path, text)) = self.crash.clone() {
             let me = cx.entity().downgrade();
             out.push(crate::crash::dialog(
