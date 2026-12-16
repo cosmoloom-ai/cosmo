@@ -51,7 +51,9 @@ pub fn targets(s: &AppState) -> Vec<Target> {
     }
     s.open_list()
         .iter()
-        .filter(|w| w.ws.is_git())
+        // Not trusted: Cosmo runs no git there by itself, so cleanup leaves
+        // it alone.
+        .filter(|w| w.ws.is_git() && cosmo_core::git::may_read(w.root()))
         .map(|w| Target {
             root: w.root().to_path_buf(),
             name: w.ws.name(),

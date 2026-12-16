@@ -165,6 +165,9 @@ pub enum UiRequest {
     /// Remove a session from the list (workspace root, run id), after the
     /// app's own "Remove …?" dialog.
     RemoveRun(std::path::PathBuf, String),
+    /// Ask "Trust …?" about this workspace now (a "Trust this workspace"
+    /// button where git information is missing).
+    Trust(std::path::PathBuf),
 }
 
 /// An open workspace that is not on screen. Everything keeps running: the
@@ -529,6 +532,23 @@ impl AppState {
             self.changed();
         } else if let Some(p) = self.parked.iter_mut().find(|p| same_path(&p.ws.root, root)) {
             resume_known(&mut p.orch, root);
+            p.refresh();
+        }
+    }
+
+    /// Trust in the workspace at `root` was given or taken back: what shows
+    /// its git (the sidebar's counts, Source Control, the Changes panel)
+    /// reads it again now, or drops it, as if the repository had moved.
+    pub fn trust_changed(&mut self, root: &Path) {
+        if self.is_active(root) {
+            if let Some(ws) = self.ws.as_ref() {
+                ws.events.bump(Domain::Git);
+                ws.events.bump(Domain::Worktrees);
+            }
+            self.changed();
+        } else if let Some(p) = self.parked.iter_mut().find(|p| same_path(&p.ws.root, root)) {
+            p.ws.events.bump(Domain::Git);
+            p.ws.events.bump(Domain::Worktrees);
             p.refresh();
         }
     }
@@ -1052,9 +1072,10 @@ impl AppState {
         self.changed();
     }
 
-    /// Start a run and show it.
+    /// Start a run the user asked for (the launcher, a menu) and show it: a
+    /// worktree it needs is made even in a workspace not trusted.
     pub fn start_run(&mut self, spec: RunSpec) -> Option<String> {
-        let id = self.orch.as_mut()?.start(spec);
+        let id = cosmo_core::git::user_asked(|| self.orch.as_mut().map(|o| o.start(spec)))?;
         self.selected_run = Some(id.clone());
         self.place = Place::Agents;
         self.changed();

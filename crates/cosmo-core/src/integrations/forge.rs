@@ -544,6 +544,7 @@ fn glab(cwd: &Path, host: &str, method: &str, path: &str, fields: &[(&str, &str)
     ran.map_err(|e| match e {
         crate::process::RunError::TimedOut => Error::Network("timed out".into()),
         crate::process::RunError::NotStarted(m) => Error::Tool(m),
+        crate::process::RunError::NotTrusted(e) => Error::Tool(e.to_string()),
         crate::process::RunError::Failed { stderr, .. } => {
             let l = stderr.to_ascii_lowercase();
             let line = crate::session::clip(stderr.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim(), 160);

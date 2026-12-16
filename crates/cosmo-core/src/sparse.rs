@@ -246,6 +246,7 @@ mod tests {
     fn presets_save_list_and_apply() {
         let repo = std::env::temp_dir().join(format!("cosmo-sparse-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&repo);
+        crate::git::trust_for_test(&repo);
         std::fs::create_dir_all(repo.join("web/src")).unwrap();
         std::fs::create_dir_all(repo.join("api")).unwrap();
         std::fs::write(repo.join("web/src/a.txt"), "a").unwrap();

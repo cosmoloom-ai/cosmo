@@ -90,7 +90,8 @@ pub fn worktree(c: &Ctx, rest: &[String]) -> Result<()> {
             let w = find(&root, key).ok_or_else(|| anyhow!("no worktree `{key}`"))?;
             let store = cosmo_core::store::Store::new(&root);
             let force = args.iter().any(|a| a == "--force");
-            let removed = worktrees::remove(&root, &w.path, &cosmo_core::git::worktree_config(&store), force, args.iter().any(|a| a == "--delete-branch"))?;
+            // Asked for: git runs even in a workspace not trusted.
+            let removed = cosmo_core::git::user_asked(|| worktrees::remove(&root, &w.path, &cosmo_core::git::worktree_config(&store), force, args.iter().any(|a| a == "--delete-branch")))?;
             if json_mode() {
                 return print_json(&json!({ "removed": w.path, "branch_kept": removed.branch_kept }));
             }

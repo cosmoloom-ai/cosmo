@@ -272,6 +272,10 @@ fn shim_node(dir: &Path, env: &[(String, String)]) -> Option<PathBuf> {
 /// Windows.
 pub fn command(program: &str) -> Command {
     crate::perf::note_spawn(program);
+    #[cfg(test)]
+    if starts_git(program) {
+        GIT_STARTS.with(|n| n.set(n.get() + 1));
+    }
     let r = resolve(program, &[]);
     let mut cmd = Command::new(&r.exe);
     cmd.args(&r.prefix);
@@ -313,8 +317,39 @@ fn hide_window(cmd: &mut Command) {
 #[cfg(not(windows))]
 fn hide_window(_: &mut Command) {}
 
+/// `program` is git, or `gh` / `glab` (which run git in the repository
+/// they are started in, to find it).
+fn starts_git(program: &str) -> bool {
+    let name = Path::new(program).file_stem().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    matches!(name.as_str(), "git" | "gh" | "glab")
+}
+
+/// The one gate every git start passes: in a folder of a workspace the
+/// user has not trusted, git (and gh, glab) start only for what the user asked
+/// for ([`crate::git::may_run`]). Everything that starts git here calls
+/// this first; code that builds its own [`command`] for git does too.
+pub fn git_gate(program: &str, cwd: &Path) -> std::result::Result<(), crate::git::NotTrusted> {
+    if starts_git(program) && !crate::git::may_run(cwd) {
+        return Err(crate::git::NotTrusted(cwd.to_path_buf()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Git (and gh) processes built on this thread ([`command`]).
+    static GIT_STARTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many git (and gh) processes this thread has built so far.
+#[cfg(test)]
+pub(crate) fn git_starts() -> usize {
+    GIT_STARTS.with(std::cell::Cell::get)
+}
+
 /// Run to completion and return stdout; fails with stderr on non-zero exit.
 pub fn run(program: &str, args: &[&str], cwd: &Path) -> Result<String> {
+    git_gate(program, cwd)?;
     let _p = crate::perf::probe("run", || format!("{program} {}", args.join(" ")));
     let out = command(program)
         .args(args)
@@ -337,6 +372,20 @@ pub enum RunError {
     TimedOut,
     /// It exited non-zero: its exit code and stderr (or stdout when stderr is empty).
     Failed { code: Option<i32>, stderr: String },
+    /// Not started: git in a workspace the user has not trusted ([`git_gate`]).
+    NotTrusted(crate::git::NotTrusted),
+}
+
+impl RunError {
+    /// As an `anyhow` error, its text as [`std::fmt::Display`] gives it; a
+    /// [`RunError::NotTrusted`] stays recognisable
+    /// ([`crate::git::is_not_trusted`]).
+    pub fn into_error(self) -> anyhow::Error {
+        match self {
+            RunError::NotTrusted(e) => anyhow::Error::new(e),
+            e => anyhow::anyhow!("{e}"),
+        }
+    }
 }
 
 impl std::fmt::Display for RunError {
@@ -345,6 +394,7 @@ impl std::fmt::Display for RunError {
             RunError::NotStarted(e) => write!(f, "could not start: {e}"),
             RunError::TimedOut => f.write_str("timed out"),
             RunError::Failed { stderr, .. } => f.write_str(stderr.trim()),
+            RunError::NotTrusted(e) => e.fmt(f),
         }
     }
 }
@@ -490,6 +540,7 @@ fn captured_raw(
     limit: Duration,
     bounds: Bounds<'_>,
 ) -> std::result::Result<Raw, RunError> {
+    git_gate(program, cwd).map_err(RunError::NotTrusted)?;
     let _p = crate::perf::probe("run", || format!("{program} {}", args.join(" ")));
     use std::time::Instant;
     let mut child = command(program)
@@ -740,7 +791,7 @@ pub fn run_with_stdin(program: &str, args: &[String], cwd: &Path, env: &[(String
         Ok(out) => Ok(out),
         Err(RunError::NotStarted(e)) => Err(anyhow::anyhow!(e)).with_context(|| format!("could not start {program}")),
         Err(RunError::TimedOut) => bail!("{program} did not finish within {} s", limit.as_secs()),
-        Err(e) => bail!("{e}"),
+        Err(e) => Err(e.into_error()),
     }
 }
 

@@ -3,8 +3,9 @@
 //! row (Approved / Needs approval, Approve shows the commands, Revoke) and
 //! agent workspace trust (pre-trust vs "Let agents ask", global switch in
 //! Agents pane). In Cosmo one trust covers both: until a project is
-//! trusted its `.cosmo/worktree.json` scripts and plugin hooks do not run
-//! and agents' own folder-trust prompts are not pre-answered
+//! trusted its `.cosmo/worktree.json` scripts and plugin hooks do not run,
+//! Cosmo runs no git there by itself (`cosmo_core::git::may_read`), and
+//! agents' own folder-trust prompts are not pre-answered
 //! (`cosmo_core::config::workspace_trust`).
 //!
 //! The Rust half of `ui/settings/repos.js`: the list (read off the UI
@@ -93,6 +94,8 @@ impl RepoTrust {
                         // Sessions it left running come back, as after "Trust …?".
                         s.resume_trusted(&row.root);
                     }
+                    // Its git shows now, or goes.
+                    s.trust_changed(&row.root);
                     s.toast(tf(if trust { "rt.trusted_toast" } else { "rt.revoked_toast" }, &[("name", &row.name)]), false);
                 }
                 Err(e) => s.toast(format!("{e:#}"), true),

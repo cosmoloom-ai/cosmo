@@ -14,7 +14,7 @@
 import { div } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { SEMIBOLD, chip, col, empty, ico, iconButton, row, seg, segmented, statusDot, toneColor, withTip } from "../lib/kit.js";
+import { SEMIBOLD, chip, col, empty, ico, iconButton, row, seg, segmented, statusDot, toneColor, trustHint, withTip } from "../lib/kit.js";
 import { nums, scrollBox } from "../lib/session.js";
 import { conflictsView, membersBar, membersOverview, recipesView } from "../changes/dialogs.js";
 import { ctxMenu, diffColumn, fileList } from "../changes/files.js";
@@ -38,7 +38,9 @@ export default class Changes extends Surface {
     if (m.p === undefined) return div();
     const header = this.header(m, th);
     let body;
-    if (m.body === "members") body = membersOverview(this, m.members, th);
+    // Not trusted: no git read here, the way to trust it instead.
+    if (m.trust_hint) body = trustHint("ch-trust", th, () => this.op("trust"));
+    else if (m.body === "members") body = membersOverview(this, m.members, th);
     else if (m.body === "pr") body = prPage(this, cx, m, th);
     else if (m.body === "composer") body = prComposer(this, cx, m.composer, th);
     else {
@@ -87,7 +89,7 @@ export default class Changes extends Surface {
     if (m.wide) {
       let side;
       if (m.body === "pr") side = m.pr.sub === "files" && m.pr.file_sel ? div().flex_1().min_w_0().h_full().flex().child(nativeDiff(m, "pr_side")) : div();
-      else if (m.empty) side = div();
+      else if (m.empty || m.trust_hint) side = div();
       else side = div().flex_1().min_w_0().h_full().flex().flex_col().child(diffColumn(this, cx, m, th));
       return row().size_full().items_start().bg(p.sheet).child(left.w(380).flex_none().border_r_1().border_color(p.sheet_line)).child(side).children(overlays);
     }

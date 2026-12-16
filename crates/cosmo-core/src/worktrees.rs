@@ -153,6 +153,10 @@ pub fn parse_list(text: &str) -> Vec<WorktreeInfo> {
 /// [`WorktreeCache`] from the UI. Deciding what to delete uses
 /// [`list_fresh`].
 pub fn list(root: &Path) -> Vec<WorktreeInfo> {
+    // Where git may not run, git's own files tell.
+    if !git::may_run(root) {
+        return list_from_files(root);
+    }
     use std::sync::{Mutex, OnceLock};
     type Cached = HashMap<PathBuf, (u64, Instant, Vec<WorktreeInfo>)>;
     static CACHE: OnceLock<Mutex<Cached>> = OnceLock::new();
@@ -186,8 +190,9 @@ fn prefetched() -> &'static Mutex<Prefetched> {
 /// for the first time) waits for that `git` instead of starting its own,
 /// when the repository has not changed since.
 pub fn prefetch(root: &Path) {
-    // Not a repository's top folder: [`list`] remembers nothing there.
-    if !root.join(".git").is_dir() {
+    // Not a repository's top folder: [`list`] remembers nothing there. Not
+    // trusted: [`list`] runs no git there.
+    if !root.join(".git").is_dir() || !git::may_read(root) {
         return;
     }
     let Ok(mut p) = prefetched().lock() else { return };
@@ -207,6 +212,49 @@ fn take_prefetched(root: &Path, stamp: u64, keep: Duration) -> Option<Vec<Worktr
     let (at, handle) = prefetched().lock().ok()?.remove(root)?;
     let (then, v) = handle.join().ok()?;
     (then == Some(stamp) && at.elapsed() < keep).then_some(v)
+}
+
+/// The worktrees of the repository at `root` as git's own files record
+/// them (`.git/HEAD`, `.git/worktrees/*`), read without running git: what
+/// [`list`] gives where git may not run ([`git::may_run`]). The main
+/// checkout first, then the linked ones by path; one whose folder is gone
+/// is prunable.
+pub fn list_from_files(root: &Path) -> Vec<WorktreeInfo> {
+    // A linked worktree opened as the workspace: its repository's list.
+    let root = &crate::trust::main_repository(&root.join(".git")).unwrap_or_else(|| root.to_path_buf());
+    let dot = root.join(".git");
+    if !dot.is_dir() {
+        return Vec::new();
+    }
+    // A branch, or a detached commit.
+    let head_of = |dir: &Path| -> (Option<String>, String) {
+        let text = std::fs::read_to_string(dir.join("HEAD")).unwrap_or_default();
+        let text = text.trim();
+        match text.strip_prefix("ref:") {
+            Some(r) => (r.trim().strip_prefix("refs/heads/").map(str::to_string), String::new()),
+            None => (None, text.to_string()),
+        }
+    };
+    let (branch, head) = head_of(&dot);
+    let main = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let mut out = vec![WorktreeInfo { path: main, branch, head, is_main: true, ..Default::default() }];
+    let mut linked: Vec<WorktreeInfo> = std::fs::read_dir(dot.join("worktrees"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let entry = e.path();
+            // `gitdir`: the worktree's `.git` file, absolute or relative to
+            // this entry (`worktree.useRelativePaths`).
+            let dot_git = entry.join(std::fs::read_to_string(entry.join("gitdir")).ok()?.trim());
+            let path = dot_git.parent()?.to_path_buf();
+            let (branch, head) = head_of(&entry);
+            Some(WorktreeInfo { prunable: !path.exists(), path, branch, head, locked: entry.join("locked").exists(), ..Default::default() })
+        })
+        .collect();
+    linked.sort_by(|a, b| a.path.cmp(&b.path));
+    out.extend(linked);
+    out
 }
 
 /// [`list`] from `git` itself, never remembered. Blocking.
@@ -339,6 +387,11 @@ fn with_status_reusing(root: &Path, known: &mut Known, busy: &[PathBuf]) -> Vec<
         return crate::task_folders::as_worktrees(root);
     }
     let mut items = list(root);
+    // Not trusted: the worktrees without counts, and nothing remembered.
+    if !git::may_run(root) {
+        *known = Known::default();
+        return items;
+    }
     let main_branch = items.first().and_then(|w| w.branch.clone()).unwrap_or_else(|| "main".into());
     let shared = common_dir(root).map(|c| refs_stamp(&c, &main_branch));
     let listed = |p: &PathBuf| items.iter().any(|w| !w.prunable && &w.path == p);
@@ -494,21 +547,23 @@ pub fn create(
     cfg: &WorktreeConfig,
     mut line: impl FnMut(String),
 ) -> Result<PathBuf> {
-    if let Some(existing) = find_branch(root, branch) {
-        return Ok(existing.path);
-    }
-    let path = free_path_for(base, root, branch);
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let created = git::create_worktree(root, &path, branch, start_point)?;
-    if created && !git::prepare_worktree(root, &path, cfg, &mut line) {
-        bail!("worktree setup failed (.cosmo/worktree.json)");
-    }
-    if created {
-        fire_worktree(root, crate::plugins::Event::WorktreeCreated, &path, Some(branch));
-    }
-    Ok(path)
+    crate::git::user_asked(|| {
+        if let Some(existing) = find_branch(root, branch) {
+            return Ok(existing.path);
+        }
+        let path = free_path_for(base, root, branch);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let created = git::create_worktree(root, &path, branch, start_point)?;
+        if created && !git::prepare_worktree(root, &path, cfg, &mut line) {
+            bail!("worktree setup failed (.cosmo/worktree.json)");
+        }
+        if created {
+            fire_worktree(root, crate::plugins::Event::WorktreeCreated, &path, Some(branch));
+        }
+        Ok(path)
+    })
 }
 
 /// `worktree.created` / `worktree.removed` plugin hooks.
@@ -698,6 +753,9 @@ struct CacheState {
     known: Known,
     /// Where work goes on, as last told ([`WorktreeCache::refresh_busy`]).
     busy: Vec<PathBuf>,
+    /// Whether git could run in the workspace at the last pass
+    /// ([`git::may_read`]): a pass once that changed does not wait.
+    trusted: Option<bool>,
 }
 
 /// The least time between two refreshes of one cache. Every file an agent
@@ -730,9 +788,15 @@ impl WorktreeCache {
     /// uncommitted files counted on every pass, the others only when their
     /// index moved or the count is a minute old.
     pub fn refresh_busy(&self, root: &Path, busy: Vec<PathBuf>) {
+        let trusted = git::may_read(root);
         {
             let Ok(mut s) = self.state.lock() else { return };
             s.busy = busy;
+            // Trusted (or no longer) since the last pass: the counts show,
+            // or go, now rather than after [`MIN_GAP`].
+            if s.trusted.is_some_and(|t| t != trusted) {
+                s.last_pass = None;
+            }
             if s.running {
                 s.again = true;
                 return;
@@ -744,10 +808,12 @@ impl WorktreeCache {
             loop {
                 let wait = state.lock().ok().and_then(|s| s.last_pass).map(|t| MIN_GAP.saturating_sub(t.elapsed())).unwrap_or_default();
                 std::thread::sleep(wait);
+                let trusted = git::may_read(&root);
                 let (mut known, busy) = {
                     let Ok(mut s) = state.lock() else { return };
                     s.again = false;
                     s.last_pass = Some(Instant::now());
+                    s.trusted = Some(trusted);
                     (std::mem::take(&mut s.known), s.busy.clone())
                 };
                 let items = with_status_reusing(&root, &mut known, &busy);
@@ -795,8 +861,9 @@ mod tests {
         assert!(long.len() <= "cosmo/".len() + MAX_SLUG && !long.ends_with('-'), "{long}");
     }
 
+    /// The test's own git (setup): asked for, as the user would.
     fn git_ok(dir: &Path, args: &[&str]) {
-        crate::process::run("git", args, dir).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
+        git::user_asked(|| crate::process::run("git", args, dir)).unwrap_or_else(|e| panic!("git {args:?}: {e}"));
     }
 
     /// The remembered list follows what git does: a worktree added, a
@@ -804,7 +871,7 @@ mod tests {
     #[test]
     fn remembered_list_follows_the_repository() {
         let root = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-cache"));
-        std::fs::create_dir_all(&root).unwrap();
+        git::trust_for_test(&root);
         git_ok(&root, &["init", "-q", "-b", "main"]);
         git_ok(&root, &["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "one"]);
         let same = |a: &[WorktreeInfo], b: &[WorktreeInfo]| {
@@ -832,7 +899,7 @@ mod tests {
     #[test]
     fn a_prefetched_list_is_used_only_while_the_repository_is_unchanged() {
         let root = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-prefetch"));
-        std::fs::create_dir_all(&root).unwrap();
+        git::trust_for_test(&root);
         git_ok(&root, &["init", "-q", "-b", "main"]);
         git_ok(&root, &["-c", "user.email=t@e", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "one"]);
         prefetch(&root);
@@ -855,6 +922,7 @@ mod tests {
     #[test]
     fn a_half_removed_worktree_is_finished() {
         let base = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-half"));
+        git::trust_for_test(&base);
         let root = base.join("repo");
         std::fs::create_dir_all(&root).unwrap();
         git_ok(&root, &["init", "-q", "-b", "main"]);
@@ -915,16 +983,19 @@ mod tests {
         assert_eq!((trusted.setup, trusted.tabs[0].command.as_str()), (vec!["echo hi".to_string()], "npm run dev"));
         crate::config::workspace_trust::set_trusted(&root, false).unwrap();
 
+        // Not trusted: what the user asks for (create, the check before a
+        // delete, the delete) still runs.
+        use git::user_asked as asked;
         let wt = base.join("wt");
-        git::create_worktree(&root, &wt, "cosmo/t-1", Some("main")).unwrap();
+        asked(|| git::create_worktree(&root, &wt, "cosmo/t-1", Some("main"))).unwrap();
         std::fs::write(wt.join(".env"), "SECRET=1\n").unwrap();
         std::fs::write(wt.join("new.txt"), "n\n").unwrap();
-        let r = inspect_removal(&wt);
+        let r = asked(|| inspect_removal(&wt));
         assert_eq!(r.dirty, vec!["new.txt".to_string()]);
         assert_eq!(r.ignored, vec![".env".to_string()]);
 
         // Uncommitted work: refused before the archive script runs.
-        assert!(remove(&root, &wt, &cfg, false, true).is_err());
+        assert!(asked(|| remove(&root, &wt, &cfg, false, true)).is_err());
         assert!(wt.exists() && !marker.exists());
 
         // A folder git cannot look into is not "nothing to lose": refused
@@ -933,17 +1004,17 @@ mod tests {
         git_ok(&root, &["worktree", "add", "-q", "-b", "cosmo/lost", &lost.to_string_lossy()]);
         std::fs::write(lost.join("notes.txt"), "mine\n").unwrap();
         std::fs::remove_file(lost.join(".git")).unwrap();
-        assert!(inspect_removal(&lost).unchecked.is_some(), "no .git: git would answer for the repository around it");
-        assert!(remove(&root, &lost, &WorktreeConfig::default(), false, true).is_err());
+        assert!(asked(|| inspect_removal(&lost)).unchecked.is_some(), "no .git: git would answer for the repository around it");
+        assert!(asked(|| remove(&root, &lost, &WorktreeConfig::default(), false, true)).is_err());
         assert!(lost.join("notes.txt").exists(), "kept");
 
         // Committed on its branch: deleted with --force, branch kept.
         git_ok(&wt, &["add", "new.txt"]);
         git_ok(&wt, &["commit", "-qm", "work"]);
-        let done = remove(&root, &wt, &cfg, true, true).unwrap();
+        let done = asked(|| remove(&root, &wt, &cfg, true, true)).unwrap();
         assert!(!wt.exists() && marker.exists(), "archive ran, then the folder went");
         assert_eq!(done.branch_kept.as_deref(), Some("cosmo/t-1"));
-        assert!(git::branches(&root).contains(&"cosmo/t-1".to_string()));
+        assert!(asked(|| git::branches(&root)).contains(&"cosmo/t-1".to_string()));
         let _ = std::fs::remove_dir_all(base);
     }
 
@@ -952,6 +1023,7 @@ mod tests {
     #[test]
     fn branches_sharing_a_folder_name_get_their_own() {
         let base = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-clash"));
+        git::trust_for_test(&base);
         let root = base.join("repo");
         std::fs::create_dir_all(&root).unwrap();
         git_ok(&root, &["init", "-q", "-b", "main"]);
@@ -983,6 +1055,7 @@ mod tests {
     #[test]
     fn ahead_behind_is_reused_until_a_branch_moves() {
         let base = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-known"));
+        git::trust_for_test(&base);
         let root = base.join("repo");
         std::fs::create_dir_all(&root).unwrap();
         git_ok(&root, &["init", "-q", "-b", "main"]);
@@ -1012,6 +1085,7 @@ mod tests {
     #[test]
     fn dirty_counts_are_read_where_work_goes_on_or_the_index_moved() {
         let base = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-dirty"));
+        git::trust_for_test(&base);
         let root = base.join("repo");
         std::fs::create_dir_all(&root).unwrap();
         git_ok(&root, &["init", "-q", "-b", "main"]);

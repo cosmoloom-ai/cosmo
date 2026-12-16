@@ -998,7 +998,7 @@ mod tests {
     #[test]
     fn scan_preview_and_run_on_a_real_repository() {
         let base = std::env::temp_dir().join(crate::model::new_id("cosmo-cleanup"));
-        std::fs::create_dir_all(&base).unwrap();
+        crate::git::trust_for_test(&base);
         // Long, canonical paths, as git reports them (no 8.3 names, no `\\?\`).
         let base = PathBuf::from(base.canonicalize().unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string());
         let root = base.join("repo");

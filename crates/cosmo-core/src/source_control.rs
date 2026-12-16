@@ -351,78 +351,86 @@ fn needs_message(message: &str) -> Result<&str> {
 /// Commit what is staged; with nothing staged, stage every listed change
 /// (all but `.cosmo/`) first. What Commit & Push and Create PR use.
 pub fn commit_all(cwd: &Path, message: &str) -> Result<()> {
-    let message = needs_message(message)?;
-    let anything_staged = git::status(cwd).unwrap_or_default().iter().any(|c| !git::is_cosmo_state(&c.path) && git_ops::in_index(c));
-    if !anything_staged {
-        let args: Vec<&str> = ["add", "-A"].into_iter().chain(ALL_BUT_COSMO).collect();
-        GitCmd::new(cwd, COMMIT_LIMIT).brief().run(&args)?;
-    }
-    commit_with(cwd, &["commit", "-m", message])
+    crate::git::user_asked(|| {
+        let message = needs_message(message)?;
+        let anything_staged = git::status(cwd).unwrap_or_default().iter().any(|c| !git::is_cosmo_state(&c.path) && git_ops::in_index(c));
+        if !anything_staged {
+            let args: Vec<&str> = ["add", "-A"].into_iter().chain(ALL_BUT_COSMO).collect();
+            GitCmd::new(cwd, COMMIT_LIMIT).brief().run(&args)?;
+        }
+        commit_with(cwd, &["commit", "-m", message])
+    })
 }
 
 /// Commit only what is staged.
 pub fn commit_staged(cwd: &Path, message: &str) -> Result<()> {
-    commit_with(cwd, &["commit", "-m", needs_message(message)?])
+    crate::git::user_asked(|| commit_with(cwd, &["commit", "-m", needs_message(message)?]))
 }
 
 /// Fold what is staged into the last commit; an empty message keeps the
 /// old one. The caller asks first when HEAD is already pushed.
 pub fn amend(cwd: &Path, message: &str) -> Result<()> {
-    match message.trim() {
-        "" => commit_with(cwd, &["commit", "--amend", "--no-edit"]),
-        m => commit_with(cwd, &["commit", "--amend", "-m", m]),
-    }
+    crate::git::user_asked(|| {
+        match message.trim() {
+            "" => commit_with(cwd, &["commit", "--amend", "--no-edit"]),
+            m => commit_with(cwd, &["commit", "--amend", "-m", m]),
+        }
+    })
 }
 
 /// First push of a branch; it then tracks the remote branch.
 pub fn publish(cwd: &Path, remote: &str, branch: &str) -> Result<()> {
-    net(cwd, &["push", "--set-upstream", remote, branch])
+    crate::git::user_asked(|| net(cwd, &["push", "--set-upstream", remote, branch]))
 }
 
 /// Push to the upstream. Git refuses an upstream with another name
 /// (`push.default=simple`) rather than pushing elsewhere.
 pub fn push(cwd: &Path) -> Result<()> {
-    net(cwd, &["push"])
+    crate::git::user_asked(|| net(cwd, &["push"]))
 }
 
 /// Pull with the user's own settings, never opening an editor.
 pub fn pull(cwd: &Path) -> Result<()> {
-    net(cwd, &["pull", "--no-edit"])
+    crate::git::user_asked(|| net(cwd, &["pull", "--no-edit"]))
 }
 
 pub fn fetch(cwd: &Path) -> Result<()> {
-    net(cwd, &["fetch", "--prune"])
+    crate::git::user_asked(|| net(cwd, &["fetch", "--prune"]))
 }
 
 /// Run the panel's main action; `message` is for Commit.
 pub fn run_action(cwd: &Path, s: &BranchState, kind: Kind, message: &str) -> Result<()> {
-    match kind {
-        Kind::Stage => git_ops::stage_all(cwd),
-        Kind::Commit => commit_staged(cwd, message),
-        Kind::Publish => match (&s.remote, &s.branch) {
-            (Some(remote), Some(branch)) => publish(cwd, remote, branch),
-            _ => bail!("no branch or remote to publish to"),
-        },
-        Kind::Push => push(cwd),
-        Kind::Pull => pull(cwd),
-        Kind::Sync => pull(cwd).and_then(|()| push(cwd)),
-        Kind::ForcePush => git_ops::force_push_with_lease(cwd),
-        Kind::CreatePr => Ok(()),
-    }
+    crate::git::user_asked(|| {
+        match kind {
+            Kind::Stage => git_ops::stage_all(cwd),
+            Kind::Commit => commit_staged(cwd, message),
+            Kind::Publish => match (&s.remote, &s.branch) {
+                (Some(remote), Some(branch)) => publish(cwd, remote, branch),
+                _ => bail!("no branch or remote to publish to"),
+            },
+            Kind::Push => push(cwd),
+            Kind::Pull => pull(cwd),
+            Kind::Sync => pull(cwd).and_then(|()| push(cwd)),
+            Kind::ForcePush => git_ops::force_push_with_lease(cwd),
+            Kind::CreatePr => Ok(()),
+        }
+    })
 }
 
 /// Run the steps [`create_pr_intent`] chose, in order.
 pub fn prepare(cwd: &Path, s: &BranchState, steps: Prepare, message: &str) -> Result<()> {
-    if steps.commit {
-        commit_all(cwd, message)?;
-    }
-    if steps.publish {
-        run_action(cwd, s, Kind::Publish, "")?;
-    }
-    if steps.push {
-        push(cwd)?;
-    }
-    Ok(())
+    crate::git::user_asked(|| {
+        if steps.commit {
+            commit_all(cwd, message)?;
+        }
+        if steps.publish {
+            run_action(cwd, s, Kind::Publish, "")?;
+        }
+        if steps.push {
+            push(cwd)?;
+        }
+        Ok(())
+    })
 }
 
 // ---- the composer's first title and body -----------------------------------------------
@@ -558,32 +566,34 @@ pub fn truncate_diff(diff: &str, budget: usize) -> String {
 /// nothing staged, since Commit then stages everything) all listed changes
 /// including new files.
 pub fn commit_message_prompt(cwd: &Path) -> String {
-    let branch = git::current_branch(cwd).unwrap_or_else(|| "(detached)".into());
-    let status = git::status(cwd).unwrap_or_default();
-    let with_cosmo_excluded = |head: &[&str]| -> Vec<String> { head.iter().copied().chain(ALL_BUT_COSMO).map(String::from).collect() };
-    let git_read = |args: Vec<String>| read(cwd, &args.iter().map(String::as_str).collect::<Vec<_>>());
-    if status.iter().any(|c| !git::is_cosmo_state(&c.path) && git_ops::in_index(c)) {
-        let files = git_read(with_cosmo_excluded(&["diff", "--cached", "--stat"]));
-        let patch = git_read(with_cosmo_excluded(&["diff", "--cached", "--no-color"]));
-        return commit_prompt(&branch, &files, &patch);
-    }
-    let new_files: Vec<String> = status.into_iter().filter(|c| c.code == "??" && !git::is_cosmo_state(&c.path)).map(|c| c.path).collect();
-    let mut files = git_read(with_cosmo_excluded(&["diff", "HEAD", "--stat"]));
-    if !new_files.is_empty() {
-        files.push_str("\nNew files:\n");
-        files.push_str(&new_files.join("\n"));
-    }
-    let mut patch = git_read(with_cosmo_excluded(&["diff", "HEAD", "--no-color"]));
-    for path in new_files.iter().take(40) {
-        let Some(text) = git::read_file(cwd, path) else { continue };
-        patch.push_str(&format!("\ndiff --git a/{path} b/{path}\nnew file\n--- /dev/null\n+++ b/{path}\n"));
-        text.lines().for_each(|l| {
-            patch.push('+');
-            patch.push_str(l);
-            patch.push('\n');
-        });
-    }
-    commit_prompt(&branch, &files, &patch)
+    crate::git::user_asked(|| {
+        let branch = git::current_branch(cwd).unwrap_or_else(|| "(detached)".into());
+        let status = git::status(cwd).unwrap_or_default();
+        let with_cosmo_excluded = |head: &[&str]| -> Vec<String> { head.iter().copied().chain(ALL_BUT_COSMO).map(String::from).collect() };
+        let git_read = |args: Vec<String>| read(cwd, &args.iter().map(String::as_str).collect::<Vec<_>>());
+        if status.iter().any(|c| !git::is_cosmo_state(&c.path) && git_ops::in_index(c)) {
+            let files = git_read(with_cosmo_excluded(&["diff", "--cached", "--stat"]));
+            let patch = git_read(with_cosmo_excluded(&["diff", "--cached", "--no-color"]));
+            return commit_prompt(&branch, &files, &patch);
+        }
+        let new_files: Vec<String> = status.into_iter().filter(|c| c.code == "??" && !git::is_cosmo_state(&c.path)).map(|c| c.path).collect();
+        let mut files = git_read(with_cosmo_excluded(&["diff", "HEAD", "--stat"]));
+        if !new_files.is_empty() {
+            files.push_str("\nNew files:\n");
+            files.push_str(&new_files.join("\n"));
+        }
+        let mut patch = git_read(with_cosmo_excluded(&["diff", "HEAD", "--no-color"]));
+        for path in new_files.iter().take(40) {
+            let Some(text) = git::read_file(cwd, path) else { continue };
+            patch.push_str(&format!("\ndiff --git a/{path} b/{path}\nnew file\n--- /dev/null\n+++ b/{path}\n"));
+            text.lines().for_each(|l| {
+                patch.push('+');
+                patch.push_str(l);
+                patch.push('\n');
+            });
+        }
+        commit_prompt(&branch, &files, &patch)
+    })
 }
 
 fn commit_prompt(branch: &str, files: &str, patch: &str) -> String {
@@ -634,51 +644,53 @@ pub struct PrFields {
 /// The prompt for drafting a pull request's base, title, body and draft
 /// flag from the branch's commits and its diff against `base`.
 pub fn pr_fields_prompt(cwd: &Path, base: &str, current: &PrFields) -> String {
-    let branch = git::current_branch(cwd).unwrap_or_else(|| "(detached)".into());
-    let three_dot = format!("{base}...HEAD");
-    let or_none = |s: String| if s.trim().is_empty() { "(none)".to_string() } else { s };
-    let or_empty = |s: &str| if s.is_empty() { "(empty)".to_string() } else { s.to_string() };
-    let commits = or_none(read(cwd, &["log", "--format=%h %s", &format!("{base}..HEAD")]));
-    let files = or_none(read(cwd, &["diff", "--stat", &three_dot]));
-    let patch = truncate_diff(&read(cwd, &["diff", "--no-color", &three_dot]), DIFF_BUDGET);
-    format!(
-        "Draft the pull request for the branch below.\n\
-         Answer with one compact JSON object and nothing else, shaped like:\n\
-         {{\"base\":\"branch-name\",\"title\":\"short title\",\"body\":\"markdown description\",\"draft\":false}}\n\
-         \n\
-         Guidelines:\n\
-         - The commits and the diff are the facts; do not add anything they do not show.\n\
-         - Keep the current base unless the diff plainly belongs on another branch.\n\
-         - Title: short and specific, no final period.\n\
-         - Body: open with `## Problem` and `## Solution` in plain words, details after.\n\
-         - The current description may follow a template: keep all its headings, sections and checklists, \
-         merge Problem and Solution into equivalent sections instead of repeating them, and mark unknown items TODO or leave them unchecked.\n\
-         - No issue is linked; do not make one up.\n\
-         - Mention testing only if the changes show it.\n\
-         - draft is true only for work that is clearly unfinished or not safe to review yet.\n\
-         - No other keys (labels, reviewers), no prose, no code fences.\n\
-         \n\
-         Head branch: {branch}\n\
-         Current base: {}\n\
-         Current title: {}\n\
-         Current description: {}\n\
-         Current draft: {}\n\
-         Linked issue: (none)\n\
-         \n\
-         Commits:\n{}\n\
-         \n\
-         Changed files:\n{}\n\
-         \n\
-         Diff:\n```diff\n{patch}\n```\n\
-         \n\
-         Reminder: reply with the JSON object only (base, title, body, draft).",
-        normalize_base_ref(base),
-        or_empty(&current.title),
-        or_empty(&current.body),
-        current.draft,
-        capped(&commits, 8_000),
-        capped(&files, 8_000),
-    )
+    crate::git::user_asked(|| {
+        let branch = git::current_branch(cwd).unwrap_or_else(|| "(detached)".into());
+        let three_dot = format!("{base}...HEAD");
+        let or_none = |s: String| if s.trim().is_empty() { "(none)".to_string() } else { s };
+        let or_empty = |s: &str| if s.is_empty() { "(empty)".to_string() } else { s.to_string() };
+        let commits = or_none(read(cwd, &["log", "--format=%h %s", &format!("{base}..HEAD")]));
+        let files = or_none(read(cwd, &["diff", "--stat", &three_dot]));
+        let patch = truncate_diff(&read(cwd, &["diff", "--no-color", &three_dot]), DIFF_BUDGET);
+        format!(
+            "Draft the pull request for the branch below.\n\
+             Answer with one compact JSON object and nothing else, shaped like:\n\
+             {{\"base\":\"branch-name\",\"title\":\"short title\",\"body\":\"markdown description\",\"draft\":false}}\n\
+             \n\
+             Guidelines:\n\
+             - The commits and the diff are the facts; do not add anything they do not show.\n\
+             - Keep the current base unless the diff plainly belongs on another branch.\n\
+             - Title: short and specific, no final period.\n\
+             - Body: open with `## Problem` and `## Solution` in plain words, details after.\n\
+             - The current description may follow a template: keep all its headings, sections and checklists, \
+             merge Problem and Solution into equivalent sections instead of repeating them, and mark unknown items TODO or leave them unchecked.\n\
+             - No issue is linked; do not make one up.\n\
+             - Mention testing only if the changes show it.\n\
+             - draft is true only for work that is clearly unfinished or not safe to review yet.\n\
+             - No other keys (labels, reviewers), no prose, no code fences.\n\
+             \n\
+             Head branch: {branch}\n\
+             Current base: {}\n\
+             Current title: {}\n\
+             Current description: {}\n\
+             Current draft: {}\n\
+             Linked issue: (none)\n\
+             \n\
+             Commits:\n{}\n\
+             \n\
+             Changed files:\n{}\n\
+             \n\
+             Diff:\n```diff\n{patch}\n```\n\
+             \n\
+             Reminder: reply with the JSON object only (base, title, body, draft).",
+            normalize_base_ref(base),
+            or_empty(&current.title),
+            or_empty(&current.body),
+            current.draft,
+            capped(&commits, 8_000),
+            capped(&files, 8_000),
+        )
+    })
 }
 
 /// Read the agent's JSON answer (the first `{` to the last `}`); a missing
@@ -706,15 +718,18 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// The test's own git (setup): asked for, as the user would.
     fn git_ok(dir: &Path, args: &[&str]) -> String {
-        process::run("git", args, dir).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+        crate::git::user_asked(|| process::run("git", args, dir)).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
     }
 
-    /// A repository with a bare "origin" next to it (a local path: no network).
+    /// A trusted repository with a bare "origin" next to it (a local path:
+    /// no network).
     fn repo(tag: &str) -> (PathBuf, PathBuf) {
         let base = std::env::temp_dir().join(crate::model::new_id(tag));
         let origin = base.join("origin.git");
         let root = base.join("repo");
+        crate::git::trust_for_test(&base);
         std::fs::create_dir_all(&origin).unwrap();
         std::fs::create_dir_all(&root).unwrap();
         git_ok(&origin, &["init", "-q", "--bare", "-b", "main"]);
@@ -896,7 +911,7 @@ mod tests {
     #[test]
     fn default_base_without_a_remote() {
         let base = std::env::temp_dir().join(crate::model::new_id("cosmo-sc-base"));
-        std::fs::create_dir_all(&base).unwrap();
+        crate::git::trust_for_test(&base);
         git_ok(&base, &["init", "-q", "-b", "trunk"]);
         git_ok(&base, &["config", "user.email", "t@example.com"]);
         git_ok(&base, &["config", "user.name", "t"]);

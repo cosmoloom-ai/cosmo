@@ -5,7 +5,7 @@
 import { div, svg } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { MEDIUM, QUICK, SEMIBOLD, SLOW, col, dot, enter, fade, hit, ico, row, shield, withAlpha, withTip } from "./base.js";
-import { closeButton } from "./controls.js";
+import { btn, closeButton } from "./controls.js";
 import { layer } from "./menus.js";
 
 /** A small section label (11 px, semibold, faint). */
@@ -68,6 +68,15 @@ export function empty(icon, title, hint, p) {
     // A long title (a message) wraps centred, as the hint does.
     .child(div().text_size(13).font_weight(MEDIUM).text_color(p.fg2).text_center().child(title))
     .when(!!hint, (d) => d.child(div().text_size(12).line_height("18px").text_color(p.fg3).max_w(360).text_center().whitespace_normal().child(hint)));
+}
+
+/**
+ * Git information missing because the workspace is not trusted (Cosmo runs
+ * no git there by itself): the line, and a button (`id`) that asks
+ * "Trust …?" through `onTrust`.
+ */
+export function trustHint(id, th, onTrust) {
+  return empty("shield", t("git.trust_hint"), "", th.colors).child(btn(id, t("git.trust_action"), "secondary", false, th).on_click(onTrust));
 }
 
 /** A modal card (`ui::modal`); clicks inside never reach what is under it. */

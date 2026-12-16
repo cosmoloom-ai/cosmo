@@ -279,8 +279,11 @@ impl CatalogHome {
     /// Fetch into `stage`; the catalog there when it is valid, fits this
     /// Cosmo and is newer than `now`.
     fn fetch_into(&self, stage: &Path, now: &Catalog) -> Result<Option<Catalog>> {
-        crate::user_plugins::git_checkout(&self.repo, None, stage).with_context(|| format!("could not fetch {}", self.repo))?;
-        let commit = crate::user_plugins::git(stage, &["rev-parse", "HEAD"])?;
+        // A fresh folder of Cosmo's own: no workspace's git runs.
+        let commit = crate::git::user_asked(|| {
+            crate::user_plugins::git_checkout(&self.repo, None, stage).with_context(|| format!("could not fetch {}", self.repo))?;
+            crate::user_plugins::git(stage, &["rev-parse", "HEAD"])
+        })?;
         let fetched = Catalog::from_dir(stage, Origin::Updated { commit }).context("the fetched catalog is not valid")?;
         check_min_version(fetched.min_cosmo_version.as_deref())?;
         Ok(crate::update::newer(&fetched.version, &now.version).then_some(fetched))

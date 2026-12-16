@@ -518,7 +518,11 @@ pub fn compare(disk: &str, mine: &str) -> Vec<crate::git::DiffLine> {
     if std::fs::write(&a, disk).is_err() || std::fs::write(&b, mine).is_err() {
         return vec![];
     }
-    let out = crate::process::command("git").args(["diff", "--no-index", "--no-color", "-U3", "--"]).arg(&a).arg(&b).current_dir(&dir).stdin(std::process::Stdio::null()).output();
+    // The user's Compare, in a folder of Cosmo's own: no workspace is read.
+    let out = crate::git::user_asked(|| {
+        crate::process::git_gate("git", &dir).map_err(std::io::Error::other)?;
+        crate::process::command("git").args(["diff", "--no-index", "--no-color", "-U3", "--"]).arg(&a).arg(&b).current_dir(&dir).stdin(std::process::Stdio::null()).output()
+    });
     let _ = std::fs::remove_dir_all(&dir);
     out.map(|o| crate::git::parse_diff(&String::from_utf8_lossy(&o.stdout)).into_iter().filter(|l| l.kind != crate::git::LineKind::Meta).collect()).unwrap_or_default()
 }

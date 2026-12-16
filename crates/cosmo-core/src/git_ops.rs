@@ -151,22 +151,22 @@ fn on_paths(cwd: &Path, verb: &[&str], paths: &[String]) -> Result<()> {
 
 /// Stage files, deletions included.
 pub fn stage(cwd: &Path, paths: &[String]) -> Result<()> {
-    on_paths(cwd, &["add", "-A"], paths)
+    crate::git::user_asked(|| on_paths(cwd, &["add", "-A"], paths))
 }
 
 /// Stage every change but Cosmo's own `.cosmo/` folder.
 pub fn stage_all(cwd: &Path) -> Result<()> {
-    run(cwd, &["add", "-A", "--", ".", ":(exclude).cosmo"]).map(drop)
+    crate::git::user_asked(|| run(cwd, &["add", "-A", "--", ".", ":(exclude).cosmo"]).map(drop))
 }
 
 /// Take files out of the index, keeping their edits (an unborn HEAD counts
 /// as an empty tree).
 pub fn unstage(cwd: &Path, paths: &[String]) -> Result<()> {
-    on_paths(cwd, &["reset", "-q"], paths)
+    crate::git::user_asked(|| on_paths(cwd, &["reset", "-q"], paths))
 }
 
 pub fn unstage_all(cwd: &Path) -> Result<()> {
-    run(cwd, &["reset", "-q"]).map(drop)
+    crate::git::user_asked(|| run(cwd, &["reset", "-q"]).map(drop))
 }
 
 /// Drop a file's working-tree changes: a tracked file returns to its staged
@@ -175,14 +175,16 @@ pub fn unstage_all(cwd: &Path) -> Result<()> {
 /// and one deeper inside an untracked folder is kept: deleting it would
 /// take its whole history, which no discard should do.
 pub fn discard(cwd: &Path, path: &str) -> Result<()> {
-    let path = safe_rel(path)?;
-    let tracked = !read(cwd, &["--literal-pathspecs", "ls-files", "--", path]).trim().is_empty();
-    if !tracked && cwd.join(path).join(".git").symlink_metadata().is_ok() {
-        bail!("{path} is a separate Git repository; delete it yourself if you mean to");
-    }
-    // A single `-f`: git skips nested repositories unless forced twice.
-    let verb: &[&str] = if tracked { &["restore", "--worktree"] } else { &["clean", "-fdx"] };
-    on_paths(cwd, verb, &[path.to_string()])
+    crate::git::user_asked(|| {
+        let path = safe_rel(path)?;
+        let tracked = !read(cwd, &["--literal-pathspecs", "ls-files", "--", path]).trim().is_empty();
+        if !tracked && cwd.join(path).join(".git").symlink_metadata().is_ok() {
+            bail!("{path} is a separate Git repository; delete it yourself if you mean to");
+        }
+        // A single `-f`: git skips nested repositories unless forced twice.
+        let verb: &[&str] = if tracked { &["restore", "--worktree"] } else { &["clean", "-fdx"] };
+        on_paths(cwd, verb, &[path.to_string()])
+    })
 }
 
 // ---- amending ------------------------------------------------------------------
@@ -216,7 +218,7 @@ pub fn parse_cherry_marks(text: &str) -> bool {
 /// Push over the rewritten copies; a stale view of the remote aborts
 /// rather than dropping someone else's commits.
 pub fn force_push_with_lease(cwd: &Path) -> Result<()> {
-    GitCmd::new(cwd, crate::source_control::NET_LIMIT).run(&["push", "--force-with-lease"]).map(drop)
+    crate::git::user_asked(|| GitCmd::new(cwd, crate::source_control::NET_LIMIT).run(&["push", "--force-with-lease"]).map(drop))
 }
 
 // ---- paused operations -------------------------------------------------------------
@@ -300,15 +302,17 @@ pub fn operation_in(dir: &Path) -> Option<Operation> {
 
 /// Continue; a merge is committed with the message git prepared.
 pub fn continue_operation(cwd: &Path, op: Operation) -> Result<()> {
-    match op {
-        Operation::Merge => run(cwd, &["commit", "--no-edit", "--cleanup=strip"]),
-        other => run(cwd, &[other.label(), "--continue"]),
-    }
-    .map(drop)
+    crate::git::user_asked(|| {
+        match op {
+            Operation::Merge => run(cwd, &["commit", "--no-edit", "--cleanup=strip"]),
+            other => run(cwd, &[other.label(), "--continue"]),
+        }
+        .map(drop)
+    })
 }
 
 pub fn abort_operation(cwd: &Path, op: Operation) -> Result<()> {
-    run(cwd, &[op.label(), "--abort"]).map(drop)
+    crate::git::user_asked(|| run(cwd, &[op.label(), "--abort"]).map(drop))
 }
 
 // ---- branches ------------------------------------------------------------------------
@@ -329,55 +333,63 @@ pub fn remote_branches(cwd: &Path) -> Vec<String> {
 
 /// Whether git accepts `name` for a new branch.
 pub fn valid_branch_name(cwd: &Path, name: &str) -> bool {
-    let name = name.trim();
-    !name.is_empty() && !name.starts_with('-') && GitCmd::new(cwd, Duration::from_secs(10)).succeeds(&["check-ref-format", "--branch", name])
+    crate::git::user_asked(|| {
+        let name = name.trim();
+        !name.is_empty() && !name.starts_with('-') && GitCmd::new(cwd, Duration::from_secs(10)).succeeds(&["check-ref-format", "--branch", name])
+    })
 }
 
 /// Switch to a local branch, or to a remote one through its local branch
 /// (created to track it when missing). Git refuses if local changes would
 /// be lost.
 pub fn switch_branch(cwd: &Path, name: &str) -> Result<()> {
-    let name = name.trim();
-    if name.starts_with('-') {
-        bail!("invalid branch name");
-    }
-    let locals = local_branches(cwd);
-    if locals.iter().any(|b| b == name) {
-        return run(cwd, &["switch", name]).map(drop);
-    }
-    let Some((_, short)) = name.split_once('/').filter(|_| remote_branches(cwd).iter().any(|b| b == name)) else {
-        bail!("no branch named {name}");
-    };
-    let args: &[&str] = if locals.iter().any(|b| b == short) { &["switch", short] } else { &["switch", "--track", name] };
-    run(cwd, args).map(drop)
+    crate::git::user_asked(|| {
+        let name = name.trim();
+        if name.starts_with('-') {
+            bail!("invalid branch name");
+        }
+        let locals = local_branches(cwd);
+        if locals.iter().any(|b| b == name) {
+            return run(cwd, &["switch", name]).map(drop);
+        }
+        let Some((_, short)) = name.split_once('/').filter(|_| remote_branches(cwd).iter().any(|b| b == name)) else {
+            bail!("no branch named {name}");
+        };
+        let args: &[&str] = if locals.iter().any(|b| b == short) { &["switch", short] } else { &["switch", "--track", name] };
+        run(cwd, args).map(drop)
+    })
 }
 
 /// A new branch at HEAD, switched to (local changes come along).
 pub fn create_branch(cwd: &Path, name: &str) -> Result<()> {
-    let name = name.trim();
-    if !valid_branch_name(cwd, name) {
-        bail!("{name} is not a valid branch name");
-    }
-    run(cwd, &["switch", "-c", name]).map(drop)
+    crate::git::user_asked(|| {
+        let name = name.trim();
+        if !valid_branch_name(cwd, name) {
+            bail!("{name} is not a valid branch name");
+        }
+        run(cwd, &["switch", "-c", name]).map(drop)
+    })
 }
 
 // ---- commit graph actions ---------------------------------------------------------------
 
 /// Check out a local branch, or any other revision detached.
 pub fn checkout(cwd: &Path, rev: &str) -> Result<()> {
-    let rev = safe_rev(rev)?;
-    let args: &[&str] = if local_branches(cwd).iter().any(|b| b == rev) { &["switch", rev] } else { &["switch", "--detach", rev] };
-    run(cwd, args).map(drop)
+    crate::git::user_asked(|| {
+        let rev = safe_rev(rev)?;
+        let args: &[&str] = if local_branches(cwd).iter().any(|b| b == rev) { &["switch", rev] } else { &["switch", "--detach", rev] };
+        run(cwd, args).map(drop)
+    })
 }
 
 /// Apply a commit onto HEAD; a conflict leaves the cherry-pick paused.
 pub fn cherry_pick(cwd: &Path, hash: &str) -> Result<()> {
-    run(cwd, &["cherry-pick", safe_rev(hash)?]).map(drop)
+    crate::git::user_asked(|| run(cwd, &["cherry-pick", safe_rev(hash)?]).map(drop))
 }
 
 /// Commit the inverse of a commit with git's own message.
 pub fn revert(cwd: &Path, hash: &str) -> Result<()> {
-    run(cwd, &["revert", "--no-edit", safe_rev(hash)?]).map(drop)
+    crate::git::user_asked(|| run(cwd, &["revert", "--no-edit", safe_rev(hash)?]).map(drop))
 }
 
 // ---- line totals ---------------------------------------------------------------------
@@ -547,13 +559,15 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// The test's own git (setup): asked for, as the user would.
     fn git_ok(dir: &Path, args: &[&str]) -> String {
-        process::run("git", args, dir).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
+        git::user_asked(|| process::run("git", args, dir)).unwrap_or_else(|e| panic!("git {args:?}: {e}"))
     }
 
+    /// A trusted repository: what Cosmo reads by itself runs there.
     fn repo(tag: &str) -> PathBuf {
         let root = std::env::temp_dir().join(crate::model::new_id(tag));
-        std::fs::create_dir_all(&root).unwrap();
+        git::trust_for_test(&root);
         git_ok(&root, &["init", "-q", "-b", "main"]);
         git_ok(&root, &["config", "user.email", "t@example.com"]);
         git_ok(&root, &["config", "user.name", "t"]);

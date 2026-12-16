@@ -134,6 +134,9 @@ pub struct ChangesPanel {
     /// Git › Changes: the full page (files and commit area on the left,
     /// the diff beside them) instead of the column beside a session.
     wide: bool,
+    /// The checkout is in a workspace not trusted: Cosmo reads no git there
+    /// by itself, so the panel offers "Trust …?" instead of its changes.
+    untrusted: bool,
     /// Conflict review, when open (see [`conflicts`]).
     conflicts: Option<conflicts::Review>,
     /// Lines agents wrote here (AI attribution, see [`attribution`]).
@@ -243,6 +246,7 @@ impl ChangesPanel {
             pending: false,
             again: false,
             wide: false,
+            untrusted: false,
             conflicts: None,
             ai: Default::default(),
             ai_from: vec![],
@@ -335,6 +339,16 @@ impl ChangesPanel {
         .detach();
     }
 
+    /// "Trust this workspace": the app's "Trust …?" for the active one.
+    fn ask_trust(&mut self, cx: &mut Context<Self>) {
+        self.state.update(cx, |s, cx| {
+            if let Some(root) = s.ws.as_ref().map(|w| w.root.clone()) {
+                s.request(crate::state::UiRequest::Trust(root));
+                cx.notify();
+            }
+        });
+    }
+
     pub fn since(&self) -> Option<String> {
         self.since.clone()
     }
@@ -366,6 +380,18 @@ impl ChangesPanel {
             cx.notify();
             return;
         };
+        // Trust given or taken back moves the repository's revision: looked
+        // at again on every reload. Not trusted: nothing read from git stays.
+        let untrusted = !git::may_read(&cwd);
+        if untrusted {
+            if !self.untrusted {
+                self.forget();
+            }
+            self.untrusted = true;
+            cx.notify();
+            return;
+        }
+        self.untrusted = false;
         self.refresh_ai(cx);
         if self.loading {
             // Load again when this one is done (another run, newer files).

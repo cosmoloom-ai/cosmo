@@ -593,7 +593,7 @@ impl PlanView {
         let started = self.state.update(cx, |s, cx| {
             let res = match (s.orch.as_mut(), &run) {
                 (Some(o), Some(id)) => o.restart(id).map(|_| id.clone()),
-                (Some(o), None) => o.start_task(task_id),
+                (Some(o), None) => cosmo_core::git::user_asked(|| o.start_task(task_id)),
                 (None, _) => Err(anyhow::anyhow!("no workspace")),
             };
             s.changed();
@@ -798,7 +798,7 @@ impl PlanView {
         let mut error = None;
         self.state.update(cx, |s, cx| {
             for id in &ids {
-                match s.orch.as_mut().map(|o| o.start_task(id)) {
+                match cosmo_core::git::user_asked(|| s.orch.as_mut().map(|o| o.start_task(id))) {
                     Some(Ok(run)) => {
                         started += 1;
                         last = Some(run);

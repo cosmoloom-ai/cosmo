@@ -144,9 +144,11 @@ impl NewWorktree {
         let root = ws.root.clone();
         let parent = self.parent.clone();
         let job = blocking(cx, move || {
-            let base = cosmo_core::source_control::default_base_ref(&root).or_else(|| git::current_branch(&root)).unwrap_or_else(|| "main".into());
+            // The branch from git's files when git does not run here (a
+            // workspace not trusted: no refs are listed then).
+            let base = cosmo_core::source_control::default_base_ref(&root).or_else(|| git::head_branch(&root).filter(|b| b != "HEAD")).unwrap_or_else(|| "main".into());
             // A child starts from its parent's branch (stacking).
-            let parent_branch = parent.as_deref().and_then(git::current_branch);
+            let parent_branch = parent.as_deref().and_then(git::head_branch).filter(|b| b != "HEAD");
             let cfg = git::worktree_config(&ws.store);
             let policy = worktree_meta::load(&ws.store).setup;
             (base, parent_branch, wtc::search_refs(&root, ""), !cfg.setup.is_empty(), policy)

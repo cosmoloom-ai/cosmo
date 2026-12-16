@@ -247,7 +247,7 @@ fn repository_places(folder: &Path) -> Vec<PathBuf> {
 /// worktree add` leaves it: the gitdir lies in `<main>/.git/worktrees/`
 /// and its own `gitdir` file points back at this `.git`. Otherwise a
 /// folder could borrow a trusted repository's trust.
-fn main_repository(dot_git: &Path) -> Option<PathBuf> {
+pub(crate) fn main_repository(dot_git: &Path) -> Option<PathBuf> {
     if !dot_git.symlink_metadata().ok()?.is_file() {
         return None;
     }

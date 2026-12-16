@@ -346,8 +346,12 @@ impl Home {
         fs::create_dir_all(&tmp)?;
         let staging = Staging(Some(fresh_dir(&tmp, &format!("{}-{}", std::process::id(), unix_ms()))?));
         let checkout = staging.path().join("checkout");
-        git_checkout(&self.remote_url(gh), reference, &checkout)?;
-        let commit = git(&checkout, &["rev-parse", "HEAD"])?;
+        // A fresh folder of Cosmo's own, for an install or update the user
+        // asked for: no workspace's git runs.
+        let commit = crate::git::user_asked(|| {
+            git_checkout(&self.remote_url(gh), reference, &checkout)?;
+            git(&checkout, &["rev-parse", "HEAD"])
+        })?;
         let root = gh.subdir.as_ref().map_or(checkout.clone(), |folder| checkout.join(folder));
         if !root.is_dir() {
             bail!("{} has no folder {}", gh.display(), gh.subdir.as_deref().unwrap_or_default());
@@ -664,6 +668,7 @@ pub(crate) fn git(cwd: &Path, args: &[&str]) -> Result<String> {
         Err(RunError::NotStarted(e)) => Err(anyhow!("could not start git: {e}")),
         Err(RunError::TimedOut) => bail!("git {what} did not finish within {} minutes", GIT_LIMIT.as_secs() / 60),
         Err(RunError::Failed { stderr, .. }) => bail!("git {what} failed: {}", stderr.trim()),
+        Err(e @ RunError::NotTrusted(_)) => Err(e.into_error()),
     }
 }
 

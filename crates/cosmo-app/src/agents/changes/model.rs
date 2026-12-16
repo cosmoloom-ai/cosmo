@@ -73,6 +73,7 @@ impl ChangesPanel {
             "tree": self.tree,
             "loading": self.loading,
             "empty": empty,
+            "trust_hint": self.untrusted,
             "body": body,
             "pr_chip": self.pr_chip_model(),
             "tab_pr": self.scm.pr_detail.is_some().then_some(showing_pr),

@@ -197,6 +197,19 @@ pub fn app_active(cx: &App) -> bool {
     cx.try_global::<FocusedWindows>().is_none_or(|f| f.0.iter().any(|id| cx.windows().iter().any(|w| w.window_id() == *id)))
 }
 
+/// A "Trust …?" question waiting to be shown.
+#[derive(Clone)]
+struct TrustAsk {
+    root: PathBuf,
+    /// The commands the workspace brings.
+    code: cosmo_core::workspace::RepoCode,
+    /// Sessions waiting to come back once it is trusted.
+    to_resume: usize,
+    /// A git repository (or a multi-repo project): trusting lets Cosmo read
+    /// its git status.
+    git: bool,
+}
+
 pub struct CosmoApp {
     state: Entity<AppState>,
     pub focus_handle: FocusHandle,
@@ -238,9 +251,8 @@ pub struct CosmoApp {
     stop_all_ask: Option<usize>,
     /// The user confirmed; the window may close.
     close_confirmed: bool,
-    /// Workspaces to ask "Trust …?" about, with the commands they bring
-    /// (and how many sessions wait to come back); the first one is on screen.
-    trust_queue: Vec<(PathBuf, cosmo_core::workspace::RepoCode, usize)>,
+    /// Workspaces to ask "Trust …?" about; the first one is on screen.
+    trust_queue: Vec<TrustAsk>,
     /// Workspaces asked about since the app started (asked once).
     trust_asked: Vec<PathBuf>,
     detect_gen: u64,
@@ -553,6 +565,12 @@ impl CosmoApp {
         self.state.clone()
     }
 
+    /// The sidebar (tests look at its worktree counts).
+    #[cfg(test)]
+    pub(crate) fn sidebar(&self) -> Entity<Sidebar> {
+        self.sidebar.clone()
+    }
+
     /// The notification history (headless UI tests).
     #[cfg(test)]
     pub fn history(&self) -> Entity<History> {
@@ -691,7 +709,7 @@ impl CosmoApp {
         // "Trust …?" with it: the next one in the queue shows.
         let before = self.trust_queue.len();
         let s = self.state.read(cx);
-        self.trust_queue.retain(|(r, _, _)| s.is_open(r));
+        self.trust_queue.retain(|a| s.is_open(&a.root));
         if self.trust_queue.len() != before {
             cx.notify();
         }
@@ -936,6 +954,7 @@ impl CosmoApp {
             UiRequest::NewWorktree => self.new_worktree(&NewWorktreeAction, window, cx),
             UiRequest::OpenPath(p) => self.request_open(p, cx),
             UiRequest::CloseWorkspace(root) => self.ask_close(root, cx),
+            UiRequest::Trust(root) => self.ask_trust_now(root, cx),
             UiRequest::RemoveRun(root, id) => {
                 self.remove_ask = Some((root, id));
                 cx.notify();
@@ -993,31 +1012,55 @@ impl CosmoApp {
 
     /// Ask "Trust …?" about a workspace just opened, once per start, unless
     /// it is trusted already. Asked when it brings commands of its own
-    /// (`.cosmo/worktree.json` scripts, plugin hooks) or when agents' folder
-    /// trust would be pre-answered there (Settings).
+    /// (`.cosmo/worktree.json` scripts, plugin hooks), when it is a git
+    /// repository (or a multi-repo project: Cosmo runs no git by itself in
+    /// a workspace not trusted), or when agents' folder trust would be
+    /// pre-answered there (Settings).
     fn ask_trust(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         if self.trust_asked.iter().any(|r| same_path(r, &root)) || workspace_trust::is_trusted(&root) {
             return;
         }
-        let s = self.state.read(cx);
-        let code = s.open_list().iter().find(|w| same_path(w.root(), &root)).map(|w| w.ws.repo_code()).unwrap_or_default();
-        if code.is_empty() && !s.config.trust_workspaces {
+        let Some(ask) = self.trust_ask(&root, cx) else { return };
+        if ask.code.is_empty() && !ask.git && !self.state.read(cx).config.trust_workspaces {
             return;
         }
-        self.trust_asked.push(root.clone());
-        // Sessions this Cosmo left running there come back once trusted.
-        let to_resume = cosmo_core::config::live_runs::get(&root).len();
-        self.trust_queue.push((root, code, to_resume));
+        self.trust_asked.push(root);
+        self.trust_queue.push(ask);
         cx.notify();
+    }
+
+    /// What "Trust …?" tells about an open workspace; `None` when it is not open.
+    fn trust_ask(&self, root: &std::path::Path, cx: &App) -> Option<TrustAsk> {
+        let s = self.state.read(cx);
+        let w = s.open_list().into_iter().find(|w| same_path(w.root(), root))?;
+        // From files: no git runs before the answer.
+        let git = w.ws.is_git() || cosmo_core::task_folders::is_multi_repo(w.root());
+        // Sessions this Cosmo left running there come back once trusted.
+        let to_resume = cosmo_core::config::live_runs::get(root).len();
+        Some(TrustAsk { root: w.root().to_path_buf(), code: w.ws.repo_code(), to_resume, git })
+    }
+
+    /// "Trust …?" about `root` now, asked for (a "Trust this workspace"
+    /// button), however often it was asked before.
+    fn ask_trust_now(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if workspace_trust::is_trusted(&root) || self.trust_queue.iter().any(|a| same_path(&a.root, &root)) {
+            return;
+        }
+        if let Some(ask) = self.trust_ask(&root, cx) {
+            // Asked for: it shows before any other waiting question.
+            self.trust_queue.insert(0, ask);
+            cx.notify();
+        }
     }
 
     /// The answer to "Trust …?" (the next one, if any, shows next).
     fn answer_trust(&mut self, root: &std::path::Path, trust: bool, cx: &mut Context<Self>) {
-        self.trust_queue.retain(|(r, _, _)| !same_path(r, root));
+        self.trust_queue.retain(|a| !same_path(&a.root, root));
         if trust {
             match workspace_trust::set_trusted(root, true) {
                 Ok(()) => self.state.update(cx, |s, cx| {
                     s.resume_trusted(root);
+                    s.trust_changed(root);
                     cx.notify();
                 }),
                 Err(e) => self.state.update(cx, |s, _| s.toast(format!("{e:#}"), true)),
@@ -1028,8 +1071,9 @@ impl CosmoApp {
 
     /// The "Trust …?" dialog: what the repository would run, and what
     /// trusting changes for agents (`cosmo.yaml` approval and agent
-    /// folder trust).
-    fn trust_dialog(&self, root: PathBuf, code: cosmo_core::workspace::RepoCode, to_resume: usize, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+    /// folder trust) and for git (Cosmo reads it by itself only then).
+    fn trust_dialog(&self, ask: TrustAsk, window: &Window, cx: &Context<Self>) -> Option<AnyElement> {
+        let TrustAsk { root, code, to_resume, git } = ask;
         let s = self.state.read(cx);
         let list = s.open_list();
         let name = list.iter().find(|w| same_path(w.root(), &root))?.ws.name();
@@ -1052,6 +1096,9 @@ impl CosmoApp {
         if !lines.is_empty() {
             body.push(tf("trust.body_scripts", &[("name", &name)]));
             body.push(lines.iter().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n"));
+        }
+        if git {
+            body.push(t("trust.body_git"));
         }
         if s.config.trust_workspaces {
             body.push(t("trust.body_agents"));
@@ -1313,7 +1360,7 @@ impl CosmoApp {
 
     fn close_workspace(&mut self, root: &std::path::Path, cx: &mut Context<Self>) {
         self.close_ask = None;
-        self.trust_queue.retain(|(r, _, _)| !same_path(r, root));
+        self.trust_queue.retain(|a| !same_path(&a.root, root));
         self.state.update(cx, |s, cx| {
             s.close_workspace_at(root);
             cx.notify();

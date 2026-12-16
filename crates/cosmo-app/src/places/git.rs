@@ -76,6 +76,9 @@ struct IssueEdit {
 pub struct GitPlace {
     state: Entity<AppState>,
     is_repo: bool,
+    /// The workspace is trusted: Cosmo may run git there by itself
+    /// ([`git::may_read`]). Otherwise the page says so and offers "Trust …?".
+    trusted: bool,
     branch: String,
     branches: Vec<BranchInfo>,
     tags: Vec<String>,
@@ -174,6 +177,7 @@ impl GitPlace {
         let mut this = Self {
             state,
             is_repo: false,
+            trusted: false,
             branch: String::new(),
             branches: vec![],
             tags: vec![],
@@ -227,7 +231,11 @@ impl GitPlace {
         self.rev = Self::revs(self.state.read(cx));
         let Some(w) = self.state.read(cx).ws.clone() else { return };
         self.is_repo = w.is_git();
-        if !self.is_repo {
+        // Trust changes bump the repository's revision (`trust_changed`):
+        // looked at again on every reload.
+        self.trusted = git::may_read(&w.root);
+        if !self.is_repo || !self.trusted {
+            self.forget();
             cx.notify();
             return;
         }
@@ -277,7 +285,8 @@ impl GitPlace {
 
     fn load_remote(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.root(cx) else { return };
-        if self.remote.loading {
+        // Not trusted: gh (which runs git) is not started by itself there.
+        if self.remote.loading || !self.trusted {
             return;
         }
         self.remote.loading = true;
@@ -433,6 +442,32 @@ impl GitPlace {
             });
         })
         .detach();
+    }
+
+    /// Nothing read from git stays on screen (trust was taken back).
+    fn forget(&mut self) {
+        self.branch.clear();
+        self.branches.clear();
+        self.tags.clear();
+        self.commits.clear();
+        self.selected = None;
+        self.detail = None;
+        self.file = None;
+        self.diff = Vec::new().into();
+        self.remote = Remote::default();
+        self.pull = None;
+        self.issue = None;
+        self.run = None;
+        self.merge = None;
+    }
+
+    /// "Trust this workspace": the app's "Trust …?" for it.
+    fn ask_trust(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.root(cx) else { return };
+        self.state.update(cx, |s, cx| {
+            s.request(UiRequest::Trust(root));
+            cx.notify();
+        });
     }
 
     fn new_task(&mut self, prompt: String, cx: &mut Context<Self>) {
@@ -906,6 +941,7 @@ impl GitPlace {
         let open_run = self.run.as_ref().map(|(n, _)| *n);
         GitSnap {
             repo: self.is_repo,
+            trust_hint: self.is_repo && !self.trusted,
             view: match v {
                 GitView::Changes => "changes",
                 GitView::History => "history",
@@ -1252,6 +1288,8 @@ enum PanelSnap {
 #[derive(Serialize)]
 struct GitSnap {
     repo: bool,
+    /// Not trusted: no git information, a "Trust …?" button instead.
+    trust_hint: bool,
     view: &'static str,
     sources_take_over: bool,
     side: SideSnap,
@@ -1333,7 +1371,7 @@ struct UrlArg {
 impl Render for GitPlace {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let v = self.view(cx);
-        if v == GitView::Changes && self.is_repo {
+        if v == GitView::Changes && self.is_repo && self.trusted {
             // The checkout's changes against its base, as the Source Control.
             let (root, base) = {
                 let s = self.state.read(cx);
@@ -1373,6 +1411,7 @@ impl Render for GitPlace {
                 cx.notify();
             }))
             .on("refresh", on(&me, |this, _: Value, _, cx| this.refresh(cx)))
+            .on("trust", on(&me, |this, _: Value, _, cx| this.ask_trust(cx)))
             .on("pull", on(&me, |this, p: NumArg, _, cx| this.open_pull(p.n, cx)))
             .on("issue", on(&me, |this, p: NumArg, _, cx| this.open_issue(p.n, cx)))
             .on("run", on(&me, |this, p: IdArg, _, cx| {

@@ -21,6 +21,8 @@ pub(super) enum Op {
     // Header and tabs.
     Tree,
     Refresh,
+    /// "Trust this workspace" (git is not read where it is not trusted).
+    Trust,
     Open,
     Close,
     Tab { pr: bool },
@@ -166,6 +168,7 @@ impl ChangesPanel {
             }
             Op::Open => cx.emit(ChangesEvent::Open(self.selected.clone().unwrap_or_default())),
             Op::Close => cx.emit(ChangesEvent::Close),
+            Op::Trust => self.ask_trust(cx),
             Op::Tab { pr } => self.set_tab(if pr { Tab::Pr } else { Tab::Changes }, cx),
             Op::Message { text } => self.scm.message = text,
             Op::Primary => {

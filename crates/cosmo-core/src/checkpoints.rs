@@ -42,6 +42,7 @@ pub fn undo_ref_name(run: &str) -> String {
 }
 
 fn git(dir: &Path, args: &[&str], env: &[(&str, &Path)], stdin: Option<&[u8]>) -> Result<String> {
+    crate::process::git_gate("git", dir)?;
     let mut cmd = crate::process::command("git");
     cmd.arg("-c").arg("core.quotepath=false").args(args).current_dir(dir);
     for (k, v) in env {
@@ -280,7 +281,7 @@ mod tests {
 
     fn repo() -> PathBuf {
         let d = std::env::temp_dir().join(format!("cosmo-ckpt-{}", crate::session::new_uuid()));
-        std::fs::create_dir_all(&d).unwrap();
+        crate::git::trust_for_test(&d);
         git(&d, &["init", "-q"], &[], None).unwrap();
         std::fs::write(d.join("a.txt"), "one\n").unwrap();
         std::fs::write(d.join(".gitignore"), "build/\n").unwrap();

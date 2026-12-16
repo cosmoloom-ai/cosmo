@@ -236,11 +236,13 @@ pub fn resolve_file(path: &Path, shown: &str, block: Option<usize>, choice: Choi
 /// Mark a conflicted path resolved: stage it as it is now (`git add`), or
 /// stage its deletion when the file is gone (`git rm`).
 pub fn mark_resolved(cwd: &Path, path: &str) -> Result<()> {
-    if path.is_empty() || Path::new(path).is_absolute() || path.split(['/', '\\']).any(|p| p == "..") {
-        bail!("bad path: {path}");
-    }
-    let args: Vec<&str> = if cwd.join(path).exists() { vec!["--literal-pathspecs", "add", "--", path] } else { vec!["--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch", "--", path] };
-    crate::process::run("git", &args, cwd).map(|_| ())
+    crate::git::user_asked(|| {
+        if path.is_empty() || Path::new(path).is_absolute() || path.split(['/', '\\']).any(|p| p == "..") {
+            bail!("bad path: {path}");
+        }
+        let args: Vec<&str> = if cwd.join(path).exists() { vec!["--literal-pathspecs", "add", "--", path] } else { vec!["--literal-pathspecs", "rm", "-q", "--cached", "--ignore-unmatch", "--", path] };
+        crate::process::run("git", &args, cwd).map(|_| ())
+    })
 }
 
 /// The 1-based "n / total" position for prev / next navigation:
@@ -368,7 +370,7 @@ mod tests {
     #[test]
     fn a_real_merge_conflict_resolves_and_stages() {
         let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-conflict"));
-        std::fs::create_dir_all(&dir).unwrap();
+        crate::git::trust_for_test(&dir);
         git(&dir, &["init", "-q", "-b", "main"]);
         git(&dir, &["config", "user.email", "t@example.com"]);
         git(&dir, &["config", "user.name", "t"]);

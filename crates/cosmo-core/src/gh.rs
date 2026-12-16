@@ -31,6 +31,9 @@ pub enum GhError {
     /// The repository has no GitHub remote.
     NoRemote,
     TimedOut,
+    /// Not asked: the workspace is not trusted, and gh runs git in it
+    /// ([`crate::git::may_run`]).
+    NotTrusted,
     /// Anything else: the first line of what `gh` said.
     Other(String),
 }
@@ -43,6 +46,7 @@ impl GhError {
             GhError::NotLoggedIn => "gh.logged_out",
             GhError::NoRemote => "gh.no_remote",
             GhError::TimedOut => "gh.timed_out",
+            GhError::NotTrusted => "gh.not_trusted",
             GhError::Other(_) => "gh.failed",
         }
     }
@@ -55,10 +59,11 @@ impl GhError {
         }
     }
 
-    fn classify(e: RunError) -> GhError {
+    pub(crate) fn classify(e: RunError) -> GhError {
         match e {
             RunError::NotStarted(_) => GhError::Missing,
             RunError::TimedOut => GhError::TimedOut,
+            RunError::NotTrusted(_) => GhError::NotTrusted,
             RunError::Failed { code, stderr } => {
                 let s = stderr.to_ascii_lowercase();
                 if code == Some(4) || s.contains("gh auth login") || s.contains("not logged in") {
@@ -454,6 +459,7 @@ impl CreateError {
     fn classify(e: RunError) -> CreateError {
         match e {
             RunError::NotStarted(_) => CreateError::Gh(GhError::Missing),
+            RunError::NotTrusted(_) => CreateError::Gh(GhError::NotTrusted),
             RunError::TimedOut => CreateError::Unconfirmed,
             RunError::Failed { code, stderr } => {
                 let s = stderr.to_ascii_lowercase();
