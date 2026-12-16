@@ -12,7 +12,7 @@
 
 use crate::config::AppConfig;
 use crate::i18n::{t, tf};
-use crate::store::{read_json, replace_json};
+use crate::store::{read_json, update_json};
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -53,8 +53,11 @@ impl Shelf {
         read_json(&path())
     }
 
-    fn store(&self) -> Result<()> {
-        replace_json(&path(), self)
+    /// Change the shelf under its lock: every repository's presets share
+    /// the file, and two saves (the app and `cosmo sparse`) must not lose
+    /// one another's.
+    fn update<R>(f: impl FnOnce(&mut Shelf) -> R) -> Result<R> {
+        update_json(&path(), f)
     }
 
     fn of(&mut self, repo: &Path) -> &mut Vec<Preset> {
@@ -123,31 +126,29 @@ pub fn list(repo: &Path) -> Vec<Preset> {
 /// Save a preset: a new one, or the one with `id`. Returns it as saved.
 pub fn save(repo: &Path, id: Option<&str>, name: &str, directories_text: &str) -> Result<Preset> {
     let directories = read_directories(directories_text)?;
-    let mut shelf = Shelf::load();
-    let presets = shelf.of(repo);
-    let name = valid_name(name, presets, id)?;
-    let now = crate::model::now();
-    let saved = match presets.iter_mut().find(|p| id == Some(p.id.as_str())) {
-        Some(existing) => {
-            existing.name = name;
-            existing.directories = directories;
-            existing.updated_at = now;
-            existing.clone()
-        }
-        None => {
-            let fresh = Preset { id: crate::model::new_id("sparse"), name, directories, created_at: now, updated_at: now };
-            presets.push(fresh.clone());
-            fresh
-        }
-    };
-    shelf.store()?;
-    Ok(saved)
+    Shelf::update(|shelf| -> Result<Preset> {
+        let presets = shelf.of(repo);
+        let name = valid_name(name, presets, id)?;
+        let now = crate::model::now();
+        let saved = match presets.iter_mut().find(|p| id == Some(p.id.as_str())) {
+            Some(existing) => {
+                existing.name = name;
+                existing.directories = directories;
+                existing.updated_at = now;
+                existing.clone()
+            }
+            None => {
+                let fresh = Preset { id: crate::model::new_id("sparse"), name, directories, created_at: now, updated_at: now };
+                presets.push(fresh.clone());
+                fresh
+            }
+        };
+        Ok(saved)
+    })?
 }
 
 pub fn delete(repo: &Path, id: &str) -> Result<()> {
-    let mut shelf = Shelf::load();
-    shelf.of(repo).retain(|p| p.id != id);
-    shelf.store()
+    Shelf::update(|shelf| shelf.of(repo).retain(|p| p.id != id))
 }
 
 /// A preset by id, or by name ignoring case.
@@ -219,6 +220,26 @@ mod tests {
     fn repository_keys() {
         assert_eq!(repo_key(Path::new("/r/x/")), "/r/x");
         assert_eq!(repo_key(Path::new("C:\\Src\\Repo")), if cfg!(windows) { "c:/src/repo" } else { "C:/Src/Repo" });
+    }
+
+    /// Saves at the same time (the app and `cosmo sparse`) all land.
+    #[test]
+    fn presets_saved_at_once_all_land() {
+        let repo = std::env::temp_dir().join(crate::model::new_id("cosmo-sparse-race"));
+        let threads: Vec<_> = (0..6)
+            .map(|i| {
+                let repo = repo.clone();
+                std::thread::spawn(move || save(&repo, None, &format!("p{i}"), "src").unwrap())
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(list(&repo).len(), 6);
+        for p in list(&repo) {
+            delete(&repo, &p.id).unwrap();
+        }
+        assert!(list(&repo).is_empty());
     }
 
     #[test]

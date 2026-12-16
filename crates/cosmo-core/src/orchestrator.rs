@@ -1450,7 +1450,8 @@ impl Orchestrator {
     /// Remove a session from the list for good, with its crew members (runs
     /// whose `parent` it is): stop the ones still running (process tree and
     /// terminal end), forget them and delete their files in `.cosmo/runs/`
-    /// (record with the chat, log, brief, hook log, messages). Worktrees,
+    /// (record with the chat, log, brief, hook log, messages) and
+    /// `.cosmo/bus/` (mailbox, permission answers). Worktrees,
     /// branches, tasks and the agent's own conversation files stay. Returns
     /// the ids removed (empty when `id` is unknown).
     pub fn remove(&mut self, id: &str) -> Vec<String> {
@@ -1494,14 +1495,13 @@ impl Orchestrator {
         }
         // A save queued before this must not bring a record back.
         self.saver.flush();
-        let dir = self.ws.store.runs_dir();
-        remove_run_files(&dir, &ids);
+        remove_run_files(&self.ws.store, &ids);
         if was_live {
             // The agent's watcher may still note its exit in the log.
-            let ids = ids.clone();
+            let (store, ids) = (self.ws.store.clone(), ids.clone());
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(2));
-                remove_run_files(&dir, &ids);
+                remove_run_files(&store, &ids);
             });
         }
         self.ws.events.bump(Domain::Runs);
@@ -2760,7 +2760,9 @@ impl Orchestrator {
             if let Some(existing) = worktrees::find_branch(&root, &branch) {
                 return (existing.path, Some(branch), None, false);
             }
-            let path = worktrees::path_for(&base, &root, &branch);
+            // A folder another branch's worktree (or something else) took
+            // is skipped: git would reuse it for this branch.
+            let path = worktrees::free_path_for(&base, &root, &branch);
             if let Some(parent) = path.parent() {
                 let _ = std::fs::create_dir_all(parent);
             }
@@ -3090,13 +3092,24 @@ impl Orchestrator {
     /// Collect finished processes.
     fn reap(&mut self) -> bool {
         let mut finished = Vec::new();
+        let mut lost = Vec::new();
         for (ix, h) in self.runs.iter_mut().enumerate() {
             let exit = h.exit.lock().ok().and_then(|x| *x);
             let Some(ok) = exit else { continue };
             if matches!(h.info.state, RunState::Working | RunState::Waiting | RunState::WaitingOnAgent | RunState::Idle) {
-                h.info.state = if ok { RunState::Done } else { RunState::Failed };
+                // The background core went away (crashed, was killed) and
+                // took the agent with it: the agent did not fail. As for a
+                // session running when Cosmo quit, it is interrupted:
+                // stopped, its conversation resumable, nothing reported.
+                if !ok && h.term().is_some_and(|t| t.lost()) {
+                    h.info.state = RunState::Stopped;
+                    h.interrupted = true;
+                    lost.push(ix);
+                } else {
+                    h.info.state = if ok { RunState::Done } else { RunState::Failed };
+                    finished.push(ix);
+                }
                 h.info.ended = Some(now());
-                finished.push(ix);
             } else if h.info.ended.is_none() {
                 h.info.ended = Some(now());
             }
@@ -3106,7 +3119,23 @@ impl Orchestrator {
         }
         // One wait for the last reads of every run that ended this tick (the
         // followers wake at once to read; this runs on the UI thread).
-        Follower::finish_and_wait(&finished.iter().filter_map(|&ix| self.runs[ix].follower.as_ref()).collect::<Vec<_>>());
+        Follower::finish_and_wait(&finished.iter().chain(&lost).filter_map(|&ix| self.runs[ix].follower.as_ref()).collect::<Vec<_>>());
+        if !lost.is_empty() {
+            self.follow_sessions();
+        }
+        for &ix in &lost {
+            let h = &mut self.runs[ix];
+            h.perms.clear();
+            h.open_asks.clear();
+            h.info.starting = false;
+            h.info.screen_prompt = false;
+            h.info.resumable = h.conversation_exists();
+            if let Ok(mut c) = h.chat.lock() {
+                c.settle_all(PermissionState::Expired);
+                c.finish_running_tools();
+                c.push(ChatItem::Status { text: "Cosmo's background process stopped, and the agent with it; the conversation resumes with your next message.".into() });
+            }
+        }
         if !finished.is_empty() {
             // A process may post `cosmo done` and exit between two ticks:
             // route its last messages before deciding whether to auto-report.
@@ -3170,10 +3199,10 @@ impl Orchestrator {
                 let _ = self.continue_session(ix, &pending.join("\n\n"));
             }
         }
-        if !finished.is_empty() {
+        if !finished.is_empty() || !lost.is_empty() {
             self.persist(true);
         }
-        !finished.is_empty()
+        !finished.is_empty() || !lost.is_empty()
     }
 
     /// Mark runs that stopped making progress and tell the user once.
@@ -3685,14 +3714,20 @@ fn holds_parent(state: RunState) -> bool {
 }
 
 /// Delete every file of these runs in the runs folder (`<id>.run.json`,
-/// `<id>.log`, `<id>.prompt.md`, `<id>.hooks.jsonl`, `<id>.message-*.md`…).
-fn remove_run_files(dir: &std::path::Path, ids: &[String]) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
-    for e in rd.flatten() {
-        let name = e.file_name().to_string_lossy().to_string();
-        if ids.iter().any(|id| name.starts_with(&format!("{id}."))) && e.path().is_file() {
-            let _ = std::fs::remove_file(e.path());
+/// `<id>.log`, `<id>.prompt.md`, `<id>.hooks.jsonl`, `<id>.message-*.md`…)
+/// and the bus folder (mailbox, read cursor, permission answers).
+fn remove_run_files(store: &crate::store::Store, ids: &[String]) {
+    if let Ok(rd) = std::fs::read_dir(store.runs_dir()) {
+        for e in rd.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if ids.iter().any(|id| name.starts_with(&format!("{id}."))) && e.path().is_file() {
+                let _ = std::fs::remove_file(e.path());
+            }
         }
+    }
+    for id in ids {
+        bus::forget_run(store, id);
+        crate::coordinator::forget_run(store, id);
     }
 }
 

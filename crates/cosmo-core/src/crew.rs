@@ -23,7 +23,11 @@ pub struct Seat {
     pub role: String,
     pub agent: AgentKind,
     pub model: String,
+    /// (An effort or permission from a newer Cosmo reads as the default:
+    /// the agent's own settings, never more.)
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub effort: Effort,
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub permission: Permission,
     pub instructions: String,
 }
@@ -136,6 +140,7 @@ fn fill_badges(all: &mut [Crew]) {
 pub struct Crew {
     pub id: String,
     pub name: String,
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub workplace: Workplace,
     pub leader: Seat,
     pub members: Vec<Seat>,
@@ -370,5 +375,26 @@ mod template_tests {
             roles.dedup();
             assert_eq!(n, roles.len(), "{}", t.id);
         }
+    }
+}
+
+#[cfg(test)]
+mod newer_value_tests {
+    use super::*;
+
+    /// An effort, permission or workplace from a newer Cosmo reads as the
+    /// default: the crew file stays readable, and an unknown permission
+    /// grants no more than the agent's own settings.
+    #[test]
+    fn values_from_a_newer_cosmo_read_as_the_default() {
+        let seat: Seat = serde_json::from_str(r#"{"role": "dev", "effort": "ultra", "permission": "yolo"}"#).unwrap();
+        assert_eq!((seat.role.as_str(), seat.effort, seat.permission), ("dev", Effort::Default, Permission::Cli));
+        let seat: Seat = serde_json::from_str(r#"{"effort": "high", "permission": "plan"}"#).unwrap();
+        assert_eq!((seat.effort, seat.permission), (Effort::High, Permission::Plan));
+        let crew: Crew = serde_json::from_str(r#"{"name": "c", "workplace": "cloud", "leader": {"effort": "ultra"}}"#).unwrap();
+        assert_eq!((crew.name.as_str(), crew.workplace, crew.leader.effort), ("c", Workplace::Shared, Effort::Default));
+        let crew: Crew = serde_json::from_str(r#"{"workplace": "worktree"}"#).unwrap();
+        assert_eq!(crew.workplace, Workplace::Worktree);
+        assert!(serde_json::from_str::<Permission>(r#""yolo""#).is_err(), "typed input is still checked");
     }
 }

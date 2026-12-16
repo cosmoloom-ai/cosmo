@@ -216,12 +216,21 @@ pub fn resolve_all(text: &str, choice: Choice) -> String {
     t
 }
 
-/// Resolve one block of a file on disk and write it back.
-pub fn resolve_file(path: &Path, index: usize, choice: Choice) -> Result<usize> {
-    let text = std::fs::read_to_string(path)?;
-    let Some(next) = resolve(&text, index, choice) else { bail!("no conflict #{} in {}", index + 1, path.display()) };
-    std::fs::write(path, &next)?;
-    Ok(blocks(&next).len())
+/// Resolve block `block` (`None`: every block) of a file on disk and write
+/// it back atomically. `shown` is the text the choice was made on: a block
+/// is known only by its number in it, so when the file no longer holds
+/// exactly that (an edit, a resolution a moment ago) nothing is written
+/// and `Ok(None)` comes back. Returns the new text.
+pub fn resolve_file(path: &Path, shown: &str, block: Option<usize>, choice: Choice) -> Result<Option<String>> {
+    if std::fs::read(path)? != shown.as_bytes() {
+        return Ok(None);
+    }
+    let next = match block {
+        Some(i) => resolve(shown, i, choice).ok_or_else(|| anyhow::anyhow!("no conflict #{} in {}", i + 1, path.display()))?,
+        None => resolve_all(shown, choice),
+    };
+    let written = crate::store::replace_unchanged(path, next.as_bytes(), shown.as_bytes())?;
+    Ok(written.then_some(next))
 }
 
 /// Mark a conflicted path resolved: stage it as it is now (`git add`), or
@@ -308,6 +317,33 @@ mod tests {
         assert_eq!(resolve("<<<<<<< HEAD\nm\n=======\nt\n>>>>>>> f", 0, Choice::Incoming).unwrap(), "t\n");
     }
 
+    /// Block numbers belong to the text they were shown on: once the file
+    /// changed, Accept leaves it alone instead of resolving another block.
+    #[test]
+    fn accepting_on_an_old_view_writes_nothing() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-conflict-view"));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("f.txt");
+        let two = format!("{TWO_WAY}mid\n<<<<<<< HEAD\n1\n=======\n2\n>>>>>>> f\n");
+        std::fs::write(&file, &two).unwrap();
+        let first = resolve_file(&file, &two, Some(0), Choice::Current).unwrap().unwrap();
+        assert_eq!(blocks(&first).len(), 1);
+        // Block 1 of the old view would now be no block (or another one).
+        assert_eq!(resolve_file(&file, &two, Some(1), Choice::Incoming).unwrap(), None);
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), first);
+        let all = resolve_file(&file, &first, None, Choice::Incoming).unwrap().unwrap();
+        assert!(!has_markers(&all) && all.ends_with("mid\n2\n"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::write(&file, &two).unwrap();
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+            resolve_file(&file, &two, None, Choice::Both).unwrap().unwrap();
+            assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o755, "a script stays executable");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn navigation_wraps() {
         assert_eq!(next_index(None, false, 3), Some(0));
@@ -350,9 +386,15 @@ mod tests {
         let _ = crate::process::run("git", &["merge", "topic"], &dir);
         let status = crate::git::status(&dir).unwrap();
         assert!(status.iter().any(|c| c.path == "f.txt" && ConflictKind::from_code(&c.code) == Some(ConflictKind::BothModified)), "{status:?}");
-        assert_eq!(blocks(&std::fs::read_to_string(dir.join("f.txt")).unwrap()).len(), 1);
-        assert_eq!(resolve_file(&dir.join("f.txt"), 0, Choice::Both).unwrap(), 0);
-        assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), "one\nmain\ntopic\nthree\n");
+        let shown = std::fs::read_to_string(dir.join("f.txt")).unwrap();
+        assert_eq!(blocks(&shown).len(), 1);
+        let next = resolve_file(&dir.join("f.txt"), &shown, Some(0), Choice::Both).unwrap().unwrap();
+        assert_eq!(next, "one\nmain\ntopic\nthree\n");
+        assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), next);
+        // A second click on the text shown before: the file moved on, so
+        // nothing is written.
+        assert_eq!(resolve_file(&dir.join("f.txt"), &shown, Some(0), Choice::Incoming).unwrap(), None);
+        assert_eq!(std::fs::read_to_string(dir.join("f.txt")).unwrap(), next);
         mark_resolved(&dir, "f.txt").unwrap();
         let status = crate::git::status(&dir).unwrap();
         assert!(!status.iter().any(|c| crate::git_ops::is_conflict(&c.code)), "{status:?}");

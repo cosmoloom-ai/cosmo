@@ -9,7 +9,10 @@
 //! Restoring undoes every change since that prompt, the agent's and the
 //! user's alike: files added since are deleted, changed and deleted ones
 //! are written back from the snapshot (through another temporary index).
-//! Cosmo's own `.cosmo` folder is never part of a snapshot or a restore.
+//! The files as they were just before are recorded first, under
+//! `refs/cosmo/checkpoints/<session>/undo-<time>`, so a rewind can be
+//! taken back. Cosmo's own `.cosmo` folder is never part of a snapshot or
+//! a restore.
 
 use anyhow::{Context, Result, bail};
 use std::io::Write;
@@ -18,10 +21,22 @@ use std::process::Stdio;
 
 const PREFIX: &str = "refs/cosmo/checkpoints";
 
+/// Where session `run`'s refs go (`run` made safe for a ref name).
+fn run_prefix(run: &str) -> String {
+    let run: String = run.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
+    format!("{PREFIX}/{run}")
+}
+
 /// The ref of the snapshot taken before prompt `seq` of session `run`.
 pub fn ref_name(run: &str, seq: u64) -> String {
-    let run: String = run.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).collect();
-    format!("{PREFIX}/{run}/{seq}")
+    format!("{}/{seq}", run_prefix(run))
+}
+
+/// A new ref for the files as they were just before a file rewind of
+/// session `run` ([`restore`]).
+pub fn undo_ref_name(run: &str) -> String {
+    let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    format!("{}/undo-{ms}", run_prefix(run))
 }
 
 fn git(dir: &Path, args: &[&str], env: &[(&str, &Path)], stdin: Option<&[u8]>) -> Result<String> {
@@ -51,6 +66,13 @@ pub fn toplevel(cwd: &Path) -> Option<PathBuf> {
     let out = git(cwd, &["rev-parse", "--show-toplevel"], &[], None).ok()?;
     let p = out.trim();
     (!p.is_empty()).then(|| PathBuf::from(p))
+}
+
+/// [`toplevel`] without starting git (asked on the UI thread): the nearest
+/// folder at or above `cwd` with a `.git` in it, as git finds it; `cwd`
+/// itself outside a repository.
+pub fn top_of(cwd: &Path) -> PathBuf {
+    cwd.ancestors().find(|d| d.join(".git").symlink_metadata().is_ok()).unwrap_or(cwd).to_path_buf()
 }
 
 /// A temporary index file, removed when dropped.
@@ -95,18 +117,23 @@ fn snapshot_tree(top: &Path) -> Result<(String, Option<String>)> {
     Ok((tree, head))
 }
 
+/// `tree` as a commit (a child of `head`, when there is one) under `refname`.
+fn record(top: &Path, tree: &str, head: Option<&str>, message: &str, refname: &str) -> Result<String> {
+    let mut args = vec!["commit-tree", tree, "-m", message];
+    if let Some(h) = head {
+        args.extend(["-p", h]);
+    }
+    let commit = git(top, &args, &[], None)?.trim().to_string();
+    git(top, &["update-ref", refname, &commit], &[], None)?;
+    Ok(commit)
+}
+
 /// Record the working tree of `cwd`'s repository under `refname`.
 /// Returns the snapshot commit.
 pub fn capture(cwd: &Path, refname: &str) -> Result<String> {
     let top = toplevel(cwd).ok_or_else(|| anyhow::anyhow!("not a git repository"))?;
     let (tree, head) = snapshot_tree(&top)?;
-    let mut args = vec!["commit-tree", tree.as_str(), "-m", "Cosmo checkpoint"];
-    if let Some(h) = &head {
-        args.extend(["-p", h.as_str()]);
-    }
-    let commit = git(&top, &args, &[], None)?.trim().to_string();
-    git(&top, &["update-ref", refname, &commit], &[], None)?;
-    Ok(commit)
+    record(&top, &tree, head.as_deref(), "Cosmo checkpoint", refname)
 }
 
 /// Whether the snapshot `refname` exists in `cwd`'s repository.
@@ -118,46 +145,109 @@ fn names(out: &str) -> Vec<String> {
     out.split('\0').filter(|s| !s.is_empty() && !crate::git::is_cosmo_state(s)).map(str::to_string).collect()
 }
 
+/// What [`restore`] did.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Restored {
+    /// Files deleted or written back.
+    pub changed: usize,
+    /// What could not be deleted or written back (everything else was).
+    pub failed: Vec<String>,
+    /// The ref holding the files as they were just before (`None`: nothing
+    /// had changed): `git restore --source=<ref> -- .` brings them back.
+    pub undo: Option<String>,
+}
+
 /// Put the working tree back as it was at `refname`: files added since are
 /// deleted, changed and deleted ones come back. The user's index and
-/// branch are left alone. Returns how many files changed.
-pub fn restore(cwd: &Path, refname: &str) -> Result<usize> {
+/// branch are left alone.
+///
+/// Every change since then goes, whoever made it, so the files as they are
+/// now are recorded under `undo_ref` before anything is touched (no record,
+/// no restore). A file that cannot be deleted or written back does not stop
+/// the others: a restore that stopped halfway would leave a mix of both
+/// times; what failed is in [`Restored::failed`].
+pub fn restore(cwd: &Path, refname: &str, undo_ref: &str) -> Result<Restored> {
     let top = toplevel(cwd).ok_or_else(|| anyhow::anyhow!("not a git repository"))?;
     let snap = git(&top, &["rev-parse", "--verify", &format!("{refname}^{{tree}}")], &[], None).context("no file snapshot for this message")?.trim().to_string();
-    let (now, _) = snapshot_tree(&top)?;
+    let (now, head) = snapshot_tree(&top)?;
     if now == snap {
-        return Ok(0);
+        return Ok(Restored::default());
     }
+    record(&top, &now, head.as_deref(), "Cosmo: files before a rewind", undo_ref).context("could not keep the current files before the rewind")?;
     let added = names(&git(&top, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--diff-filter=A", &snap, &now], &[], None)?);
     let back = names(&git(&top, &["diff-tree", "-r", "-z", "--name-only", "--no-renames", "--diff-filter=DMT", &snap, &now], &[], None)?);
+    let mut done = Restored { undo: Some(undo_ref.to_string()), ..Restored::default() };
     for rel in &added {
         let p = top.join(rel);
-        if p.symlink_metadata().is_ok() {
-            std::fs::remove_file(&p).with_context(|| format!("could not delete {rel}"))?;
-            // Folders the deleted files leave empty go too.
-            let mut dir = p.parent().map(Path::to_path_buf);
-            while let Some(d) = dir.filter(|d| d.starts_with(&top) && *d != top) {
-                if std::fs::remove_dir(&d).is_err() {
-                    break;
-                }
-                dir = d.parent().map(Path::to_path_buf);
+        if p.symlink_metadata().is_err() {
+            continue;
+        }
+        if let Err(e) = std::fs::remove_file(&p) {
+            done.failed.push(format!("{rel}: {e}"));
+            continue;
+        }
+        done.changed += 1;
+        // Folders the deleted files leave empty go too.
+        let mut dir = p.parent().map(Path::to_path_buf);
+        while let Some(d) = dir.filter(|d| d.starts_with(&top) && *d != top) {
+            if std::fs::remove_dir(&d).is_err() {
+                break;
             }
+            dir = d.parent().map(Path::to_path_buf);
         }
     }
     if !back.is_empty() {
         let index = TempIndex::new();
         let env = [("GIT_INDEX_FILE", index.0.as_path())];
-        git(&top, &["read-tree", &snap], &env, None)?;
         let mut list = back.join("\0").into_bytes();
         list.push(0);
-        git(&top, &["checkout-index", "-f", "-z", "--stdin"], &env, Some(&list))?;
+        // checkout-index writes every file it can and names the others.
+        let written = git(&top, &["read-tree", &snap], &env, None).and_then(|_| git(&top, &["checkout-index", "-f", "-z", "--stdin"], &env, Some(&list)));
+        match written {
+            Ok(_) => done.changed += back.len(),
+            Err(e) => done.failed.push(format!("{e:#}")),
+        }
     }
-    Ok(added.len() + back.len())
+    Ok(done)
 }
+
+/// A file rewind, prepared on the UI thread and run off it ([`Restore::run`]):
+/// each step starts git, and the snapshot of the files now reads the whole
+/// working tree.
+#[derive(Clone, Debug)]
+pub struct Restore {
+    cwd: PathBuf,
+    snapshot: String,
+    undo: String,
+}
+
+impl Restore {
+    /// Back to the snapshot taken before prompt `seq` of session `run`.
+    pub fn new(cwd: &Path, run: &str, seq: u64) -> Restore {
+        Restore { cwd: cwd.to_path_buf(), snapshot: ref_name(run, seq), undo: undo_ref_name(run) }
+    }
+
+    pub fn run(&self) -> Result<Restored> {
+        restore(&self.cwd, &self.snapshot, &self.undo)
+    }
+}
+
+/// Files were not rewound: other sessions are open in the same repository
+/// (their titles), and the restore would undo their changes too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InUse(pub Vec<String>);
+
+impl std::fmt::Display for InUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", crate::i18n::t("rewind.others_working"), self.0.join(", "))
+    }
+}
+
+impl std::error::Error for InUse {}
 
 /// Delete every snapshot of session `run` (when the session is removed).
 pub fn forget(cwd: &Path, run: &str) {
-    let prefix = format!("{PREFIX}/{}/", ref_name(run, 0).trim_start_matches(&format!("{PREFIX}/")).trim_end_matches("/0"));
+    let prefix = format!("{}/", run_prefix(run));
     let Ok(out) = git(cwd, &["for-each-ref", "--format=%(refname)", &prefix], &[], None) else { return };
     let mut script = String::new();
     for r in out.lines().filter(|l| !l.trim().is_empty()) {
@@ -205,8 +295,9 @@ mod tests {
         std::fs::remove_file(d.join("draft.txt")).unwrap();
         std::fs::create_dir_all(d.join("build")).unwrap();
         std::fs::write(d.join("build").join("out.bin"), "x").unwrap();
-        let n = restore(&d, &r).unwrap();
-        assert_eq!(n, 3);
+        let undo = undo_ref_name("r-1");
+        let done = restore(&d, &r, &undo).unwrap();
+        assert_eq!((done.changed, done.failed.len(), done.undo.as_deref()), (3, 0, Some(undo.as_str())));
         // Line endings follow the repository's own checkout settings.
         let read = |f: &str| std::fs::read_to_string(d.join(f)).unwrap().replace('\r', "");
         assert_eq!(read("a.txt"), "one\n");
@@ -217,9 +308,44 @@ mod tests {
         let staged = git(&d, &["diff", "--cached", "--name-only"], &[], None).unwrap();
         assert_eq!(staged.trim(), "staged.txt");
         assert_eq!(git(&d, &["rev-list", "--count", "HEAD"], &[], None).unwrap().trim(), "1");
-        assert_eq!(restore(&d, &r).unwrap(), 0, "nothing left to undo");
+        // What the rewind undid is kept: the agent's edit and its new file.
+        assert_eq!(git(&d, &["show", &format!("{undo}:a.txt")], &[], None).unwrap().replace('\r', ""), "two\n");
+        assert_eq!(git(&d, &["show", &format!("{undo}:src/deep/new.rs")], &[], None).unwrap().replace('\r', ""), "fn x() {}\n");
+        assert_eq!(restore(&d, &r, &undo_ref_name("r-1")).unwrap(), Restored::default(), "nothing left to undo");
         forget(&d, "r-1");
         assert!(!exists(&d, &r));
+        assert!(!exists(&d, &undo), "the session's undo records go with it");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A file that cannot be deleted does not stop the rest of the
+    /// restore, and is reported.
+    #[cfg(unix)]
+    #[test]
+    fn restore_goes_on_past_a_file_it_cannot_delete() {
+        use std::os::unix::fs::PermissionsExt;
+        if !crate::git::available() {
+            return;
+        }
+        let d = repo();
+        let r = ref_name("r-2", 1);
+        capture(&d, &r).unwrap();
+        std::fs::write(d.join("a.txt"), "changed\n").unwrap();
+        let locked = d.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("new.txt"), "new\n").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let done = restore(&d, &r, &undo_ref_name("r-2"));
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let done = done.unwrap();
+        if done.failed.is_empty() {
+            // Running as root: nothing is refused.
+            let _ = std::fs::remove_dir_all(&d);
+            return;
+        }
+        assert!(done.failed[0].starts_with("locked/new.txt"), "{:?}", done.failed);
+        assert_eq!(std::fs::read_to_string(d.join("a.txt")).unwrap().replace('\r', ""), "one\n", "the other files still went back");
+        assert!(locked.join("new.txt").is_file());
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -227,5 +353,6 @@ mod tests {
     fn ref_names_are_safe() {
         assert_eq!(ref_name("r-ab12", 7), "refs/cosmo/checkpoints/r-ab12/7");
         assert_eq!(ref_name("a b/../c", 1), "refs/cosmo/checkpoints/a_b____c/1");
+        assert!(undo_ref_name("a b").starts_with("refs/cosmo/checkpoints/a_b/undo-"));
     }
 }

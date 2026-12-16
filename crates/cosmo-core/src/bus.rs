@@ -133,13 +133,29 @@ fn mailbox(store: &Store, run_id: &str) -> std::path::PathBuf {
     store.bus_dir().join(format!("{run_id}.jsonl"))
 }
 
+fn cursor(store: &Store, run_id: &str) -> std::path::PathBuf {
+    store.bus_dir().join(format!("{run_id}.cursor"))
+}
+
+fn decisions(store: &Store, run_id: &str) -> std::path::PathBuf {
+    store.bus_dir().join(format!("{run_id}.decisions"))
+}
+
+/// Delete what the bus keeps for a run (its mailbox, read cursor and
+/// unread permission answers): the run is being removed for good.
+pub fn forget_run(store: &Store, run_id: &str) {
+    let _ = fs::remove_file(mailbox(store, run_id));
+    let _ = fs::remove_file(cursor(store, run_id));
+    let _ = fs::remove_dir_all(decisions(store, run_id));
+}
+
 pub fn deliver(store: &Store, run_id: &str, env: &Envelope) -> Result<()> {
     append_line(&mailbox(store, run_id), env)
 }
 
 /// Whether a run has messages it has not read yet.
 pub fn has_unread(store: &Store, run_id: &str) -> bool {
-    let cursor_file = store.bus_dir().join(format!("{run_id}.cursor"));
+    let cursor_file = cursor(store, run_id);
     let offset: u64 = fs::read_to_string(&cursor_file).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
     fs::metadata(mailbox(store, run_id)).map(|m| m.len() > offset).unwrap_or(false)
 }
@@ -150,7 +166,7 @@ pub fn has_unread(store: &Store, run_id: &str) -> bool {
 pub fn take_mailbox(store: &Store, run_id: &str) -> Vec<Envelope> {
     let path = mailbox(store, run_id);
     let _lock = crate::store::FileLock::acquire(&path);
-    let cursor_file = store.bus_dir().join(format!("{run_id}.cursor"));
+    let cursor_file = cursor(store, run_id);
     let offset: u64 = fs::read_to_string(&cursor_file).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0);
     let (msgs, mut next) = read_from(&path, offset);
     let len = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
@@ -169,7 +185,7 @@ pub fn take_mailbox(store: &Store, run_id: &str) -> Vec<Envelope> {
 // user's answer in `.cosmo/bus/<run>.decisions/<request>` (`allow` or `deny`).
 
 fn decision_path(store: &Store, run_id: &str, request: &str) -> std::path::PathBuf {
-    store.bus_dir().join(format!("{run_id}.decisions")).join(crate::model::slug(request))
+    decisions(store, run_id).join(crate::model::slug(request))
 }
 
 pub fn write_decision(store: &Store, run_id: &str, request: &str, allow: bool) -> Result<()> {
@@ -201,6 +217,9 @@ mod tests {
         assert_eq!(got.len(), 1);
         assert!(take_mailbox(&store, "r1").is_empty());
         assert!(got[0].render().starts_with("<cosmo from=\"tester\" kind=\"done\">"));
+        write_decision(&store, "r1", "perm-1", true).unwrap();
+        forget_run(&store, "r1");
+        assert_eq!(fs::read_dir(store.bus_dir()).unwrap().count(), 0, "nothing of the run is left");
         fs::remove_dir_all(dir).ok();
     }
 }

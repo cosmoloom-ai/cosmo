@@ -25,11 +25,19 @@ pub enum InboxState {
     Archived,
 }
 
+fn kind_or_report<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<InboxKind, D::Error> {
+    Ok(crate::store::lenient(d)?.unwrap_or(InboxKind::Report))
+}
+
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InboxItem {
     pub id: String,
+    /// (A kind from a newer Cosmo reads as a report: shown, nothing to
+    /// answer; a state as open.)
+    #[serde(deserialize_with = "kind_or_report")]
     pub kind: InboxKind,
+    #[serde(deserialize_with = "crate::store::or_default")]
     pub state: InboxState,
     /// Agent label, e.g. `Lead · Claude Code`.
     pub from: String,
@@ -168,5 +176,15 @@ mod tests {
         compact(&mut all);
         assert_eq!(all.iter().filter(|i| i.state != InboxState::Open).count(), KEEP_CLOSED);
         assert!(all.iter().any(|i| i.state == InboxState::Open), "an old open item stays");
+    }
+
+    /// A kind or state from a newer Cosmo reads as something this build
+    /// can show; the inbox stays readable.
+    #[test]
+    fn values_from_a_newer_cosmo_keep_the_inbox_readable() {
+        let items: Vec<InboxItem> = serde_json::from_str(r#"[{"id": "a", "kind": "notice", "state": "snoozed"}, {"id": "b", "kind": "approval", "state": "answered"}]"#).unwrap();
+        assert_eq!((items[0].kind, items[0].state), (InboxKind::Report, InboxState::Open));
+        assert_eq!((items[1].kind, items[1].state), (InboxKind::Approval, InboxState::Answered));
+        assert!(serde_json::from_str::<InboxKind>(r#""notice""#).is_err(), "typed input is still checked");
     }
 }

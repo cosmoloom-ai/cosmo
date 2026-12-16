@@ -78,11 +78,19 @@ pub struct Tab {
 pub struct TabGroup {
     pub id: String,
     /// Left to right.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "known_tabs")]
     pub tabs: Vec<Tab>,
     /// The tab it shows.
     #[serde(default)]
     pub active: Option<String>,
+}
+
+/// A group's tabs as saved, without those this build cannot read (a kind
+/// from a newer Cosmo): one such tab must not make every worktree's layout
+/// unreadable. [`TabLayout::tidy`] then mends what pointed at them.
+fn known_tabs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Tab>, D::Error> {
+    let saved = Vec::<serde_json::Value>::deserialize(d)?;
+    Ok(saved.into_iter().filter_map(|t| Tab::deserialize(t).ok()).collect())
 }
 
 impl TabGroup {
@@ -696,6 +704,15 @@ mod tests {
         let mut read: TabLayout = serde_json::from_str(older).unwrap();
         read.tidy();
         assert_eq!(read.active_tab(), Some("t"));
+
+        // A tab of a kind from a newer Cosmo is left out, not the layout.
+        let newer = r#"{"groups": [{"id": "g", "tabs": [{"id": "t", "kind": {"type": "pr", "number": 3}}, {"id": "h", "kind": {"type": "hologram", "scene": "x"}}], "active": "h"}],
+                        "tree": {"weight": 1.0, "node": {"terminal": "g"}}, "focused": "g", "recent": ["t", "h"]}"#;
+        let mut read: TabLayout = serde_json::from_str(newer).unwrap();
+        read.tidy();
+        assert_eq!(read.groups[0].tabs.len(), 1);
+        assert_eq!(read.active_tab(), Some("t"));
+        assert_eq!(read.recent, ["t"]);
         std::fs::remove_dir_all(&root).ok();
     }
 }

@@ -100,6 +100,22 @@ impl Store {
     }
 }
 
+/// For a saved field whose type a newer Cosmo may extend, such as an enum
+/// given a new value (`#[serde(deserialize_with = "crate::store::or_default")]`):
+/// a value this build cannot read becomes the default, instead of an error
+/// that would make the whole file unreadable and have it kept aside. Input
+/// (CLI, MCP) still parses the type strictly.
+pub fn or_default<'de, D: serde::Deserializer<'de>, T: DeserializeOwned + Default>(d: D) -> std::result::Result<T, D::Error> {
+    Ok(lenient(d)?.unwrap_or_default())
+}
+
+/// [`or_default`] for a field with its own fallback: `None` for a value this
+/// build cannot read.
+pub fn lenient<'de, D: serde::Deserializer<'de>, T: DeserializeOwned>(d: D) -> std::result::Result<Option<T>, D::Error> {
+    use serde::Deserialize;
+    Ok(serde_json::from_value(serde_json::Value::deserialize(d)?).ok())
+}
+
 /// Read a JSON file for display. A missing or empty file gives the default.
 /// A file that is not UTF-8 text or does not parse is kept as
 /// `<name>.corrupt-<unix time>` and the default is returned, so one bad write
@@ -224,12 +240,14 @@ pub fn write_json<T: Serialize>(path: &Path, value: &T) -> Result<()> {
 /// Read, change and write a JSON file under its lock, so the app and the
 /// `cosmo` CLI never lose each other's updates. When the file cannot be read
 /// or does not parse nothing is written (a damaged file is kept aside first,
-/// see [`try_read_json`]): defaults never replace real data.
+/// see [`try_read_json`]): defaults never replace real data. Nor is it
+/// when the lock cannot be had within a few seconds.
 pub fn update_json<T, R>(path: &Path, f: impl FnOnce(&mut T) -> R) -> Result<R>
 where
     T: Serialize + DeserializeOwned + Default,
 {
-    let _lock = FileLock::acquire(path);
+    // Without the lock another writer's update could be lost: fail instead.
+    let _lock = FileLock::try_acquire(path)?;
     let mut value: T = try_read_json(path)?;
     let out = f(&mut value);
     write_json(path, &value)?;
@@ -267,6 +285,18 @@ pub fn set_json_fields(path: &Path, fields: &[(&str, serde_json::Value)]) -> Res
 /// Write through a temp file and rename, so readers never see half a file.
 /// The temp name is unique per process and call, so two writers never share it.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+    swap(path, bytes, None).map(drop)
+}
+
+/// [`write_atomic`] over a file the caller read as `before` and changed
+/// (a file of the user's): it keeps its permissions, and nothing is written
+/// (`Ok(false)`) when it no longer holds exactly `before`, someone having
+/// changed it meanwhile. The check comes just before the rename, not with it.
+pub fn replace_unchanged(path: &Path, bytes: &[u8], before: &[u8]) -> Result<bool> {
+    swap(path, bytes, Some(before))
+}
+
+fn swap(path: &Path, bytes: &[u8], before: Option<&[u8]>) -> Result<bool> {
     use std::sync::atomic::{AtomicU64, Ordering};
     static SEQ: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
@@ -281,11 +311,22 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
         use std::io::Write;
         let mut f = fs::File::create(&tmp)?;
         f.write_all(bytes)?;
+        if before.is_some()
+            && let Ok(m) = fs::metadata(path)
+        {
+            f.set_permissions(m.permissions())?;
+        }
         sync(&f)
     })();
     if let Err(e) = written {
         let _ = fs::remove_file(&tmp);
         return Err(e).with_context(|| format!("write {}", tmp.display()));
+    }
+    if let Some(before) = before
+        && fs::read(path).ok().as_deref() != Some(before)
+    {
+        let _ = fs::remove_file(&tmp);
+        return Ok(false);
     }
     // Windows refuses to replace a file another process has open for a
     // moment (antivirus, a reader): retry briefly before giving up.
@@ -299,7 +340,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
                 if let Some(dir) = path.parent().and_then(|d| fs::File::open(d).ok()) {
                     let _ = sync(&dir);
                 }
-                return Ok(());
+                return Ok(true);
             }
             Err(_) if tries < 20 => {
                 tries += 1;
@@ -345,18 +386,31 @@ pub fn append_line(path: &Path, line: &str) -> Result<()> {
 }
 
 /// A simple cross-process lock: `<file>.lock`, created exclusively, holding
-/// the holder's process id. A lock whose process is gone, or older than
-/// [`FileLock::STALE`], belongs to a crashed writer and is taken over. If the
-/// lock cannot be had within a few seconds the caller goes on without it
-/// (logged) rather than hanging.
+/// the holder's process id and a mark of this hold. A lock whose process is
+/// gone, or older than [`FileLock::STALE`], belongs to a crashed writer and
+/// is taken over. If the lock cannot be had within a few seconds,
+/// [`FileLock::acquire`] goes on without it (logged) rather than hanging;
+/// [`FileLock::try_acquire`] fails.
 pub struct FileLock {
-    path: Option<PathBuf>,
+    /// The lock file and what this hold wrote in it; `None`: not held.
+    held: Option<(PathBuf, String)>,
 }
 
 impl FileLock {
     pub const STALE: std::time::Duration = std::time::Duration::from_secs(10);
 
+    /// Take the lock, or go on without it after a few seconds (logged).
     pub fn acquire(file: &Path) -> FileLock {
+        FileLock::try_acquire(file).unwrap_or_else(|e| {
+            log_warn(&format!("{e:#}; writing without the lock"));
+            FileLock { held: None }
+        })
+    }
+
+    /// Take the lock, or fail when it cannot be had within a few seconds.
+    pub fn try_acquire(file: &Path) -> Result<FileLock> {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        static HOLDS: AtomicU64 = AtomicU64::new(0);
         let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let path = file.with_file_name(format!("{name}.lock"));
         if let Some(parent) = path.parent() {
@@ -367,15 +421,20 @@ impl FileLock {
             match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut f) => {
                     use std::io::Write;
-                    let _ = write!(f, "{}", std::process::id());
-                    return FileLock { path: Some(path) };
+                    let mark = format!("{} {}", std::process::id(), HOLDS.fetch_add(1, Ordering::Relaxed));
+                    if f.write_all(mark.as_bytes()).is_ok() {
+                        return Ok(FileLock { held: Some((path, mark)) });
+                    }
+                    // A lock no one can tell is ours would wait out `STALE`.
+                    drop(f);
+                    let _ = fs::remove_file(&path);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     // Its writer is gone (crashed or killed): taken over at
                     // once instead of after `STALE`. Removed only if still the
                     // same hold, so two takers never remove each other's.
                     let held = fs::read_to_string(&path).unwrap_or_default();
-                    let pid = held.trim().parse::<u32>().ok();
+                    let pid = held.split_whitespace().next().and_then(|p| p.parse::<u32>().ok());
                     if pid.is_some_and(|p| p != std::process::id() && !crate::workspace::process_alive(p))
                         && fs::read_to_string(&path).is_ok_and(|now| now == held)
                         && fs::remove_file(&path).is_ok()
@@ -396,8 +455,7 @@ impl FileLock {
                 Err(_) => {}
             }
             if std::time::Instant::now() >= deadline {
-                log_warn(&format!("could not lock {}; writing without the lock", file.display()));
-                return FileLock { path: None };
+                anyhow::bail!("could not lock {}", file.display());
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
@@ -405,9 +463,14 @@ impl FileLock {
 }
 
 impl Drop for FileLock {
+    /// Removes the lock only while it is still this hold's: a writer that
+    /// took it over as stale has its own now, and removing that would let a
+    /// third one in beside it.
     fn drop(&mut self) {
-        if let Some(p) = self.path.take() {
-            let _ = fs::remove_file(p);
+        if let Some((path, mark)) = self.held.take()
+            && fs::read_to_string(&path).is_ok_and(|now| now == mark)
+        {
+            let _ = fs::remove_file(path);
         }
     }
 }
@@ -481,21 +544,52 @@ fn log_at(level: LogLevel, msg: &str) {
     }
 }
 
-/// Insert or replace a block delimited by Cosmo markers in a text file,
-/// leaving everything else the user wrote untouched.
+/// Insert or replace a block delimited by Cosmo markers in a text file
+/// (`CLAUDE.md`, `AGENTS.md`), leaving everything else the user wrote
+/// untouched. The file is the user's: a symlink is written through (the
+/// link stays), a file that cannot be read or is not UTF-8 text is an error
+/// (never replaced by the block alone), its line endings and permissions
+/// are kept, and it is not written when the block is already there. When it
+/// changes while being written the block goes in once more on what it holds
+/// then.
 pub fn upsert_managed_block(path: &Path, body: &str) -> Result<()> {
+    use crate::trust::{Located, locate};
+    let target = match locate(path) {
+        Located::At(target) => target,
+        Located::Absent => path.to_path_buf(),
+        Located::Broken => anyhow::bail!("{} is not a file Cosmo can write to", path.display()),
+    };
+    for _ in 0..2 {
+        let raw = match fs::read(&target) {
+            Ok(raw) => Some(raw),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(e).with_context(|| format!("could not read {}", target.display())),
+        };
+        let existing = match &raw {
+            Some(raw) => std::str::from_utf8(raw).with_context(|| format!("{} is not UTF-8 text", target.display()))?,
+            None => "",
+        };
+        let next = with_managed_block(existing, body);
+        let Some(raw) = &raw else { return write_atomic(&target, next.as_bytes()) };
+        if next == existing || replace_unchanged(&target, next.as_bytes(), raw)? {
+            return Ok(());
+        }
+    }
+    anyhow::bail!("{} kept changing while Cosmo wrote to it", path.display())
+}
+
+/// `existing` with Cosmo's block holding `body`: in place of the block it
+/// has, else after its text; in its line endings (`\r\n` when it uses them).
+fn with_managed_block(existing: &str, body: &str) -> String {
     const BEGIN: &str = "<!-- cosmo:begin -->";
     const END: &str = "<!-- cosmo:end -->";
-    let existing = fs::read_to_string(path).unwrap_or_default();
-    let block = format!("{BEGIN}\n{}\n{END}", body.trim());
-    let next = match (existing.find(BEGIN), existing.find(END)) {
-        (Some(a), Some(b)) if b > a => {
-            format!("{}{}{}", &existing[..a], block, &existing[b + END.len()..])
-        }
-        _ if existing.trim().is_empty() => format!("{block}\n"),
-        _ => format!("{}\n\n{block}\n", existing.trim_end()),
-    };
-    write_atomic(path, next.as_bytes())
+    let nl = if existing.contains("\r\n") { "\r\n" } else { "\n" };
+    let block = format!("{BEGIN}{nl}{}{nl}{END}", body.trim().lines().collect::<Vec<_>>().join(nl));
+    match (existing.find(BEGIN), existing.find(END)) {
+        (Some(a), Some(b)) if b > a => format!("{}{}{}", &existing[..a], block, &existing[b + END.len()..]),
+        _ if existing.trim().is_empty() => format!("{block}{nl}"),
+        _ => format!("{}{nl}{nl}{block}{nl}", existing.trim_end()),
+    }
 }
 
 /// The workspace a folder belongs to: the nearest folder above it (or
@@ -606,6 +700,55 @@ mod tests {
         let text = fs::read_to_string(&file).unwrap();
         assert!(text.starts_with("# Mine"));
         assert!(text.contains("two") && !text.contains("one"));
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// The user's CLAUDE.md / AGENTS.md: kept through a symlink, in its own
+    /// line endings, never replaced when it cannot be read as text, and not
+    /// written again when nothing changes.
+    #[test]
+    fn managed_block_respects_the_users_file() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-block"));
+        fs::create_dir_all(&dir).unwrap();
+        let crlf = dir.join("CLAUDE.md");
+        fs::write(&crlf, "# Mine\r\nline\r\n").unwrap();
+        upsert_managed_block(&crlf, "a\nb").unwrap();
+        assert_eq!(fs::read_to_string(&crlf).unwrap(), "# Mine\r\nline\r\n\r\n<!-- cosmo:begin -->\r\na\r\nb\r\n<!-- cosmo:end -->\r\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let before = fs::metadata(&crlf).unwrap().ino();
+            upsert_managed_block(&crlf, "a\nb").unwrap();
+            assert_eq!(fs::metadata(&crlf).unwrap().ino(), before, "unchanged: not written");
+            let real = dir.join("shared.md");
+            fs::write(&real, "# Shared\n").unwrap();
+            let link = dir.join("AGENTS.md");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            upsert_managed_block(&link, "x").unwrap();
+            assert!(fs::symlink_metadata(&link).unwrap().file_type().is_symlink(), "the link stays");
+            assert!(fs::read_to_string(&real).unwrap().starts_with("# Shared\n\n<!-- cosmo:begin -->\nx\n"));
+        }
+        let binary = dir.join("GEMINI.md");
+        fs::write(&binary, b"# Mine \xff\xfe\n").unwrap();
+        assert!(upsert_managed_block(&binary, "x").is_err());
+        assert_eq!(fs::read(&binary).unwrap(), b"# Mine \xff\xfe\n");
+        let fresh = dir.join("new").join("AGENTS.md");
+        upsert_managed_block(&fresh, "y").unwrap();
+        assert_eq!(fs::read_to_string(&fresh).unwrap(), "<!-- cosmo:begin -->\ny\n<!-- cosmo:end -->\n");
+        fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn replace_unchanged_keeps_a_file_someone_changed() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-swap"));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("f.txt");
+        fs::write(&file, "theirs").unwrap();
+        assert!(!replace_unchanged(&file, b"mine", b"before").unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "theirs");
+        assert!(replace_unchanged(&file, b"mine", b"theirs").unwrap());
+        assert_eq!(fs::read_to_string(&file).unwrap(), "mine");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temp file left");
         fs::remove_dir_all(dir).ok();
     }
 
@@ -752,11 +895,33 @@ mod tests {
         fs::write(&lock, "2000000000").unwrap();
         let t = std::time::Instant::now();
         let held = FileLock::acquire(&file);
-        assert!(held.path.is_some());
+        assert!(held.held.is_some());
         assert!(t.elapsed() < std::time::Duration::from_secs(1));
-        assert_eq!(fs::read_to_string(&lock).unwrap(), std::process::id().to_string());
+        assert!(fs::read_to_string(&lock).unwrap().starts_with(&format!("{} ", std::process::id())));
         drop(held);
         assert!(!lock.exists());
+        fs::remove_dir_all(dir).ok();
+    }
+
+    /// A hold taken over (as stale) is the new holder's: the old one's end
+    /// leaves it. An update that cannot get the lock writes nothing.
+    #[test]
+    fn a_lock_taken_over_stays_with_its_new_holder() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-lock-over"));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("n.json");
+        let lock = dir.join("n.json.lock");
+        let old = FileLock::acquire(&file);
+        // Another writer decided it was stale and took it.
+        let theirs = format!("{} 999999999", std::process::id());
+        fs::write(&lock, &theirs).unwrap();
+        drop(old);
+        assert_eq!(fs::read_to_string(&lock).unwrap(), theirs, "the new holder's lock stays");
+        fs::write(&file, "1").unwrap();
+        let t = std::time::Instant::now();
+        assert!(update_json(&file, |n: &mut u32| *n += 1).is_err());
+        assert!(t.elapsed() >= std::time::Duration::from_secs(3));
+        assert_eq!(fs::read_to_string(&file).unwrap(), "1", "not written without the lock");
         fs::remove_dir_all(dir).ok();
     }
 

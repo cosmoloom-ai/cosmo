@@ -21,8 +21,18 @@ pub struct Decision {
     pub by: String,
 }
 
+fn answers(store: &Store, run: &str) -> std::path::PathBuf {
+    store.bus_dir().join(format!("{run}.coord"))
+}
+
 fn path(store: &Store, run: &str, request: &str) -> std::path::PathBuf {
-    store.bus_dir().join(format!("{run}.coord")).join(crate::model::slug(request))
+    answers(store, run).join(crate::model::slug(request))
+}
+
+/// Delete a run's unread coordinator answers: the run is being removed
+/// for good.
+pub fn forget_run(store: &Store, run: &str) {
+    let _ = std::fs::remove_dir_all(answers(store, run));
 }
 
 /// The id a coordinator answers with: `<worker run>:<request>`.
@@ -76,6 +86,9 @@ mod tests {
         let d = take(&store, "r-1", "perm-abc").unwrap();
         assert!(!d.allow && d.reason == "not on main");
         assert!(take(&store, "r-1", "perm-abc").is_none());
+        write(&store, &id, &Decision::default()).unwrap();
+        forget_run(&store, "r-1");
+        assert!(!store.bus_dir().join("r-1.coord").exists());
         assert!(message("tester", "Bash", "rm -rf x", &id).contains("cosmo approve r-1:perm-abc"));
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -45,16 +45,18 @@ fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Change a worktree's notes under the file's lock: every worktree's notes
+/// share the file, and a file that does not parse is never written over.
 fn update<R>(store: &Store, wt: &Path, f: impl FnOnce(&mut Vec<Note>) -> R) -> Result<R> {
-    let mut file: NotesFile = store.read_json(FILE);
     let key = crate::worktree_meta::key(wt);
-    let v = file.worktrees.entry(key.clone()).or_default();
-    let r = f(v);
-    if v.is_empty() {
-        file.worktrees.remove(&key);
-    }
-    store.write_json(FILE, &file)?;
-    Ok(r)
+    store.update_json(FILE, |file: &mut NotesFile| {
+        let v = file.worktrees.entry(key.clone()).or_default();
+        let r = f(v);
+        if v.is_empty() {
+            file.worktrees.remove(&key);
+        }
+        r
+    })
 }
 
 /// The notes of a worktree, oldest first.
@@ -161,6 +163,31 @@ mod tests {
         assert_eq!(relocate(&n, &["a", "let x = 1;"]), 2);
         assert_eq!(relocate(&n, &["new", "a", "b", "let x = 1;"]), 4);
         assert_eq!(relocate(&n, &["gone"]), 2);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Notes left at the same time (the app, the CLI, two worktrees) all
+    /// land, and a file that does not parse is never written over.
+    #[test]
+    fn notes_left_at_once_all_land() {
+        let dir = std::env::temp_dir().join(crate::model::new_id("cosmo-notes-race"));
+        let store = Store::new(&dir);
+        let threads: Vec<_> = (0..6)
+            .map(|i| {
+                let (store, wt) = (store.clone(), dir.join(format!("wt{}", i % 2)));
+                std::thread::spawn(move || {
+                    for line in 0..5 {
+                        add(&store, &wt, "a.rs", None, line + 1, "", "note").unwrap();
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert_eq!(list(&store, &dir.join("wt0")).len() + list(&store, &dir.join("wt1")).len(), 30);
+        std::fs::write(store.path(FILE), "{ damaged").unwrap();
+        assert!(add(&store, &dir.join("wt0"), "a.rs", None, 1, "", "lost?").is_err());
         let _ = std::fs::remove_dir_all(dir);
     }
 }
