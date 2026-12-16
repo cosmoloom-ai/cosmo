@@ -2274,7 +2274,7 @@ echo !LINE!>> \"!ME!.typed.txt\"\r\n\
 echo {\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"x\"}> \"!ME!.turn.json\"\r\n\
 cosmo hook claude < \"!ME!.turn.json\" >nul\r\n\
 echo {\"type\":\"assistant\",\"uuid\":\"reply-!N!\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Fine, thanks\"}]}}>> \"!TX!\"\r\n\
-ping -n 5 127.0.0.1 >nul\r\n\
+ping -n 9 127.0.0.1 >nul\r\n\
 echo {\"hook_event_name\":\"Stop\"}> \"!ME!.stop.json\"\r\n\
 cosmo hook claude < \"!ME!.stop.json\" >nul\r\n\
 echo replied\r\n\
@@ -2301,7 +2301,7 @@ while IFS= read -r LINE; do\n\
   echo '{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"x\"}' > \"$ME.turn.json\"\n\
   cosmo hook claude < \"$ME.turn.json\" > /dev/null\n\
   printf '{\"type\":\"assistant\",\"uuid\":\"reply-%s\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Fine, thanks\"}]}}\\n' \"$N\" >> \"$TX\"\n\
-  sleep 4\n\
+  sleep 8\n\
   echo '{\"hook_event_name\":\"Stop\"}' > \"$ME.stop.json\"\n\
   cosmo hook claude < \"$ME.stop.json\" > /dev/null\n\
   echo replied\n\

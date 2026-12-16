@@ -36,10 +36,16 @@ fn cef_paths() {
     // Chromium beside it) starts without it.
     if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
         println!("cargo:rustc-link-arg=/DELAYLOAD:libcef.dll");
-        // Programs that call nothing in it (cosmo-web-helper's tests, the
-        // examples) would warn that the delay-load is ignored (LNK4199).
+        for dll in DELAY_LOADED {
+            println!("cargo:rustc-link-arg=/DELAYLOAD:{dll}");
+        }
+        // Programs that call nothing in one of them (cosmo-web-helper's
+        // tests, the examples) would warn that the delay-load is ignored
+        // (LNK4199).
         println!("cargo:rustc-link-arg=/IGNORE:4199");
-        println!("cargo:rustc-link-lib=delayimp");
+        // The delay-load helper, for every program and library built here
+        // (`rustc-link-lib` would reach the library alone).
+        println!("cargo:rustc-link-arg=delayimp.lib");
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
         // libcef.so beside the program (a folder install, target/), one up
@@ -48,6 +54,35 @@ fn cef_paths() {
         println!("cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN:$ORIGIN/..:$ORIGIN/../lib/cosmo-desktop");
     }
 }
+
+/// Windows libraries the app's code loads when first called (`/DELAYLOAD`),
+/// not as the program or library that holds it loads. A Windows package's
+/// app is a library CEF's bootstrap program loads in every one of
+/// Chromium's processes, sandboxed ones too, where the window system is
+/// locked off: user32, gdi32 and what loads them (Direct3D, COM, the shell…)
+/// must not load there as the library does. CEF's own list
+/// (cef_variables.cmake, `CEF_DELAYLOAD_FLAGS`, less the two the C runtime
+/// may call as it starts: the synchronisation API set and
+/// bcryptprimitives) and what GPUI and the app add. packaging/windows/program
+/// refuses a library that loads one not on it (`cosmo-win-program imports
+/// --check`).
+const DELAY_LOADED: &[&str] = &[
+    "advapi32.dll", "api-ms-win-core-winrt-error-l1-1-0.dll", "api-ms-win-core-winrt-l1-1-0.dll",
+    "api-ms-win-core-winrt-string-l1-1-0.dll", "api-ms-win-shcore-scaling-l1-1-1.dll", "avrt.dll",
+    "bcrypt.dll", "cfgmgr32.dll", "combase.dll", "comctl32.dll", "comdlg32.dll",
+    "coremessaging.dll", "credui.dll", "crypt32.dll", "cryptbase.dll", "cryptui.dll", "d2d1.dll",
+    "d3d11.dll", "d3d12.dll", "d3d9.dll", "d3dcompiler_47.dll", "dbghelp.dll", "dcomp.dll",
+    "dhcpcsvc.dll", "dwmapi.dll", "dwrite.dll", "dxcore.dll", "dxgi.dll", "dxva2.dll", "esent.dll",
+    "fontsub.dll", "gdi32.dll", "gdiplus.dll", "hid.dll", "icuin.dll", "icuuc.dll", "imagehlp.dll",
+    "imm32.dll", "iphlpapi.dll", "ksuser.dll", "mf.dll", "mfplat.dll", "mfreadwrite.dll",
+    "mmdevapi.dll", "msi.dll", "msimg32.dll", "mswsock.dll", "ncrypt.dll", "netapi32.dll",
+    "ole32.dll", "oleacc.dll", "oleaut32.dll", "opengl32.dll", "pdh.dll", "powrprof.dll",
+    "propsys.dll", "psapi.dll", "rpcrt4.dll", "rstrtmgr.dll", "secur32.dll", "setupapi.dll",
+    "shcore.dll", "shell32.dll", "shlwapi.dll", "textinputframework.dll", "uiautomationcore.dll",
+    "urlmon.dll", "user32.dll", "userenv.dll", "usp10.dll", "uxtheme.dll", "version.dll", "wer.dll",
+    "wevtapi.dll", "windowscodecs.dll", "winhttp.dll", "wininet.dll", "winmm.dll", "winspool.drv",
+    "wintrust.dll", "winusb.dll", "ws2_32.dll", "wsock32.dll", "wtsapi32.dll",
+];
 
 /// Every `.js` file below `ui/` (sorted, `/` separated), as
 /// `pub static FILES: &[(&str, &str)]` of (path, text).

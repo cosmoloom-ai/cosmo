@@ -3,8 +3,9 @@
 //! external message pump), and serving the app's own pages from
 //! `cosmo://localhost/` ([`Route`]).
 //!
-//! Chromium's other processes run `cosmo-web-helper` (`bin/`). Where CEF's
-//! files are:
+//! Chromium's other processes run `cosmo-web-helper` (`bin/`), except in a
+//! Windows package, where they run the app's own program (CEF's bootstrap
+//! program, [`bootstrapped`]). Where CEF's files are:
 //! - macOS: `Cosmo.app/Contents/Frameworks/` holds `Chromium Embedded
 //!   Framework.framework` and the helper bundles. A build run from
 //!   `target/` lays the same out in `target/<profile>/Cosmo Dev.app` and
@@ -158,7 +159,9 @@ struct Files {
     /// The folder of libcef and its resources (`*.pak`, `locales/`).
     #[cfg(not(target_os = "macos"))]
     dir: PathBuf,
-    helper: PathBuf,
+    /// The program Chromium's other processes run: none in a Windows
+    /// package, where they run the app's own ([`bootstrapped`]).
+    helper: Option<PathBuf>,
 }
 
 fn exe_dir() -> Option<PathBuf> {
@@ -183,7 +186,7 @@ fn files() -> Option<Files> {
         return None;
     }
     let helper = dir.join(format!("{HELPER}.app/Contents/MacOS/{HELPER}"));
-    helper.exists().then(|| Files { framework: dir.join(FRAMEWORK), helper })
+    helper.exists().then(|| Files { framework: dir.join(FRAMEWORK), helper: Some(helper) })
 }
 
 /// Windows and Linux: Chromium beside the program (the install folder, the
@@ -193,11 +196,48 @@ fn files() -> Option<Files> {
 fn files() -> Option<Files> {
     let exe = exe_dir()?;
     let lib = if cfg!(windows) { "libcef.dll" } else { "libcef.so" };
+    // A Windows package: Chromium beside the bootstrap program, which runs
+    // its processes too.
+    #[cfg(windows)]
+    if !bootstrap::sandbox_info().is_null() {
+        return exe.join(lib).exists().then_some(Files { dir: exe, helper: None });
+    }
     let helper = if cfg!(windows) { "cosmo-web-helper.exe" } else { "cosmo-web-helper" };
     [exe.clone(), exe.join("../lib/cosmo-desktop")]
         .into_iter()
         .find(|d| d.join(lib).exists() && d.join(helper).exists())
-        .map(|dir| Files { helper: dir.join(helper), dir })
+        .map(|dir| Files { helper: Some(dir.join(helper)), dir })
+}
+
+/// Windows package: `cosmo-desktop.exe` is CEF's bootstrap program, which
+/// makes Chromium's sandbox and loads the app from `cosmo-desktop.dll`
+/// (`RunWinMain`, lib.rs). Each of Chromium's processes is that program
+/// too, loading the same library: those go to Chromium here. Gives the
+/// process's exit code for one of Chromium's (`--type=…`), `None` for the
+/// app itself, which carries on.
+#[cfg(windows)]
+pub fn bootstrapped(sandbox_info: *mut u8) -> Option<i32> {
+    bootstrap::SANDBOX_INFO.store(sandbox_info, Ordering::SeqCst);
+    if !std::env::args_os().skip(1).any(|a| a.to_string_lossy().starts_with("--type=")) {
+        return None;
+    }
+    let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
+    let args = args::Args::new();
+    let mut app = web_shared::app(None);
+    Some(execute_process(Some(args.as_main_args()), Some(&mut app), sandbox_info))
+}
+
+#[cfg(windows)]
+mod bootstrap {
+    use std::sync::atomic::{AtomicPtr, Ordering};
+
+    /// The sandbox the bootstrap program made (null when the app did not
+    /// start through it: a build run from `target/`).
+    pub static SANDBOX_INFO: AtomicPtr<u8> = AtomicPtr::new(std::ptr::null_mut());
+
+    pub fn sandbox_info() -> *mut u8 {
+        SANDBOX_INFO.load(Ordering::SeqCst)
+    }
 }
 
 /// The app bundle a macOS build run from `target/` (`cargo run`, `cargo
@@ -244,13 +284,10 @@ fn dev_bundle(exe: &Path, cef_dir: &Path) -> std::io::Result<PathBuf> {
     write_if_changed(&contents.join("Info.plist"), &app_plist(&name.to_string_lossy(), ID))?;
     let program = contents.join("MacOS").join(name);
     link_fresh(exe, &program)?;
-    let fw = frameworks.join(FRAMEWORK);
-    if std::fs::symlink_metadata(&fw).is_err() {
-        // CEF's own layout (packaging/cef/fetch) has it in Release/; the
-        // cef crate's download moves Release/'s contents up.
-        let release = cef_dir.join("Release").join(FRAMEWORK);
-        std::os::unix::fs::symlink(if release.exists() { release } else { cef_dir.join(FRAMEWORK) }, &fw)?;
-    }
+    // CEF's own layout (packaging/cef/fetch) has it in Release/; the cef
+    // crate's download moves Release/'s contents up.
+    let release = cef_dir.join("Release").join(FRAMEWORK);
+    framework_copy(&if release.exists() { release } else { cef_dir.join(FRAMEWORK) }, &frameworks.join(FRAMEWORK))?;
     let helper_bin = dir.join("cosmo-web-helper");
     for kind in HELPER_KINDS {
         let helper = format!("{HELPER}{kind}");
@@ -262,6 +299,40 @@ fn dev_bundle(exe: &Path, cef_dir: &Path) -> std::io::Result<PathBuf> {
         }
     }
     Ok(program)
+}
+
+/// The framework in the dev bundle: a copy of `from` (a clone on APFS: no
+/// time, no space), not a link. Chromium's sandbox lets a helper read only
+/// inside the app's bundle, and a link out of it ends in a folder it may
+/// not read. Made again when `from` changes (another CEF version);
+/// `.cef-source` beside it says where it came from.
+#[cfg(target_os = "macos")]
+fn framework_copy(from: &Path, to: &Path) -> std::io::Result<()> {
+    use std::os::unix::ffi::OsStrExt;
+    unsafe extern "C" {
+        fn clonefile(src: *const std::ffi::c_char, dst: *const std::ffi::c_char, flags: u32) -> i32;
+    }
+    let mark = to.with_file_name(".cef-source");
+    let source = from.to_string_lossy();
+    let is_copy = std::fs::symlink_metadata(to).is_ok_and(|m| m.is_dir());
+    if is_copy && std::fs::read_to_string(&mark).is_ok_and(|s| s == source) {
+        return Ok(());
+    }
+    match std::fs::symlink_metadata(to) {
+        Ok(m) if m.is_dir() => std::fs::remove_dir_all(to)?,
+        Ok(_) => std::fs::remove_file(to)?,
+        Err(_) => {}
+    }
+    let (src, dst) = (std::ffi::CString::new(from.as_os_str().as_bytes())?, std::ffi::CString::new(to.as_os_str().as_bytes())?);
+    // SAFETY: two NUL-terminated paths; `clonefile` copies the whole tree.
+    if unsafe { clonefile(src.as_ptr(), dst.as_ptr(), 0) } != 0 {
+        // Not APFS (or across volumes): a plain copy, once.
+        let status = std::process::Command::new("/bin/cp").arg("-R").arg(from).arg(to).status()?;
+        if !status.success() {
+            return Err(std::io::Error::other(format!("could not copy {}", from.display())));
+        }
+    }
+    std::fs::write(mark, source.as_bytes())
 }
 
 /// `to` the same file as `from` (a hard link, else a copy) unless it is.
@@ -350,6 +421,14 @@ pub fn helper_plist(name: &str, app_id: &str) -> String {
     )
 }
 
+/// Chromium started with its sandbox on (see [`sandbox`]).
+static SANDBOXED: AtomicBool = AtomicBool::new(false);
+
+/// Whether Chromium runs with its sandbox (once started).
+pub fn sandboxed() -> bool {
+    SANDBOXED.load(Ordering::SeqCst)
+}
+
 /// Start Chromium (once; on the main thread, outside GPUI updates: CEF runs
 /// its loop while it comes up). Later calls give the first answer.
 pub fn start() -> anyhow::Result<()> {
@@ -378,8 +457,10 @@ fn start_now() -> anyhow::Result<()> {
     let dir = cosmo_core::config::AppConfig::dir().join(if from_target() { "web-dev" } else { "web" });
     let _ = std::fs::create_dir_all(&dir);
     let s = |p: &Path| CefString::from(p.to_string_lossy().as_ref());
+    let sandboxed = sandbox::usable(&files);
+    SANDBOXED.store(sandboxed, Ordering::SeqCst);
     let mut settings = Settings {
-        no_sandbox: 1,
+        no_sandbox: i32::from(!sandboxed),
         external_message_pump: 1,
         multi_threaded_message_loop: 0,
         // The app's own arguments (a folder to open) are not Chromium's.
@@ -389,7 +470,7 @@ fn start_now() -> anyhow::Result<()> {
         cache_path: s(&dir.join("default")),
         log_file: s(&dir.join("chromium.log")),
         log_severity: LogSeverity::WARNING,
-        browser_subprocess_path: s(&files.helper),
+        browser_subprocess_path: files.helper.as_deref().map(s).unwrap_or_default(),
         keychain_service_name: CefString::from("Cosmo Safe Storage"),
         keychain_account_name: CefString::from("Cosmo"),
         ..Default::default()
@@ -410,7 +491,11 @@ fn start_now() -> anyhow::Result<()> {
     }
     let args = args::Args::new();
     let mut app = web_shared::app(Some(Process::new()));
-    if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) != 1 {
+    #[cfg(windows)]
+    let sandbox_info = bootstrap::sandbox_info();
+    #[cfg(not(windows))]
+    let sandbox_info = std::ptr::null_mut();
+    if initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox_info) != 1 {
         anyhow::bail!("Chromium did not start (see {})", dir.join("chromium.log").display());
     }
     let mut factory = Pages::new();
@@ -426,6 +511,142 @@ fn start_now() -> anyhow::Result<()> {
         std::thread::sleep(Duration::from_millis(2));
     }
     Ok(())
+}
+
+/// Chromium's sandbox: the pages' processes (renderers, GPU, network) run
+/// locked down, so a page that breaks into its renderer still cannot reach
+/// the user's files or programs.
+/// - macOS: each helper enters it before anything is loaded
+///   (`bin/cosmo-web-helper.rs`), from the framework's `libcef_sandbox.dylib`.
+/// - Linux: Chromium's namespace sandbox, where the system lets a program
+///   make user namespaces (Chromium stops the whole app when it finds no
+///   sandbox, so it is asked for only then). Ubuntu 23.10 and later allow
+///   them only to programs an AppArmor rule names.
+/// - Windows: from CEF's bootstrap program, which a package has as its
+///   `cosmo-desktop.exe` ([`bootstrapped`]); a build run from `target/`
+///   starts without it, and without the sandbox.
+///
+/// `COSMO_WEB_NO_SANDBOX` turns it off (to tell a sandbox problem apart).
+mod sandbox {
+    use super::Files;
+
+    pub fn usable(files: &Files) -> bool {
+        if std::env::var_os("COSMO_WEB_NO_SANDBOX").is_some() {
+            eprintln!("cosmo: COSMO_WEB_NO_SANDBOX is set: web pages run without Chromium's sandbox");
+            return false;
+        }
+        let ok = here(files);
+        if !ok {
+            eprintln!("cosmo: web pages run without Chromium's sandbox: {}", why_not());
+        }
+        ok
+    }
+
+    #[cfg(target_os = "macos")]
+    fn here(files: &Files) -> bool {
+        files.framework.join("Libraries/libcef_sandbox.dylib").is_file()
+    }
+
+    #[cfg(target_os = "macos")]
+    fn why_not() -> &'static str {
+        "the Chromium framework has no libcef_sandbox.dylib"
+    }
+
+    #[cfg(target_os = "linux")]
+    fn here(_: &Files) -> bool {
+        // SAFETY: plain id query.
+        if unsafe { libc::geteuid() } == 0 {
+            // Chromium refuses to run as root with its sandbox.
+            return false;
+        }
+        user_namespaces()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn why_not() -> &'static str {
+        // SAFETY: plain id query.
+        if unsafe { libc::geteuid() } == 0 {
+            "Cosmo runs as root"
+        } else {
+            "this system does not let programs make user namespaces (on Ubuntu 23.10 and later an AppArmor rule must allow it)"
+        }
+    }
+
+    /// Can this process start one in a new user namespace that maps its own
+    /// ids and makes one more inside? The check Chromium makes before it
+    /// picks its namespace sandbox (`Credentials::CanCreateProcessInNewUserNS`);
+    /// a child process tries, so this one is never changed.
+    #[cfg(target_os = "linux")]
+    pub(super) fn user_namespaces() -> bool {
+        // SAFETY: plain id queries.
+        let (uid, gid) = unsafe { (libc::getuid(), libc::getgid()) };
+        // Everything the child writes is made before the fork: after it the
+        // child calls only async-signal-safe system calls.
+        let uid_map = format!("{uid} {uid} 1\n");
+        let gid_map = format!("{gid} {gid} 1\n");
+        // SAFETY: the child (pid 0) makes only system calls and `_exit`s;
+        // the parent waits for it.
+        unsafe {
+            match libc::fork() {
+                -1 => false,
+                0 => {
+                    let ok = libc::unshare(libc::CLONE_NEWUSER) == 0
+                        && (write(c"/proc/self/setgroups", b"deny") || *libc::__errno_location() == libc::ENOENT)
+                        && write(c"/proc/self/gid_map", gid_map.as_bytes())
+                        && write(c"/proc/self/uid_map", uid_map.as_bytes())
+                        && libc::unshare(libc::CLONE_NEWUSER) == 0;
+                    libc::_exit(if ok { 0 } else { 1 })
+                }
+                pid => {
+                    let mut status = 0;
+                    loop {
+                        if libc::waitpid(pid, &mut status, 0) == pid {
+                            break libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0;
+                        }
+                        if *libc::__errno_location() != libc::EINTR {
+                            break false;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Write `data` to the file at `path` (system calls only).
+    #[cfg(target_os = "linux")]
+    unsafe fn write(path: &std::ffi::CStr, data: &[u8]) -> bool {
+        // SAFETY: a NUL-terminated path and a buffer of `data.len()` bytes.
+        unsafe {
+            let fd = libc::open(path.as_ptr(), libc::O_WRONLY | libc::O_CLOEXEC);
+            if fd < 0 {
+                return false;
+            }
+            let n = libc::write(fd, data.as_ptr().cast(), data.len());
+            libc::close(fd);
+            n == data.len() as isize
+        }
+    }
+
+    #[cfg(windows)]
+    fn here(_: &Files) -> bool {
+        !super::bootstrap::sandbox_info().is_null()
+    }
+
+    #[cfg(windows)]
+    fn why_not() -> &'static str {
+        "this copy did not start through CEF's bootstrap program (a package's cosmo-desktop.exe, with the app in cosmo-desktop.dll)"
+    }
+
+    #[cfg(all(test, target_os = "linux"))]
+    mod tests {
+        /// The check agrees with util-linux's `unshare` (a user namespace
+        /// with ids mapped, and one more inside it), where that is here.
+        #[test]
+        fn user_namespaces_are_found_as_unshare_finds_them() {
+            let Ok(out) = std::process::Command::new("unshare").args(["--user", "--map-root-user", "unshare", "--user", "true"]).output() else { return };
+            assert_eq!(super::user_namespaces(), out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        }
+    }
 }
 
 /// A build run from cargo's `target/` (cargo marks the folder with

@@ -13,6 +13,7 @@ pub mod system;
 pub mod terminal;
 pub mod web_engine;
 pub mod web_osr;
+pub mod web_selftest;
 pub mod webview;
 
 pub use confirm::{Confirm, confirm_dialog};

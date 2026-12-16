@@ -1,0 +1,11 @@
+[package]
+name = "cosmo-win-program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "Makes a Windows package's cosmo-desktop.exe from CEF's bootstrap program and checks cosmo-desktop.dll's imports (packaging/package)."
+
+# Resources written with Windows' own resource update functions.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_System_LibraryLoader"] }

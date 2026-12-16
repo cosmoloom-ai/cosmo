@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/ghostty-sys", "crates/cosmo-core", "crates/cosmo-cli", "crates/cosmo-app", "packaging/update-sign"]
+members = ["crates/ghostty-sys", "crates/cosmo-core", "crates/cosmo-cli", "crates/cosmo-app", "packaging/update-sign", "packaging/win-program"]
 
 [workspace.package]
 version = "0.1.8"
