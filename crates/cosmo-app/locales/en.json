@@ -1655,6 +1655,7 @@
   "automations.err_not_open": "The workspace is not open in Cosmo.",
   "automations.err_other_window": "The workspace is open in another Cosmo window; run it there.",
   "automations.err_queued": "An earlier run is still starting.",
+  "automations.err_still_running": "The last run is still going.",
   "automations.err_agent_failed": "The agent failed.",
   "automations.err_precheck_lost": "Precheck failed: it stopped unexpectedly.",
   "automations.err_folder": "The folder {path} no longer exists.",

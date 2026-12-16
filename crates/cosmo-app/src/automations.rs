@@ -227,7 +227,7 @@ fn busy(b: &Book, id: &str) -> Option<&'static str> {
     if runs.iter().any(|r| r.status == RunStatus::Pending) {
         Some("automations.err_queued")
     } else if runs.iter().any(|r| r.status == RunStatus::Dispatched) {
-        Some("automations.status.running")
+        Some("automations.err_still_running")
     } else {
         None
     }
@@ -496,7 +496,7 @@ mod tests {
         b.run_mut(&r.id).unwrap().status = RunStatus::Pending;
         assert_eq!(busy(&b, &a.id), Some("automations.err_queued"));
         b.run_mut(&r.id).unwrap().status = RunStatus::Dispatched;
-        assert_eq!(busy(&b, &a.id), Some("automations.status.running"), "its agent still works");
+        assert_eq!(busy(&b, &a.id), Some("automations.err_still_running"), "its agent still works");
         b.run_mut(&r.id).unwrap().status = RunStatus::Completed;
         assert_eq!(busy(&b, &a.id), None);
     }

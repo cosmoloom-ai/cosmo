@@ -21,6 +21,7 @@ export function part(Class, host, key) {
     sid: { get: () => host.sid },
     entered: { get: () => host.entered },
     fields: { get: () => host.fields },
+    renderN: { get: () => host.renderN },
     watchers: { get: () => host.watchers },
     pendingEnter: {
       get: () => host.pendingEnter,

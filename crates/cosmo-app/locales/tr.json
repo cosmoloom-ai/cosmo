@@ -1655,6 +1655,7 @@
   "automations.err_not_open": "Çalışma alanı Cosmo'da açık değil.",
   "automations.err_other_window": "Çalışma alanı başka bir Cosmo penceresinde açık; orada çalıştırın.",
   "automations.err_queued": "Daha önceki bir çalıştırma hâlâ başlıyor.",
+  "automations.err_still_running": "Son çalıştırma hâlâ sürüyor.",
   "automations.err_agent_failed": "Ajan başarısız oldu.",
   "automations.err_precheck_lost": "Ön denetim başarısız: beklenmedik şekilde durdu.",
   "automations.err_folder": "{path} klasörü artık yok.",

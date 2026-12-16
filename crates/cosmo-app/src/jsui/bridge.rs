@@ -56,7 +56,7 @@ pub(crate) struct SurfaceEntry {
     pub props: Value,
     props_host: HostValue,
     pub handlers: HashMap<String, Handler>,
-    /// Topics this surface read (a change re-renders it).
+    /// Topics this surface's last render read (a change re-renders it).
     deps: HashSet<&'static str>,
     /// Topics this surface watches (a change is sent as an event).
     watched: HashSet<&'static str>,
@@ -164,11 +164,15 @@ pub fn props_of(cx: &App, name: &str) -> Vec<Value> {
 
 /// Publish a topic: `produce` builds its snapshot from the app. Replaces a
 /// topic of the same name. Say when it changes with [`watch`] or [`changed`].
+///
+/// The surfaces that read it hear of the new producer once the caller is
+/// done: topics are published from constructors whose producer reads the
+/// entity being built (a place's view), which cannot be read until it is.
 pub fn topic<T: Serialize + 'static>(cx: &mut App, name: &'static str, produce: impl Fn(&App) -> T + 'static) {
     let inner = inner(cx);
     let produce: Producer = Rc::new(move |cx| serde_json::to_value(produce(cx)).unwrap_or(Value::Null));
     inner.topics.borrow_mut().insert(name, Topic { produce, cached: None, _watch: vec![] });
-    changed(cx, name);
+    cx.defer(move |cx| changed(cx, name));
 }
 
 /// The topic changes whenever `entity` notifies.
@@ -466,6 +470,7 @@ export function query(sid: number, name: string, payload?: any): any;
 export function watch(sid: number, topic: string): void;
 export function renewing(sid: number): boolean;
 export function renewed(sid: number): void;
+export function begin_render(sid: number): void;
 export function next_event(sid: number): Promise<string | Record<string, any> | null>;
 export function t(key: string, vars?: Record<string, string | number>): string;
 export function log(sid: number, message: string): void;
@@ -496,6 +501,17 @@ pub(crate) fn host_module() -> HostModule {
             with_app(|cx| {
                 if let Some(s) = inner(cx).surfaces.borrow_mut().get_mut(&sid) {
                     s.renewing = false;
+                }
+                Ok(HostValue::Null)
+            })
+        })
+        // A render starts: the surface depends on the topics it reads from
+        // now on, not on those an earlier render read (`read_topic`).
+        .function("begin_render", |args| {
+            let sid = sid_arg(args)?;
+            with_app(|cx| {
+                if let Some(s) = inner(cx).surfaces.borrow_mut().get_mut(&sid) {
+                    s.deps.clear();
                 }
                 Ok(HostValue::Null)
             })
@@ -627,5 +643,47 @@ fn probe(id: &str) -> AnyElement {
     {
         let _ = id;
         Empty.into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{inner, new_surface, topic};
+    use gpui_kit::{AppContext as _, Context, IntoElement, Render, TestAppContext, Window, div};
+
+    struct Place {
+        n: u32,
+    }
+
+    struct Blank;
+
+    impl Render for Blank {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    /// A view publishes its topic from its constructor, reading itself, while
+    /// a surface on screen reads that topic (a place built again for another
+    /// workspace): the snapshot is built once the view exists, not while it
+    /// is being built (which panicked).
+    #[test]
+    fn a_topic_published_by_a_view_being_built_waits_for_it() {
+        let mut cx = TestAppContext::single();
+        let window = cx.add_window(|_, _| Blank);
+        let place = cx.update(|cx| {
+            let sid = new_surface(cx, "test", window.into());
+            if let Some(s) = inner(cx).surfaces.borrow_mut().get_mut(&sid) {
+                s.deps.insert("place");
+            }
+            cx.new(|cx: &mut Context<Place>| {
+                let me = cx.weak_entity();
+                topic(cx, "place", move |cx| me.upgrade().map(|p| p.read(cx).n));
+                Place { n: 7 }
+            })
+        });
+        let built = cx.update(|cx| inner(cx).topics.borrow().get("place").and_then(|t| t.cached.as_ref().map(|(v, _)| v.clone())));
+        assert_eq!(built, Some(serde_json::json!(7)));
+        drop(place);
     }
 }

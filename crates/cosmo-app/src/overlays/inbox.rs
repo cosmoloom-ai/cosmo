@@ -11,13 +11,18 @@
 use crate::jsui::bridge;
 use crate::state::{AppState, Place, UiRequest};
 use crate::ui::{t, tf};
+use cosmo_core::events::Domain;
+use cosmo_core::gates::Gate;
 use cosmo_core::inbox::{self, InboxItem, InboxKind, InboxState};
 use cosmo_core::model::ago;
 use cosmo_core::orchestrator::RunInfo;
 use cosmo_core::providers::AgentKind;
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 /// How an item's mark is drawn.
 #[derive(Serialize, PartialEq)]
@@ -137,7 +142,14 @@ fn item(root: &Path, ws: &str, i: &InboxItem, run: Option<&RunInfo>) -> Item {
     }
 }
 
-fn snapshot(s: &AppState) -> Snapshot {
+/// Each open workspace's open gates, with the revision of its files they
+/// were read at. The topic is built again on every notify of the app while
+/// the drawer is open; `.cosmo/gates.json` is read again only when the
+/// workspace's watcher saw its files move (it counts that file under
+/// `Domain::Design`), or after the drawer answered a gate itself.
+type GateCache = RefCell<HashMap<PathBuf, (u64, Vec<Gate>)>>;
+
+fn snapshot(s: &AppState, cache: &GateCache) -> Snapshot {
     let list = s.open_list();
     let several = list.len() > 1;
     let mut all: Vec<(i64, InboxState, Item)> = list
@@ -149,19 +161,27 @@ fn snapshot(s: &AppState) -> Snapshot {
         .collect();
     all.sort_by_key(|(created, _, _)| std::cmp::Reverse(*created));
     let several_order = s.order.len() > 1;
-    let gates = list
-        .iter()
-        .flat_map(|w| {
-            let ws = w.ws.name();
-            cosmo_core::gates::load(&w.ws.store).into_iter().filter(|g| g.is_open()).map(move |g| GateItem {
-                id: g.id.clone(),
-                root: w.root().display().to_string(),
-                from: [if several_order { ws.clone() } else { String::new() }, g.from.clone(), g.task.clone().map(|t| tf("gates.task", &[("task", &t)])).unwrap_or_default()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" \u{b7} "),
-                question: g.question.clone(),
-                options: g.options.clone(),
-            })
-        })
-        .collect();
+    let mut cache = cache.borrow_mut();
+    cache.retain(|root, _| list.iter().any(|w| w.root() == root.as_path()));
+    let mut gates = vec![];
+    for w in &list {
+        let rev = w.ws.events.get(Domain::Design);
+        let open = match cache.get(w.root()) {
+            Some((at, open)) if *at == rev => open,
+            _ => {
+                let open = cosmo_core::gates::load(&w.ws.store).into_iter().filter(|g| g.is_open()).collect();
+                &cache.entry(w.root().to_path_buf()).insert_entry((rev, open)).into_mut().1
+            }
+        };
+        let ws = w.ws.name();
+        gates.extend(open.iter().map(|g| GateItem {
+            id: g.id.clone(),
+            root: w.root().display().to_string(),
+            from: [if several_order { ws.clone() } else { String::new() }, g.from.clone(), g.task.clone().map(|t| tf("gates.task", &[("task", &t)])).unwrap_or_default()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" \u{b7} "),
+            question: g.question.clone(),
+            options: g.options.clone(),
+        }));
+    }
     let mut open = vec![];
     let mut earlier = vec![];
     for (_, st, i) in all {
@@ -208,8 +228,9 @@ struct Fix {
 
 /// Publish the `inbox` topic and its actions (once per app window).
 pub fn register(state: &Entity<AppState>, cx: &mut App) {
-    let st = state.clone();
-    bridge::topic(cx, "inbox", move |cx| snapshot(st.read(cx)));
+    let gates: Rc<GateCache> = Rc::default();
+    let (st, cache) = (state.clone(), gates.clone());
+    bridge::topic(cx, "inbox", move |cx| snapshot(st.read(cx), &cache));
     bridge::watch(cx, "inbox", state);
 
     let st = state.clone();
@@ -225,6 +246,8 @@ pub fn register(state: &Entity<AppState>, cx: &mut App) {
     let st = state.clone();
     bridge::action(cx, "inbox.gate", move |a: GateAnswer, _, cx| {
         let res = cosmo_core::gates::resolve(&cosmo_core::store::Store::new(&a.root), &a.id, &a.answer, "user");
+        // Shown answered now, not when the watcher sees the file.
+        gates.borrow_mut().retain(|root, _| !cosmo_core::git::same_path(root, &a.root));
         st.update(cx, |s, cx| {
             match res {
                 Ok(_) => s.toast(t("inbox.sent"), false),

@@ -57,6 +57,41 @@ function releaseHandles(view) {
   }
 }
 
+/**
+ * The keys whose enter animation has started (`enter` in kit.js), as a set
+ * (`has`, `add`, `delete`) that remembers the render that last used each
+ * key. A key no render used for two renders goes (`sweep`): the set does
+ * not grow by one for every menu, toast or row ever shown, and what comes
+ * back after a while away animates in again.
+ */
+class EnterKeys {
+  constructor() {
+    /** The current render (`Surface.renderN`). */
+    this.n = 0;
+    this.at = new Map();
+  }
+
+  has(key) {
+    if (!this.at.has(key)) return false;
+    this.at.set(key, this.n);
+    return true;
+  }
+
+  add(key) {
+    this.at.set(key, this.n);
+    return this;
+  }
+
+  delete(key) {
+    return this.at.delete(key);
+  }
+
+  sweep(n) {
+    this.n = n;
+    for (const [k, at] of this.at) if (at < n - 2) this.at.delete(k);
+  }
+}
+
 export class Surface extends View {
   init(props, cx) {
     const renewing = props?.[RENEW];
@@ -64,10 +99,12 @@ export class Surface extends View {
     this.sid = renewing ?? cosmo.surface_id();
     /** Topic -> handlers (`watch`). */
     this.watchers = new Map();
+    /** Counts this instance's renders (what was drawn in which render). */
+    this.renderN = 0;
     /** Keys whose enter animation has started (`enter` in kit.js). */
-    this.entered = new Set();
+    this.entered = new EnterKeys();
     this.enterQueued = false;
-    /** Text fields placed with kit `field`: key -> { handlers, text, ... }. */
+    /** Text fields placed with kit `field`: key -> { handlers, text, seen, ... }. */
     this.fields = new Map();
     const render = this.render;
     if (renewing === undefined) {
@@ -78,22 +115,37 @@ export class Surface extends View {
       this[CURRENT] = this;
       this.render = (cx) => {
         installTooltips();
+        // The topics this render reads are all it depends on now.
+        cosmo.begin_render(this.sid);
         // Taken again: nothing until the fresh instance exists.
         if (cosmo.renewing(this.sid)) return div();
         const c = this[CURRENT];
         if (c !== this) return c.render(cx);
-        this.escMenus = [];
+        this.beginRender();
         return render.call(this, cx);
       };
       this.listen(cx);
     } else {
       this.render = (cx) => {
-        // The menus this render draws (kit `escapes`).
-        this.escMenus = [];
+        this.beginRender();
         return render.call(this, cx);
       };
     }
     this.setup?.(cx);
+  }
+
+  /**
+   * A render starts: count it, and forget what the last renders no longer
+   * drew. A text field not drawn in the previous render is gone in Rust
+   * too (its input lives while drawn), so its record goes and the key, if
+   * it comes back, starts afresh from its `value`, as its new input does.
+   */
+  beginRender() {
+    const n = ++this.renderN;
+    this.entered.sweep(n);
+    for (const [k, f] of this.fields) if (f.seen < n - 1) this.fields.delete(k);
+    // The menus this render draws (kit `escapes`).
+    this.escMenus = [];
   }
 
   /**
