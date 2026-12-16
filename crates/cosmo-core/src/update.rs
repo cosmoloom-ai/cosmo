@@ -306,29 +306,39 @@ pub struct Http;
 const USER_AGENT: &str = concat!("cosmo-desktop/", env!("CARGO_PKG_VERSION"));
 
 impl Http {
-    fn agent(secs: u64) -> ureq::Agent {
-        ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(30)).timeout(std::time::Duration::from_secs(secs)).user_agent(USER_AGENT).build()
+    fn agent() -> ureq::AgentBuilder {
+        ureq::AgentBuilder::new().timeout_connect(std::time::Duration::from_secs(30)).user_agent(USER_AGENT)
     }
 }
 
 impl Fetch for Http {
     fn text(&self, url: &str) -> Result<String> {
-        let resp = Self::agent(30).get(url).set("Accept", "application/json, */*").call().map_err(|e| anyhow!("{url}: {e}"))?;
+        let resp = Self::agent().timeout(std::time::Duration::from_secs(30)).build().get(url).set("Accept", "application/json, */*").call().map_err(|e| anyhow!("{url}: {e}"))?;
         resp.into_string().map_err(|e| anyhow!("{url}: {e}"))
     }
 
+    /// A download may take as long as it needs while data keeps coming;
+    /// only a minute without any (each read or write) ends it. A cap on
+    /// the whole request would fail every large file on a slow link.
     fn to_file(&self, url: &str, dest: &Path) -> Result<()> {
-        let resp = Self::agent(600).get(url).call().map_err(|e| anyhow!("{url}: {e}"))?;
+        let stall = std::time::Duration::from_secs(60);
+        let resp = Self::agent().timeout_read(stall).timeout_write(stall).build().get(url).call().map_err(|e| anyhow!("{url}: {e}"))?;
+        // Beside an AppImage this is `<file>.part`, one of the [`LEFTOVERS`].
         let part = dest.with_extension("part");
         if let Some(dir) = dest.parent() {
             std::fs::create_dir_all(dir)?;
         }
-        let mut file = std::fs::File::create(&part).with_context(|| part.display().to_string())?;
-        std::io::copy(&mut resp.into_reader(), &mut file).with_context(|| format!("downloading {url}"))?;
-        file.sync_all().with_context(|| part.display().to_string())?;
-        drop(file);
-        rename_patiently(&part, dest).with_context(|| dest.display().to_string())?;
-        Ok(())
+        let written = (|| -> Result<()> {
+            let mut file = std::fs::File::create(&part).with_context(|| part.display().to_string())?;
+            std::io::copy(&mut resp.into_reader(), &mut file).with_context(|| format!("downloading {url}"))?;
+            file.sync_all().with_context(|| part.display().to_string())?;
+            drop(file);
+            rename_patiently(&part, dest).with_context(|| dest.display().to_string())
+        })();
+        if written.is_err() {
+            let _ = std::fs::remove_file(&part);
+        }
+        written
     }
 }
 
@@ -446,12 +456,25 @@ impl Surroundings {
         let exe = PathBuf::from(exe.to_string_lossy().trim_start_matches(r"\\?\"));
         let dir = exe.parent().map(Path::to_path_buf).unwrap_or_default();
         Self {
-            appimage: std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|p| p.is_file()),
+            appimage: appimage_of(&exe, std::env::var_os("APPDIR").map(PathBuf::from), std::env::var_os("APPIMAGE").map(PathBuf::from)),
             uninstaller: dir.join("uninstall.exe").is_file(),
             notices: dir.join("THIRD_PARTY_NOTICES.md").is_file(),
             exe,
         }
     }
+}
+
+/// `$APPIMAGE`, only when this program runs from inside the AppImage's own
+/// mount (`$APPDIR`, set by the same runtime). Anything started from an
+/// AppImage inherits both variables, and anyone can set them: the updater
+/// must never replace a file just because an environment names it.
+fn appimage_of(exe: &Path, appdir: Option<PathBuf>, appimage: Option<PathBuf>) -> Option<PathBuf> {
+    let appdir = appdir.filter(|d| d.is_absolute())?;
+    let appdir = appdir.canonicalize().unwrap_or(appdir);
+    if !exe.starts_with(&appdir) {
+        return None;
+    }
+    appimage.filter(|p| p.is_absolute() && p.is_file())
 }
 
 pub fn detect_install(s: &Surroundings, os: &str) -> Install {
@@ -614,9 +637,10 @@ pub fn beside(path: &Path, suffix: &str) -> PathBuf {
 }
 
 /// What an update leaves beside an install: the copy being unpacked
-/// (`.download`), the staged one (`.new`) and, on macOS and Linux, the
-/// version it replaced (`.old`, removed at the next start).
-pub const LEFTOVERS: [&str; 3] = [".download", ".new", ".old"];
+/// (`.download`), the staged one (`.new`), an AppImage download cut off
+/// (`.part`) and, on macOS and Linux, the version it replaced (`.old`,
+/// removed at the next start).
+pub const LEFTOVERS: [&str; 4] = [".download", ".new", ".part", ".old"];
 
 /// Remove what an earlier update left beside `root` (`keep_staged`: a
 /// staged update still waits).
@@ -675,21 +699,51 @@ fn unpack(tarball: &Path, dest: &Path) -> Result<()> {
 }
 
 /// macOS: the bundle's signature holds (an unsigned or damaged app would
-/// not open on Apple Silicon, leaving no Cosmo to fix it with).
+/// not open on Apple Silicon, leaving no Cosmo to fix it with). When the
+/// running copy (`installed`) is signed by a Developer ID team, the new
+/// one must be signed by that same team: any valid signature is not
+/// enough, or a swapped download signed by someone else would go in.
+/// Unsigned and ad-hoc signed builds (from source) only check integrity.
 #[cfg(target_os = "macos")]
-fn check_bundle(app: &Path) -> Result<()> {
+fn check_bundle(app: &Path, installed: &Path) -> Result<()> {
     if !app.extension().is_some_and(|e| e == "app") {
         return Ok(());
     }
-    let out = std::process::Command::new("/usr/bin/codesign").args(["--verify", "--deep", "--strict"]).arg(app).stdin(std::process::Stdio::null()).output().context("codesign")?;
+    let mut verify = std::process::Command::new("/usr/bin/codesign");
+    verify.args(["--verify", "--deep", "--strict"]);
+    let team = signing_team(installed);
+    if let Some(team) = &team {
+        verify.arg("-R").arg(format!("=anchor apple generic and certificate leaf[subject.OU] = \"{team}\""));
+    }
+    let out = verify.arg(app).stdin(std::process::Stdio::null()).output().context("codesign")?;
     if !out.status.success() {
-        bail!("the downloaded Cosmo.app is not intact: {}", String::from_utf8_lossy(&out.stderr).trim());
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        match team {
+            Some(team) => bail!("the downloaded Cosmo.app is not intact or not signed by this app's developer ({team}): {why}"),
+            None => bail!("the downloaded Cosmo.app is not intact: {why}"),
+        }
     }
     Ok(())
 }
 
+/// The Developer ID team that signed `app` (`codesign -dv`'s
+/// `TeamIdentifier`); `None` for an unsigned or ad-hoc signed bundle.
+#[cfg(target_os = "macos")]
+fn signing_team(app: &Path) -> Option<String> {
+    let out = std::process::Command::new("/usr/bin/codesign").arg("-dv").arg(app).stdin(std::process::Stdio::null()).output().ok()?;
+    // `codesign -d` reports on standard error.
+    team_identifier(&String::from_utf8_lossy(&out.stderr))
+}
+
+/// `TeamIdentifier=…` from `codesign -dv` output (`not set` for ad-hoc).
+#[cfg(any(target_os = "macos", test))]
+fn team_identifier(text: &str) -> Option<String> {
+    let team = text.lines().find_map(|l| l.trim().strip_prefix("TeamIdentifier="))?.trim();
+    (!team.is_empty() && team.chars().all(|c| c.is_ascii_alphanumeric())).then(|| team.to_string())
+}
+
 #[cfg(not(target_os = "macos"))]
-fn check_bundle(_: &Path) -> Result<()> {
+fn check_bundle(_: &Path, _: &Path) -> Result<()> {
     Ok(())
 }
 
@@ -730,7 +784,7 @@ pub fn stage(fetch: &dyn Fetch, offer: &Offer, install: &Install, target: &str, 
                 if let Some(p) = missing(&u) {
                     bail!("the download has no {}", p.display());
                 }
-                check_bundle(&u)?;
+                check_bundle(&u, root)?;
                 Ok(u)
             });
             let unpacked = match checked {
@@ -1180,11 +1234,31 @@ mod tests {
         assert_eq!(detect_install(&s("C:/src/target/debug/cosmo-desktop.exe", None, false, false), "windows"), Install::Manual);
         assert_eq!(detect_install(&s("/Applications/Cosmo.app/Contents/MacOS/cosmo-desktop", None, false, false), "macos"), Install::MacBundle { app: PathBuf::from("/Applications/Cosmo.app") });
         assert_eq!(detect_install(&s("/tmp/.mount_x/usr/bin/cosmo-desktop", Some("/home/u/Cosmo.AppImage"), false, false), "linux"), Install::AppImage { file: PathBuf::from("/home/u/Cosmo.AppImage") });
+        // `$APPIMAGE` counts only for a program inside `$APPDIR`.
+        let dir = std::env::temp_dir().join(format!("cosmo-update-appimage-{}", std::process::id()));
+        let (mount, file) = (dir.join("mount"), dir.join("Cosmo.AppImage"));
+        std::fs::create_dir_all(mount.join("usr/bin")).unwrap();
+        std::fs::write(&file, "x").unwrap();
+        let (mount, file) = (mount.canonicalize().unwrap(), file.canonicalize().unwrap());
+        let inside = mount.join("usr/bin/cosmo-desktop");
+        assert_eq!(appimage_of(&inside, Some(mount.clone()), Some(file.clone())), Some(file.clone()));
+        assert_eq!(appimage_of(Path::new("/usr/bin/cosmo-desktop"), Some(mount.clone()), Some(file.clone())), None, "inherited by another program");
+        assert_eq!(appimage_of(&inside, None, Some(file.clone())), None, "no AppImage runtime");
+        assert_eq!(appimage_of(&inside, Some(mount.clone()), Some(dir.join("gone"))), None);
+        let _ = std::fs::remove_dir_all(&dir);
         assert_eq!(detect_install(&s("/usr/bin/cosmo-desktop", None, false, false), "linux"), Install::Manual);
         assert!(matches!(detect_install(&s("/home/u/.local/cosmo/cosmo-desktop", None, false, true), "linux"), Install::Folder { .. }));
         // Opened from the disk image or a translocated copy: nothing to replace.
         assert_eq!(detect_install(&s("/Volumes/Cosmo/Cosmo.app/Contents/MacOS/cosmo-desktop", None, false, false), "macos"), Install::Manual);
         assert_eq!(detect_install(&s("/private/var/folders/x/T/AppTranslocation/ABC/d/Cosmo.app/Contents/MacOS/cosmo-desktop", None, false, false), "macos"), Install::Manual);
+    }
+
+    #[test]
+    fn the_signing_team_is_read_from_codesign() {
+        let signed = "Executable=/Applications/Cosmo.app/Contents/MacOS/cosmo-desktop\nIdentifier=ai.cosmo\nTeamIdentifier=AB12CD34EF\nSealed Resources version=2\n";
+        assert_eq!(team_identifier(signed).as_deref(), Some("AB12CD34EF"));
+        assert_eq!(team_identifier("Signature=adhoc\nTeamIdentifier=not set\n"), None);
+        assert_eq!(team_identifier("x: code object is not signed at all\n"), None);
     }
 
     #[test]
@@ -1447,7 +1521,7 @@ mod tests {
     fn leftovers_beside_an_install_are_removed() {
         let root = scratch("leftovers");
         let install = root.join("cosmo");
-        for suffix in ["", ".new", ".old", ".download"] {
+        for suffix in ["", ".new", ".old", ".download", ".part"] {
             std::fs::create_dir_all(beside(&install, suffix)).unwrap();
         }
         clean_beside(&install, true);

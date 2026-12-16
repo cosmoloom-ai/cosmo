@@ -11,6 +11,7 @@ use crate::git::{self, FileChange};
 use crate::process;
 use anyhow::{Result, anyhow, bail};
 use std::path::{Component, Path};
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 /// Longest a local write may take (repository hooks included).
@@ -23,11 +24,13 @@ pub(crate) struct GitCmd<'a> {
     limit: Duration,
     /// Report only git's telling line instead of (clipped) full output.
     brief: bool,
+    /// Stop git (and what it started) as soon as this is set.
+    cancel: Option<&'a AtomicBool>,
 }
 
 impl<'a> GitCmd<'a> {
     pub(crate) fn new(dir: &'a Path, limit: Duration) -> Self {
-        GitCmd { dir, limit, brief: false }
+        GitCmd { dir, limit, brief: false, cancel: None }
     }
 
     pub(crate) fn brief(mut self) -> Self {
@@ -35,10 +38,20 @@ impl<'a> GitCmd<'a> {
         self
     }
 
+    /// End the command early once `flag` is set (a job's Cancel).
+    pub(crate) fn cancel_on(mut self, flag: &'a AtomicBool) -> Self {
+        self.cancel = Some(flag);
+        self
+    }
+
     pub(crate) fn run(&self, args: &[&str]) -> Result<String> {
         const QUIET: &[(&str, &str)] = &[("GIT_TERMINAL_PROMPT", "0"), ("GIT_MERGE_AUTOEDIT", "no"), ("GIT_EDITOR", "true"), ("GIT_SEQUENCE_EDITOR", "true")];
         let argv: Vec<&str> = ["-c", "core.quotepath=false"].into_iter().chain(args.iter().copied()).collect();
-        process::run_limited("git", &argv, self.dir, QUIET, self.limit).map_err(|e| {
+        let ran = match self.cancel {
+            Some(flag) => process::run_cancellable("git", &argv, self.dir, QUIET, self.limit, flag),
+            None => process::run_limited("git", &argv, self.dir, QUIET, self.limit),
+        };
+        ran.map_err(|e| {
             let text = e.to_string();
             anyhow!("{}", if self.brief { telling_line(&text) } else { crate::session::clip(text.trim(), 2000) })
         })
@@ -160,10 +173,17 @@ pub fn unstage_all(cwd: &Path) -> Result<()> {
 
 /// Drop a file's working-tree changes: a tracked file returns to its staged
 /// or committed content, an untracked one is removed. The index is untouched.
+/// An untracked repository of its own (a folder with a `.git`) is refused,
+/// and one deeper inside an untracked folder is kept: deleting it would
+/// take its whole history, which no discard should do.
 pub fn discard(cwd: &Path, path: &str) -> Result<()> {
     let path = safe_rel(path)?;
     let tracked = !read(cwd, &["--literal-pathspecs", "ls-files", "--", path]).trim().is_empty();
-    let verb: &[&str] = if tracked { &["restore", "--worktree"] } else { &["clean", "-ffdx"] };
+    if !tracked && cwd.join(path).join(".git").symlink_metadata().is_ok() {
+        bail!("{path} is a separate Git repository; delete it yourself if you mean to");
+    }
+    // A single `-f`: git skips nested repositories unless forced twice.
+    let verb: &[&str] = if tracked { &["restore", "--worktree"] } else { &["clean", "-fdx"] };
     on_paths(cwd, verb, &[path.to_string()])
 }
 
@@ -630,6 +650,14 @@ mod tests {
         discard(&root, "a.txt").unwrap();
         assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap().replace("\r\n", "\n"), "staged\n");
         assert!(discard(&root, "../outside").is_err());
+        // A nested repository is never deleted with its history.
+        let nested = root.join("vendor").join("lib");
+        std::fs::create_dir_all(&nested).unwrap();
+        git_ok(&nested, &["init", "-q"]);
+        std::fs::write(root.join("vendor").join("x.txt"), "x\n").unwrap();
+        assert!(discard(&root, "vendor/lib/").is_err());
+        discard(&root, "vendor/").unwrap();
+        assert!(nested.join(".git").exists() && !root.join("vendor").join("x.txt").exists());
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -26,6 +26,12 @@ fn git(dir: &Path, args: &[&str]) -> Result<String> {
     crate::process::run("git", args, dir)
 }
 
+/// Git that talks to a remote: no prompts, the network time limit, and
+/// stopped at once by the job's Cancel.
+fn net<'a>(dir: &'a Path, cancel: &'a AtomicBool) -> crate::git_ops::GitCmd<'a> {
+    crate::git_ops::GitCmd::new(dir, crate::source_control::NET_LIMIT).brief().cancel_on(cancel)
+}
+
 // ---- names ----------------------------------------------------------------------
 
 fn creatures() -> Vec<&'static str> {
@@ -214,13 +220,13 @@ pub fn search_refs(root: &Path, query: &str) -> Vec<RefChoice> {
 
 /// Fetch a remote branch start point (`origin/feature` → `git fetch origin
 /// feature`) so the worktree starts from its current tip. Others are left.
-pub fn fetch_start(root: &Path, from: &str) -> Result<()> {
+pub fn fetch_start(root: &Path, from: &str, cancel: &AtomicBool) -> Result<()> {
     let remotes: Vec<String> = git(root, &["remote"]).unwrap_or_default().lines().map(str::to_string).collect();
     if let Some((remote, branch)) = from.split_once('/')
         && remotes.iter().any(|r| r == remote)
         && git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{from}")]).is_err()
     {
-        git(root, &["fetch", "--quiet", remote, branch]).map_err(|e| anyhow!("git fetch {remote} {branch} failed: {e}"))?;
+        net(root, cancel).run(&["fetch", "--quiet", "--end-of-options", remote, branch]).map_err(|e| anyhow!("git fetch {remote} {branch} failed: {e}"))?;
     }
     Ok(())
 }
@@ -306,23 +312,38 @@ struct PrHead {
 /// Fetch pull request `n` and give its local branch: the head branch for a
 /// pull request from this repository (tracking it), `pr-<n>` for one from a
 /// fork. Returns (branch, title). Blocking (gh + git).
-pub fn fetch_pr(root: &Path, n: u64) -> Result<(String, String)> {
+pub fn fetch_pr(root: &Path, n: u64, cancel: &AtomicBool) -> Result<(String, String)> {
     let num = n.to_string();
-    let out = crate::process::run("gh", &["pr", "view", &num, "--json", "number,title,headRefName,isCrossRepository"], root).map_err(|e| anyhow!("gh pr view {n}: {e}"))?;
+    let out = crate::gh::gh(root, &["pr", "view", &num, "--json", "number,title,headRefName,isCrossRepository"]).map_err(|e| anyhow!("gh pr view {n}: {e}"))?;
     let pr: PrHead = serde_json::from_str(&out).map_err(|e| anyhow!("unexpected gh output: {e}"))?;
     if pr.number != n || pr.head_ref_name.is_empty() {
         bail!("pull request #{n} not found");
     }
     let branch = if pr.is_cross_repository { format!("pr-{n}") } else { pr.head_ref_name.clone() };
-    let exists = git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok();
-    if !exists {
-        if pr.is_cross_repository {
-            git(root, &["fetch", "--quiet", "origin", &format!("pull/{n}/head:{branch}")])?;
-        } else {
-            git(root, &["fetch", "--quiet", "origin", &format!("{0}:{0}", pr.head_ref_name)])?;
-            let _ = git(root, &["fetch", "--quiet", "origin", &pr.head_ref_name]);
+    let local = git(root, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).ok().map(|o| o.trim().to_string());
+    match local {
+        None if pr.is_cross_repository => {
+            net(root, cancel).run(&["fetch", "--quiet", "origin", &format!("pull/{n}/head:{branch}")])?;
+        }
+        None => {
+            net(root, cancel).run(&["fetch", "--quiet", "--end-of-options", "origin", &format!("{0}:{0}", pr.head_ref_name)])?;
+            let _ = net(root, cancel).run(&["fetch", "--quiet", "--end-of-options", "origin", &pr.head_ref_name]);
             let _ = git(root, &["branch", &format!("--set-upstream-to=origin/{}", pr.head_ref_name), &branch]);
         }
+        // A `pr-<n>` from an earlier checkout: brought up to the pull
+        // request's head, unless a worktree has it (its work is left alone).
+        Some(old) if pr.is_cross_repository && crate::worktrees::find_branch(root, &branch).is_none() => {
+            net(root, cancel).run(&["fetch", "--quiet", "origin", &format!("pull/{n}/head")])?;
+            let head = git(root, &["rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}"])?.trim().to_string();
+            if head != old {
+                if git(root, &["merge-base", "--is-ancestor", &old, &head]).is_err() {
+                    bail!("the local branch {branch} has commits that are not on pull request #{n} (local work, or the pull request was force-pushed); rename or delete {branch} to check out the pull request as it is now");
+                }
+                let message = format!("cosmo: {branch} to pull request #{n}'s head");
+                git(root, &["update-ref", "-m", &message, &format!("refs/heads/{branch}"), &head, &old])?;
+            }
+        }
+        Some(_) => {}
     }
     Ok((branch, pr.title))
 }
@@ -345,10 +366,7 @@ pub struct CardPr {
 /// Open pull requests of the repository by head branch, one `gh` call.
 /// Blocking; empty without `gh` or a GitHub remote.
 pub fn card_prs(root: &Path) -> HashMap<String, CardPr> {
-    if !crate::gh::available() {
-        return HashMap::new();
-    }
-    let Ok(out) = crate::process::run("gh", &["pr", "list", "--state", "open", "--limit", "100", "--json", "number,url,headRefName,statusCheckRollup,isDraft,reviewDecision"], root) else { return HashMap::new() };
+    let Ok(out) = crate::gh::gh(root, &["pr", "list", "--state", "open", "--limit", "100", "--json", "number,url,headRefName,statusCheckRollup,isDraft,reviewDecision"]) else { return HashMap::new() };
     parse_card_prs(&out)
 }
 
@@ -450,7 +468,9 @@ fn set(id: u64, f: impl FnOnce(&mut Job)) {
 }
 
 /// Start creating in the background; returns the job id.
-pub fn start(req: CreateRequest) -> u64 {
+pub fn start(mut req: CreateRequest) -> u64 {
+    // The app opens `req.cfg.tabs` once the job is done.
+    crate::worktree_setup::drop_untrusted_tab_commands(&mut req.cfg, &req.root);
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let cancel = Arc::new(AtomicBool::new(false));
     if let Ok(mut r) = registry().lock() {
@@ -475,8 +495,8 @@ pub fn start(req: CreateRequest) -> u64 {
     id
 }
 
-/// Cancel a running job: it stops after the current step and removes what
-/// it made.
+/// Cancel a running job: a fetch stops at once, any other step finishes
+/// first; then the job removes what it made.
 pub fn cancel(id: u64) {
     if let Ok(r) = registry().lock()
         && let Some(c) = r.cancels.get(&id)
@@ -523,7 +543,7 @@ fn run(id: u64, req: &CreateRequest, cancel: &AtomicBool) -> Result<PathBuf> {
     let mut pr_title = None;
     let branch = if let Some(n) = req.pr {
         step("fetch");
-        let (b, title) = fetch_pr(root, n)?;
+        let (b, title) = fetch_pr(root, n, cancel)?;
         pr_title = Some(title);
         b
     } else {
@@ -542,34 +562,34 @@ fn run(id: u64, req: &CreateRequest, cancel: &AtomicBool) -> Result<PathBuf> {
     }
     if req.pr.is_none() && !req.from.is_empty() {
         step("fetch");
-        fetch_start(root, &req.from)?;
+        fetch_start(root, &req.from, cancel)?;
     }
     if stop() {
         bail!("cancelled");
     }
     step("checkout");
     let existed = crate::git::branches(root).contains(&branch);
-    let reused = crate::worktrees::find_branch(root, &branch);
-    let created = reused.is_none();
-    let path = match reused {
-        Some(w) => w.path,
+    let (path, created) = match crate::worktrees::find_branch(root, &branch) {
+        Some(w) => (w.path, false),
         None => {
-            let path = crate::worktrees::path_for(&req.base, root, &branch);
+            let path = crate::worktrees::free_path_for(&req.base, root, &branch);
             if let Some(parent) = path.parent() {
                 std::fs::create_dir_all(parent)?;
             }
-            crate::git::create_worktree(root, &path, &branch, (req.pr.is_none() && !req.from.is_empty()).then_some(req.from.as_str()))?;
-            path
+            let made = crate::git::create_worktree(root, &path, &branch, (req.pr.is_none() && !req.from.is_empty()).then_some(req.from.as_str()))?;
+            (path, made)
         }
     };
     set(id, |j| j.path = Some(path.clone()));
     if stop() {
-        // Take back what this job made.
-        let p = path.to_string_lossy().to_string();
-        let _ = git(root, &["worktree", "remove", "--force", &p]);
-        let _ = git(root, &["worktree", "prune"]);
-        if !existed {
-            let _ = git(root, &["branch", "-D", &branch]);
+        // Take back what this job made; a worktree it found is the user's.
+        if created {
+            let p = path.to_string_lossy().to_string();
+            let _ = git(root, &["worktree", "remove", "--force", &p]);
+            let _ = git(root, &["worktree", "prune"]);
+            if !existed {
+                let _ = git(root, &["branch", "-D", &branch]);
+            }
         }
         bail!("cancelled");
     }

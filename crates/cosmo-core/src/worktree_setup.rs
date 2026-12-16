@@ -189,6 +189,18 @@ pub fn merge_repo_files(cfg: &mut WorktreeConfig, root: &Path) {
     include.into_iter().for_each(|i| push_new(&mut cfg.include, i));
 }
 
+/// Tab commands come with the repository (`defaultTabs` in `cosmo.yaml` or
+/// `.cosmo/worktree.json`), so, like its setup scripts, they only run once
+/// the user trusted the workspace at `root`; until then the tabs open as
+/// plain terminals.
+pub fn drop_untrusted_tab_commands(cfg: &mut WorktreeConfig, root: &Path) {
+    if cfg.tabs.iter().all(|t| t.command.is_empty()) || crate::config::workspace_trust::is_trusted(root) {
+        return;
+    }
+    crate::store::log_warn(&format!("skipping defaultTabs commands in {}: the workspace is not trusted", root.display()));
+    cfg.tabs.iter_mut().for_each(|t| t.command.clear());
+}
+
 /// Environment for setup and archive scripts: Cosmo's names and the
 /// aliases other worktree tools' scripts expect.
 pub fn setup_env(root: &Path, worktree: &Path) -> Vec<(String, String)> {
@@ -321,7 +333,14 @@ fn copy_entry(src: &Path, dst: &Path) -> std::io::Result<()> {
 pub fn copy_includes(root: &Path, worktree: &Path, include: &[String], must_be_ignored: impl Fn(&str) -> bool) -> (Vec<String>, Vec<String>) {
     let mut budget = Budget { entries: BUDGET_ENTRIES, bytes: BUDGET_BYTES };
     let (mut copied, mut warnings) = (Vec::new(), Vec::new());
-    for rel in include {
+    for entry in include {
+        // `.cosmo/worktree.json` comes with the repository: an entry such as
+        // `../../.ssh` must not reach outside either checkout.
+        let Some(rel) = normalize_rel(entry) else {
+            warnings.push(format!("{entry} not copied: not a path inside the repository"));
+            continue;
+        };
+        let rel = &rel;
         let (src, dst) = (root.join(rel), worktree.join(rel));
         if !src.exists() || occupied(&dst) || (must_be_ignored(rel) && !git_ignores(root, rel)) {
             continue;
@@ -508,6 +527,11 @@ mod tests {
         assert!(wt.join(".vscode/settings.json").is_file());
         let (copied, _) = copy_includes(&root, &wt, &["tracked/a.txt".into()], |_| false);
         assert_eq!(copied, vec!["tracked/a.txt".to_string()], "worktree.json entries need not be ignored");
+        std::fs::create_dir_all(base.join("secret")).unwrap();
+        std::fs::write(base.join("secret").join("key"), "k").unwrap();
+        let (copied, warnings) = copy_includes(&root, &wt.join("deeper"), &["../secret/key".into(), "/etc/hosts".into(), ".git/config".into()], |_| false);
+        assert!(copied.is_empty() && warnings.len() == 3, "{warnings:?}");
+        assert!(!wt.join("secret").exists() && !wt.join("deeper").exists(), "nothing reaches outside the checkouts");
         // Removing the worktree's link leaves the main checkout's folder.
         #[cfg(windows)]
         let _ = junction::delete(wt.join("node_modules")).and_then(|_| std::fs::remove_dir(wt.join("node_modules")));
@@ -515,6 +539,23 @@ mod tests {
         let _ = std::fs::remove_file(wt.join("node_modules"));
         assert!(root.join("node_modules/pkg/index.js").is_file());
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn tab_commands_wait_for_trust() {
+        let _turn = crate::config::workspace_trust::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let root = scratch("cosmo-wt-tabs");
+        let tabs = vec![DefaultTab { title: "Server".into(), command: "npm run dev".into(), color: None }];
+        let mut cfg = WorktreeConfig { tabs: tabs.clone(), ..Default::default() };
+        drop_untrusted_tab_commands(&mut cfg, &root);
+        assert_eq!(cfg.tabs[0].title, "Server", "the tab still opens");
+        assert!(cfg.tabs[0].command.is_empty(), "but runs nothing");
+        crate::config::workspace_trust::set_trusted(&root, true).unwrap();
+        let mut cfg = WorktreeConfig { tabs: tabs.clone(), ..Default::default() };
+        drop_untrusted_tab_commands(&mut cfg, &root);
+        assert_eq!(cfg.tabs, tabs);
+        crate::config::workspace_trust::set_trusted(&root, false).unwrap();
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

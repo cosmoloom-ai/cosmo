@@ -477,7 +477,7 @@ fn api_base(conn: &Connection, default: &str) -> String {
 pub fn gitlab_verify(http: &dyn Http, conn: &Connection, token: &str) -> Result<String> {
     if conn.auth == Auth::Cli {
         let host = super::host_of(&api_base(conn, "https://gitlab.com"));
-        let v: Value = json(&glab(&std::env::temp_dir(), &host, "GET", "user", &[])?)?;
+        let v: Value = json(&glab(&std::env::temp_dir(), &host, "GET", "user", &[], None)?)?;
         return Ok(s(&v, "/username"));
     }
     let base = api_base(conn, "https://gitlab.com");
@@ -524,8 +524,9 @@ pub fn gitea_api(base: &str) -> String {
 
 // ---- the client -------------------------------------------------------------------------
 
-/// `glab api` (GitLab is read through `glab`), never prompting.
-fn glab(cwd: &Path, host: &str, method: &str, path: &str, fields: &[(&str, &str)]) -> Result<String> {
+/// `glab api` (GitLab is read through `glab`), never prompting; with
+/// `tail`, only the answer's last `tail` bytes are kept.
+fn glab(cwd: &Path, host: &str, method: &str, path: &str, fields: &[(&str, &str)], tail: Option<usize>) -> Result<String> {
     if crate::process::which("glab").is_none() {
         return Err(Error::Tool(crate::i18n::t("integrations.glab_missing")));
     }
@@ -535,7 +536,12 @@ fn glab(cwd: &Path, host: &str, method: &str, path: &str, fields: &[(&str, &str)
         args.push(format!("{k}={v}"));
     }
     let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    crate::process::run_limited("glab", &refs, cwd, &[("GLAB_NO_PROMPT", "1"), ("NO_COLOR", "1"), ("GLAB_CHECK_UPDATE", "false")], super::LIMIT).map_err(|e| match e {
+    let env = [("GLAB_NO_PROMPT", "1"), ("NO_COLOR", "1"), ("GLAB_CHECK_UPDATE", "false")];
+    let ran = match tail {
+        Some(keep) => crate::process::run_limited_tail("glab", &refs, cwd, &env, super::LIMIT, keep),
+        None => crate::process::run_limited("glab", &refs, cwd, &env, super::LIMIT),
+    };
+    ran.map_err(|e| match e {
         crate::process::RunError::TimedOut => Error::Network("timed out".into()),
         crate::process::RunError::NotStarted(m) => Error::Tool(m),
         crate::process::RunError::Failed { stderr, .. } => {
@@ -633,11 +639,16 @@ impl<'a> Client<'a> {
 
     /// Call a path under the repository's API base.
     fn call(&self, method: &'static str, path: &str, body: Option<Value>) -> Result<String> {
+        self.call_tail(method, path, body, None)
+    }
+
+    /// [`Self::call`], keeping only the answer's last `tail` bytes when given.
+    fn call_tail(&self, method: &'static str, path: &str, body: Option<Value>, tail: Option<usize>) -> Result<String> {
         if let Access::Glab(cwd) = &self.access {
             let full = format!("projects/{}{path}", encode(&self.repo.path));
             let fields: Vec<(String, String)> = body.as_ref().and_then(|b| b.as_object()).map(|o| o.iter().map(|(k, v)| (k.clone(), v.as_str().map(str::to_string).unwrap_or_else(|| v.to_string()))).collect()).unwrap_or_default();
             let refs: Vec<(&str, &str)> = fields.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-            return glab(cwd, &self.repo.host, method, &full, &refs);
+            return glab(cwd, &self.repo.host, method, &full, &refs, tail);
         }
         let mut url = format!("{}{path}", self.base());
         if self.repo.forge == Forge::AzureDevOps {
@@ -651,6 +662,7 @@ impl<'a> Client<'a> {
         if let Access::Header(k, v) = &self.access {
             req = req.header(k, v);
         }
+        req.tail = tail;
         send(self.http, &req)
     }
 
@@ -734,9 +746,10 @@ impl<'a> Client<'a> {
         Ok(gitlab_jobs(&jobs, &bridges))
     }
 
-    /// A job's log (its last 400 lines).
+    /// A job's log (its last 400 lines). Only the log's end is read: a
+    /// long one is bigger than any JSON answer may be.
     pub fn job_trace(&self, job: u64) -> Result<String> {
-        let text = self.call("GET", &format!("/jobs/{job}/trace"), None)?;
+        let text = self.call_tail("GET", &format!("/jobs/{job}/trace"), None, Some(512 * 1024))?;
         let lines: Vec<&str> = text.lines().collect();
         Ok(lines[lines.len().saturating_sub(400)..].join("\n"))
     }

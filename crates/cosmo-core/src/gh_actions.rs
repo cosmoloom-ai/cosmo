@@ -414,13 +414,23 @@ pub fn job_id(url: &str) -> Option<u64> {
     None
 }
 
+/// How much of a job's log is read: its end, enough for the lines shown.
+/// A log can run to hundreds of megabytes; only this much is ever held.
+const LOG_TAIL_BYTES: usize = 512 * 1024;
+
 /// The last lines of a job's log: its failed steps when it failed,
 /// otherwise the whole log's tail.
 pub fn job_log(cwd: &Path, job: u64) -> Result<String> {
     let id = job.to_string();
-    let log = match gh(cwd, &["run", "view", "--job", &id, "--log-failed"]) {
+    let tail = |args: &[&str]| {
+        if !crate::gh::available() {
+            return Err(GhError::Missing);
+        }
+        process::run_limited_tail("gh", args, cwd, ENV, LIMIT, LOG_TAIL_BYTES).map_err(classify)
+    };
+    let log = match tail(&["run", "view", "--job", &id, "--log-failed"]) {
         Ok(l) if !l.trim().is_empty() => l,
-        _ => gh(cwd, &["run", "view", "--job", &id, "--log"])?,
+        _ => tail(&["run", "view", "--job", &id, "--log"])?,
     };
     let lines: Vec<&str> = log.lines().collect();
     Ok(lines[lines.len().saturating_sub(200)..].join("\n"))

@@ -241,27 +241,41 @@ fn repository_places(folder: &Path) -> Vec<PathBuf> {
 }
 
 /// `.git` file → `gitdir:` → `commondir` → the folder holding that `.git`.
+///
+/// Anyone can write a `.git` file naming some other repository, so the
+/// main repository only counts when the link is real both ways, as `git
+/// worktree add` leaves it: the gitdir lies in `<main>/.git/worktrees/`
+/// and its own `gitdir` file points back at this `.git`. Otherwise a
+/// folder could borrow a trusted repository's trust.
 fn main_repository(dot_git: &Path) -> Option<PathBuf> {
-    if !dot_git.is_file() {
+    if !dot_git.symlink_metadata().ok()?.is_file() {
         return None;
     }
     let pointer = std::fs::read_to_string(dot_git).ok()?;
-    let gitdir = dot_git.parent()?.join(pointer.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim());
-    let common = real_path(&gitdir.join(std::fs::read_to_string(gitdir.join("commondir")).ok()?.trim()));
-    (common.file_name()? == ".git").then(|| common.parent().map(Path::to_path_buf)).flatten()
+    let named = pointer.lines().find_map(|l| l.strip_prefix("gitdir:"))?.trim();
+    let gitdir = std::fs::canonicalize(dot_git.parent()?.join(named)).ok()?;
+    let common = std::fs::canonicalize(gitdir.join(std::fs::read_to_string(gitdir.join("commondir")).ok()?.trim())).ok()?;
+    if common.file_name()? != ".git" || !gitdir.starts_with(common.join("worktrees")) {
+        return None;
+    }
+    // Git writes the back-pointer absolute, or relative to the gitdir
+    // (`worktree.useRelativePaths`); `join` handles both.
+    let back = std::fs::read_to_string(gitdir.join("gitdir")).ok()?;
+    let back = std::fs::canonicalize(gitdir.join(back.trim())).ok()?;
+    (back == std::fs::canonicalize(dot_git).ok()?).then(|| common.parent().map(plain)).flatten()
 }
 
 // ---- careful file access -----------------------------------------------------
 
 /// Where a settings file really is.
-enum Located {
+pub(crate) enum Located {
     /// An existing regular file (a symlink's target).
     At(PathBuf),
     Absent,
     Broken,
 }
 
-fn locate(path: &Path) -> Located {
+pub(crate) fn locate(path: &Path) -> Located {
     let link = match std::fs::symlink_metadata(path) {
         Ok(m) => m.file_type().is_symlink(),
         Err(e) if e.kind() == ErrorKind::NotFound => return Located::Absent,
@@ -324,7 +338,7 @@ pub fn backup_path(file: &Path) -> PathBuf {
 
 /// Keep a copy of `file` unless one exists. Owner-only on Unix (configs may
 /// hold credentials).
-fn keep_original(file: &Path) -> std::io::Result<()> {
+pub(crate) fn keep_original(file: &Path) -> std::io::Result<()> {
     use std::io::Write;
     let copy = backup_path(file);
     if copy.exists() {
@@ -363,7 +377,7 @@ fn set_file_mode(_: &std::fs::File, _: u32) -> std::io::Result<()> {
 /// Atomically put `bytes` at `target` (temp file beside it, renamed over
 /// it). With `unchanged_from`, only if the target still holds exactly
 /// those bytes: `Ok(false)` when it does not. A new file gets `mode`.
-fn swap_in(target: &Path, bytes: &[u8], unchanged_from: Option<&[u8]>, mode: u32) -> std::io::Result<bool> {
+pub(crate) fn swap_in(target: &Path, bytes: &[u8], unchanged_from: Option<&[u8]>, mode: u32) -> std::io::Result<bool> {
     use std::io::Write;
     let stem = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let temp = target.with_file_name(format!(".{stem}.{}.cosmo-tmp", crate::session::new_uuid()));
@@ -805,6 +819,40 @@ mod tests {
         std::fs::create_dir_all(wt).unwrap();
         std::fs::write(wt.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
         std::fs::write(gitdir.join("commondir"), "../..\n").unwrap();
+        std::fs::write(gitdir.join("gitdir"), format!("{}\n", wt.join(".git").display())).unwrap();
+    }
+
+    #[test]
+    fn a_fake_git_file_does_not_borrow_a_repositorys_trust() {
+        let (root, _env) = sandbox("cosmo-trust-fake-wt");
+        let repo = project(&root);
+        let wt = root.join("work").join("wt");
+        link_worktree(&repo, &wt);
+        let main = Some(real_path(&repo));
+        assert_eq!(main_repository(&wt.join(".git")), main, "a real worktree");
+
+        // Another folder naming the same worktree folder: the back-pointer
+        // names `wt`, not it.
+        let fake = root.join("download");
+        std::fs::create_dir_all(&fake).unwrap();
+        let gitdir = repo.join(".git").join("worktrees").join("wt");
+        std::fs::write(fake.join(".git"), format!("gitdir: {}\n", gitdir.display())).unwrap();
+        assert_eq!(main_repository(&fake.join(".git")), None);
+        assert_eq!(repository_places(&fake), vec![fake.clone()]);
+
+        // A gitdir of its own whose `commondir` leads to the repository:
+        // not inside the repository's `worktrees`.
+        let own = fake.join("gd");
+        std::fs::create_dir_all(&own).unwrap();
+        std::fs::write(own.join("commondir"), format!("{}\n", repo.join(".git").display())).unwrap();
+        std::fs::write(own.join("gitdir"), format!("{}\n", fake.join(".git").display())).unwrap();
+        std::fs::write(fake.join(".git"), "gitdir: gd\n").unwrap();
+        assert_eq!(main_repository(&fake.join(".git")), None);
+
+        // A relative back-pointer (`worktree.useRelativePaths`) still counts.
+        std::fs::write(gitdir.join("gitdir"), "../../../../wt/.git\n").unwrap();
+        assert_eq!(main_repository(&wt.join(".git")), main);
+        std::fs::remove_dir_all(root).ok();
     }
 
     #[test]

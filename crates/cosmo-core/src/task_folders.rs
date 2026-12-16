@@ -101,8 +101,15 @@ impl TaskFolder {
     }
 }
 
+/// Git with no prompts and a time limit (hooks included), so a stuck
+/// command cannot hold a task folder's operation forever.
 fn git_run(dir: &Path, args: &[&str]) -> Result<String> {
-    crate::process::run("git", args, dir)
+    crate::git_ops::GitCmd::new(dir, crate::git_ops::LOCAL_LIMIT).run(args)
+}
+
+/// [`git_run`] for a command that talks to a remote (push).
+fn git_net(dir: &Path, args: &[&str]) -> Result<String> {
+    crate::git_ops::GitCmd::new(dir, crate::source_control::NET_LIMIT).run(args)
 }
 
 fn has_git_marker(dir: &Path) -> bool {
@@ -122,6 +129,11 @@ fn skip_dir(name: &str, depth: usize) -> bool {
 /// Nested-repo scan finds them (a repository's own subfolders are
 /// not searched further).
 pub fn scan_members(project: &Path) -> Vec<Member> {
+    scan(project, MAX_REPOS)
+}
+
+/// [`scan_members`], stopping once `limit` repositories are found.
+fn scan(project: &Path, limit: usize) -> Vec<Member> {
     let mut out = Vec::new();
     let mut queue: std::collections::VecDeque<(PathBuf, usize, String)> = [(project.to_path_buf(), 0usize, String::new())].into();
     while let Some((dir, depth, rel)) = queue.pop_front() {
@@ -139,7 +151,7 @@ pub fn scan_members(project: &Path) -> Vec<Member> {
             let id = if rel.is_empty() { name.clone() } else { format!("{rel}/{name}") };
             if has_git_marker(&path) {
                 out.push(Member { id, name: name.clone(), kind: MemberKind::Git, source: path });
-                if out.len() >= MAX_REPOS {
+                if out.len() >= limit {
                     return out;
                 }
             } else if depth + 1 < MAX_DEPTH {
@@ -162,7 +174,9 @@ pub fn is_multi_repo(root: &Path) -> bool {
     {
         return *v;
     }
-    let v = root.is_dir() && !in_git_repo(root) && !root.join(MANIFEST).is_file() && !scan_members(root).is_empty();
+    // One repository settles it: the scan stops there instead of walking
+    // three levels of a large folder.
+    let v = root.is_dir() && !in_git_repo(root) && !root.join(MANIFEST).is_file() && !scan(root, 1).is_empty();
     if let Ok(mut m) = memo.lock() {
         m.insert(root.to_path_buf(), (Instant::now(), v));
     }
@@ -631,7 +645,7 @@ pub fn commit_member(m: &MemberCheckout, message: &str, stage_all: bool) -> Resu
 pub fn push_member(m: &MemberCheckout) -> Result<()> {
     let branch = git::current_branch(&m.checkout_path).filter(|b| b != "HEAD").ok_or_else(|| anyhow!("cannot push a detached HEAD"))?;
     if git_run(&m.checkout_path, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_ok() {
-        git_run(&m.checkout_path, &["push"])?;
+        git_net(&m.checkout_path, &["push"])?;
     } else {
         let remote = git_run(&m.checkout_path, &["config", &format!("branch.{branch}.pushRemote")])
             .or_else(|_| git_run(&m.checkout_path, &["config", "remote.pushDefault"]))
@@ -640,7 +654,7 @@ pub fn push_member(m: &MemberCheckout) -> Result<()> {
         if !safe_ref(&remote) {
             bail!("invalid remote");
         }
-        git_run(&m.checkout_path, &["push", "-u", "--end-of-options", &remote, &format!("HEAD:refs/heads/{branch}")])?;
+        git_net(&m.checkout_path, &["push", "-u", "--end-of-options", &remote, &format!("HEAD:refs/heads/{branch}")])?;
     }
     Ok(())
 }

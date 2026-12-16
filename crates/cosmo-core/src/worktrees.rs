@@ -62,6 +62,28 @@ pub fn path_for(base: &Path, repo_root: &Path, branch: &str) -> PathBuf {
     repo_dir(base, repo_root).join(if leaf.is_empty() { "worktree".into() } else { leaf })
 }
 
+/// [`path_for`], or `<leaf>-2`, `<leaf>-3`… while that folder holds
+/// something other than `branch`'s own worktree: `feat/a` and `feat-a`
+/// share a leaf, and so do `Feat` and `feat` on a disk that ignores case.
+/// [`git::create_worktree`] reuses any folder with a `.git` in it, so
+/// without this a new branch could land in another branch's worktree. An
+/// empty folder is free (git fills it). Blocking (one `git` call).
+pub fn free_path_for(base: &Path, repo_root: &Path, branch: &str) -> PathBuf {
+    let first = path_for(base, repo_root, branch);
+    let listed = list_fresh(repo_root);
+    let same_folder = |a: &Path, b: &Path| match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => git::same_path(a, b),
+    };
+    let usable = |p: &Path| {
+        p.symlink_metadata().is_err()
+            || std::fs::read_dir(p).is_ok_and(|mut d| d.next().is_none())
+            || listed.iter().any(|w| !w.prunable && w.branch.as_deref() == Some(branch) && same_folder(&w.path, p))
+    };
+    let leaf = first.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    (1..1000).map(|n| if n == 1 { first.clone() } else { first.with_file_name(format!("{leaf}-{n}")) }).find(|p| usable(p)).unwrap_or(first)
+}
+
 /// One worktree as git reports it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct WorktreeInfo {
@@ -301,7 +323,7 @@ pub fn create(
     if let Some(existing) = find_branch(root, branch) {
         return Ok(existing.path);
     }
-    let path = path_for(base, root, branch);
+    let path = free_path_for(base, root, branch);
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
@@ -684,6 +706,36 @@ mod tests {
         assert!(!wt.exists() && marker.exists(), "archive ran, then the folder went");
         assert_eq!(done.branch_kept.as_deref(), Some("cosmo/t-1"));
         assert!(git::branches(&root).contains(&"cosmo/t-1".to_string()));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// `feat/a` and `feat-a` map to one folder: the second branch gets a
+    /// folder of its own instead of reusing the first one's worktree.
+    #[test]
+    fn branches_sharing_a_folder_name_get_their_own() {
+        let base = std::env::temp_dir().join(crate::model::new_id("cosmo-wt-clash"));
+        let root = base.join("repo");
+        std::fs::create_dir_all(&root).unwrap();
+        git_ok(&root, &["init", "-q", "-b", "main"]);
+        git_ok(&root, &["config", "user.email", "t@example.com"]);
+        git_ok(&root, &["config", "user.name", "t"]);
+        std::fs::write(root.join("a.txt"), "a\n").unwrap();
+        git_ok(&root, &["add", "-A"]);
+        git_ok(&root, &["commit", "-qm", "init"]);
+        let wts = base.join("wts");
+        let cfg = WorktreeConfig::default();
+        let first = create(&root, &wts, "feat/a", None, &cfg, |_| {}).unwrap();
+        assert_eq!(first, path_for(&wts, &root, "feat/a"));
+        assert_eq!(free_path_for(&wts, &root, "feat/a"), first, "its own worktree is reused");
+        let second = create(&root, &wts, "feat-a", None, &cfg, |_| {}).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(second.file_name().unwrap(), "feat-a-2");
+        assert_eq!(git::head_branch(&second).as_deref(), Some("feat-a"));
+        assert_eq!(git::head_branch(&first).as_deref(), Some("feat/a"));
+        // An empty leftover folder is used as it is.
+        let leftover = path_for(&wts, &root, "feat/b");
+        std::fs::create_dir_all(&leftover).unwrap();
+        assert_eq!(free_path_for(&wts, &root, "feat/b"), leftover);
         let _ = std::fs::remove_dir_all(base);
     }
 

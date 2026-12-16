@@ -22,6 +22,16 @@ use std::time::Duration;
 const EVERY: i64 = 60 * 60;
 const RETRY: i64 = 30 * 60;
 
+/// Held while the files beside the install change: the start's clean-up
+/// (on its own thread, since `<install>.old` is a whole previous version),
+/// a download being staged, and the update going in as the app quits.
+/// None of them ever works on the others' half-done files.
+static BESIDE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+fn beside_turn() -> std::sync::MutexGuard<'static, ()> {
+    BESIDE.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Phase {
     Idle,
@@ -92,19 +102,35 @@ impl Updater {
         let applied = if live { up::take_applied(&dir, up::CURRENT) } else { None };
         let mut apply_failed = None;
         let ready = if live { up::ready(&dir, up::CURRENT) } else { None };
-        if live && ready.is_none() {
-            // Installed (or given up): what was downloaded for it goes.
-            up::forget_ready(&dir);
-            let _ = std::fs::remove_dir_all(up::updates_dir(&dir));
-        }
-        if live && let Some(root) = install.root() {
-            // The version an update replaced, and what an interrupted one
-            // left; a staged update that still waits stays.
-            up::clean_beside(root, ready.is_some());
-        }
-        if live && let Install::Folder { dir: root } | Install::WindowsInstaller { dir: root } = &install {
-            // Programs the update set aside while they still ran.
-            up::sweep_set_aside(root);
+        if live {
+            let (dir, keep_staged) = (dir.clone(), ready.is_some());
+            let root = install.root().map(std::path::Path::to_path_buf);
+            let set_aside = match &install {
+                Install::Folder { dir: root } | Install::WindowsInstaller { dir: root } => Some(root.clone()),
+                _ => None,
+            };
+            // Removing a whole previous version takes a while: not on the UI
+            // thread. Staging and applying wait their turn ([`BESIDE`]).
+            let spawned = std::thread::Builder::new().name("update-cleanup".into()).spawn(move || {
+                let _turn = beside_turn();
+                if !keep_staged {
+                    // Installed (or given up): what was downloaded for it goes.
+                    up::forget_ready(&dir);
+                    let _ = std::fs::remove_dir_all(up::updates_dir(&dir));
+                }
+                if let Some(root) = root {
+                    // The version an update replaced, and what an interrupted
+                    // one left; a staged update that still waits stays.
+                    up::clean_beside(&root, keep_staged);
+                }
+                if let Some(root) = set_aside {
+                    // Programs the update set aside while they still ran.
+                    up::sweep_set_aside(&root);
+                }
+            });
+            if let Err(e) = spawned {
+                cosmo_core::store::log_warn(&format!("update clean-up: {e}"));
+            }
         }
         if let Some(a) = applied {
             if a.ok {
@@ -272,6 +298,7 @@ impl Updater {
         cx.notify();
         let install = self.install.clone();
         let job = crate::ui::blocking(cx, move || {
+            let _turn = beside_turn();
             let dir = AppConfig::dir();
             let staged = up::stage(&up::Http, &offer, &install, &up::target_key(), &dir);
             if let Ok(Some(_)) = &staged {
@@ -388,9 +415,9 @@ pub fn on_quit(cx: &mut App) {
         return;
     }
     let Some(u) = get(cx) else { return };
-    let (ready, relaunch, install, auto) = {
+    let (ready, relaunch, install, auto, downloading) = {
         let u = u.read(cx);
-        (u.ready.clone(), u.relaunch, u.install.clone(), u.prefs(cx).mode == UpdateMode::Auto)
+        (u.ready.clone(), u.relaunch, u.install.clone(), u.prefs(cx).mode == UpdateMode::Auto, u.phase == Phase::Downloading)
     };
     let Some(ready) = ready else { return };
     if !relaunch && !auto {
@@ -399,12 +426,19 @@ pub fn on_quit(cx: &mut App) {
     STARTED.store(true, std::sync::atomic::Ordering::Relaxed);
     let exe = u.read(cx).exe.clone();
     let dir = AppConfig::dir();
-    let applied = up::apply(&ready, &dir);
-    match &applied {
-        Ok(()) => up::note_applied(&dir, &ready.version, None),
-        Err(e) => {
-            cosmo_core::store::log_warn(&format!("update to {}: {e:#}", ready.version));
-            up::note_applied(&dir, &ready.version, Some(&format!("{e:#}")));
+    if downloading {
+        // A newer version is being staged over the same `<install>.new`
+        // right now: putting the ready one in could take half of either.
+        // It stays staged (or the newer one replaces it) for the next quit.
+        cosmo_core::store::log_warn(&format!("update to {}: not put in place, a newer version was still downloading", ready.version));
+    } else {
+        let _turn = beside_turn();
+        match up::apply(&ready, &dir) {
+            Ok(()) => up::note_applied(&dir, &ready.version, None),
+            Err(e) => {
+                cosmo_core::store::log_warn(&format!("update to {}: {e:#}", ready.version));
+                up::note_applied(&dir, &ready.version, Some(&format!("{e:#}")));
+            }
         }
     }
     if relaunch && let Err(e) = up::relaunch(&up::relaunch_target(&install, &exe), &dir) {

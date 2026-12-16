@@ -12,8 +12,11 @@
 //!   and macOS these share a private ControlMaster connection; Windows'
 //!   OpenSSH has none, and interactive terminals never use one.
 //! - A port forward is `ssh -N -L 127.0.0.1:<local>:localhost:<remote>`,
-//!   a child of the app that stops with it. Ports below 1024 of the
-//!   machine are forwarded to a port above 20000 here.
+//!   a child of the app that stops with it, on a connection of its own.
+//!   Ports below 1024 of the machine are forwarded to a port above 20000
+//!   here.
+//! - Whatever the machine's login shell (fish, csh…), what runs there goes
+//!   through `/bin/sh` ([`remote_command`]).
 
 use super::machines::Machine;
 use std::path::{Path, PathBuf};
@@ -90,6 +93,41 @@ pub fn script(path: &str, command: Option<&str>) -> String {
     }
 }
 
+/// `s` as one word for any login shell, POSIX or not (sh, bash, zsh, fish,
+/// csh): single-quoted runs, with `'` and `\` written between them as
+/// `\'` and `\\`, which all of these read alike (fish would take a `\\`
+/// inside single quotes as one backslash).
+fn any_shell_word(s: &str) -> String {
+    if s.is_empty() {
+        return "''".into();
+    }
+    let mut out = String::with_capacity(s.len() + 2);
+    let mut quoted = false;
+    for c in s.chars() {
+        if matches!(c, '\'' | '\\') {
+            if quoted {
+                out.push('\'');
+                quoted = false;
+            }
+            out.push('\\');
+        } else if !quoted {
+            out.push('\'');
+            quoted = true;
+        }
+        out.push(c);
+    }
+    if quoted {
+        out.push('\'');
+    }
+    out
+}
+
+/// What ssh hands the machine's login shell to run `script` (a POSIX shell
+/// line): `/bin/sh` runs it whatever that login shell is.
+pub fn remote_command(script: &str) -> String {
+    format!("exec /bin/sh -c {}", any_shell_word(script))
+}
+
 /// A shell line that runs `program` with `args` and `env` set for it.
 /// Variables whose names a shell would not take are left out.
 pub fn command_line(program: &str, args: &[String], env: &[(String, String)]) -> String {
@@ -112,9 +150,65 @@ pub struct Opts {
     pub timeout_secs: Option<u32>,
 }
 
-/// The folder of the shared background connections (Linux, macOS).
+/// The longest socket path the system takes (`sockaddr_un`: 104 bytes on
+/// macOS, 108 on Linux), and what OpenSSH adds to the folder of a
+/// `ControlPath`: `/`, `%C` (40 hex digits) and, while it sets the socket
+/// up, a random 17-character ending.
+#[cfg(unix)]
+const SOCKET_PATH_MAX: usize = 104;
+#[cfg(unix)]
+const CONTROL_NAME_LEN: usize = 1 + 40 + 17;
+
+/// Can the sockets of shared connections live in `dir`?
+#[cfg(unix)]
+fn socket_fits(dir: &Path) -> bool {
+    dir.as_os_str().len() + CONTROL_NAME_LEN < SOCKET_PATH_MAX
+}
+
+/// The folder of the shared background connections (Linux, macOS), made
+/// private to this user: in Cosmo's config folder, or, when that path is
+/// too long for a socket (macOS's `~/Library/Application Support/…`
+/// usually is), `/tmp/cosmo-<uid>/ssh`. `None` when no such folder can be
+/// had safely: then nothing is shared.
+#[cfg(unix)]
 fn shared_dir() -> Option<PathBuf> {
-    (!cfg!(windows)).then(|| crate::config::AppConfig::dir().join("ssh"))
+    let preferred = crate::config::AppConfig::dir().join("ssh");
+    if socket_fits(&preferred) {
+        std::fs::create_dir_all(preferred.parent()?).ok()?;
+        return private_folder(&preferred).ok().map(|()| preferred);
+    }
+    // SAFETY: geteuid has no preconditions.
+    let base = PathBuf::from("/tmp").join(format!("cosmo-{}", unsafe { libc::geteuid() }));
+    let dir = base.join("ssh");
+    // `/tmp` is everyone's: both folders must be this user's own.
+    (socket_fits(&dir) && private_folder(&base).is_ok() && private_folder(&dir).is_ok()).then_some(dir)
+}
+
+#[cfg(not(unix))]
+fn shared_dir() -> Option<PathBuf> {
+    None
+}
+
+/// `dir`, only this user's: made with mode 0700, or, when it is there
+/// already, accepted only as a real folder (not a link) owned by this user,
+/// and set back to 0700. A shared connection's socket lets whoever reaches
+/// it run commands on the machine.
+#[cfg(unix)]
+fn private_folder(dir: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt};
+    match std::fs::DirBuilder::new().mode(0o700).create(dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+        _ => {}
+    }
+    let meta = std::fs::symlink_metadata(dir)?;
+    // SAFETY: geteuid has no preconditions.
+    if !meta.is_dir() || meta.uid() != unsafe { libc::geteuid() } {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, format!("{} is not a private folder of this user", dir.display())));
+    }
+    if meta.mode() & 0o077 != 0 {
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
 }
 
 /// Everything before the remote command. `own_keepalive`: the user's
@@ -165,13 +259,13 @@ pub fn args_with(m: &Machine, o: Opts, own_keepalive: bool, shared: Option<&Path
 /// interactive ones never do.
 pub fn args(m: &Machine, o: Opts) -> Vec<String> {
     let own_keepalive = super::ssh_config::user_resolve(m.host()).keepalive;
-    let shared = if o.batch { shared_dir().filter(|d| std::fs::create_dir_all(d).is_ok()) } else { None };
+    let shared = if o.batch { shared_dir() } else { None };
     args_with(m, o, own_keepalive, shared.as_deref())
 }
 
 fn terminal(m: &Machine, path: &str, command: Option<&str>) -> (String, Vec<String>) {
     let mut a = args(m, Opts { tty: true, compress: true, ..Opts::default() });
-    a.push(script(path, command));
+    a.push(remote_command(&script(path, command)));
     (program(), a)
 }
 
@@ -189,7 +283,7 @@ pub fn exec_argv(m: &Machine, path: &str, cmdline: &str) -> (String, Vec<String>
 /// its output. Blocks (at most `secs` plus a little).
 pub fn run(m: &Machine, cmdline: &str, secs: u32) -> Result<String, crate::process::RunError> {
     let mut a = args(m, Opts { batch: true, timeout_secs: Some(secs.min(30)), ..Opts::default() });
-    a.push(cmdline.to_string());
+    a.push(remote_command(cmdline));
     let words: Vec<&str> = a.iter().map(String::as_str).collect();
     crate::process::run_limited(&program(), &words, &std::env::temp_dir(), &[], std::time::Duration::from_secs(u64::from(secs) + 5))
 }
@@ -291,11 +385,14 @@ pub fn local_port_for(remote: u16) -> u16 {
 }
 
 /// The arguments of a forward: no remote command, fail when either end
-/// cannot be bound, never ask anything.
-pub fn forward_args_with(m: &Machine, local: u16, remote: u16, own_keepalive: bool, shared: Option<&Path>) -> Vec<String> {
-    let mut a: Vec<String> = ["-N", "-o", "ExitOnForwardFailure=yes", "-L"].map(String::from).to_vec();
+/// cannot be bound, never ask anything, and a connection of its own. Made
+/// through a shared connection (Cosmo's, or one the user's configuration
+/// sets up), `ssh -N` would hand the forward to that connection's master
+/// in the background and exit: the app could neither see nor stop it.
+pub fn forward_args_with(m: &Machine, local: u16, remote: u16, own_keepalive: bool) -> Vec<String> {
+    let mut a: Vec<String> = ["-N", "-o", "ExitOnForwardFailure=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-L"].map(String::from).to_vec();
     a.push(format!("127.0.0.1:{local}:localhost:{remote}"));
-    a.extend(args_with(m, Opts { batch: true, timeout_secs: Some(15), ..Opts::default() }, own_keepalive, shared));
+    a.extend(args_with(m, Opts { batch: true, timeout_secs: Some(15), ..Opts::default() }, own_keepalive, None));
     a
 }
 
@@ -349,9 +446,8 @@ pub mod forwards {
     pub fn start(m: &Machine, local: u16, remote: u16) -> anyhow::Result<()> {
         stop(local);
         let own_keepalive = crate::remote::ssh_config::user_resolve(m.host()).keepalive;
-        let shared = shared_dir().filter(|d| std::fs::create_dir_all(d).is_ok());
         let mut child = crate::process::command(&program())
-            .args(forward_args_with(m, local, remote, own_keepalive, shared.as_deref()))
+            .args(forward_args_with(m, local, remote, own_keepalive))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::piped())
@@ -467,11 +563,49 @@ mod tests {
         assert!(b.contains(&"ControlMaster=auto".to_string()) && b.contains(&format!("ControlPersist={SHARED_LINGER_SECS}")));
         assert!(b.iter().any(|x| x.starts_with("ControlPath=") && x.ends_with("%C")));
         assert_eq!(b[b.len() - 2..], ["--", "alias"]);
-        let f = forward_args_with(&m, 20080, 80, false, None);
-        assert_eq!(f[..5], ["-N", "-o", "ExitOnForwardFailure=yes", "-L", "127.0.0.1:20080:localhost:80"]);
+        let f = forward_args_with(&m, 20080, 80, false);
+        assert_eq!(f[..9], ["-N", "-o", "ExitOnForwardFailure=yes", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-L", "127.0.0.1:20080:localhost:80"]);
         assert!(f.contains(&"BatchMode=yes".to_string()));
+        assert!(!f.iter().any(|x| x == "ControlMaster=auto"), "a forward never rides a shared connection");
         assert_eq!(f.last().map(String::as_str), Some("ops@db"));
         assert_eq!((local_port_for(22), local_port_for(1023), local_port_for(1024), local_port_for(5173)), (20022, 21023, 1024, 5173));
+    }
+
+    /// What runs on the machine goes through `/bin/sh` intact, quotes and
+    /// backslashes included.
+    #[cfg(unix)]
+    #[test]
+    fn remote_commands_survive_any_login_shell() {
+        assert_eq!(any_shell_word(""), "''");
+        assert_eq!(any_shell_word("a b"), "'a b'");
+        assert_eq!(any_shell_word("it's"), r"'it'\''s'");
+        assert_eq!(any_shell_word(r"a\b"), r"'a'\\'b'");
+        assert_eq!(any_shell_word("'"), r"\'");
+        let script = r#"printf '%s|' "$0" 'it'\''s' 'back\slash' && printf done"#;
+        let line = remote_command(script);
+        assert!(line.starts_with("exec /bin/sh -c '"), "{line}");
+        let out = crate::process::run("/bin/sh", &["-c", &line], &std::env::temp_dir()).unwrap();
+        assert_eq!(out, r"/bin/sh|it's|back\slash|done");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shared_connections_fit_a_socket_and_stay_private() {
+        assert!(!socket_fits(Path::new("/Users/someone/Library/Application Support/cosmo/ssh")));
+        assert!(socket_fits(Path::new("/tmp/cosmo-501/ssh")));
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(crate::model::new_id("cosmo-ssh-dir"));
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = root.join("ssh");
+        private_folder(&dir).unwrap();
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        private_folder(&dir).unwrap();
+        assert_eq!(std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777, 0o700, "made private again");
+        let link = root.join("link");
+        std::os::unix::fs::symlink(&dir, &link).unwrap();
+        assert!(private_folder(&link).is_err(), "a link is never trusted");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
