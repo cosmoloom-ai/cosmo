@@ -53,6 +53,11 @@ pub enum PdfError {
 /// Files larger than this are not read.
 pub const MAX_PDF: u64 = 64 * 1024 * 1024;
 const MAX_PAGES: usize = 2000;
+/// How deep arrays and dictionaries are read.
+const MAX_NESTING: usize = 256;
+/// What one stream decompresses to at most (a small file can inflate to
+/// gigabytes).
+const MAX_DECODED: u64 = 256 * 1024 * 1024;
 
 // ---- lexer / parser ----------------------------------------------------------------------
 
@@ -100,9 +105,17 @@ impl<'a> Lexer<'a> {
     }
 
     fn token(&mut self) -> Option<Tok> {
-        self.skip_ws();
         let b = self.b;
-        let c = *b.get(self.i)?;
+        // Stray closers are skipped in a loop, not by recursing per byte: a
+        // file of them would otherwise overflow the stack.
+        let c = loop {
+            self.skip_ws();
+            match *b.get(self.i)? {
+                b'{' | b'}' | b')' => self.i += 1,
+                b'>' if b.get(self.i + 1) != Some(&b'>') => self.i += 1,
+                c => break c,
+            }
+        };
         match c {
             b'[' => {
                 self.i += 1;
@@ -144,10 +157,6 @@ impl<'a> Lexer<'a> {
                     self.i += 1;
                 }
                 Some(Tok::Obj(Obj::Name(name_text(&b[s..self.i]))))
-            }
-            b'{' | b'}' | b')' | b'>' => {
-                self.i += 1;
-                self.token()
             }
             _ => {
                 let s = self.i;
@@ -234,6 +243,16 @@ impl<'a> Lexer<'a> {
     }
 
     fn object_from(&mut self, tok: Tok) -> Option<Obj> {
+        self.nested(tok, 0)
+    }
+
+    /// [`Self::object_from`] `depth` arrays and dictionaries deep. Real files
+    /// nest a few levels; past [`MAX_NESTING`] the inner value is dropped, so
+    /// a crafted file cannot overflow the stack.
+    fn nested(&mut self, tok: Tok, depth: usize) -> Option<Obj> {
+        if depth > MAX_NESTING && matches!(tok, Tok::ArrOpen | Tok::DictOpen) {
+            return None;
+        }
         match tok {
             Tok::Obj(Obj::Num(n)) => {
                 // `N G R`?
@@ -256,7 +275,7 @@ impl<'a> Lexer<'a> {
                     match self.token()? {
                         Tok::ArrClose => break,
                         t => {
-                            if let Some(o) = self.object_from(t) {
+                            if let Some(o) = self.nested(t, depth + 1) {
                                 v.push(o);
                             }
                         }
@@ -274,7 +293,7 @@ impl<'a> Lexer<'a> {
                             if t == Tok::DictClose {
                                 break;
                             }
-                            if let Some(v) = self.object_from(t) {
+                            if let Some(v) = self.nested(t, depth + 1) {
                                 d.insert(k, v);
                             }
                         }
@@ -564,7 +583,7 @@ fn decode(d: &HashMap<String, Obj>, data: &[u8]) -> Option<Vec<u8>> {
         match f.as_str() {
             "FlateDecode" | "Fl" => {
                 let mut out = Vec::new();
-                let mut z = flate2::read::ZlibDecoder::new(&bytes[..]);
+                let mut z = flate2::read::ZlibDecoder::new(&bytes[..]).take(MAX_DECODED);
                 // A damaged tail still gives what decoded before it.
                 if z.read_to_end(&mut out).is_err() && out.is_empty() {
                     return None;
@@ -862,6 +881,21 @@ mod tests {
     fn page_text_comes_from_the_page_tree_in_order() {
         let pages = extract(&sample()).unwrap();
         assert_eq!(pages, vec!["Hello (PDF)\nSecond line\nA B".to_string(), "Hi\n\u{c7} \u{c8}".to_string()]);
+    }
+
+    /// Deep nesting and long runs of stray closers are read without
+    /// overflowing the stack (both used to recurse once per level or byte).
+    #[test]
+    fn crafted_files_do_not_overflow_the_stack() {
+        let mut f = b"%PDF-1.4\n1 0 obj ".to_vec();
+        f.extend(std::iter::repeat_n(b'[', 200_000));
+        f.extend(std::iter::repeat_n(b"<< /K ".as_slice(), 100_000).flatten());
+        f.extend(b" endobj\n2 0 obj ");
+        f.extend(std::iter::repeat_n(b'}', 1_000_000));
+        f.extend(b" endobj\ntrailer << /Root 3 0 R >>\n");
+        // The stack of a background job (`ui::blocking`, a plain thread).
+        let pages = std::thread::Builder::new().stack_size(2 * 1024 * 1024).spawn(move || extract(&f)).unwrap().join().expect("no stack overflow");
+        assert_eq!(pages, Ok(vec![]));
     }
 
     #[test]

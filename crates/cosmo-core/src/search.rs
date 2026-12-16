@@ -153,8 +153,22 @@ fn search_rg(root: &Path, scope: &str, query: &str, o: &Options, max: usize, can
     let target = if scope.trim_matches('/').is_empty() { ".".to_string() } else { format!("./{}", scope.trim_matches('/')) };
     let mut child = crate::process::command("rg").args(rg_args(query, &target, o)).current_dir(root).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let mut found = Found::default();
-    if let Some(out) = child.stdout.take() {
-        for line in BufReader::new(out).lines() {
+    let out = child.stdout.take();
+    std::thread::scope(|s| {
+        // ripgrep can go a long time without a match (a large tree), and the
+        // reader only sees `cancel` between lines: a watcher stops ripgrep
+        // as soon as the search is cancelled, which ends the reader's input.
+        let (done, finished) = std::sync::mpsc::channel::<()>();
+        let rg = &mut child;
+        s.spawn(move || {
+            while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) = finished.recv_timeout(std::time::Duration::from_millis(30)) {
+                if cancel.load(Ordering::Relaxed) {
+                    let _ = rg.kill();
+                    return;
+                }
+            }
+        });
+        for line in out.map(|o| BufReader::new(o).lines()).into_iter().flatten() {
             if cancel.load(Ordering::Relaxed) {
                 found.truncated = true;
                 break;
@@ -174,7 +188,12 @@ fn search_rg(root: &Path, scope: &str, query: &str, o: &Options, max: usize, can
                 break;
             }
         }
-    }
+        // Cancelled while ripgrep was quiet: the read ended without a line.
+        if cancel.load(Ordering::Relaxed) {
+            found.truncated = true;
+        }
+        drop(done);
+    });
     let _ = child.kill();
     let _ = child.wait();
     Ok(found)
@@ -290,5 +309,9 @@ mod tests {
         // Outside a git repository ripgrep does not read .gitignore.
         let a = search_rg(&root, "", "total", &Options::default(), MAX_RESULTS, &no).unwrap();
         assert!(a.total >= 3 && a.files.iter().any(|f| f.path == "src/a.rs"), "{a:?}");
+        // Cancelled: ripgrep is stopped and nothing is reported as complete.
+        let yes = AtomicBool::new(true);
+        let c = search_rg(&root, "", "total", &Options::default(), MAX_RESULTS, &yes).unwrap();
+        assert!(c.truncated && c.total == 0, "{c:?}");
     }
 }

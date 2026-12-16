@@ -6,11 +6,13 @@
 //! editor. A workspace can hold several projects (folder + presets); agents
 //! get the rules of the project their task touches. Nothing is enforced.
 
+use super::skills::Watch;
 use super::{report, ws};
 use crate::jsui;
 use crate::places::natives::{self, on};
 use crate::state::AppState;
 use crate::ui::*;
+use cosmo_core::events::Domain;
 use cosmo_core::manifest::{self, Group, Level, Manifest, Platform, Preset, Project, Scope};
 use gpui_kit::*;
 use serde::{Deserialize, Serialize};
@@ -34,7 +36,9 @@ pub struct ManifestPage {
     suggested: Vec<Preset>,
     found: Option<Vec<manifest::scan::Suggestion>>,
     scanning: bool,
-    rev: u64,
+    watch: Watch,
+    /// Moves on with every read of the manifest: only the latest is kept.
+    loads: u64,
     _subs: Vec<Subscription>,
 }
 
@@ -147,9 +151,11 @@ struct Typed {
 impl ManifestPage {
     pub fn new(state: Entity<AppState>, _window: &mut Window, cx: &mut Context<Self>) -> Self {
         natives::ensure(cx);
+        // The manifest lives under `.cosmo` (the design domain).
+        let watch = Watch::new(Domain::Design, state.read(cx));
         let subs = vec![cx.observe(&state, |this, state, cx| {
-            if state.read(cx).revision != this.rev {
-                this.reload(cx);
+            if this.watch.moved(state.read(cx)) {
+                this.refresh(cx);
             }
         })];
         let mut this = Self {
@@ -165,7 +171,8 @@ impl ManifestPage {
             suggested: vec![],
             found: None,
             scanning: false,
-            rev: 0,
+            watch,
+            loads: 0,
             _subs: subs,
         };
         this.reload(cx);
@@ -181,19 +188,46 @@ impl ManifestPage {
     }
 
     fn reload(&mut self, cx: &mut Context<Self>) {
-        self.rev = self.state.read(cx).revision;
+        self.loads += 1;
         if let Some(w) = ws(&self.state, cx) {
-            let m = manifest::load(&w.store);
-            if m != self.manifest {
-                self.manifest = m;
-                if self.scope.is_some_and(|i| i >= self.manifest.projects.len()) {
-                    self.scope = None;
-                }
-                self.pick = self.manifest.scope_presets(self.scope).to_vec();
-                self.load_inputs();
-            }
+            self.take(manifest::load(&w.store));
         }
         cx.notify();
+    }
+
+    /// Read the manifest in the background (it changed on disk), so a page
+    /// in a hidden tab never stalls the window. Dropped when a newer read
+    /// started or the page changed the manifest meanwhile (its own save
+    /// brings another read).
+    fn refresh(&mut self, cx: &mut Context<Self>) {
+        let Some(store) = ws(&self.state, cx).map(|w| w.store) else { return };
+        self.loads += 1;
+        let (n, before) = (self.loads, self.manifest.clone());
+        let job = blocking(cx, move || manifest::load(&store));
+        cx.spawn(async move |this, cx| {
+            if let Some(m) = job.await {
+                let _ = this.update(cx, |this, cx| {
+                    if this.loads == n && this.manifest == before {
+                        this.take(m);
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Show a manifest read from disk (the fields start from it again when
+    /// it differs).
+    fn take(&mut self, m: Manifest) {
+        if m != self.manifest {
+            self.manifest = m;
+            if self.scope.is_some_and(|i| i >= self.manifest.projects.len()) {
+                self.scope = None;
+            }
+            self.pick = self.manifest.scope_presets(self.scope).to_vec();
+            self.load_inputs();
+        }
     }
 
     /// The presets the workspace's files point at (for the "Suggested" tag).

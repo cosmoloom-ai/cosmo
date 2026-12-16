@@ -157,6 +157,12 @@ pub fn delete_in(dir: &std::path::Path, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// Move a note in `dir` to the system trash, so a delete in the editor can be
+/// undone there. `Err` when there is no trash (ask before [`delete_in`]).
+pub fn trash_in(dir: &std::path::Path, name: &str) -> Result<()> {
+    crate::files::trash(&note_path(dir, name))
+}
+
 /// Append a dated entry to a topic, creating it if needed; returns the note's
 /// file name. A note that exists but cannot be read is an error, never
 /// replaced by a fresh one.
