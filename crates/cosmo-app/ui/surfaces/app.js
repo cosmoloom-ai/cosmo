@@ -21,7 +21,7 @@
 // out where it was (Rust keeps its view until then). Topic `app.overlay`: { kind, top, closable, n }.
 // Callback: do({ op, index?, id? }).
 
-import { div } from "gpui-kit";
+import { div, svg } from "gpui-kit";
 import { Native, t } from "cosmo";
 import { Surface } from "../lib/surface.js";
 import { BASE, QUICK, SLOW, btn, col, enter, fade, hit, ico, modal, modalFooter, probe, row, sectionLabel, shield } from "../lib/kit.js";
@@ -94,7 +94,9 @@ export default class App extends Surface {
   /** Sidebar, strip, sheet and status bar; the drawer and the bell panel over them. */
   shell(cx, th, s) {
     const p = th.colors;
-    const side = this.sideColumn(cx, s.side);
+    const slide = this.sideSlide(cx, s.side);
+    // Hidden and still: the column is there at no width, the page keeps its gap.
+    const away = !!s.side?.hidden && !slide;
     const sheet = probe(div().id("sheet"), "sheet")
       .flex_1()
       .min_h_0()
@@ -115,14 +117,15 @@ export default class App extends Surface {
       .pr(8)
       .pb(8)
       // With the sidebar gone the page keeps a gap at its left.
-      .when(!side, (d) => d.pl(8))
+      .when(away, (d) => d.pl(8))
       .child(this.strip.render(cx))
       .child(sheet)
       .when(!!s.status, (d) => d.child(this.statusBar.render(cx)));
     return row()
       .size_full()
-      .when(!!side, (d) => d.child(side))
+      .child(this.sideColumn(s.side, slide))
       .child(page)
+      .when(!!slide, (d) => d.children(this.sideMark(slide, s.strip?.os === "macos", p)))
       // The Inbox slides in from the right edge (the drawer animates itself)
       // and back out when it closes; the bell panel fades.
       .when(!!s.inbox_open || !!s.inbox_leaving, (d) =>
@@ -151,16 +154,14 @@ export default class App extends Surface {
   }
 
   /**
-   * The sidebar's column. While it slides its width runs between the 8 px
-   * gap the page keeps and the sidebar's width (the sidebar is clipped at
-   * its own width, so its rows do not reflow); otherwise the sidebar sizes
-   * it (and its edge drag resizes it without this script).
+   * The sidebar's slide while it runs: whether it opens, the sidebar's
+   * width, whether the script has set it going (not on its first frame,
+   * which draws everything where it was), and how far it is shown at the
+   * end it now heads for (the transitions carry it there).
    */
-  sideColumn(cx, side) {
-    if (side.hidden && !side.anim) return null;
-    const column = div().h_full().flex_none().overflow_hidden().child(view("sidebar"));
-    const a = side.anim;
-    if (!a) return column;
+  sideSlide(cx, side) {
+    const a = side?.anim;
+    if (!a) return null;
     const key = this.slotKey("side", `side-slide-${a.toggle}`);
     const started = this.entered.has(key);
     if (!started) {
@@ -169,13 +170,62 @@ export default class App extends Surface {
       this.queueEnter(cx);
     }
     // Opening: from nothing to shown; closing: the other way.
-    const shown = started === a.opening ? 1 : 0;
+    return { opening: !!a.opening, width: a.width, started, shown: started === !!a.opening ? 1 : 0 };
+  }
+
+  /**
+   * The sidebar's column, always drawn and always under the same id. The
+   * sidebar's script view is kept by its place among the window's element
+   * ids: a column that took a new id for each slide, or went away while
+   * the sidebar was hidden, gave the sidebar a fresh script view each time
+   * it came back, drawn empty for a frame and with its scroll, folds and
+   * selection lost, which flickered as the sidebar appeared. Hidden, the
+   * column has no width (nothing of it is seen or clicked). While it
+   * slides, its width runs between the 8 px gap the page keeps and the
+   * sidebar's width (the sidebar is clipped at its own width, so its rows
+   * do not reflow); otherwise the sidebar sizes it (and its edge drag
+   * resizes it without this script).
+   */
+  sideColumn(side, slide) {
+    const column = hit("side-column").h_full().flex_none().overflow_hidden().child(view("sidebar"));
+    if (!slide) return side?.hidden ? column.w(0).opacity(0) : column;
     return column
-      .id(key)
-      .w(8 + Math.max(0, a.width - 8) * shown)
-      .opacity(shown)
+      .w(8 + Math.max(0, slide.width - 8) * slide.shown)
+      .opacity(slide.shown)
       .transition("width", { duration: SLOW })
       .transition("opacity", { duration: SLOW });
+  }
+
+  /**
+   * The mark while the sidebar slides. At rest the sidebar's top row draws
+   * it (28 px, level with the window's buttons) or, with the sidebar
+   * hidden, the strip does (24 px, a little higher, in the 40 px strip).
+   * During a slide the strip's mark would ride off with the page and the
+   * sidebar's would fade and be clipped with its column: two marks, one
+   * moving, one wiping in. So the strip hides its own (`side_sliding`) and
+   * this one, over a backdrop patch that hides the sidebar's, goes from
+   * where the mark was to where it will be: one mark that stays put.
+   */
+  sideMark(slide, mac, p) {
+    const left = 8 + (mac ? 76 : 8);
+    const inSidebar = { top: 10, size: 28 };
+    const inStrip = { top: 8, size: 24 };
+    const at = slide.started === slide.opening ? inSidebar : inStrip;
+    // Backdrop on backdrop: only the sidebar's mark beneath disappears.
+    const patch = div().absolute().left(left - 1).top(inSidebar.top - 1).size(inSidebar.size + 2).bg(p.backdrop);
+    const mark = div()
+      .id("side-mark")
+      .absolute()
+      .left(left)
+      .top(at.top)
+      .w(at.size)
+      .h(at.size)
+      .transition("top", { duration: SLOW })
+      .transition("width", { duration: SLOW })
+      .transition("height", { duration: SLOW })
+      .child(svg("brand/mark-ink-tight.svg").absolute().top(0).left(0).size_full().text_color(p.fg))
+      .child(svg("brand/mark-accent-tight.svg").absolute().top(0).left(0).size_full().text_color(p.accent));
+    return [patch, mark];
   }
 
   /**

@@ -233,13 +233,23 @@ fn the_window_script_lays_out_its_layers() {
     assert!(ui.bounds("sheet").is_some() && ui.bounds("status-bar").is_some());
 
     // The sidebar hides (the strip leads with "Show sidebar") and comes back.
+    // Hidden, its column stays at no width, so its script keeps its state
+    // and the sidebar comes back as it was, not drawn afresh.
+    let width = |ui: &mut Ui| ui.bounds("side-column").map(|b| b.size.width);
+    let shown = width(&mut ui).expect("the sidebar's column");
+    assert!(shown > gpui_kit::px(100.));
+    ui.cx.update(|_, cx| crate::jsui::bridge::take_causes(cx));
     ui.click("side-collapse");
     ui.pump(400);
-    assert!(ui.bounds("side-collapse").is_none(), "the sidebar is gone once it slid away");
+    assert_eq!(width(&mut ui), Some(gpui_kit::px(0.)), "the sidebar is gone once it slid away");
     ui.click("show-side");
-    assert!(ui.bounds("side-collapse").is_some(), "the sidebar is back");
     ui.pump(400);
     assert!(ui.bounds("show-side").is_none());
+    assert_eq!(width(&mut ui), Some(shown), "the sidebar is back at its width");
+    let causes = ui.cx.update(|_, cx| crate::jsui::bridge::take_causes(cx));
+    assert!(!causes.contains("renewed:sidebar"), "the sidebar's script was kept, not started afresh: {causes}");
+    let b = ui.bounds("side-collapse").expect("the hide button");
+    assert!(b.size.width > gpui_kit::px(0.) && b.origin.x < shown, "the hide button is within the sidebar");
 
     // A click on the scrim closes the palette; the keys still work after it.
     ui.keys("ctrl-k");
