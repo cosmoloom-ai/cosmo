@@ -200,7 +200,7 @@ fn files() -> Option<Files> {
     // its processes too.
     #[cfg(windows)]
     if !bootstrap::sandbox_info().is_null() {
-        return exe.join(lib).exists().then(|| Files { dir: exe, helper: None });
+        return exe.join(lib).exists().then_some(Files { dir: exe, helper: None });
     }
     let helper = if cfg!(windows) { "cosmo-web-helper.exe" } else { "cosmo-web-helper" };
     [exe.clone(), exe.join("../lib/cosmo-desktop")]
