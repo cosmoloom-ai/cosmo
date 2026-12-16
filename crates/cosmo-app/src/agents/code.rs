@@ -47,11 +47,13 @@ use crate::agents::changes::status_letter;
 use crate::editor::tree::{DragGhost, DraggedEntry};
 use gpui_kit::*;
 use gpui_kit::assets::IconName;
-use std::collections::HashSet;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
+
+use super::chat::diff_list_shared;
 
 pub enum CodeEvent {
     Close,
@@ -127,6 +129,16 @@ pub(crate) struct Doc {
     pub unreadable: bool,
     /// A CSV/TSV of at least 1 MiB: a read-only preview.
     pub large: bool,
+    /// Not UTF-8: shown with U+FFFD for what does not decode, so read-only
+    /// (a save would write those in place of the file's own bytes).
+    pub lossy: bool,
+}
+
+impl Doc {
+    /// Shown but never edited or saved here.
+    fn read_only(&self) -> bool {
+        self.unreadable || self.large || self.lossy
+    }
 }
 
 /// Text for the editor, applied at the next frame (it needs the window).
@@ -134,6 +146,9 @@ pub(crate) struct Apply {
     pub text: String,
     /// Keep the caret where it was (a reload or a formatted save).
     pub keep_cursor: bool,
+    /// One edit the user can undo (a save's formatting or final newline),
+    /// not a new document that clears the editor's history.
+    pub undo: bool,
 }
 
 /// A tree entry being named in place (inline input row).
@@ -226,11 +241,14 @@ pub struct CodeViewer {
     /// and a change on disk compare exactly ([`CodeViewer::differs`]).
     dirty: bool,
     saving: bool,
+    /// A save asked for while one ran (manual, force): it follows that one.
+    save_next: Option<(bool, bool)>,
     edit_gen: u64,
     /// Autosave is paused (the user kept their edits over a changed disk).
     paused: bool,
-    /// The text on disk when it changed under unsaved edits (the banner).
-    banner: Option<String>,
+    /// The text on disk when it changed under unsaved edits (the banner);
+    /// `Some(None)`: the file is gone or no longer text.
+    banner: Option<Option<String>>,
     /// Shared with the list that draws them (not copied on every draw).
     compare: Option<std::rc::Rc<[DiffLine]>>,
     diff: std::rc::Rc<[DiffLine]>,
@@ -301,31 +319,147 @@ pub struct CodeViewer {
     /// ([`CodeViewer::load_lists_soon`]).
     lists_at: Option<Instant>,
     lists_pending: bool,
-    /// Serializes the plain save made when leaving a file with the next
-    /// file's read: a file opened again at once is read after it is written.
-    io: Arc<std::sync::Mutex<()>>,
+    /// The viewer's writes, one at a time, never an older text over a newer
+    /// one; the next file is read after them.
+    writes: Arc<Writer>,
     /// The file alone, without the tree (a tab in `places::tabs`).
     bare: bool,
     _subs: Vec<Subscription>,
 }
 
-/// A plain save (no formatting) made when leaving a file: written off the
-/// UI thread, only if the disk still has the text the editor started from.
-struct PlainSave {
+/// A save's write, checked against the disk just before it is made.
+struct Write {
     file: PathBuf,
+    /// The text (LF) the editor started from: the disk must still hold it,
+    /// or what this viewer itself last wrote there.
     known: String,
     bytes: String,
+    /// Which save of the file it is ([`Writer::ask`]).
+    generation: u64,
+    /// Write over whatever the disk holds (the banner's Overwrite).
+    force: bool,
 }
 
-impl PlainSave {
-    fn write(self) {
-        if read_text_at(&self.file).map(|(t, _, _)| t).as_ref() != Some(&self.known) {
-            return;
+enum Wrote {
+    Done,
+    /// A newer save of the file was asked for meanwhile: it writes instead.
+    Superseded,
+    /// The disk changed under the edits (`None`: gone, binary, too large
+    /// or not UTF-8).
+    Changed(Option<String>),
+    Failed(String),
+}
+
+/// The viewer's writes to its files (saves run off the UI thread, and a
+/// file left or a viewer closed writes too): one at a time, never an older
+/// text over a newer one, and each knowing what the viewer itself last
+/// wrote, so a save that follows another never takes it for someone
+/// else's change on disk.
+#[derive(Default)]
+struct Writer {
+    /// The last save number given, and the newest asked for per file.
+    asked: Mutex<(u64, HashMap<PathBuf, u64>)>,
+    /// Held while a save checks the disk and writes: per file, the hash of
+    /// the text (as read back) this viewer last wrote.
+    written: Mutex<HashMap<PathBuf, u64>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn text_hash(text: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    text.hash(&mut h);
+    h.finish()
+}
+
+impl Writer {
+    /// Number a new save of `file`: an older one not yet written is dropped.
+    fn ask(&self, file: &Path) -> u64 {
+        let mut asked = lock(&self.asked);
+        asked.0 += 1;
+        let n = asked.0;
+        asked.1.insert(file.to_path_buf(), n);
+        n
+    }
+
+    fn write(&self, w: &Write) -> Wrote {
+        let mut written = lock(&self.written);
+        self.write_locked(&mut written, w)
+    }
+
+    /// Write `w` unless a newer save of the file was asked for or the disk
+    /// changed under it (read again here, right before the write).
+    fn write_locked(&self, written: &mut HashMap<PathBuf, u64>, w: &Write) -> Wrote {
+        if lock(&self.asked).1.get(&w.file) != Some(&w.generation) {
+            return Wrote::Superseded;
         }
-        if let Err(e) = std::fs::write(&self.file, self.bytes) {
-            cosmo_core::store::log_warn(&format!("save {}: {e}", self.file.display()));
+        if !w.force {
+            let disk = disk_text(&w.file);
+            let ours = disk.as_ref().is_some_and(|d| *d == w.known || written.get(&w.file) == Some(&text_hash(d)));
+            if !ours {
+                return Wrote::Changed(disk);
+            }
+        }
+        match files::save_file(&w.file, w.bytes.as_bytes()) {
+            Ok(()) => {
+                written.insert(w.file.clone(), text_hash(&as_read(&w.bytes)));
+                Wrote::Done
+            }
+            Err(e) => Wrote::Failed(format!("{e:#}")),
         }
     }
+
+    /// Write what leaving a file keeps, after any write under way (so a
+    /// file opened again at once is read after its own save): the file
+    /// itself while its disk holds what the editor started from, else a
+    /// recovery copy, whose path it returns.
+    fn leave(&self, leaving: Option<Leaving>) -> Option<PathBuf> {
+        let mut written = lock(&self.written);
+        let l = leaving?;
+        if !l.paused && matches!(self.write_locked(&mut written, &l.write), Wrote::Done | Wrote::Superseded) {
+            return None;
+        }
+        l.recover()
+    }
+}
+
+/// Unsaved edits of a file being left: another file opens, the viewer
+/// closes or the app quits. Written as is (no formatting); never dropped.
+struct Leaving {
+    write: Write,
+    /// Autosave was paused over a changed disk ("Keep my edits"): the edits
+    /// go to a recovery copy, never over the file.
+    paused: bool,
+    /// Where a recovery copy goes: the workspace's `.cosmo/runs/recovered`
+    /// (git-ignored).
+    recover: PathBuf,
+}
+
+impl Leaving {
+    /// Keep the edits as `<ms>-<name>` in the recovery folder.
+    fn recover(&self) -> Option<PathBuf> {
+        let name = self.write.file.file_name()?.to_string_lossy().to_string();
+        let ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+        let path = self.recover.join(format!("{ms}-{name}"));
+        match cosmo_core::store::write_atomic(&path, self.write.bytes.as_bytes()) {
+            Ok(()) => Some(path),
+            Err(e) => {
+                cosmo_core::store::log_warn(&format!("recover {}: {e:#}", self.write.file.display()));
+                None
+            }
+        }
+    }
+}
+
+/// Tell where edits that could not go into their file were kept.
+fn toast_recovered(state: &Entity<AppState>, path: &Path, cx: &mut App) {
+    state.update(cx, |s, cx| {
+        s.toast(tf("code.recovered", &[("path", &path.display().to_string())]), false);
+        cx.notify();
+    });
 }
 
 impl CodeViewer {
@@ -345,7 +479,31 @@ impl CodeViewer {
                 InputEvent::Blur => this.save(false, cx),
                 _ => {}
             }),
+            // Quitting within the autosave's idle keeps the edits: written
+            // now, as the app ends before the idle would.
+            cx.on_app_quit(|this, cx| {
+                if let Some(leaving) = this.leaving(cx) {
+                    this.writes.leave(Some(leaving));
+                }
+                async {}
+            }),
         ];
+        // So does closing the viewer (written off the UI thread), and the
+        // picture it showed is let go.
+        cx.on_release(|this, cx| {
+            if let Some(leaving) = this.leaving(cx) {
+                let (writes, state) = (this.writes.clone(), this.state.clone());
+                let job = blocking(cx, move || writes.leave(Some(leaving)));
+                cx.spawn(async move |cx| {
+                    if let Some(Some(path)) = job.await {
+                        cx.update(|cx| toast_recovered(&state, &path, cx));
+                    }
+                })
+                .detach();
+            }
+            this.set_image(None, cx);
+        })
+        .detach();
         // The tree follows the disk (the workspace watcher's git domain),
         // at most every [`LIST_EVERY`].
         subs.push(cx.observe(&state, |this, state, cx| {
@@ -382,6 +540,7 @@ impl CodeViewer {
             focus_editor: false,
             dirty: false,
             saving: false,
+            save_next: None,
             edit_gen: 0,
             paused: false,
             banner: None,
@@ -434,7 +593,7 @@ impl CodeViewer {
             lists_again: false,
             lists_at: None,
             lists_pending: false,
-            io: Default::default(),
+            writes: Default::default(),
             bare: false,
             _subs: subs,
         };
@@ -576,14 +735,14 @@ impl CodeViewer {
         let same = self.path.as_deref() == Some(path.as_str());
         // Leaving a file saves it first (save on blur), written by the job
         // below before it reads the next file.
-        let save = if same { None } else { self.plain_save(cx) };
+        let leaving = if same { None } else { self.leaving(cx) };
         if !same {
             self.sel = None;
             self.banner = None;
             self.compare = None;
             self.paused = false;
             self.blame = None;
-            self.image = None;
+            self.set_image(None, cx);
             self.zoom = None;
             self.csv = None;
             self.csv_raw = false;
@@ -610,21 +769,23 @@ impl CodeViewer {
         let change = self.changed.iter().find(|c| c.change.path == path).map(|c| c.change.clone());
         let kind = self.kind;
         let reload_text = !same || self.doc.is_none();
-        let io = self.io.clone();
+        let writes = self.writes.clone();
+        let view = ViewPrefs { front: self.md_front, delim: self.csv_delim, sort: self.csv_sort };
         let job = blocking(cx, move || {
-            // Held while writing the file left and reading this one: a
-            // file opened again right away waits for its own save.
-            let _io = io.lock();
-            if let Some(save) = save {
-                save.write();
-            }
+            // The file left is written first, and this one read after any
+            // write under way: a file opened again at once waits for its
+            // own save.
+            let recovered = writes.leave(leaving);
             let diff = change.map(|c| git::diff_since(&root, since.as_deref(), &c).unwrap_or_default()).unwrap_or_default();
-            let loaded = reload_text.then(|| load(&root, &path, kind));
-            (diff, loaded)
+            let loaded = reload_text.then(|| load(&root, &path, kind, view));
+            (recovered, diff, loaded)
         });
         cx.spawn(async move |this, cx| {
-            if let Some((diff, loaded)) = job.await {
+            if let Some((recovered, diff, loaded)) = job.await {
                 let _ = this.update(cx, |this, cx| {
+                    if let Some(p) = recovered {
+                        toast_recovered(&this.state, &p, cx);
+                    }
                     if let Some((doc, content)) = loaded {
                         if this.path.as_deref() != Some(doc.path.as_str()) {
                             return;
@@ -660,12 +821,14 @@ impl CodeViewer {
 
     fn take_loaded(&mut self, doc: Doc, content: Loaded, cx: &mut Context<Self>) {
         match content {
-            Loaded::Text(text) => {
-                if self.kind == DocKind::Markdown {
-                    self.set_markdown(&text, cx);
-                }
-                if self.kind == DocKind::Csv {
-                    self.parse_csv(&text, &doc.path, doc.large);
+            Loaded::Text(text, view) => {
+                match view {
+                    Prepared::Markdown { front, skip, toc } if front == self.md_front => self.show_markdown(&text[skip..], toc, cx),
+                    Prepared::Csv { delim, sort, table } if delim == self.csv_delim && sort == self.csv_sort => self.set_table(table),
+                    // Its view changed while it loaded: prepared again here.
+                    _ if self.kind == DocKind::Markdown => self.set_markdown(&text, cx),
+                    _ if self.kind == DocKind::Csv => self.parse_csv(&text, &doc.path, doc.large || doc.lossy),
+                    _ => {}
                 }
                 if self.kind == DocKind::Mermaid {
                     self.render_mermaid(text.clone(), cx);
@@ -677,16 +840,16 @@ impl CodeViewer {
                 }
                 // A large CSV is a read-only preview and a notebook has its
                 // own editor: their text stays out of the editor.
-                self.apply = Some(Apply { text: if doc.large || notebook { String::new() } else { text }, keep_cursor: false });
+                self.apply = Some(Apply { text: if doc.large || notebook { String::new() } else { text }, keep_cursor: false, undo: false });
                 self.sent_shown = None;
             }
-            Loaded::Image(img, size) => self.image = Some((img, size)),
+            Loaded::Image(img, size) => self.set_image(Some((img, size)), cx),
             Loaded::Pdf(pages) => {
                 // A new document starts at its first page.
                 self.pdf_list.reset(pages.as_ref().map_or(0, Vec::len));
                 self.pdf = Some(pages.map(Rc::from));
             }
-            Loaded::None => self.apply = Some(Apply { text: String::new(), keep_cursor: false }),
+            Loaded::None => self.apply = Some(Apply { text: String::new(), keep_cursor: false, undo: false }),
         }
         self.doc = Some(doc);
         self.dirty = false;
@@ -695,32 +858,43 @@ impl CodeViewer {
     }
 
     fn set_markdown(&mut self, text: &str, cx: &mut Context<Self>) {
-        let src = if self.md_front { text.to_string() } else { text[viewers::front_matter_len(text).unwrap_or(0)..].to_string() };
-        self.toc = viewers::headings(&src);
+        let (skip, toc) = markdown_view(text, self.md_front);
+        self.show_markdown(&text[skip..], toc, cx);
+    }
+
+    fn show_markdown(&mut self, src: &str, toc: Vec<Heading>, cx: &mut Context<Self>) {
+        self.toc = toc;
         match &self.md {
-            Some(md) => md.update(cx, |m, cx| m.set_text(&src, cx)),
-            None => self.md = Some(cx.new(|cx| TextViewState::markdown(&src, cx))),
+            Some(md) => md.update(cx, |m, cx| m.set_text(src, cx)),
+            None => self.md = Some(cx.new(|cx| TextViewState::markdown(src, cx))),
         }
     }
 
-    fn parse_csv(&mut self, text: &str, path: &str, large: bool) {
-        let delim = self.csv_delim.resolve(path, text);
-        let max = if large { viewers::CSV_PREVIEW_ROWS } else { usize::MAX };
-        let (rows, more) = if large {
-            self.csv_doc = None;
-            viewers::parse_csv(text, delim, max)
-        } else {
-            let doc = CsvDoc::parse(text, delim);
-            let rows = doc.values();
-            self.csv_doc = Some(doc);
-            (rows, false)
-        };
+    /// The table of `text` (`preview`: read-only, the first rows only).
+    fn parse_csv(&mut self, text: &str, path: &str, preview: bool) {
+        self.set_table(parse_table(text, path, self.csv_delim, self.csv_sort, preview));
+    }
+
+    fn set_table(&mut self, t: ParsedCsv) {
+        self.csv_doc = t.doc;
         self.csv_edit = None;
-        let order = match self.csv_sort {
-            Some((c, desc)) => viewers::sorted_order(&rows, c, desc),
-            None => (0..rows.len()).collect(),
-        };
-        self.csv = Some(CsvTable { rows: Rc::new(rows), more, order: Rc::new(order) });
+        self.csv = Some(CsvTable { rows: Rc::new(t.rows), more: t.more, order: Rc::new(t.order) });
+    }
+
+    /// The open table is a read-only preview (large, or not UTF-8).
+    fn csv_preview(&self) -> bool {
+        self.doc.as_ref().is_some_and(|d| d.large || d.lossy)
+    }
+
+    /// Show another picture (or none). GPUI keeps every decoded picture
+    /// until it is released: the one replaced is released at once.
+    fn set_image(&mut self, image: Option<Picture>, cx: &mut App) {
+        if let Some((img, _)) = &image {
+            img.claim_asset(cx);
+        }
+        if let Some((old, _)) = std::mem::replace(&mut self.image, image) {
+            old.release_asset(cx);
+        }
     }
 
     /// Draw a Mermaid file in the background (`.mmd` viewer).
@@ -732,7 +906,7 @@ impl CodeViewer {
             let res = job.await.flatten();
             let _ = this.update(cx, |this, cx| {
                 if this.path == path {
-                    this.image = res.map(|(img, size)| (img, Some(size)));
+                    this.set_image(res.map(|(img, size)| (img, Some(size))), cx);
                     cx.notify();
                 }
             });
@@ -763,12 +937,18 @@ impl CodeViewer {
 
     fn edited(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = &self.doc else { return };
-        if doc.unreadable || doc.large {
+        if doc.read_only() {
             return;
         }
         // An edit may have changed the text (or put it back as it was):
         // the save that follows compares.
         self.dirty = true;
+        self.autosave_soon(cx);
+        cx.notify();
+    }
+
+    /// Save after [`AUTOSAVE_AFTER`] unless the text changes again meanwhile.
+    fn autosave_soon(&mut self, cx: &mut Context<Self>) {
         self.edit_gen += 1;
         let g = self.edit_gen;
         cx.spawn(async move |this, cx| {
@@ -780,21 +960,29 @@ impl CodeViewer {
             });
         })
         .detach();
-        cx.notify();
     }
 
-    /// Save the editor's text: checks the disk first (a change there shows
-    /// the banner and pauses autosave), formats when Format on Save covers
-    /// the file, adds the final newline when asked, keeps the line endings.
+    /// Save the editor's text: checks the disk right before writing (a
+    /// change there shows the banner and pauses autosave), formats when the
+    /// user saves and Format on Save covers the file, adds the final
+    /// newline when asked, keeps the line endings.
     fn save(&mut self, manual: bool, cx: &mut Context<Self>) {
+        self.save_with(manual, false, cx);
+    }
+
+    /// [`Self::save`]; `force`: over whatever the disk holds (Overwrite).
+    fn save_with(&mut self, manual: bool, force: bool, cx: &mut Context<Self>) {
         let Some(doc) = &self.doc else { return };
-        if doc.unreadable || doc.large || self.saving || matches!(self.kind, DocKind::Image | DocKind::Pdf) {
+        if doc.read_only() || matches!(self.kind, DocKind::Image | DocKind::Pdf) {
             return;
         }
-        if !self.dirty && !manual {
+        if (!self.dirty || self.paused) && !manual {
             return;
         }
-        if self.paused && !manual {
+        if self.saving {
+            // It follows the save under way, which may hold older text.
+            let (m, f) = self.save_next.unwrap_or_default();
+            self.save_next = Some((m || manual, f || force));
             return;
         }
         let text = self.text(cx);
@@ -809,17 +997,17 @@ impl CodeViewer {
         // without takes the setting (Auto: the system's).
         let eol = doc.eol.unwrap_or_else(|| files::default_eol(self.settings.eol, &path));
         let settings = self.settings.clone();
+        let file = root.join(&path);
+        let generation = self.writes.ask(&file);
+        let writes = self.writes.clone();
         self.saving = true;
         let job = blocking(cx, move || -> Result<Saved, String> {
-            let disk = read_text(&root, &path).map(|(t, _, _)| t);
-            if let Some(d) = &disk
-                && *d != known
-            {
-                return Ok(Saved::Conflict(d.clone()));
-            }
             let mut notice = None;
             let mut body = text.clone();
-            if settings.format_on_save
+            // Only a save the user asks for formats: an autosave replacing
+            // the text a second after each pause moved it under the cursor.
+            if manual
+                && settings.format_on_save
                 && let Some(f) = settings.formatter(&root)
             {
                 match editor_settings::format(f, &root, &path, &text) {
@@ -831,51 +1019,28 @@ impl CodeViewer {
             let out = files::text_for_save(&body, eol, settings.insert_final_newline);
             let lf = out.replace("\r\n", "\n");
             let bytes = if bom { format!("\u{feff}{out}") } else { out };
-            std::fs::write(root.join(&path), bytes).map_err(|e| e.to_string())?;
-            Ok(Saved::Written { lf, typed: text, notice, eol })
+            match writes.write(&Write { file, known, bytes, generation, force }) {
+                Wrote::Done => Ok(Saved::Written { lf, typed: text, notice, eol }),
+                Wrote::Superseded => Ok(Saved::Superseded),
+                Wrote::Changed(disk) => Ok(Saved::Conflict(disk)),
+                Wrote::Failed(e) => Err(e),
+            }
         });
         let path = self.path.clone();
         cx.spawn(async move |this, cx| {
             let res = job.await;
             let _ = this.update(cx, |this, cx| {
                 this.saving = false;
-                if this.path != path {
-                    return;
+                let failed = matches!(res, Some(Err(_)));
+                if this.path == path {
+                    this.saved(res, cx);
                 }
-                match res {
-                    Some(Ok(Saved::Conflict(disk))) => {
-                        this.banner = Some(disk);
-                        this.paused = true;
-                    }
-                    Some(Ok(Saved::Written { lf, typed, notice, eol })) => {
-                        if let Some(n) = notice {
-                            this.state.update(cx, |s, cx| {
-                                s.toast(tf("code.format_failed", &[("error", &n)]), true);
-                                cx.notify();
-                            });
-                        }
-                        // A formatted or newline-ended text goes back into the
-                        // editor unless the user typed on meanwhile.
-                        let now = this.text(cx);
-                        if lf != typed && now == typed && this.kind != DocKind::Notebook {
-                            this.apply = Some(Apply { text: lf.clone(), keep_cursor: true });
-                        }
-                        if let Some(d) = this.doc.as_mut() {
-                            d.disk = lf.clone();
-                            if d.eol.is_none() && lf.contains('\n') {
-                                d.eol = Some(eol);
-                            }
-                        }
-                        this.dirty = now != lf && now != typed;
-                        this.paused = false;
-                        this.banner = None;
-                        this.blame = None;
-                        this.refresh_marks(cx);
-                    }
-                    Some(Err(e)) => this.state.update(cx, |s, cx| {
-                        s.toast(tf("code.save_failed", &[("error", &e)]), true);
-                        cx.notify();
-                    }),
+                // A save asked for meanwhile follows; edits typed during this
+                // one are saved after the usual idle (a failed write waits
+                // for the next edit rather than failing every second).
+                match this.save_next.take() {
+                    Some((manual, force)) => this.save_with(manual, force, cx),
+                    None if this.dirty && !this.paused && !failed => this.autosave_soon(cx),
                     None => {}
                 }
                 cx.notify();
@@ -884,26 +1049,69 @@ impl CodeViewer {
         .detach();
     }
 
-    /// The save without formatting made when leaving a file: what to
-    /// write, for a job to write off the UI thread (only when nothing
-    /// changed on disk meanwhile, [`PlainSave::write`]). The file is being
-    /// left, so it counts as saved from here on.
-    fn plain_save(&mut self, cx: &App) -> Option<PlainSave> {
+    /// What a save of the open file came to.
+    fn saved(&mut self, res: Option<Result<Saved, String>>, cx: &mut Context<Self>) {
+        match res {
+            Some(Ok(Saved::Conflict(disk))) => {
+                self.banner = Some(disk);
+                self.paused = true;
+            }
+            Some(Ok(Saved::Written { lf, typed, notice, eol })) => {
+                if let Some(n) = notice {
+                    self.state.update(cx, |s, cx| {
+                        s.toast(tf("code.format_failed", &[("error", &n)]), true);
+                        cx.notify();
+                    });
+                }
+                // A formatted or newline-ended text goes back into the
+                // editor, as an edit Undo takes back, unless the user typed
+                // on meanwhile.
+                let now = self.text(cx);
+                if lf != typed && now == typed && self.kind != DocKind::Notebook {
+                    self.apply = Some(Apply { text: lf.clone(), keep_cursor: true, undo: true });
+                }
+                if let Some(d) = self.doc.as_mut() {
+                    d.disk = lf.clone();
+                    if d.eol.is_none() && lf.contains('\n') {
+                        d.eol = Some(eol);
+                    }
+                }
+                self.dirty = now != lf && now != typed;
+                self.paused = false;
+                self.banner = None;
+                self.blame = None;
+                self.refresh_marks(cx);
+            }
+            Some(Err(e)) => self.state.update(cx, |s, cx| {
+                s.toast(tf("code.save_failed", &[("error", &e)]), true);
+                cx.notify();
+            }),
+            Some(Ok(Saved::Superseded)) | None => {}
+        }
+    }
+
+    /// What leaving the open file (another file opens, the viewer closes,
+    /// the app quits) writes of unsaved edits, without formatting: the file
+    /// itself, or with autosave paused over a changed disk a recovery copy
+    /// ([`Writer::leave`]). The file is being left, so it counts as saved
+    /// from here on.
+    fn leaving(&mut self, cx: &App) -> Option<Leaving> {
         let doc = self.doc.as_ref()?;
-        if !self.dirty || self.paused || doc.unreadable || doc.large {
+        if !self.dirty || doc.read_only() || matches!(self.kind, DocKind::Image | DocKind::Pdf) {
             return None;
         }
+        self.dirty = false;
         let text = self.text(cx);
         if text == doc.disk {
-            self.dirty = false;
             return None;
         }
         let eol = doc.eol.unwrap_or_else(|| files::default_eol(self.settings.eol, &doc.path));
         let out = files::text_for_save(&text, eol, self.settings.insert_final_newline);
         let bytes = if doc.bom { format!("\u{feff}{out}") } else { out };
-        let save = PlainSave { file: self.root.join(&doc.path), known: doc.disk.clone(), bytes };
-        self.dirty = false;
-        Some(save)
+        let file = self.root.join(&doc.path);
+        let generation = self.writes.ask(&file);
+        let runs = self.state.read(cx).ws.as_ref().map(|w| w.store.runs_dir()).unwrap_or_else(|| cosmo_core::store::Store::new(&self.root).runs_dir());
+        Some(Leaving { write: Write { file, known: doc.disk.clone(), bytes, generation, force: false }, paused: self.paused, recover: runs.join("recovered") })
     }
 
     /// Compare the open file with the disk now and then: a clean editor
@@ -922,11 +1130,11 @@ impl CodeViewer {
 
     fn check_disk(&mut self, cx: &mut Context<Self>) {
         let Some(doc) = &self.doc else { return };
-        if self.saving || doc.unreadable || doc.large || matches!(self.kind, DocKind::Image | DocKind::Pdf) || self.banner.is_some() {
+        if self.saving || doc.read_only() || matches!(self.kind, DocKind::Image | DocKind::Pdf) || self.banner.is_some() {
             return;
         }
-        let (root, path, known) = (self.root.clone(), doc.path.clone(), doc.disk.clone());
-        let job = blocking(cx, move || read_text(&root, &path).map(|(t, _, _)| t).filter(|t| *t != known));
+        let (file, known) = (self.root.join(&doc.path), doc.disk.clone());
+        let job = blocking(cx, move || disk_text(&file).filter(|t| *t != known));
         cx.spawn(async move |this, cx| {
             if let Some(Some(disk)) = job.await {
                 let _ = this.update(cx, |this, cx| {
@@ -935,7 +1143,7 @@ impl CodeViewer {
                         return;
                     }
                     if this.differs(cx) {
-                        this.banner = Some(disk);
+                        this.banner = Some(Some(disk));
                         this.paused = true;
                     } else {
                         this.reload_from_disk(disk, cx);
@@ -957,7 +1165,7 @@ impl CodeViewer {
         if self.kind == DocKind::Csv
             && let Some(p) = self.path.clone()
         {
-            self.parse_csv(&disk, &p, false);
+            self.parse_csv(&disk, &p, self.csv_preview());
         }
         if self.kind == DocKind::Notebook {
             self.nb_text = Some(disk.clone());
@@ -966,7 +1174,7 @@ impl CodeViewer {
                 None => self.nb_pending = true,
             }
         }
-        self.apply = Some(Apply { text: if self.kind == DocKind::Notebook { String::new() } else { disk }, keep_cursor: true });
+        self.apply = Some(Apply { text: if self.kind == DocKind::Notebook { String::new() } else { disk }, keep_cursor: true, undo: false });
         self.blame = None;
         self.refresh_marks(cx);
         self.dirty = false;
@@ -990,12 +1198,40 @@ impl CodeViewer {
     fn banner_action(&mut self, action: u8, cx: &mut Context<Self>) {
         let Some(disk) = self.banner.clone() else { return };
         match action {
-            // Compare.
+            // Compare (`git diff`, off the UI thread; shown once it is done).
             0 => {
-                self.compare = if self.compare.is_some() { None } else { Some(files::compare(&disk, &self.text(cx)).into()) };
+                if self.compare.take().is_none() {
+                    let (disk, mine) = (disk.unwrap_or_default(), self.text(cx));
+                    let job = blocking(cx, move || files::compare(&disk, &mine));
+                    cx.spawn(async move |this, cx| {
+                        if let Some(lines) = job.await {
+                            let _ = this.update(cx, |this, cx| {
+                                if this.banner.is_some() {
+                                    this.compare = Some(lines.into());
+                                    cx.notify();
+                                }
+                            });
+                        }
+                    })
+                    .detach();
+                }
             }
             // Reload from disk.
-            1 => self.reload_from_disk(disk, cx),
+            1 => match disk {
+                Some(disk) => self.reload_from_disk(disk, cx),
+                // Gone or no longer text: read again for what it is now.
+                None => {
+                    self.doc = None;
+                    self.dirty = false;
+                    self.paused = false;
+                    self.banner = None;
+                    self.compare = None;
+                    if let Some(p) = self.path.clone() {
+                        let diff = self.diff_mode;
+                        self.open(p, diff, cx);
+                    }
+                }
+            },
             // Keep my edits: autosave stays paused.
             2 => {
                 self.banner = None;
@@ -1003,14 +1239,11 @@ impl CodeViewer {
             }
             // Overwrite the disk.
             _ => {
-                if let Some(d) = self.doc.as_mut() {
-                    d.disk = disk;
-                }
                 self.banner = None;
                 self.compare = None;
                 self.paused = false;
                 self.dirty = true;
-                self.save(true, cx);
+                self.save_with(true, true, cx);
             }
         }
         cx.notify();
@@ -1373,7 +1606,11 @@ impl CodeViewer {
                     // Slash menu in Markdown files.
                     e.lsp_mut().completion_provider = matches!(lang.as_str(), "md" | "markdown" | "mdx").then(|| std::rc::Rc::new(crate::editor::md_slash::SlashMenu) as std::rc::Rc<dyn gpui_kit::component::input::CompletionProvider>);
                 }
-                e.set_value(a.text, window, cx);
+                if a.undo {
+                    e.replace_all(a.text, window, cx);
+                } else {
+                    e.set_value(a.text, window, cx);
+                }
                 if a.keep_cursor {
                     let c = cursor.min(e.text().len());
                     e.set_selected_range(c..c, cx);
@@ -1591,7 +1828,9 @@ impl CodeViewer {
                 tip: if b.uncommitted { String::new() } else { format!("{} \u{b7} {}", &b.sha[..b.sha.len().min(8)], b.summary) },
                 sha: b.sha.clone(),
             });
-            StatusProps { blame, paused: self.paused, pos: tf("code.ln_col", &[("ln", &(pos.line + 1).to_string()), ("col", &(pos.character + 1).to_string())]), eol, wrap: self.settings.word_wrap }
+            // A file that is not UTF-8 is never saved: shown as paused too.
+            let paused = self.paused || self.doc.as_ref().is_some_and(|d| d.lossy);
+            StatusProps { blame, paused, pos: tf("code.ln_col", &[("ln", &(pos.line + 1).to_string()), ("col", &(pos.character + 1).to_string())]), eol, wrap: self.settings.word_wrap }
         });
         let more = self.more_menu.then(|| {
             let s = &self.settings;
@@ -1774,7 +2013,7 @@ impl CodeViewer {
                 } else {
                     let text = self.text(cx);
                     if let Some(p) = self.path.clone() {
-                        self.parse_csv(&text, &p, false);
+                        self.parse_csv(&text, &p, self.csv_preview());
                     }
                 }
             }
@@ -1887,9 +2126,8 @@ impl CodeViewer {
                         Some(doc) if doc.large => doc.disk.clone(),
                         _ => self.text(cx),
                     };
-                    let large = self.doc.as_ref().is_some_and(|d| d.large);
                     if let Some(p) = self.path.clone() {
-                        self.parse_csv(&text, &p, large);
+                        self.parse_csv(&text, &p, self.csv_preview());
                     }
                 }
             }
@@ -2010,7 +2248,7 @@ impl CodeViewer {
             None => (0..rows.len()).collect(),
         };
         self.csv = Some(CsvTable { rows: Rc::new(rows), more: false, order: Rc::new(order) });
-        self.apply = Some(Apply { text, keep_cursor: true });
+        self.apply = Some(Apply { text, keep_cursor: true, undo: false });
         self.edited(cx);
     }
 
@@ -2435,24 +2673,85 @@ enum Msg {
 
 /// What a file loads as.
 pub(crate) enum Loaded {
-    Text(String),
+    Text(String, Prepared),
     Image(Arc<Image>, Option<(u32, u32)>),
     Pdf(Result<Vec<String>, PdfError>),
     None,
 }
 
+/// A text file's view, prepared in the load job: parsing a large table or
+/// a long document's outline on the UI thread held up a frame.
+pub(crate) enum Prepared {
+    None,
+    /// Markdown, with the front matter shown or not (`front`): where the
+    /// shown text starts and its headings.
+    Markdown { front: bool, skip: usize, toc: Vec<Heading> },
+    /// A table, parsed with this delimiter and sorted this way.
+    Csv { delim: Delimiter, sort: Option<(usize, bool)>, table: ParsedCsv },
+}
+
+/// How the viewer shows Markdown and tables, for the load job.
+#[derive(Clone, Copy)]
+struct ViewPrefs {
+    front: bool,
+    delim: Delimiter,
+    sort: Option<(usize, bool)>,
+}
+
+/// A parsed table: its records for editing (`None`: a read-only preview),
+/// its rows, whether rows were left out, and the order shown.
+pub(crate) struct ParsedCsv {
+    doc: Option<CsvDoc>,
+    rows: Vec<Vec<String>>,
+    more: bool,
+    order: Vec<usize>,
+}
+
+fn parse_table(text: &str, path: &str, delim: Delimiter, sort: Option<(usize, bool)>, preview: bool) -> ParsedCsv {
+    let delim = delim.resolve(path, text);
+    let (doc, rows, more) = if preview {
+        let (rows, more) = viewers::parse_csv(text, delim, viewers::CSV_PREVIEW_ROWS);
+        (None, rows, more)
+    } else {
+        let doc = CsvDoc::parse(text, delim);
+        let rows = doc.values();
+        (Some(doc), rows, false)
+    };
+    let order = match sort {
+        Some((c, desc)) => viewers::sorted_order(&rows, c, desc),
+        None => (0..rows.len()).collect(),
+    };
+    ParsedCsv { doc, rows, more, order }
+}
+
+/// Where the shown Markdown starts in `text` (past its front matter when
+/// that is hidden) and the headings of what is shown.
+fn markdown_view(text: &str, front: bool) -> (usize, Vec<Heading>) {
+    let skip = if front { 0 } else { viewers::front_matter_len(text).unwrap_or(0) };
+    (skip, viewers::headings(&text[skip..]))
+}
+
 enum Saved {
-    Conflict(String),
+    /// The disk changed under the edits (`None`: gone, binary, too large
+    /// or not UTF-8).
+    Conflict(Option<String>),
     Written { lf: String, typed: String, notice: Option<String>, eol: &'static str },
+    /// A newer save of the file wrote instead.
+    Superseded,
 }
 
-/// A text file: LF text, its line ending, whether it had a BOM. `None`:
-/// missing, binary or too large.
-fn read_text(root: &std::path::Path, rel: &str) -> Option<(String, Option<&'static str>, bool)> {
-    read_text_at(&root.join(rel))
+/// A text file as read.
+struct TextFile {
+    /// LF line ends, no BOM ([`as_read`]).
+    text: String,
+    eol: Option<&'static str>,
+    bom: bool,
+    /// Not UTF-8: what does not decode reads as U+FFFD.
+    lossy: bool,
 }
 
-fn read_text_at(path: &std::path::Path) -> Option<(String, Option<&'static str>, bool)> {
+/// `None`: missing, binary or too large.
+fn read_text_at(path: &Path) -> Option<TextFile> {
     if std::fs::metadata(path).ok()?.len() > MAX_TEXT {
         return None;
     }
@@ -2460,14 +2759,28 @@ fn read_text_at(path: &std::path::Path) -> Option<(String, Option<&'static str>,
     if bytes.iter().take(8000).any(|b| *b == 0) {
         return None;
     }
-    let raw = String::from_utf8_lossy(&bytes);
+    let (raw, lossy) = match String::from_utf8(bytes) {
+        Ok(s) => (s, false),
+        Err(e) => (String::from_utf8_lossy(e.as_bytes()).into_owned(), true),
+    };
     let bom = raw.starts_with('\u{feff}');
-    let raw = raw.trim_start_matches('\u{feff}');
-    Some((raw.replace("\r\n", "\n"), files::detect_eol(raw), bom))
+    let eol = files::detect_eol(raw.trim_start_matches('\u{feff}'));
+    Some(TextFile { text: as_read(&raw), eol, bom, lossy })
 }
 
-fn load(root: &std::path::Path, rel: &str, kind: DocKind) -> (Doc, Loaded) {
-    let mut doc = Doc { path: rel.to_string(), disk: String::new(), eol: None, bom: false, unreadable: false, large: false };
+/// A file's text as the editor holds it: no BOM, LF line ends.
+fn as_read(raw: &str) -> String {
+    raw.trim_start_matches('\u{feff}').replace("\r\n", "\n")
+}
+
+/// The disk's text as a save compares it: `None` when the file is
+/// missing, binary, too large or not UTF-8 — nothing to write over unasked.
+fn disk_text(path: &Path) -> Option<String> {
+    read_text_at(path).filter(|t| !t.lossy).map(|t| t.text)
+}
+
+fn load(root: &Path, rel: &str, kind: DocKind, view: ViewPrefs) -> (Doc, Loaded) {
+    let mut doc = Doc { path: rel.to_string(), disk: String::new(), eol: None, bom: false, unreadable: false, large: false, lossy: false };
     if kind == DocKind::Pdf {
         let path = root.join(rel);
         if std::fs::metadata(&path).map(|m| m.len()).unwrap_or(u64::MAX) > pdf::MAX_PDF {
@@ -2496,13 +2809,22 @@ fn load(root: &std::path::Path, rel: &str, kind: DocKind) -> (Doc, Loaded) {
             }
         };
     }
-    match read_text(root, rel) {
-        Some((text, eol, bom)) => {
+    match read_text_at(&root.join(rel)) {
+        Some(TextFile { text, eol, bom, lossy }) => {
             doc.large = kind == DocKind::Csv && text.len() >= viewers::CSV_PREVIEW_BYTES;
+            doc.lossy = lossy;
             doc.disk = text.clone();
             doc.eol = eol;
             doc.bom = bom;
-            (doc, Loaded::Text(text))
+            let prepared = match kind {
+                DocKind::Markdown => {
+                    let (skip, toc) = markdown_view(&text, view.front);
+                    Prepared::Markdown { front: view.front, skip, toc }
+                }
+                DocKind::Csv => Prepared::Csv { delim: view.delim, sort: view.sort, table: parse_table(&text, rel, view.delim, view.sort, doc.large || doc.lossy) },
+                _ => Prepared::None,
+            };
+            (doc, Loaded::Text(text, prepared))
         }
         None => {
             doc.unreadable = true;
@@ -2694,7 +3016,7 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
         let Some(this) = owner(p) else { return Empty.into_any_element() };
         let me = this.downgrade();
         let v = this.read(cx);
-        let readonly = v.doc.as_ref().is_some_and(|d| d.unreadable || d.large);
+        let readonly = v.doc.as_ref().is_some_and(Doc::read_only);
         div()
             .debug_selector(|| "code-editor".into())
             .size_full()
@@ -2738,10 +3060,10 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
         let Some(this) = owner(p) else { return Empty.into_any_element() };
         let v = this.read(cx);
         let list = if v.diff_mode {
-            super::chat::diff_list_shared("cv-diffs", v.diff.clone())
+            diff_list_shared("cv-diffs", v.diff.clone())
         } else {
             match &v.compare {
-                Some(d) => super::chat::diff_list_shared("cv-compare", d.clone()),
+                Some(d) => diff_list_shared("cv-compare", d.clone()),
                 None => Empty.into_any_element(),
             }
         };
@@ -2876,9 +3198,92 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Dir, Mark, marks_from};
+    use super::{Delimiter, Dir, Leaving, Mark, Write, Writer, Wrote, disk_text, markdown_view, marks_from, parse_table, read_text_at};
     use cosmo_core::files::Entry;
     use cosmo_core::git::{DiffLine, LineKind};
+    use std::path::{Path, PathBuf};
+
+    fn tmp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("cosmo-code-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn write(file: &Path, known: &str, bytes: &str, generation: u64, force: bool) -> Write {
+        Write { file: file.to_path_buf(), known: known.into(), bytes: bytes.into(), generation, force }
+    }
+
+    /// A file that is not UTF-8 reads with U+FFFD and is never a save's to
+    /// compare or write over.
+    #[test]
+    fn text_that_is_not_utf8_is_read_only() {
+        let d = tmp("lossy");
+        let f = d.join("a.txt");
+        std::fs::write(&f, b"caf\xe9\r\nx").unwrap();
+        let t = read_text_at(&f).unwrap();
+        assert!(t.lossy && t.text == "caf\u{fffd}\nx" && t.eol == Some("\r\n"));
+        assert_eq!(disk_text(&f), None);
+        std::fs::write(&f, "\u{feff}a\r\nb").unwrap();
+        let t = read_text_at(&f).unwrap();
+        assert!(!t.lossy && t.bom && t.text == "a\nb");
+    }
+
+    /// Saves check the disk right before writing, take the viewer's own
+    /// earlier save for what it is, and never write older text over newer.
+    #[test]
+    fn saves_check_the_disk_and_never_go_back() {
+        let d = tmp("writes");
+        let f = d.join("a.txt");
+        std::fs::write(&f, "one").unwrap();
+        let w = Writer::default();
+        assert!(matches!(w.write(&write(&f, "one", "two", w.ask(&f), false)), Wrote::Done));
+        // Started from "one" before the first save landed: the disk holds
+        // this viewer's own "two", not someone else's change.
+        assert!(matches!(w.write(&write(&f, "one", "three", w.ask(&f), false)), Wrote::Done));
+        let (old, new) = (w.ask(&f), w.ask(&f));
+        assert!(matches!(w.write(&write(&f, "three", "stale", old, false)), Wrote::Superseded));
+        assert!(matches!(w.write(&write(&f, "three", "four", new, false)), Wrote::Done));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "four");
+        // Someone else's change, or the file gone: the banner's, not written over.
+        std::fs::write(&f, "theirs").unwrap();
+        let g = w.ask(&f);
+        assert!(matches!(w.write(&write(&f, "four", "five", g, false)), Wrote::Changed(Some(t)) if t == "theirs"));
+        std::fs::remove_file(&f).unwrap();
+        assert!(matches!(w.write(&write(&f, "four", "five", g, false)), Wrote::Changed(None)));
+        // Overwrite writes anyway.
+        assert!(matches!(w.write(&write(&f, "four", "five", g, true)), Wrote::Done));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "five");
+    }
+
+    /// Edits left over a changed disk, or with autosave paused, are kept in
+    /// a recovery copy; otherwise they go into the file.
+    #[test]
+    fn edits_left_are_never_dropped() {
+        let d = tmp("leave");
+        let f = d.join("a.rs");
+        std::fs::write(&f, "theirs").unwrap();
+        let w = Writer::default();
+        let leaving = |known: &str, paused: bool| Leaving { write: write(&f, known, "mine", w.ask(&f), false), paused, recover: d.join("recovered") };
+        let copy = w.leave(Some(leaving("before", false))).expect("the disk changed: a recovery copy");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "mine");
+        assert!(w.leave(Some(leaving("theirs", true))).is_some(), "paused: never over the file");
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "theirs");
+        assert!(w.leave(Some(leaving("theirs", false))).is_none());
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "mine");
+    }
+
+    #[test]
+    fn tables_and_outlines_are_prepared_for_the_view() {
+        let t = parse_table("n;v\n2;x\n1;y\n", "t.csv", Delimiter::Auto, Some((0, false)), false);
+        assert!(t.doc.is_some() && !t.more && t.rows[1] == ["2", "x"]);
+        assert_eq!(t.order, [0, 2, 1]);
+        assert!(parse_table("a,b\n1,2\n", "t.csv", Delimiter::Auto, None, true).doc.is_none(), "a preview is read-only");
+        let md = "---\ntitle: x\n---\n# One\n## Two\n";
+        let (skip, toc) = markdown_view(md, false);
+        assert!(md[skip..].starts_with("# One") && toc.len() == 2);
+        assert_eq!(markdown_view(md, true).0, 0);
+    }
 
     fn dl(kind: LineKind, new_no: Option<u32>) -> DiffLine {
         DiffLine { kind, old_no: None, new_no, text: String::new() }

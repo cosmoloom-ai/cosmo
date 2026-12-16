@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -132,12 +133,19 @@ pub fn builtin() -> Vec<NamedTheme> {
     ]
 }
 
+/// [`builtin`], made once and shared: a lookup by name built every theme
+/// anew each time.
+pub fn builtin_shared() -> &'static [NamedTheme] {
+    static BUILTIN: LazyLock<Vec<NamedTheme>> = LazyLock::new(builtin);
+    &BUILTIN
+}
+
 /// A theme by name: imported ones first, then the built-in ones.
 pub fn find(name: &str, imported: &[NamedTheme]) -> Option<NamedTheme> {
     if name.is_empty() {
         return None;
     }
-    imported.iter().find(|t| t.name == name).cloned().or_else(|| builtin().into_iter().find(|t| t.name == name))
+    imported.iter().chain(builtin_shared()).find(|t| t.name == name).cloned()
 }
 
 /// `#rrggbb`, from `rrggbb`, `#rgb` or `#rrggbb`.

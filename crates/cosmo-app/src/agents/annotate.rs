@@ -70,14 +70,9 @@ pub(crate) struct Annotation {
 fn render_png(source: &Path, size: (u32, u32), marks: &[Mark]) -> anyhow::Result<Vec<u8>> {
     let href = source.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let svg = an::svg(&href, size, marks);
-    let mut opt = resvg::usvg::Options { resources_dir: source.parent().map(Path::to_path_buf), ..Default::default() };
-    {
-        let db = opt.fontdb_mut();
-        for f in crate::fonts::FILES {
-            db.load_font_data(f.to_vec());
-        }
-        db.load_system_fonts();
-    }
+    // The shared font database: scanning the system's fonts for every
+    // picture took longer than drawing it.
+    let opt = resvg::usvg::Options { resources_dir: source.parent().map(Path::to_path_buf), fontdb: crate::editor::mermaid::system_fonts(), ..Default::default() };
     let tree = resvg::usvg::Tree::from_str(&svg, &opt)?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size.0.max(1), size.1.max(1)).ok_or_else(|| anyhow::anyhow!("image too large"))?;
     resvg::render(&tree, resvg::tiny_skia::Transform::identity(), &mut pixmap.as_mut());

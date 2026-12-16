@@ -83,7 +83,8 @@ pub struct GitPlace {
     selected: Option<String>,
     detail: Option<CommitDetail>,
     file: Option<String>,
-    diff: Vec<DiffLine>,
+    /// Shared with the list that draws it: a draw does not copy the diff.
+    diff: std::rc::Rc<[DiffLine]>,
     only_branch: Option<String>,
     /// Commits reachable from `only_branch`.
     branch_hashes: Option<std::collections::HashSet<String>>,
@@ -155,7 +156,7 @@ impl GitPlace {
         let me = cx.weak_entity();
         // The open commit's diff.
         bridge::native(cx, "git_diff", move |_, _, _, cx| match me.upgrade() {
-            Some(this) => crate::agents::diff_list("commit-diff", &this.read(cx).diff),
+            Some(this) => crate::agents::diff_list_shared("commit-diff", this.read(cx).diff.clone()),
             None => Empty.into_any_element(),
         });
         let issue_edit = IssueEdit { editing: false, title: String::new(), body: String::new(), edit_n: 0, comment_n: 0, activity: None };
@@ -180,7 +181,7 @@ impl GitPlace {
             selected: None,
             detail: None,
             file: None,
-            diff: vec![],
+            diff: Vec::new().into(),
             only_branch: None,
             branch_hashes: None,
             search: String::new(),
@@ -317,7 +318,7 @@ impl GitPlace {
                     if this.selected.as_deref() == Some(d.hash.as_str()) || this.selected.as_deref().is_some_and(|s| d.hash.starts_with(s)) {
                         this.detail = Some(d);
                         this.file = first;
-                        this.diff = diff;
+                        this.diff = diff.into();
                     }
                     cx.notify();
                 });
@@ -354,7 +355,7 @@ impl GitPlace {
         cx.spawn(async move |this, cx| {
             if let Some(diff) = job.await {
                 let _ = this.update(cx, |this, cx| {
-                    this.diff = diff;
+                    this.diff = diff.into();
                     cx.notify();
                 });
             }

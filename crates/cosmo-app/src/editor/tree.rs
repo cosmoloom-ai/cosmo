@@ -208,10 +208,21 @@ impl CodeViewer {
     pub(crate) fn confirm_delete_done(&mut self, ok: bool, cx: &mut Context<Self>) {
         let Some(path) = self.confirm_delete.take() else { return };
         if ok {
-            match files::delete_permanently(&self.root.join(&path)) {
-                Ok(()) => self.after_delete(&path, cx),
-                Err(e) => self.notice(e.to_string(), true, cx),
-            }
+            // Off the UI thread, like the trash: a large folder takes a while.
+            let full = self.root.join(&path);
+            let job = blocking(cx, move || files::delete_permanently(&full).map_err(|e| e.to_string()));
+            cx.spawn(async move |this, cx| {
+                if let Some(res) = job.await {
+                    let _ = this.update(cx, |this, cx| {
+                        match res {
+                            Ok(()) => this.after_delete(&path, cx),
+                            Err(e) => this.notice(e, true, cx),
+                        }
+                        cx.notify();
+                    });
+                }
+            })
+            .detach();
         }
         cx.notify();
     }

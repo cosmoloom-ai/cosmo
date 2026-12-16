@@ -498,11 +498,12 @@ pub fn diff_rows(lines: &[DiffLine], cx: &App) -> Vec<AnyElement> {
 /// (a lock file) costs a frame what a short one does (laying out every
 /// row took ~18 µs a line, 90 ms a frame for 5000 lines in a debug
 /// build). Rows are one height here, hunk headers too.
+#[cfg(test)]
 pub fn diff_list(id: impl Into<ElementId>, lines: &[DiffLine]) -> AnyElement {
     diff_list_shared(id, lines.into())
 }
 
-/// [`diff_list`] of lines the caller keeps shared: the list takes them
+/// A diff list (see `diff_list`) of lines the caller keeps shared: the list takes them
 /// without copying the whole diff on every draw.
 pub fn diff_list_shared(id: impl Into<ElementId>, lines: std::rc::Rc<[DiffLine]>) -> AnyElement {
     uniform_list(id, lines.len(), move |range, _window, cx| {

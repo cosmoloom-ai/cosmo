@@ -680,6 +680,7 @@
   "code.pick": "Pick a file",
   "code.pick_hint": "Ctrl+P opens a file by name",
   "code.preview": "Preview",
+  "code.recovered": "Your unsaved edits were kept in {path}",
   "code.reload": "Reload",
   "code.rename": "Rename",
   "code.reveal_explorer": "Reveal in File Explorer",

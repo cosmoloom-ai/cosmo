@@ -265,6 +265,19 @@ fn history_file(store: &Store, id: &str) -> PathBuf {
     history_dir(store).join(format!("{id}.vt"))
 }
 
+/// What every terminal of the store's workspace starts with
+/// ([`crate::project_env::terminal_env`]), before its own pane id is set
+/// ([`pane_env`]).
+fn workspace_env(store: &Store) -> Vec<(String, String)> {
+    crate::project_env::terminal_env(store.root().parent().unwrap_or(store.root()), "")
+}
+
+/// [`workspace_env`] for terminal `id`: the same variables, its own
+/// `COSMO_PANE_ID`, so the secrets are looked up once, not per terminal.
+fn pane_env(base: &[(String, String)], id: &str) -> Vec<(String, String)> {
+    base.iter().map(|(k, v)| (k.clone(), if k == "COSMO_PANE_ID" { id.to_string() } else { v.clone() })).collect()
+}
+
 fn start(cwd: &Path, env: &[(String, String)], key: &str, history: &[u8]) -> Result<Arc<TermSession>> {
     start_in(cwd, None, env, Some((key, history)))
 }
@@ -298,6 +311,10 @@ impl Shells {
     /// its saved screen when the history setting is on).
     pub fn restore(store: &Store) -> Shells {
         let entries: Vec<ShellEntry> = store.read_json(FILE);
+        // The workspace's variables and secrets, resolved once for all the
+        // shells that start again (a secret's lookup can take seconds), and
+        // only if one does: an attached shell has its own.
+        let mut env: Option<Vec<(String, String)>> = None;
         let list = entries
             .into_iter()
             .filter(|e| !e.id.is_empty())
@@ -306,7 +323,8 @@ impl Shells {
                     return Shell { entry, session: Some(s), error: None, temp: false };
                 }
                 let history = if HISTORY.load(std::sync::atomic::Ordering::Relaxed) { std::fs::read(history_file(store, &entry.id)).unwrap_or_default() } else { vec![] };
-                match start(&entry.cwd, &crate::project_env::terminal_env(store.root().parent().unwrap_or(store.root()), &entry.id), &entry.id, &history) {
+                let env = env.get_or_insert_with(|| workspace_env(store));
+                match start(&entry.cwd, &pane_env(env, &entry.id), &entry.id, &history) {
                     Ok(s) => Shell { entry, session: Some(s), error: None, temp: false },
                     Err(e) => Shell { entry, session: None, error: Some(format!("{e:#}")), temp: false },
                 }
@@ -561,10 +579,12 @@ impl Shells {
             return false;
         }
         let mut restarted = false;
+        // Resolved once for every shell that starts over (see `restore`).
+        let mut env: Option<Vec<(String, String)>> = None;
         for s in self.list.iter_mut().filter(|s| !s.temp && s.session.as_ref().is_some_and(|t| t.lost())) {
             let screen = s.session.as_ref().and_then(|t| t.with(|vt| vt.snapshot())).filter(|b| b.len() <= HISTORY_MAX_BYTES).unwrap_or_default();
-            let env = crate::project_env::terminal_env(self.store.root().parent().unwrap_or(self.store.root()), &s.entry.id);
-            match start(&s.entry.cwd, &env, &s.entry.id, &screen) {
+            let env = env.get_or_insert_with(|| workspace_env(&self.store));
+            match start(&s.entry.cwd, &pane_env(env, &s.entry.id), &s.entry.id, &screen) {
                 Ok(t) => {
                     s.session = Some(t);
                     s.error = None;
@@ -733,6 +753,16 @@ mod tests {
         assert_eq!(saved.len(), 1);
         std::fs::remove_dir_all(&root).ok();
         std::fs::remove_dir_all(&other_root).ok();
+    }
+
+    /// Each terminal gets the workspace's variables with its own pane id.
+    #[test]
+    fn pane_env_sets_only_the_pane_id() {
+        let base = vec![("A".to_string(), "1".to_string()), ("COSMO_PANE_ID".to_string(), String::new()), ("B".to_string(), "2".to_string())];
+        let env = pane_env(&base, "term-7");
+        assert_eq!(env.iter().find(|(k, _)| k == "COSMO_PANE_ID").map(|(_, v)| v.as_str()), Some("term-7"));
+        assert_eq!(env.len(), 3);
+        assert_eq!(env[0], base[0]);
     }
 
     #[test]

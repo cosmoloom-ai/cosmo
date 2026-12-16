@@ -680,6 +680,7 @@
   "code.pick": "Bir dosya seçin",
   "code.pick_hint": "Ctrl+P bir dosyayı adıyla açar",
   "code.preview": "Önizleme",
+  "code.recovered": "Kaydedilmemiş değişiklikleriniz şurada saklandı: {path}",
   "code.reload": "Yeniden yükle",
   "code.rename": "Yeniden adlandır",
   "code.reveal_explorer": "Dosya Gezgini'nde göster",

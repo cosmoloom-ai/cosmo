@@ -18,7 +18,7 @@ mod composer;
 mod model;
 pub(crate) mod natives;
 
-pub use chat::diff_list;
+pub use chat::diff_list_shared;
 pub(crate) use chat::bind_keys;
 pub mod code;
 pub mod highlight;
