@@ -57,6 +57,12 @@ mod unix {
         pub fn shutdown(&self) {
             let _ = self.0.shutdown(std::net::Shutdown::Both);
         }
+
+        /// Make reads give up after `limit` (`None`: wait for ever). The
+        /// socket's setting: clones share it.
+        pub fn set_read_timeout(&self, limit: Option<std::time::Duration>) {
+            let _ = self.0.set_read_timeout(limit);
+        }
     }
 
     impl Read for Conn {
@@ -310,6 +316,10 @@ mod win {
                 DisconnectNamedPipe(self.h.0);
             }
         }
+
+        /// Reads on a pipe wait for ever: only the user's own account can
+        /// open it, and a silent client holds no more than a thread.
+        pub fn set_read_timeout(&self, _limit: Option<std::time::Duration>) {}
     }
 
     fn closed(e: &io::Error) -> bool {
@@ -364,6 +374,12 @@ pub const MAX_FRAME: usize = 256 * 1024 * 1024;
 
 /// The next frame; `Ok(None)` at the end of the stream.
 pub fn read_frame(r: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
+    read_frame_within(r, MAX_FRAME)
+}
+
+/// The next frame, refused when longer than `max` bytes (before a client
+/// has proved it may attach, only a small one is read).
+pub fn read_frame_within(r: &mut impl Read, max: usize) -> io::Result<Option<(u8, Vec<u8>)>> {
     let mut len = [0u8; 4];
     match r.read_exact(&mut len) {
         Ok(()) => {}
@@ -371,7 +387,7 @@ pub fn read_frame(r: &mut impl Read) -> io::Result<Option<(u8, Vec<u8>)>> {
         Err(e) => return Err(e),
     }
     let len = u32::from_le_bytes(len) as usize;
-    if len == 0 || len > MAX_FRAME {
+    if len == 0 || len > max {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "bad frame length"));
     }
     let mut tag = [0u8; 1];

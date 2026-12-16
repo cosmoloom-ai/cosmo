@@ -671,7 +671,11 @@ impl TabsPlace {
     }
 
     fn terminal_view(&mut self, key: String, session: Arc<cosmo_core::term::TermSession>, cwd: PathBuf, live: bool, window: &mut Window, cx: &mut Context<Self>) -> Entity<TerminalView> {
-        if let Some((v, _)) = self.terms.get(&key) {
+        // A terminal whose session started over (its background core went
+        // away) gets a new view.
+        if let Some((v, _)) = self.terms.get(&key)
+            && v.read(cx).shows(&session)
+        {
             return v.clone();
         }
         let view = cx.new(|cx| {
@@ -679,8 +683,14 @@ impl TabsPlace {
             v.set_cwd(cwd);
             v
         });
-        let notify = cx.observe(&view, |_, _, cx| cx.notify());
-        self.terms.insert(key, (view.clone(), vec![notify]));
+        // Only what the tab shows of the view redraws it, not every frame
+        // of the terminal's output.
+        let changed = cx.subscribe(&view, |_, _, ev: &crate::ui::terminal::TerminalEvent, cx| {
+            if matches!(ev, crate::ui::terminal::TerminalEvent::Changed) {
+                cx.notify();
+            }
+        });
+        self.terms.insert(key, (view.clone(), vec![changed]));
         view
     }
 

@@ -13,6 +13,7 @@ pub(crate) struct Screen {
     bytes: Mutex<Vec<u8>>,
     exited: Mutex<Option<bool>>,
     snapshots: Mutex<usize>,
+    lost: std::sync::atomic::AtomicBool,
 }
 
 impl Sink for Screen {
@@ -28,6 +29,10 @@ impl Sink for Screen {
     }
     fn exited(&self, success: bool) {
         *self.exited.lock().unwrap() = Some(success);
+    }
+    fn lost(&self) {
+        self.lost.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.exited(false);
     }
 }
 
@@ -154,4 +159,103 @@ fn frames_and_keys_round_trip() {
     let theme = crate::vt::Theme::light();
     assert_eq!(WireTheme::from(&theme).theme(), theme);
     assert_ne!(new_token(), new_token());
+}
+
+fn has(bytes: &[u8], needle: &[u8]) -> bool {
+    bytes.windows(needle.len()).any(|w| w == needle)
+}
+
+/// A window whose connection drops (as an older core cut off one that fell
+/// behind) connects again and is attached again: its sessions never read
+/// as ended, their screens come again whole, and typing still reaches them.
+#[test]
+fn a_dropped_connection_comes_back_without_ending_sessions() {
+    let dir = temp_dir();
+    let core = server::spawn_in_thread(&dir).unwrap();
+    let client = Client::connect(&dir).unwrap();
+    let screen = Arc::new(Screen::default());
+    let (program, args) = shell();
+    client.spawn("kept-1", &program, &args, &dir, &[], 100, 30, Value::Null, screen.clone()).unwrap();
+    client.input("kept-1", now("before-drop").as_bytes());
+    wait_for("the shell to answer", Duration::from_secs(20), || screen.text().contains("before-drop"));
+
+    core.drop_connections();
+    wait_for("the screen to come again", Duration::from_secs(20), || *screen.snapshots.lock().unwrap() >= 1 && client.alive());
+    assert_eq!(*screen.exited.lock().unwrap(), None, "a dropped connection is no exit");
+    client.input("kept-1", now("after-drop").as_bytes());
+    wait_for("the same shell to answer", Duration::from_secs(20), || screen.text().contains("after-drop"));
+    assert_eq!(client.list().unwrap().iter().filter(|s| s.key == "kept-1" && s.exited.is_none()).count(), 1);
+
+    // A kill asked for while the connection is down goes once it is back.
+    core.drop_connections();
+    client.kill_soon("kept-1");
+    wait_for("the deferred kill to end the shell", Duration::from_secs(30), || screen.exited.lock().unwrap().is_some());
+    assert!(!screen.lost.load(std::sync::atomic::Ordering::Relaxed));
+
+    client.shutdown().unwrap();
+    drop(core);
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+/// A window that stops reading while a program floods its terminal is not
+/// cut off: the output it could not take is dropped, and once it reads
+/// again it gets the session's screen whole, then the live output.
+#[cfg(unix)]
+#[test]
+fn a_window_that_falls_behind_is_resynced_not_dropped() {
+    use std::io::Read as _;
+    let dir = temp_dir();
+    let core = server::spawn_in_thread(&dir).unwrap();
+    let info = read_info(&dir).unwrap();
+    let raw = ipc::Conn::connect(&dir).unwrap();
+    let mut w = raw.try_clone().unwrap();
+    let mut r = raw.try_clone().unwrap();
+    let request = |w: &mut ipc::Conn, seq: u64, op: Op| ipc::write_frame(w, TAG_JSON, &serde_json::to_vec(&Request { seq, op }).unwrap()).unwrap();
+    request(&mut w, 1, Op::Hello { token: info.token.clone(), protocol: PROTOCOL });
+    assert!(matches!(ipc::read_frame(&mut r).unwrap(), Some((TAG_JSON, _))));
+
+    // Far more output than the window's queue (small in tests) holds, while
+    // this window reads nothing.
+    let script = "yes 0123456789abcdef | head -n 100000; echo flood-''over; sleep 30";
+    let op = Op::Spawn { key: "flood".into(), program: "/bin/sh".into(), args: vec!["-c".into(), script.into()], cwd: dir.clone(), env: vec![], cols: 80, rows: 24, meta: Value::Null };
+    request(&mut w, 2, op);
+    let watcher = Client::connect(&dir).unwrap();
+    wait_for("the session to start", Duration::from_secs(20), || watcher.list().unwrap().iter().any(|s| s.key == "flood"));
+    let watch = Arc::new(Screen::default());
+    watcher.attach("flood", watch.clone()).unwrap();
+    wait_for("the flood to end", Duration::from_secs(60), || has(&watch.bytes.lock().unwrap(), b"flood-over"));
+
+    // Reading again: the screen comes whole, and the window is still attached.
+    raw.set_read_timeout(Some(Duration::from_secs(20)));
+    let mut vt = crate::vt::Vt::new(80, 24);
+    let mut snapshots = 0;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !(snapshots > 0 && vt.history_text().contains("flood-over")) {
+        assert!(Instant::now() < deadline, "the window never caught up ({snapshots} snapshots)");
+        match ipc::read_frame(&mut r).unwrap() {
+            Some((TAG_OUTPUT, body)) => vt.write(unkey(&body).unwrap().1),
+            Some((TAG_SNAPSHOT, body)) => {
+                let (_, rest) = unkey(&body).unwrap();
+                vt = crate::vt::Vt::new(u16::from_le_bytes([rest[0], rest[1]]), u16::from_le_bytes([rest[2], rest[3]]));
+                vt.write(&rest[5..]);
+                snapshots += 1;
+            }
+            Some(_) => {}
+            None => panic!("the core cut the window off"),
+        }
+    }
+    request(&mut w, 3, Op::List);
+    let answered = (0..10_000).any(|_| match ipc::read_frame(&mut r).unwrap() {
+        Some((TAG_JSON, body)) => matches!(serde_json::from_slice::<Event>(&body), Ok(Event::Reply { seq: 3, .. })),
+        Some(_) => false,
+        None => panic!("the core cut the window off"),
+    });
+    assert!(answered, "the window still gets answers");
+    let mut rest = Vec::new();
+    raw.set_read_timeout(Some(Duration::from_millis(10)));
+    let _ = r.read_to_end(&mut rest);
+
+    watcher.shutdown().unwrap();
+    drop(core);
+    std::fs::remove_dir_all(&dir).ok();
 }

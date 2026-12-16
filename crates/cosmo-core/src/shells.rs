@@ -553,10 +553,28 @@ impl Shells {
     }
 
     /// Drop the terminals whose shell exited (the user typed `exit`).
-    /// Returns whether the list changed.
+    /// A kept shell that ended because the background core went away did
+    /// not exit: it starts over in its terminal, below the screen it had,
+    /// and its saved history stays. Returns whether the list changed.
     pub fn tick(&mut self) -> bool {
         if self.stopping {
             return false;
+        }
+        let mut restarted = false;
+        for s in self.list.iter_mut().filter(|s| !s.temp && s.session.as_ref().is_some_and(|t| t.lost())) {
+            let screen = s.session.as_ref().and_then(|t| t.with(|vt| vt.snapshot())).filter(|b| b.len() <= HISTORY_MAX_BYTES).unwrap_or_default();
+            let env = crate::project_env::terminal_env(self.store.root().parent().unwrap_or(self.store.root()), &s.entry.id);
+            match start(&s.entry.cwd, &env, &s.entry.id, &screen) {
+                Ok(t) => {
+                    s.session = Some(t);
+                    s.error = None;
+                }
+                Err(e) => {
+                    s.session = None;
+                    s.error = Some(format!("{e:#}"));
+                }
+            }
+            restarted = true;
         }
         let before = self.list.len();
         let (gone, kept): (Vec<Shell>, Vec<Shell>) = std::mem::take(&mut self.list).into_iter().partition(|s| s.session.as_ref().is_some_and(|t| t.try_wait().is_some()));
@@ -572,6 +590,7 @@ impl Shells {
             self.tidy_layouts();
             self.save();
         }
+        changed |= restarted;
         changed |= self.agents.tick(&self.list);
         changed
     }

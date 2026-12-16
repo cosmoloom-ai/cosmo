@@ -29,6 +29,12 @@ pub const MAX_SEQUENCE_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_PIXELS: u64 = 8_000_000;
 /// Ghostty's own bound on an image's width and height.
 pub const MAX_DIMENSION: u32 = 10_000;
+/// Most pixel writes one Sixel image may make. Painting the same rows
+/// again (one pass per colour, `$` back to the left edge) allocates
+/// nothing new, so [`MAX_PIXELS`] alone would let a short sequence keep
+/// the decoder (and the session's lock) busy for minutes; an honest image
+/// sets each pixel about once.
+const MAX_SIXEL_WORK: u64 = 4 * MAX_PIXELS;
 /// Image memory a terminal may hold (Cosmo's limit, handed to Ghostty).
 pub const STORAGE_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 /// Largest escape sequence Ghostty buffers (`APC_MAX_BYTES`).
@@ -156,6 +162,8 @@ pub fn decode_sixel(body: &[u8]) -> Option<Rgba> {
     // 0 = never drawn.
     let mut rows: Vec<Vec<u32>> = Vec::new();
     let mut pixels: u64 = 0;
+    // Pixel writes so far (repaints included): see `MAX_SIXEL_WORK`.
+    let mut work: u64 = 0;
     let (mut x, mut band) = (0u32, 0u32);
     let (mut raster_w, mut raster_h) = (0u32, 0u32);
     let mut drawn = false;
@@ -238,6 +246,10 @@ pub fn decode_sixel(body: &[u8]) -> Option<Rgba> {
                         let y = y as usize;
                         if rows.len() <= y {
                             rows.resize_with(y + 1, Vec::new);
+                        }
+                        work += u64::from(end - x);
+                        if work > MAX_SIXEL_WORK {
+                            return None;
                         }
                         let row = &mut rows[y];
                         if row.len() < end as usize {
@@ -998,6 +1010,18 @@ mod tests {
         // Repeats beyond the width limit are clipped, not grown.
         let img = decode_sixel(b"q!99999@").unwrap();
         assert_eq!((img.width, img.height), (MAX_DIMENSION, 1));
+        // Painting the same full-width band over and over allocates nothing
+        // new: the work limit ends it long before it costs seconds.
+        let mut repaint = b"q".to_vec();
+        for _ in 0..200_000 {
+            repaint.extend_from_slice(b"!9999~$");
+        }
+        let started = std::time::Instant::now();
+        assert!(decode_sixel(&repaint).is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+        // An image painted in a few colour passes still decodes.
+        let img = decode_sixel(b"q#1~~$#2~~$#3~~").unwrap();
+        assert_eq!((img.width, img.height), (2, 6));
     }
 
     fn png(w: u32, h: u32, rgba: [u8; 4]) -> Vec<u8> {

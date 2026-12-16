@@ -8,6 +8,7 @@ use super::ProgramState;
 use super::ffi::{bytes_of, ptr};
 use ghostty_sys::*;
 use std::ffi::c_void;
+use std::time::Instant;
 
 /// State the callbacks write and the `Vt` reads. Boxed by the `Vt`, so its
 /// address (the terminal's userdata) never moves.
@@ -31,6 +32,13 @@ pub(super) struct Inbox {
     pub clipboard: [Option<String>; 2],
     /// Inline images are on: DA1 advertises Sixel.
     pub sixel: bool,
+    /// The render state frames are read from, once the terminal has been
+    /// drawn (a terminal nobody draws, the background core's, captures
+    /// nothing). Owned by the `Vt`'s renderer, freed only after the last write.
+    pub capture: Option<GhosttyRenderState>,
+    /// When the program began holding the screen (synchronized output,
+    /// mode 2026), while it does.
+    pub hold: Option<Instant>,
 }
 
 /// The largest clipboard text a program may set (OSC 52 and friends).
@@ -53,6 +61,23 @@ unsafe extern "C" fn pty_write(_: GhosttyTerminal, userdata: *mut c_void, data: 
 
 unsafe extern "C" fn title_changed(_: GhosttyTerminal, userdata: *mut c_void) {
     unsafe { inbox(userdata) }.title_changed = true;
+}
+
+/// The program began or ended holding the screen (synchronized output).
+/// At the start the terminal holds exactly the frame the program wants
+/// left on screen (nothing after the start has been parsed yet): it is
+/// captured into the render state now, and frames show it until the hold
+/// ends ([`super::Vt::frame`]). Runs on the writing thread, under the
+/// session's lock, like any other access to the render state.
+unsafe extern "C" fn render_hold(term: GhosttyTerminal, userdata: *mut c_void, held: bool) {
+    let inbox = unsafe { inbox(userdata) };
+    match (held, inbox.capture) {
+        (true, Some(state)) => {
+            unsafe { ghostty_render_state_update(state, term) };
+            inbox.hold = Some(Instant::now());
+        }
+        _ => inbox.hold = None,
+    }
 }
 
 /// OSC 7501 states as libghostty-vt names them.
@@ -172,8 +197,9 @@ pub(super) unsafe fn attach(term: GhosttyTerminal, inbox: &mut Inbox) {
     type Attributes = unsafe extern "C" fn(GhosttyTerminal, *mut c_void, *mut GhosttyDeviceAttributes) -> bool;
     type Scheme = unsafe extern "C" fn(GhosttyTerminal, *mut c_void, *mut GhosttyColorScheme) -> bool;
     type Clipboard = unsafe extern "C" fn(GhosttyTerminal, *mut c_void, *const GhosttyClipboardWrite);
+    type Hold = unsafe extern "C" fn(GhosttyTerminal, *mut c_void, bool);
     // The setters take the function pointer itself as the option's value.
-    let handlers: [(GhosttyTerminalOption, *const c_void); 7] = [
+    let handlers: [(GhosttyTerminalOption, *const c_void); 8] = [
         (GHOSTTY_TERMINAL_OPT_WRITE_PTY, pty_write as PtyWrite as *const c_void),
         (GHOSTTY_TERMINAL_OPT_TITLE_CHANGED, title_changed as Notify as *const c_void),
         (GHOSTTY_TERMINAL_OPT_PROGRAM_STATUS, program_status as Status as *const c_void),
@@ -181,6 +207,7 @@ pub(super) unsafe fn attach(term: GhosttyTerminal, inbox: &mut Inbox) {
         (GHOSTTY_TERMINAL_OPT_DEVICE_ATTRIBUTES, device_attributes as Attributes as *const c_void),
         (GHOSTTY_TERMINAL_OPT_COLOR_SCHEME, color_scheme as Scheme as *const c_void),
         (GHOSTTY_TERMINAL_OPT_CLIPBOARD_WRITE, clipboard_write as Clipboard as *const c_void),
+        (GHOSTTY_TERMINAL_OPT_RENDER_HOLD, render_hold as Hold as *const c_void),
     ];
     unsafe {
         ghostty_terminal_set(term, GHOSTTY_TERMINAL_OPT_USERDATA, inbox as *mut Inbox as *const c_void);

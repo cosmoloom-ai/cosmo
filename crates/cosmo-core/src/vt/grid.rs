@@ -44,25 +44,48 @@ pub(super) fn width_at(r: &GhosttyGridRef) -> Width {
     }
 }
 
+/// `f` on the codepoints of the cell at `r` (base character and combining
+/// marks; empty when it has none or cannot be read). Read into a buffer on
+/// the stack: screen reads visit every cell, and nearly all hold one
+/// codepoint; only a longer cluster goes to the heap.
+pub(super) fn with_codepoints<R>(r: &GhosttyGridRef, f: impl FnOnce(&[u32]) -> R) -> R {
+    let mut stack = [0u32; 16];
+    let mut len = 0usize;
+    match unsafe { ghostty_grid_ref_graphemes(r, stack.as_mut_ptr(), stack.len(), &mut len) } {
+        GHOSTTY_SUCCESS => f(&stack[..len.min(stack.len())]),
+        GHOSTTY_OUT_OF_SPACE => {
+            let mut heap = vec![0u32; len];
+            if unsafe { ghostty_grid_ref_graphemes(r, heap.as_mut_ptr(), heap.len(), &mut len) } == GHOSTTY_SUCCESS {
+                heap.truncate(len);
+                f(&heap)
+            } else {
+                f(&[])
+            }
+        }
+        _ => f(&[]),
+    }
+}
+
 /// The codepoints of the cell at `r` (base character and combining marks).
 pub(super) fn codepoints_at(r: &GhosttyGridRef) -> Vec<u32> {
-    let mut buf = vec![0u32; 8];
-    let mut len = 0usize;
-    let mut result = unsafe { ghostty_grid_ref_graphemes(r, buf.as_mut_ptr(), buf.len(), &mut len) };
-    if result == GHOSTTY_OUT_OF_SPACE {
-        buf.resize(len, 0);
-        result = unsafe { ghostty_grid_ref_graphemes(r, buf.as_mut_ptr(), buf.len(), &mut len) };
-    }
-    if result != GHOSTTY_SUCCESS {
-        return Vec::new();
-    }
-    buf.truncate(len);
-    buf
+    with_codepoints(r, <[u32]>::to_vec)
+}
+
+/// Add the text of the cell at `r` to `out` (placeholder cells show
+/// none); whether it had any.
+pub(super) fn push_text_at(r: &GhosttyGridRef, out: &mut String) -> bool {
+    with_codepoints(r, |cps| {
+        let before = out.len();
+        out.extend(cps.iter().filter_map(|c| char::from_u32(*c)).filter(|c| *c != PLACEHOLDER));
+        out.len() > before
+    })
 }
 
 /// The text of the cell at `r`; placeholder cells show none.
 pub(super) fn text_at(r: &GhosttyGridRef) -> String {
-    codepoints_at(r).into_iter().filter_map(char::from_u32).filter(|c| *c != PLACEHOLDER).collect()
+    let mut text = String::new();
+    push_text_at(r, &mut text);
+    text
 }
 
 /// The row of `r`, and one of its flags.
@@ -167,11 +190,8 @@ impl Vt {
             .map(|y| {
                 let mut line = String::new();
                 for (r, width) in self.row_cells(GHOSTTY_POINT_TAG_ACTIVE, y) {
-                    let text = text_at(&r);
-                    match (text.is_empty(), width) {
-                        (false, _) => line.push_str(&text),
-                        (true, Width::Spacer) => {}
-                        (true, _) => line.push(' '),
+                    if !push_text_at(&r, &mut line) && width != Width::Spacer {
+                        line.push(' ');
                     }
                 }
                 line.truncate(line.trim_end().len());

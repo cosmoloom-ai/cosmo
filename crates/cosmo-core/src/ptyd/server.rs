@@ -7,7 +7,7 @@ use crate::vt::Vt;
 use anyhow::{Context, Result, bail};
 use portable_pty::{MasterPty, PtySize};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -16,8 +16,24 @@ use std::time::{Duration, Instant};
 
 /// With no window attached and nothing running, the core ends after this.
 const IDLE_EXIT: Duration = Duration::from_secs(60);
-/// A window that stops reading is dropped once this much waits for it.
-const MAX_QUEUED: usize = 64 * 1024 * 1024;
+/// Output waiting for a window past this is not queued: the window misses
+/// it and gets the session's screen again once it has caught up
+/// ([`CAUGHT_UP`]). Cutting the window off instead would make it think
+/// every session it shows had ended. (Small in unit tests, which fill it.)
+const MAX_QUEUED: usize = if cfg!(test) { 256 * 1024 } else { 64 * 1024 * 1024 };
+/// A window that has fallen behind gets its missed sessions' screens once
+/// less than this waits for it.
+const CAUGHT_UP: usize = MAX_QUEUED / 4;
+/// Replies, events and screens are always queued; a window that lets even
+/// those pile up this far has stopped reading for good and is cut off.
+const HARD_LIMIT: usize = 4 * MAX_QUEUED;
+/// A window must prove it may attach within this, in a small first frame.
+const HELLO_WITHIN: Duration = Duration::from_secs(5);
+const HELLO_MAX_BYTES: usize = 64 * 1024;
+/// While a window is attached, an ended session it does not show is
+/// dropped this long after its program ended (the window already loaded
+/// what it shows; a session it never claims would stay for ever).
+const EXITED_KEEP: Duration = Duration::from_secs(60 * 60);
 
 type ClientId = u64;
 
@@ -26,20 +42,55 @@ struct Peer {
     tx: mpsc::Sender<Vec<u8>>,
     queued: Arc<AtomicUsize>,
     conn: ipc::Conn,
+    /// Sessions whose output this window missed while too far behind:
+    /// each gets its screen again once the window catches up.
+    behind: Mutex<HashSet<String>>,
 }
 
 impl Peer {
-    /// Queue a frame; a peer too far behind is cut off.
-    fn send(&self, tag: u8, body: &[u8]) {
+    fn push(&self, tag: u8, body: &[u8]) {
         let mut frame = Vec::with_capacity(5 + body.len());
         frame.extend_from_slice(&((body.len() + 1) as u32).to_le_bytes());
         frame.push(tag);
         frame.extend_from_slice(body);
-        if self.queued.fetch_add(frame.len(), Ordering::Relaxed) > MAX_QUEUED {
+        self.queued.fetch_add(frame.len(), Ordering::Relaxed);
+        let _ = self.tx.send(frame);
+    }
+
+    /// Queue a reply, an event or a screen.
+    fn send(&self, tag: u8, body: &[u8]) {
+        if self.queued.load(Ordering::Relaxed) > HARD_LIMIT {
             self.conn.shutdown();
             return;
         }
-        let _ = self.tx.send(frame);
+        self.push(tag, body);
+    }
+
+    /// Queue session `key`'s output (`body`: keyed). A window too far
+    /// behind misses it, and the session is marked for a fresh screen.
+    fn output(&self, key: &str, body: &[u8]) {
+        let Ok(mut behind) = self.behind.lock() else { return };
+        if behind.contains(key) {
+            return;
+        }
+        if self.queued.load(Ordering::Relaxed) + body.len() > MAX_QUEUED {
+            behind.insert(key.to_string());
+            return;
+        }
+        drop(behind);
+        self.push(TAG_OUTPUT, body);
+    }
+
+    /// Session `key` missed output here and the window has caught up
+    /// enough to take its screen again.
+    fn ready_to_catch_up(&self, key: &str) -> bool {
+        self.queued.load(Ordering::Relaxed) < CAUGHT_UP && self.behind.lock().is_ok_and(|b| b.contains(key))
+    }
+
+    fn caught_up(&self, key: &str) {
+        if let Ok(mut b) = self.behind.lock() {
+            b.remove(key);
+        }
     }
 
     fn event(&self, e: &Event) {
@@ -74,6 +125,42 @@ fn session_vt(cols: u16, rows: u16) -> Vt {
         vt.set_kitty_shared_memory(false);
     }
     vt
+}
+
+/// A [`TAG_SNAPSHOT`] body for session `key` as `t` is now: its size,
+/// whether its program ended, and the VT bytes that rebuild its screen,
+/// history and images in a fresh emulator.
+fn snapshot_body(key: &str, t: &Term) -> Vec<u8> {
+    let mut snap = t.vt.snapshot();
+    // Its images too (Kitty commands; see `Vt::image_snapshot`).
+    snap.extend(t.vt.image_snapshot());
+    let (cols, rows) = t.vt.size();
+    let mut rest = Vec::with_capacity(5 + snap.len());
+    rest.extend_from_slice(&cols.to_le_bytes());
+    rest.extend_from_slice(&rows.to_le_bytes());
+    rest.push(match t.exit {
+        None => 0,
+        Some(true) => 1,
+        Some(false) => 2,
+    });
+    rest.extend_from_slice(&snap);
+    keyed(key, &rest)
+}
+
+/// Windows attached to session `key` that missed its output while behind
+/// and have caught up: each gets its screen as it is now, then the live
+/// output again (the caller holds the session's lock, so nothing comes
+/// between).
+fn catch_up(key: &str, t: &Term, peers: &HashMap<ClientId, Peer>) {
+    let mut body: Option<Vec<u8>> = None;
+    for id in &t.subs {
+        if let Some(p) = peers.get(id)
+            && p.ready_to_catch_up(key)
+        {
+            p.caught_up(key);
+            p.send(TAG_SNAPSHOT, body.get_or_insert_with(|| snapshot_body(key, t)));
+        }
+    }
 }
 
 struct Session {
@@ -210,12 +297,15 @@ impl Core {
                 }
             }
         });
-        let peer = Peer { tx, queued, conn: closer };
-        // The first frame proves the window may attach.
-        let hello = match ipc::read_frame(&mut reader) {
+        let peer = Peer { tx, queued, conn: closer, behind: Mutex::new(HashSet::new()) };
+        // The first frame proves the window may attach: small, and soon
+        // (a client that never says anything holds no thread for ever).
+        conn.set_read_timeout(Some(HELLO_WITHIN));
+        let hello = match ipc::read_frame_within(&mut reader, HELLO_MAX_BYTES) {
             Ok(Some((TAG_JSON, body))) => serde_json::from_slice::<Request>(&body).ok(),
             _ => None,
         };
+        conn.set_read_timeout(None);
         let Some(Request { seq, op: Op::Hello { token, protocol } }) = hello else {
             conn.shutdown();
             return;
@@ -330,6 +420,10 @@ impl Core {
                 }
                 let mut reader = pty.reader;
                 let core = self.clone();
+                // Only a weak hold: a forgotten session's emulator goes at
+                // once, even while a process it started (one that ignored
+                // the hangup) keeps the terminal open and this read waiting.
+                let session = Arc::downgrade(&session);
                 std::thread::Builder::new().name("ptyd-output".into()).spawn(move || {
                     let mut buf = vec![0u8; 64 * 1024];
                     loop {
@@ -337,6 +431,7 @@ impl Core {
                             Ok(0) | Err(_) => break,
                             Ok(n) => n,
                         };
+                        let Some(session) = session.upgrade() else { break };
                         core.output(&session, &buf[..n]);
                     }
                 })?;
@@ -347,24 +442,15 @@ impl Core {
                 let mut t = s.term.lock().map_err(|_| anyhow::anyhow!("poisoned"))?;
                 // Snapshot and subscription under one lock: the window
                 // gets the screen, then every byte after it, in order.
-                let mut snap = t.vt.snapshot();
-                // Its images too (Kitty commands; see `Vt::image_snapshot`).
-                snap.extend(t.vt.image_snapshot());
-                let (cols, rows) = t.vt.size();
-                let mut rest = Vec::with_capacity(5 + snap.len());
-                rest.extend_from_slice(&cols.to_le_bytes());
-                rest.extend_from_slice(&rows.to_le_bytes());
-                rest.push(match t.exit {
-                    None => 0,
-                    Some(true) => 1,
-                    Some(false) => 2,
-                });
-                rest.extend_from_slice(&snap);
+                let body = snapshot_body(&key, &t);
                 if !t.subs.contains(&peer) {
                     t.subs.push(peer);
                 }
-                self.to_peer(peer, |p| p.send(TAG_SNAPSHOT, &keyed(&key, &rest)));
-                Ok(json!({ "exited": t.exit }))
+                self.to_peer(peer, |p| {
+                    p.caught_up(&key);
+                    p.send(TAG_SNAPSHOT, &body);
+                });
+                Ok(json!({ "exited": t.exit, "pid": s.pid }))
             }
             Op::Detach { key } => {
                 if let Some(s) = self.session(&key)
@@ -387,7 +473,7 @@ impl Core {
             }
             Op::Kill { key } => {
                 let s = self.session(&key).with_context(|| format!("no session {key}"))?;
-                kill(&s);
+                kill_soon(&s);
                 Ok(Value::Null)
             }
             Op::Forget { key } => {
@@ -446,15 +532,18 @@ impl Core {
             t.last_output = Instant::now();
             let _ = t.vt.take_title_changed();
             let _ = t.vt.take_clipboard();
-            if !forward.is_empty() {
-                let frame = keyed(&s.key, &forward);
-                if let Ok(peers) = self.peers.lock() {
+            if !t.subs.is_empty()
+                && let Ok(peers) = self.peers.lock()
+            {
+                if !forward.is_empty() {
+                    let frame = keyed(&s.key, &forward);
                     for id in &t.subs {
                         if let Some(p) = peers.get(id) {
-                            p.send(TAG_OUTPUT, &frame);
+                            p.output(&s.key, &frame);
                         }
                     }
                 }
+                catch_up(&s.key, &t, &peers);
             }
             t.vt.take_replies()
         };
@@ -463,10 +552,16 @@ impl Core {
         }
     }
 
+    /// Drop session `key`: no window hears from it again, and its program
+    /// (if it still runs) is stopped. Its emulator goes with the last hold
+    /// (its output thread holds none).
     fn forget(&self, key: &str) {
         let s = self.sessions.lock().ok().and_then(|mut m| m.remove(key));
         if let Some(s) = s {
-            kill(&s);
+            if let Ok(mut t) = s.term.lock() {
+                t.subs.clear();
+            }
+            kill_soon(&s);
         }
     }
 
@@ -476,10 +571,22 @@ impl Core {
         let mut idle_since: Option<Instant> = None;
         while !self.stopping.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(100));
+            let attached = self.peers.lock().is_ok_and(|p| !p.is_empty());
             for s in self.all() {
                 let ended = {
                     let Ok(mut t) = s.term.lock() else { continue };
+                    // A window that caught up while this session was quiet.
+                    if !t.subs.is_empty()
+                        && let Ok(peers) = self.peers.lock()
+                    {
+                        catch_up(&s.key, &t, &peers);
+                    }
                     if t.exit.is_some() {
+                        let unclaimed = attached && t.subs.is_empty() && t.ended_at.is_some_and(|at| at.elapsed() >= EXITED_KEEP);
+                        drop(t);
+                        if unclaimed {
+                            self.forget(&s.key);
+                        }
                         continue;
                     }
                     if t.ended_at.is_none()
@@ -529,8 +636,15 @@ impl Core {
         if self.stopping.swap(true, Ordering::Relaxed) {
             return;
         }
-        for s in self.all() {
-            kill(&s);
+        // Every session hangs up together, then what is left is killed
+        // here, before the process ends (no thread would outlive it).
+        let all = self.all();
+        let hung: Vec<Option<i32>> = all.iter().map(|s| hang_up(s)).collect();
+        if !all.is_empty() {
+            std::thread::sleep(crate::term::HANGUP_GRACE);
+        }
+        for (s, foreground) in all.iter().zip(hung) {
+            kill_rest(s, foreground);
         }
         let _ = std::fs::remove_file(info_path(&self.dir));
         if self.exits_process {
@@ -548,14 +662,42 @@ impl Core {
     pub fn session_keys(&self) -> Vec<String> {
         self.all().iter().map(|s| s.key.clone()).collect()
     }
+
+    /// End every window's connection, as a core of an older build did to a
+    /// window that fell behind (tests: the window makes it again).
+    #[cfg(test)]
+    pub(crate) fn drop_connections(&self) {
+        if let Ok(p) = self.peers.lock() {
+            for peer in p.values() {
+                peer.conn.shutdown();
+            }
+        }
+    }
 }
 
-/// Stop a session's program and everything it started.
-fn kill(s: &Session) {
+/// Stop a session's program and everything it started: hung up now (a
+/// shell passes that on to its jobs), what is left killed a moment later
+/// on a thread of its own ([`crate::term::hang_up`]).
+fn kill_soon(s: &Arc<Session>) {
+    let foreground = hang_up(s);
+    let s = s.clone();
+    let _ = std::thread::Builder::new().name("ptyd-kill".into()).spawn(move || {
+        std::thread::sleep(crate::term::HANGUP_GRACE);
+        kill_rest(&s, foreground);
+    });
+}
+
+/// Hang up session `s`'s program; its terminal's foreground job, if any.
+fn hang_up(s: &Session) -> Option<i32> {
+    let mut t = s.term.lock().ok()?;
+    let t = &mut *t;
+    crate::term::hang_up(&mut *t.child, &*t.master, t.tree.as_ref())
+}
+
+/// Kill what is left of session `s`'s programs after [`hang_up`].
+fn kill_rest(s: &Session, foreground: Option<i32>) {
     if let Ok(mut t) = s.term.lock() {
-        if let Some(tree) = &t.tree {
-            tree.kill();
-        }
-        let _ = t.child.kill();
+        let t = &mut *t;
+        crate::term::kill_rest(&mut *t.child, t.tree.as_ref(), foreground);
     }
 }

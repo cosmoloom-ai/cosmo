@@ -27,7 +27,7 @@ use portable_pty::{CommandBuilder, MasterPty, PtySize, native_pty_system};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 /// What an agent is doing, from its own signals.
@@ -304,6 +304,31 @@ struct Shared {
     /// What an agent reported about itself (`pane report-agent`):
     /// the reporting source's state wins over the screen until it releases.
     reports: crate::agent_report::Reports,
+    /// The active area as lines, and the generation it was read at: the
+    /// status is read several times a second and the screen of an idle
+    /// agent does not change.
+    lines: Option<(u64, Vec<String>)>,
+    /// A kept session whose background core went away (it did not answer
+    /// again): its program ended with the core, not by itself.
+    lost: bool,
+}
+
+impl Shared {
+    /// The active area as plain lines ([`Vt::active_lines`]), read again
+    /// only when the screen may have changed. `generation` is read under
+    /// the lock: output is fed in before the generation moves, so a cached
+    /// copy is never older than its number.
+    fn active_lines(&mut self, generation: &AtomicU64) -> Vec<String> {
+        let generation = generation.load(Ordering::Relaxed);
+        if let Some((at, lines)) = &self.lines
+            && *at == generation
+        {
+            return lines.clone();
+        }
+        let lines = self.vt.active_lines();
+        self.lines = Some((generation, lines.clone()));
+        lines
+    }
 }
 
 /// What the signals say at one moment.
@@ -337,20 +362,95 @@ enum Backend {
 
 /// A PTY of this process.
 struct Local {
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
-    master: Mutex<Box<dyn MasterPty + Send>>,
-    child: Mutex<Box<dyn portable_pty::Child + Send + Sync>>,
+    /// Bytes to the program (typed input, the emulator's replies), written
+    /// by the session's own thread: a program that stops reading fills the
+    /// PTY, and a write would then block whoever made it (the UI).
+    input: mpsc::Sender<Vec<u8>>,
+    master: Arc<Mutex<Box<dyn MasterPty + Send>>>,
+    child: Arc<Mutex<Box<dyn portable_pty::Child + Send + Sync>>>,
     /// The agent and everything it started: killed together on stop, on
     /// drop and when Cosmo exits (Windows job object, Unix process group).
-    tree: Option<crate::process::ProcessTree>,
+    tree: Option<Arc<crate::process::ProcessTree>>,
 }
 
 struct Kept {
     client: crate::ptyd::Client,
     key: String,
-    /// Its program's process id in the core, once known (`(asked, pid)`:
-    /// an attached session asks the core once).
-    pid: Mutex<(bool, Option<u32>)>,
+    /// Where its output goes here: detaching removes this one only (another
+    /// session here may show the same key by now).
+    sink: Arc<dyn crate::ptyd::Sink>,
+    /// Its program's process id in the core (from the start or the attach).
+    pid: Option<u32>,
+}
+
+/// How long a program has after the hangup to end by itself (a shell
+/// passes the hangup on to its jobs first) before what is left is killed.
+pub(crate) const HANGUP_GRACE: Duration = Duration::from_millis(250);
+
+/// Stop a PTY's program, step one, as closing a terminal window does: a
+/// hangup (SIGHUP) to the program and to the terminal's foreground job. A
+/// shell passes it on to its jobs, which killing its group outright would
+/// never let it do (the jobs run in groups of their own and would keep the
+/// terminal open). Returns the foreground job's group for [`kill_rest`],
+/// read now, while the program still owns the terminal. Quick: no waiting.
+/// Windows has no hangup: [`kill_rest`] does it all.
+pub(crate) fn hang_up(child: &mut dyn portable_pty::Child, master: &dyn MasterPty, tree: Option<&crate::process::ProcessTree>) -> Option<i32> {
+    #[cfg(unix)]
+    {
+        let foreground = master.process_group_leader().filter(|g| *g > 0);
+        match child.try_wait() {
+            // SAFETY: plain syscall; not reaped yet, so the id is still ours.
+            Ok(None) => {
+                if let Some(pid) = child.process_id().and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 0) {
+                    unsafe { libc::kill(pid, libc::SIGHUP) };
+                }
+            }
+            // Gone already: what it left in its group goes now, while the
+            // group id is still theirs (`ProcessTree::leader_exited`).
+            _ => {
+                if let Some(t) = tree {
+                    t.leader_exited();
+                }
+            }
+        }
+        if let Some(g) = foreground.filter(|g| Some(*g as u32) != child.process_id()) {
+            // SAFETY: plain syscall on the terminal's foreground group, read
+            // just above.
+            unsafe { libc::killpg(g, libc::SIGHUP) };
+        }
+        foreground
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (child, master, tree);
+        None
+    }
+}
+
+/// Stop a PTY's program, step two, [`HANGUP_GRACE`] after [`hang_up`]:
+/// whatever is left is killed: the foreground job found then (unless it is
+/// the program's own group), the program's group (`tree`), the program.
+/// Quick: no waiting (the caller may hold the session's lock).
+pub(crate) fn kill_rest(child: &mut dyn portable_pty::Child, tree: Option<&crate::process::ProcessTree>, foreground: Option<i32>) {
+    #[cfg(unix)]
+    if let Some(g) = foreground.filter(|g| Some(*g as u32) != child.process_id()) {
+        // SAFETY: plain syscall. The group led the terminal a moment ago;
+        // its id stays taken while any of its processes lives.
+        unsafe { libc::killpg(g, libc::SIGKILL) };
+    }
+    if let Some(t) = tree {
+        t.kill();
+    }
+    if matches!(child.try_wait(), Ok(None)) {
+        #[cfg(unix)]
+        if let Some(pid) = child.process_id().and_then(|p| i32::try_from(p).ok()).filter(|p| *p > 0) {
+            // SAFETY: plain syscall; not reaped, so the id is still ours.
+            // (portable-pty's own kill would wait for it under our lock.)
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
+        #[cfg(not(unix))]
+        let _ = child.kill();
+    }
 }
 
 /// A started PTY: what the session (here or in the core) reads and writes.
@@ -441,8 +541,10 @@ pub fn set_theme(theme: &Theme) {
             vt.take_replies()
         });
         // The core answers for its sessions (it gets the theme below).
-        if let (Some(r), Backend::Local(l)) = (replies, &s.backend) {
-            write_all(&l.writer, &r);
+        if let (Some(r), Backend::Local(l)) = (replies, &s.backend)
+            && !r.is_empty()
+        {
+            let _ = l.input.send(r);
         }
         s.generation.fetch_add(1, Ordering::Relaxed);
     }
@@ -454,32 +556,30 @@ pub fn set_theme(theme: &Theme) {
 impl Drop for TermSession {
     fn drop(&mut self) {
         match &self.backend {
-            // The process tree goes with its last handle (ProcessTree's drop).
-            Backend::Local(l) => {
-                if self.try_wait().is_none()
-                    && let Ok(mut c) = l.child.lock()
-                {
-                    let _ = c.kill();
+            // Hung up, then killed a moment later off this thread; the
+            // process tree goes with its last handle (ProcessTree's drop).
+            Backend::Local(_) => {
+                if self.try_wait().is_none() {
+                    self.kill();
                 }
             }
             // Detach: the core keeps it running.
-            Backend::Kept(k) => k.client.detach(&k.key),
+            Backend::Kept(k) => k.client.detach(&k.key, &k.sink),
         }
     }
 }
 
-fn write_all(writer: &Mutex<Box<dyn Write + Send>>, bytes: &[u8]) {
-    if bytes.is_empty() {
-        return;
-    }
-    if let Ok(mut w) = writer.lock() {
-        let _ = w.write_all(bytes);
-        let _ = w.flush();
-    }
-}
-
 fn new_shared(cols: u16, rows: u16) -> Arc<Mutex<Shared>> {
-    Arc::new(Mutex::new(Shared { vt: Vt::new(cols, rows), last_output: None, exit: None, manifest: None, last_activity: Activity::Idle, reports: Default::default() }))
+    Arc::new(Mutex::new(Shared {
+        vt: Vt::new(cols, rows),
+        last_output: None,
+        exit: None,
+        manifest: None,
+        last_activity: Activity::Idle,
+        reports: Default::default(),
+        lines: None,
+        lost: false,
+    }))
 }
 
 fn register(session: &Arc<TermSession>) {
@@ -506,9 +606,22 @@ impl crate::ptyd::Sink for KeptSink {
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// The screen whole: on attaching, and again after this process missed
+    /// output (it fell behind, or the connection was made again). A
+    /// snapshot rebuilds a fresh emulator, so the screen starts over in
+    /// one, keeping what the view set (cell size, colours).
     fn snapshot(&self, cols: u16, rows: u16, bytes: &[u8], exited: Option<bool>) {
         if let Ok(mut s) = self.shared.lock() {
-            s.vt.resize(cols, rows, 8, 16);
+            // Until the view lays it out, a cell is taken to be 8×16 pixels.
+            let (cell_w, cell_h) = match s.vt.cell_size() {
+                (0, _) | (_, 0) => (8, 16),
+                size => size,
+            };
+            let theme = s.vt.theme().clone();
+            let mut vt = Vt::new(cols, rows);
+            vt.set_theme(&theme);
+            vt.resize(cols, rows, cell_w, cell_h);
+            s.vt = vt;
             s.vt.write(bytes);
             let _ = s.vt.take_replies();
             let _ = s.vt.take_title_changed();
@@ -524,6 +637,14 @@ impl crate::ptyd::Sink for KeptSink {
     fn exited(&self, success: bool) {
         if let Ok(mut s) = self.shared.lock() {
             s.exit.get_or_insert(success);
+        }
+        self.generation.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn lost(&self) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.lost = s.exit.is_none();
+            s.exit.get_or_insert(false);
         }
         self.generation.fetch_add(1, Ordering::Relaxed);
     }
@@ -645,9 +766,9 @@ pub fn spawn_kept(key: &str, meta: serde_json::Value, program: &str, args: &[Str
             preload_vt(&mut s.vt, history);
         }
         let generation = Arc::new(AtomicU64::new(1));
-        let sink = Arc::new(KeptSink { shared: shared.clone(), generation: generation.clone() });
-        let pid = client.spawn(key, program, args, cwd, env, cols, rows, meta, sink)?;
-        let session = Arc::new(TermSession { shared, started: Instant::now(), generation, backend: Backend::Kept(Kept { client, key: key.to_string(), pid: Mutex::new((true, pid)) }) });
+        let sink: Arc<dyn crate::ptyd::Sink> = Arc::new(KeptSink { shared: shared.clone(), generation: generation.clone() });
+        let pid = client.spawn(key, program, args, cwd, env, cols, rows, meta, sink.clone())?;
+        let session = Arc::new(TermSession { shared, started: Instant::now(), generation, backend: Backend::Kept(Kept { client, key: key.to_string(), sink, pid }) });
         register(&session);
         return Ok(session);
     }
@@ -672,14 +793,37 @@ fn preload_vt(vt: &mut Vt, bytes: &[u8]) {
 /// `None` when there is no core or it has no such session.
 pub fn attach_kept(key: &str) -> Option<Arc<TermSession>> {
     let client = background_client(false)?;
+    let (shared, generation, sink) = kept_parts();
+    let attached = client.attach_info(key, sink.clone()).ok()?;
+    let session = Arc::new(TermSession { shared, started: Instant::now(), generation, backend: Backend::Kept(Kept { client, key: key.to_string(), sink, pid: attached.pid }) });
+    register(&session);
+    Some(session)
+}
+
+/// [`attach_kept`] without waiting for the screen: `info` is the session
+/// as [`kept_sessions`] listed it (one listing serves a whole workspace).
+/// Returns at once; the screen comes in from the core's own thread a
+/// moment later (until then the terminal is empty). Should the session be
+/// gone by then, it reads as ended with the core ([`TermSession::lost`]).
+pub fn attach_kept_listed(info: &crate::ptyd::SessionInfo) -> Option<Arc<TermSession>> {
+    let client = background_client(false)?;
+    let (shared, generation, sink) = kept_parts();
+    if let Ok(mut s) = shared.lock() {
+        s.exit = info.exited;
+    }
+    client.attach_soon(&info.key, sink.clone());
+    let session = Arc::new(TermSession { shared, started: Instant::now(), generation, backend: Backend::Kept(Kept { client, key: info.key.clone(), sink, pid: info.pid }) });
+    register(&session);
+    Some(session)
+}
+
+/// A kept session's screen, its generation and the sink that feeds them.
+fn kept_parts() -> (Arc<Mutex<Shared>>, Arc<AtomicU64>, Arc<dyn crate::ptyd::Sink>) {
     let (cols, rows) = start_size();
     let shared = new_shared(cols, rows);
     let generation = Arc::new(AtomicU64::new(1));
-    let sink = Arc::new(KeptSink { shared: shared.clone(), generation: generation.clone() });
-    client.attach(key, sink).ok()?;
-    let session = Arc::new(TermSession { shared, started: Instant::now(), generation, backend: Backend::Kept(Kept { client, key: key.to_string(), pid: Mutex::new((false, None)) }) });
-    register(&session);
-    Some(session)
+    let sink: Arc<dyn crate::ptyd::Sink> = Arc::new(KeptSink { shared: shared.clone(), generation: generation.clone() });
+    (shared, generation, sink)
 }
 
 /// The sessions the background core runs (an empty list without a core).
@@ -700,12 +844,37 @@ pub fn quit_completely() {
 }
 
 /// Stop the agent or shell of every session; `kept` too: also those of the
-/// background core.
+/// background core (the core stops them). The app is quitting: the ones
+/// here all hang up together and what is left is killed before this
+/// returns (no thread would outlive the process).
 fn kill_all_now(kept: bool) {
     let sessions: Vec<Arc<TermSession>> =
         registry().lock().map(|r| r.iter().filter_map(|w| w.upgrade()).collect()).unwrap_or_default();
+    let mut hung = Vec::new();
     for s in sessions.iter().filter(|s| kept || !s.is_kept()) {
-        s.kill();
+        match &s.backend {
+            Backend::Local(l) => hung.push((l, l.hang_up())),
+            Backend::Kept(_) => s.kill(),
+        }
+    }
+    if !hung.is_empty() {
+        std::thread::sleep(HANGUP_GRACE);
+    }
+    for (l, foreground) in hung {
+        l.kill_rest(foreground);
+    }
+}
+
+impl Local {
+    fn hang_up(&self) -> Option<i32> {
+        let (Ok(mut c), Ok(m)) = (self.child.lock(), self.master.lock()) else { return None };
+        hang_up(&mut **c, &**m, self.tree.as_deref())
+    }
+
+    fn kill_rest(&self, foreground: Option<i32>) {
+        if let Ok(mut c) = self.child.lock() {
+            kill_rest(&mut **c, self.tree.as_deref(), foreground);
+        }
     }
 }
 
@@ -719,26 +888,40 @@ impl TermSession {
     fn spawn_with(program: &str, args: &[String], cwd: &Path, env: &[(String, String)], cols: u16, rows: u16, history: &[u8]) -> Result<Arc<TermSession>> {
         let pty = open_pty(program, args, cwd, env, cols, rows)?;
         let mut reader = pty.reader;
-        let writer: Arc<Mutex<Box<dyn Write + Send>>> = Arc::new(Mutex::new(pty.writer));
+        let (input, input_rx) = mpsc::channel::<Vec<u8>>();
+        let mut writer = pty.writer;
+        std::thread::Builder::new().name("pty-input".into()).spawn(move || {
+            for bytes in input_rx {
+                if writer.write_all(&bytes).and_then(|_| writer.flush()).is_err() {
+                    break;
+                }
+            }
+        })?;
         let shared = new_shared(cols, rows);
         if let Ok(mut s) = shared.lock() {
             preload_vt(&mut s.vt, history);
         }
         let generation = Arc::new(AtomicU64::new(1));
+        let replies_to = input.clone();
         let session = Arc::new(TermSession {
             shared: shared.clone(),
             started: Instant::now(),
             generation: generation.clone(),
-            backend: Backend::Local(Local { writer: writer.clone(), master: Mutex::new(pty.master), child: Mutex::new(pty.child), tree: pty.tree }),
+            backend: Backend::Local(Local { input, master: Arc::new(Mutex::new(pty.master)), child: Arc::new(Mutex::new(pty.child)), tree: pty.tree.map(Arc::new) }),
         });
         register(&session);
-        std::thread::spawn(move || {
+        // Only a weak hold on the screen: it goes with the session, even
+        // while a process the program started (one that ignored the hangup)
+        // keeps the terminal open and this read waiting.
+        let shared = Arc::downgrade(&shared);
+        std::thread::Builder::new().name("pty-output".into()).spawn(move || {
             let mut buf = [0u8; 64 * 1024];
             loop {
                 let n = match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => n,
                 };
+                let Some(shared) = shared.upgrade() else { break };
                 let replies = match shared.lock() {
                     Ok(mut s) => {
                         s.vt.write(&buf[..n]);
@@ -748,9 +931,11 @@ impl TermSession {
                     Err(_) => break,
                 };
                 generation.fetch_add(1, Ordering::Relaxed);
-                write_all(&writer, &replies);
+                if !replies.is_empty() {
+                    let _ = replies_to.send(replies);
+                }
             }
-        });
+        })?;
         Ok(session)
     }
 
@@ -766,10 +951,15 @@ impl TermSession {
         self.generation.load(Ordering::Relaxed)
     }
 
-    /// Raw bytes to the program.
+    /// Raw bytes to the program (queued: never waits for it to read).
     pub fn write(&self, bytes: &[u8]) {
+        if bytes.is_empty() {
+            return;
+        }
         match &self.backend {
-            Backend::Local(l) => write_all(&l.writer, bytes),
+            Backend::Local(l) => {
+                let _ = l.input.send(bytes.to_vec());
+            }
             Backend::Kept(k) => k.client.input(&k.key, bytes),
         }
     }
@@ -781,17 +971,11 @@ impl TermSession {
     }
 
     /// The program's process id, when known (a kept session's runs in the
-    /// core; an attached one asks the core once).
+    /// core, which said so when it started or was attached).
     pub fn pid(&self) -> Option<u32> {
         match &self.backend {
             Backend::Local(l) => l.child.lock().ok().and_then(|c| c.process_id()),
-            Backend::Kept(k) => {
-                let mut pid = k.pid.lock().ok()?;
-                if !pid.0 {
-                    *pid = (true, k.client.list().ok().and_then(|l| l.into_iter().find(|s| s.key == k.key)).and_then(|s| s.pid));
-                }
-                pid.1
-            }
+            Backend::Kept(k) => k.pid,
         }
     }
 
@@ -854,25 +1038,22 @@ impl TermSession {
         self.resize_px(cols, rows, 8, 16);
     }
 
-    /// Stop the agent and everything it started.
+    /// Stop the agent and everything it started. Returns at once: the
+    /// program is hung up now and what is left killed a moment later
+    /// ([`hang_up`]); a kept session's core does the same.
     pub fn kill(&self) {
         match &self.backend {
             Backend::Local(l) => {
-                if let Some(t) = &l.tree {
-                    t.kill();
-                }
-                if let Ok(mut c) = l.child.lock() {
-                    let _ = c.kill();
-                }
-            }
-            Backend::Kept(k) => {
-                if k.client.kill(&k.key).is_err() && !k.client.alive() {
-                    // The core is gone, and its sessions with it.
-                    if let Ok(mut s) = self.shared.lock() {
-                        s.exit.get_or_insert(false);
+                let foreground = l.hang_up();
+                let (child, tree) = (l.child.clone(), l.tree.clone());
+                let _ = std::thread::Builder::new().name("pty-kill".into()).spawn(move || {
+                    std::thread::sleep(HANGUP_GRACE);
+                    if let Ok(mut c) = child.lock() {
+                        kill_rest(&mut **c, tree.as_deref(), foreground);
                     }
-                }
+                });
             }
+            Backend::Kept(k) => k.client.kill_soon(&k.key),
         }
     }
 
@@ -896,18 +1077,14 @@ impl TermSession {
         });
     }
 
-    /// `Some(success)` once the process has exited.
+    /// `Some(success)` once the process has exited. A kept session's
+    /// program has exited when the core says so, or when the core itself
+    /// went away (see [`Self::lost`]); a connection that dropped and came
+    /// back is no exit.
     pub fn try_wait(&self) -> Option<bool> {
         let l = match &self.backend {
             Backend::Local(l) => l,
-            Backend::Kept(k) => {
-                let exit = self.shared.lock().ok()?.exit;
-                if exit.is_none() && !k.client.alive() {
-                    // The core ended (and its sessions with it).
-                    return Some(false);
-                }
-                return exit;
-            }
+            Backend::Kept(_) => return self.shared.lock().ok()?.exit,
         };
         let mut c = l.child.lock().ok()?;
         let ok = c.try_wait().ok().flatten().map(|s| s.success())?;
@@ -928,9 +1105,24 @@ impl TermSession {
         .unwrap_or_default()
     }
 
+    /// Whether this kept session ended because its background core went
+    /// away (crashed, was killed) rather than its program exiting: the
+    /// terminal may start over (its screen is still here).
+    pub fn lost(&self) -> bool {
+        self.shared.lock().is_ok_and(|s| s.lost)
+    }
+
+    /// Change the screen with `f` (clear, reset) and redraw: what reads the
+    /// screen sees the change before the program prints again.
+    pub fn edit<R>(&self, f: impl FnOnce(&mut Vt) -> R) -> Option<R> {
+        let r = self.with(f);
+        self.generation.fetch_add(1, Ordering::Relaxed);
+        r
+    }
+
     /// The live screen as plain lines (trailing blanks trimmed).
     pub fn lines(&self) -> Vec<String> {
-        self.with(|vt| vt.active_lines()).unwrap_or_default()
+        self.shared.lock().map(|mut s| s.active_lines(&self.generation)).unwrap_or_default()
     }
 
     pub fn title(&self) -> String {
@@ -982,8 +1174,8 @@ impl TermSession {
     /// screen, the known-agent fallback or the output's age.
     pub fn explain(&self, label: &str) -> serde_json::Value {
         let (screen, title, report) = {
-            let Ok(s) = self.shared.lock() else { return serde_json::Value::Null };
-            (s.vt.active_lines().join("\n"), s.vt.title(), s.reports.authority().cloned())
+            let Ok(mut s) = self.shared.lock() else { return serde_json::Value::Null };
+            (s.active_lines(&self.generation).join("\n"), s.vt.title(), s.reports.authority().cloned())
         };
         let mut e = detect::explain(label, detect::Screen { text: &screen, title: &title, progress: "" });
         let decided_by = match self.read() {
@@ -1008,7 +1200,7 @@ impl TermSession {
         // Copy what the rules read, then match outside the lock (the
         // reader thread feeds the emulator under it).
         let (program, title_text, lines, manifest, last, since, reported) = {
-            let s = self.shared.lock().ok()?;
+            let mut s = self.shared.lock().ok()?;
             let since = s.last_output.map(|t| t.elapsed());
             let reported = s.reports.authority().and_then(|a| match a.state {
                 crate::agent_report::ReportState::Working => Some(Activity::Working),
@@ -1017,7 +1209,8 @@ impl TermSession {
                 crate::agent_report::ReportState::Unknown => None,
             });
             // An override reloaded since the manifest was picked reads now.
-            (s.vt.program_status().map(Activity::from), s.vt.title(), s.vt.active_lines(), s.manifest.map(detect::latest), s.last_activity, since, reported)
+            let lines = s.active_lines(&self.generation);
+            (s.vt.program_status().map(Activity::from), s.vt.title(), lines, s.manifest.map(detect::latest), s.last_activity, since, reported)
         };
         let screen = manifest.and_then(|m| {
             let text = lines.join("\n");
