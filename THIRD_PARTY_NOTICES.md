@@ -40,7 +40,8 @@ the agent.
   Mono Project Authors), both under the SIL Open Font License 1.1 — the UI and monospace fonts,
   embedded in the desktop app from `crates/cosmo-app/assets/fonts/` (`Inter-400/500/600.ttf`,
   `JetBrainsMono-400/500/700.ttf`: static instances made from the variable fonts with fontTools'
-  instancer, glyphs unchanged; see `NOTICE.txt` there). The fonts are not sold on their own.
+  instancer, glyphs unchanged; `Inter-400-Italic.ttf`: Inter 4.1's static italic, subset to the
+  same characters; see `NOTICE.txt` there). The fonts are not sold on their own.
 
 - **Nerd Fonts** "Symbols Nerd Font Mono" v3.5.1 (https://github.com/ryanoasis/nerd-fonts, MIT
   License, Copyright (c) 2014 Ryan L McIntyre; the Symbols Only font is listed as MIT in Nerd Fonts'

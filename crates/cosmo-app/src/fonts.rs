@@ -16,6 +16,8 @@ pub const SYMBOLS: &str = "Symbols Nerd Font Mono";
 /// The font files (also used by the diagram PNG export).
 pub const FILES: &[&[u8]] = &[
     include_bytes!("../assets/fonts/Inter-400.ttf"),
+    // Linux's text system does not slant a face that has no italic.
+    include_bytes!("../assets/fonts/Inter-400-Italic.ttf"),
     include_bytes!("../assets/fonts/Inter-500.ttf"),
     include_bytes!("../assets/fonts/Inter-600.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-400.ttf"),

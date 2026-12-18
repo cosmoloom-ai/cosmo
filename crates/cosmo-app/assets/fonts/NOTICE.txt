@@ -1,6 +1,9 @@
 Fonts bundled with the Cosmo desktop app (SIL Open Font License 1.1):
 
 - `Inter-400/500/600.ttf`: static instances of Inter (variable). Licence: `Inter-OFL.txt`.
+- `Inter-400-Italic.ttf`: `Inter-Italic.ttf` of Inter 4.1 (https://github.com/rsms/inter, release
+  asset `Inter-4.1.zip`, `extras/ttf/`), cut with fontTools' subsetter to the characters and
+  layout features of `Inter-400.ttf`; glyphs unchanged. Licence: `Inter-OFL.txt`.
 - `JetBrainsMono-400/500/700.ttf`: static instances of JetBrains Mono (variable). Licence: `JetBrainsMono-OFL.txt`.
 
 The static files were made from the variable fonts with fontTools' instancer; glyphs are unchanged.
