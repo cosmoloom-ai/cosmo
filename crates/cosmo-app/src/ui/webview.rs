@@ -900,6 +900,9 @@ impl WebPane {
     /// there.
     fn send_key(&self, shift: bool, key: String) {
         let Some(window) = self.window.get() else { return };
+        // A fresh press (the page's repeats are not sent): its release went
+        // to the page, not to the app.
+        crate::held_keys::released(&key);
         let stroke = Keystroke { modifiers: Modifiers { control: true, shift, ..Default::default() }, key, key_char: None };
         KEYS.with(|k| {
             if let Some(tx) = k.borrow().as_ref() {

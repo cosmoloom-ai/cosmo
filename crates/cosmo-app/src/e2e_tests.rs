@@ -450,7 +450,11 @@ impl Ui {
 
     fn keys(&mut self, keys: &str) {
         let keys = self.cx.update(|_, cx| platform_keys(keys, cx));
-        self.cx.simulate_keystrokes(&keys);
+        // Each key is let go after it is pressed (`held_keys`).
+        for stroke in keys.split_whitespace() {
+            self.cx.simulate_keystrokes(stroke);
+            crate::held_keys::release_all();
+        }
         self.cx.run_until_parked();
     }
 

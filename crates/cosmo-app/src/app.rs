@@ -2288,6 +2288,8 @@ impl Render for CosmoApp {
             .id("cosmo-root")
             .track_focus(&self.focus_handle)
             .key_context("Cosmo")
+            // Every key's release, wherever the focus is (`held_keys`).
+            .capture_key_up(|ev: &KeyUpEvent, _, _| crate::held_keys::released(&ev.keystroke.key))
             // Escape closes Settings wherever the focus is (a click outside
             // no longer closes it, and leaves the focus outside it), and
             // What's new (opened at start, before the app takes the focus).

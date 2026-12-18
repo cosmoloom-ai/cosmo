@@ -23,6 +23,7 @@ mod control_panes;
 mod crash;
 mod editor;
 mod fonts;
+mod held_keys;
 mod i18n;
 mod jsui;
 mod keymap;
@@ -293,6 +294,7 @@ pub(crate) fn bind_keys(cx: &mut App) {
         // First call: the UI script runtime's base layer binds its keys
         // here, with the components' (ours come after and win).
         jsui::init(cx);
+        held_keys::init(cx);
         let base: Vec<KeyBinding> = cx.key_bindings().borrow().bindings().cloned().collect();
         cx.set_global(BaseKeys(base));
     }
