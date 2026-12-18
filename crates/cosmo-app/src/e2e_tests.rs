@@ -2245,7 +2245,9 @@ fn finished_out_of_sight_is_unseen_until_opened() {
 /// A fake agent that starts like Claude (SessionStart names its
 /// transcript) and then, for every typed line, has a turn the way Claude
 /// reports one: UserPromptSubmit, its reply in the transcript, and its Stop
-/// hook a few seconds later. It never runs `cosmo done`.
+/// hook a few seconds later, printing as it works meanwhile (a screen quiet
+/// for 5 s in a turn reads as idle, and a slow machine took that long to
+/// show the reply). It never runs `cosmo done`.
 fn turn_agent(dir: &Path) -> PathBuf {
     if cfg!(windows) {
         let script = dir.join("fake-turns.cmd");
@@ -2270,7 +2272,7 @@ echo !LINE!>> \"!ME!.typed.txt\"\r\n\
 echo {\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"x\"}> \"!ME!.turn.json\"\r\n\
 cosmo hook claude < \"!ME!.turn.json\" >nul\r\n\
 echo {\"type\":\"assistant\",\"uuid\":\"reply-!N!\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Fine, thanks\"}]}}>> \"!TX!\"\r\n\
-ping -n 9 127.0.0.1 >nul\r\n\
+for /L %%i in (1,1,8) do (ping -n 2 127.0.0.1 >nul & echo working %%i)\r\n\
 echo {\"hook_event_name\":\"Stop\"}> \"!ME!.stop.json\"\r\n\
 cosmo hook claude < \"!ME!.stop.json\" >nul\r\n\
 echo replied\r\n\
@@ -2297,7 +2299,7 @@ while IFS= read -r LINE; do\n\
   echo '{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"x\"}' > \"$ME.turn.json\"\n\
   cosmo hook claude < \"$ME.turn.json\" > /dev/null\n\
   printf '{\"type\":\"assistant\",\"uuid\":\"reply-%s\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Fine, thanks\"}]}}\\n' \"$N\" >> \"$TX\"\n\
-  sleep 8\n\
+  i=0; while [ $i -lt 8 ]; do sleep 1; i=$((i+1)); echo working $i; done\n\
   echo '{\"hook_event_name\":\"Stop\"}' > \"$ME.stop.json\"\n\
   cosmo hook claude < \"$ME.stop.json\" > /dev/null\n\
   echo replied\n\
