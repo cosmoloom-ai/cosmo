@@ -106,12 +106,25 @@ impl Engine {
     }
 }
 
+/// Run `f` here, where a panic would unwind into GTK (C code, which ends
+/// the process): it is caught and logged instead.
+fn guard<R>(what: &str, f: impl FnOnce() -> R) -> Option<R> {
+    match std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)) {
+        Ok(r) => Some(r),
+        Err(e) => {
+            let msg = e.downcast_ref::<&str>().map(|s| s.to_string()).or_else(|| e.downcast_ref::<String>().cloned()).unwrap_or_default();
+            cosmo_core::store::log_warn(&format!("WebKitGTK: {what} panicked: {msg}"));
+            None
+        }
+    }
+}
+
 /// Run `f` on GTK's thread (from any thread).
 pub fn run(engine: &'static Engine, f: impl FnOnce(&'static Engine) + Send + 'static) {
     unsafe extern "C" fn call(data: Ptr) -> c_int {
         // SAFETY: the box made below, called once by GLib.
         let f = unsafe { Box::from_raw(data as *mut Box<dyn FnOnce()>) };
-        f();
+        guard("web task", f);
         0
     }
     let f: Box<dyn FnOnce()> = Box::new(move || f(engine));
@@ -134,7 +147,7 @@ struct Page {
     capture_due: bool,
     home: String,
     shared: Arc<Shared>,
-    serve: super::super::webview::Serve,
+    serve: Arc<super::super::webview::Serve>,
     /// An open `<select>` list.
     options: Ptr,
     /// What the top frame's `window.ipc` puts before each message: frames
@@ -210,7 +223,7 @@ pub fn make(e: &'static Engine, id: u64, home: String, data_dir: std::path::Path
         (api.gtk_container_add)(win, view);
         (api.gtk_widget_set_size_request)(view, 64, 64);
         (api.gtk_widget_show_all)(win);
-        let page = Box::new(Page { id, win, view, size: (64, 64), zoom: 1., active: false, capture_due: false, home: home.clone(), shared, serve, options: std::ptr::null_mut(), nonce });
+        let page = Box::new(Page { id, win, view, size: (64, 64), zoom: 1., active: false, capture_due: false, home: home.clone(), shared, serve: Arc::new(serve), options: std::ptr::null_mut(), nonce });
         let data = id as usize as Ptr;
         connect!(api, win, "damage-event", on_damage as unsafe extern "C" fn(Ptr, Ptr, Ptr) -> c_int, data);
         connect!(api, view, "decide-policy", on_policy as unsafe extern "C" fn(Ptr, Ptr, c_int, Ptr) -> c_int, data);
@@ -224,7 +237,11 @@ pub fn make(e: &'static Engine, id: u64, home: String, data_dir: std::path::Path
         connect!(api, view, "run-file-chooser", on_file_chooser as unsafe extern "C" fn(Ptr, Ptr, Ptr) -> c_int, data);
         connect!(api, view, "show-option-menu", on_options as unsafe extern "C" fn(Ptr, Ptr, Ptr, *const ffi::Rect, Ptr) -> c_int, data);
         connect!(api, ucm, "script-message-received::ipc", on_message as unsafe extern "C" fn(Ptr, Ptr, Ptr), data);
-        PAGES.with(|p| p.borrow_mut().insert(id, page));
+        let kept = PAGES.with(|p| p.try_borrow_mut().map(|mut p| p.insert(id, page)).is_ok());
+        if !kept {
+            (api.gtk_widget_destroy)(win);
+            return;
+        }
         let home = ffi::cstr(&home);
         (api.webkit_web_view_load_uri)(view, home.as_ptr());
     }
@@ -268,7 +285,10 @@ unsafe extern "C" fn on_scheme(req: Ptr, _: Ptr) {
     unsafe {
         let path = ffi::text((api.webkit_uri_scheme_request_get_path)(req));
         let view = (api.webkit_uri_scheme_request_get_web_view)(req);
-        let found = page_of_view(view).and_then(|id| with_page(id, |p| (p.serve)(&path))).flatten();
+        // Served outside the pages' borrow (it reads files and the app's
+        // state, and the page's other signals must still find it).
+        let serve = page_of_view(view).and_then(|id| with_page(id, |p| p.serve.clone()));
+        let found = serve.and_then(|serve| guard("serving a page file", || serve(&path)).flatten());
         let (status, body, kind) = match found {
             Some((body, kind)) => (200, body, kind),
             None => (404, Vec::new(), "text/plain"),
@@ -450,15 +470,18 @@ unsafe extern "C" fn on_load(view: Ptr, event: c_int, data: Ptr) {
     let e = engine();
     // SAFETY: the view WebKit hands this handler.
     let url = unsafe { ffi::text((e.api.webkit_web_view_get_uri)(view)) };
+    if url.is_empty() {
+        return;
+    }
     let policy = super::super::webview::gtk_policy(&url);
     if policy.own_or_inner {
         return;
     }
     if policy.may_go_out {
-        e.send(Event::Outside(url));
+        e.send(Event::Outside(url.clone()));
     }
     let id = data as usize as u64;
-    if let Some(home) = with_page(id, |p| p.home.clone()) {
+    if let Some(home) = with_page(id, |p| p.home.clone()).filter(|h| *h != url) {
         let home = ffi::cstr(&home);
         // SAFETY: as above.
         unsafe { (e.api.webkit_web_view_load_uri)(view, home.as_ptr()) };
@@ -527,8 +550,11 @@ unsafe extern "C" fn on_options(_: Ptr, menu: Ptr, _ev: Ptr, at: *const ffi::Rec
         let zoom = with_page(id, |p| p.zoom).unwrap_or(1.).max(0.1);
         let rect = if at.is_null() { ffi::Rect::default() } else { *at };
         let rect = ffi::Rect { x: (f64::from(rect.x) / zoom) as i32, y: (f64::from(rect.y) / zoom) as i32, w: (f64::from(rect.w) / zoom) as i32, h: (f64::from(rect.h) / zoom) as i32 };
+        // Kept (one reference of ours) only by a page that is there.
+        let Some(old) = with_page(id, |p| std::mem::replace(&mut p.options, menu)) else {
+            return 0;
+        };
         (api.g_object_ref)(menu);
-        let old = with_page(id, |p| std::mem::replace(&mut p.options, menu)).unwrap_or(std::ptr::null_mut());
         if !old.is_null() {
             (api.g_object_unref)(old);
         }
@@ -658,7 +684,7 @@ pub fn pick_option(e: &'static Engine, id: u64, index: Option<u32>) {
 }
 
 pub fn close(e: &'static Engine, id: u64) {
-    if let Some(p) = PAGES.with(|p| p.borrow_mut().remove(&id)) {
+    if let Some(p) = PAGES.with(|p| p.try_borrow_mut().ok().and_then(|mut p| p.remove(&id))) {
         // SAFETY: GTK's thread; destroying the window frees the view.
         unsafe {
             if !p.options.is_null() {

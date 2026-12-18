@@ -28,6 +28,26 @@ thread_local! {
     /// The app asked a page for its selected text (Ctrl+C, Ctrl+X) and has
     /// not had it yet.
     static COPYING: Cell<bool> = const { Cell::new(false) };
+    /// The last frames of pages that closed: the window's image store lets
+    /// them go at the next page's paint (a page has no window when it
+    /// closes).
+    static RETIRED: RefCell<Vec<Arc<RenderImage>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Pointer moves on their way to GTK's thread, by page: only the newest is
+/// sent (a fast mouse makes hundreds a second, and GTK's thread may be busy
+/// drawing). Anything else a page is sent goes after the move before it.
+#[derive(Default)]
+struct Moves {
+    /// Bumped when a move is sent early, so a queued send finds it gone.
+    generation: u64,
+    next: Option<Input>,
+}
+
+static MOVES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<u64, Moves>>> = std::sync::LazyLock::new(Default::default);
+
+fn moves() -> std::sync::MutexGuard<'static, std::collections::HashMap<u64, Moves>> {
+    MOVES.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Whether the app is waiting for a page's selected text (then no more).
@@ -188,6 +208,9 @@ impl View {
 
     /// Draw the page and take its input (paint, after [`place`](Self::place)).
     pub fn paint(&self, window: &mut Window, cx: &mut App) {
+        for old in RETIRED.with(|r| std::mem::take(&mut *r.borrow_mut())) {
+            let _ = window.drop_image(old);
+        }
         let Some(bounds) = self.bounds.get() else { return };
         let fresh = {
             let mut f = self.shared.frame.lock().unwrap_or_else(|e| e.into_inner());
@@ -323,7 +346,11 @@ impl View {
                 }
                 let Some(keyval) = page_key(k) else { return };
                 send_input(engine, id, Input::Key { press: true, keyval, state: mods(&k.modifiers), text: None });
-                pressed.borrow_mut().push(keyval);
+                // A held key repeats its press; one release ends it.
+                let mut held = pressed.borrow_mut();
+                if !held.contains(&keyval) {
+                    held.push(keyval);
+                }
                 cx.stop_propagation();
             });
         }
@@ -358,12 +385,41 @@ impl View {
 impl Drop for View {
     fn drop(&mut self) {
         let id = self.id;
+        moves().remove(&id);
+        if let Some(image) = self.image.get_mut().take() {
+            RETIRED.with(|r| r.borrow_mut().push(image));
+        }
         engine::run(self.engine, move |e| engine::close(e, id));
     }
 }
 
+/// Send `ev` to page `id` on GTK's thread: moves are merged (see
+/// [`Moves`]); anything else first sends the move waiting before it.
 fn send_input(engine: &'static Engine, id: u64, ev: Input) {
-    engine::run(engine, move |e| engine::input(e, id, ev));
+    let mut all = moves();
+    let slot = all.entry(id).or_default();
+    if matches!(ev, Input::Move { .. }) {
+        if slot.next.replace(ev).is_none() {
+            let generation = slot.generation;
+            drop(all);
+            engine::run(engine, move |e| {
+                let ev = moves().get_mut(&id).filter(|m| m.generation == generation).and_then(|m| m.next.take());
+                if let Some(ev) = ev {
+                    engine::input(e, id, ev);
+                }
+            });
+        }
+        return;
+    }
+    slot.generation += 1;
+    let before = slot.next.take();
+    drop(all);
+    engine::run(engine, move |e| {
+        if let Some(m) = before {
+            engine::input(e, id, m);
+        }
+        engine::input(e, id, ev);
+    });
 }
 
 fn mods(m: &Modifiers) -> u32 {
