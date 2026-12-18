@@ -266,6 +266,34 @@ fn shim_node(dir: &Path, env: &[(String, String)]) -> Option<PathBuf> {
     None
 }
 
+/// Variables this process set for itself only (on X11, the renderer's
+/// Vulkan drivers: `cosmo-app`'s `linux_gpu`), kept from what it starts
+/// while they are set.
+static OWN_ENV: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
+
+/// `var` was set for this process only: programs it starts do not get it.
+pub fn keep_env_to_self(var: &'static str) {
+    if let Ok(mut v) = OWN_ENV.lock() {
+        v.push(var);
+    }
+}
+
+/// `var` is no longer set for this process only.
+pub fn release_env(var: &str) {
+    if let Ok(mut v) = OWN_ENV.lock() {
+        v.retain(|k| *k != var);
+    }
+}
+
+/// Take the variables kept to this process out of `cmd`'s environment.
+pub fn scrub_own_env(cmd: &mut Command) {
+    if let Ok(v) = OWN_ENV.lock() {
+        for k in v.iter() {
+            cmd.env_remove(k);
+        }
+    }
+}
+
 /// Build a `Command` for `program` ([`resolve`]d: a known shim runs its
 /// target; any other batch file goes through the standard library, which
 /// quotes its arguments for cmd.exe), hiding the console window on
@@ -278,6 +306,7 @@ pub fn command(program: &str) -> Command {
     }
     let r = resolve(program, &[]);
     let mut cmd = Command::new(&r.exe);
+    scrub_own_env(&mut cmd);
     cmd.args(&r.prefix);
     cmd.envs(r.env.iter().map(|(k, v)| (k, v)));
     if program == "git" {

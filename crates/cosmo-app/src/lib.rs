@@ -26,6 +26,7 @@ mod fonts;
 mod i18n;
 mod jsui;
 mod keymap;
+mod linux_gpu;
 mod notices;
 mod oneshot_sessions;
 mod overlays;
@@ -163,6 +164,9 @@ pub fn run() {
     // macOS/Linux launchers give a bare PATH: take the login shell's, so
     // agent CLIs (Homebrew, npm, nvm…) are found. Before any thread starts.
     cosmo_core::shells::import_login_shell_path();
+    // X11 with only software Vulkan: draw with OpenGL (else the window
+    // stays empty). Before any thread starts.
+    linux_gpu::hide_software_vulkan();
     log_panics();
     ToolkitLog::install();
     gpui_kit::application().with_assets(assets::AppAssets).run(|cx| {
@@ -214,6 +218,9 @@ pub fn run() {
         };
         cosmo_core::perf::phase("before window");
         gpui_kit::open_window(options, cx, move |window, cx| {
+            // The window's renderer is made: what the app starts gets the
+            // Vulkan drivers as the system lists them.
+            linux_gpu::restore();
             // Window blur (Settings › Appearance).
             if prefs::UiPrefs::load().window_blur {
                 theme::set_blur(true);

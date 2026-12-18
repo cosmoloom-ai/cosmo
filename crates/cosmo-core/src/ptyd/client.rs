@@ -683,6 +683,9 @@ fn spawn_core(dir: &Path, program: &Path) -> Result<std::process::Child> {
     let make = |program: &Path| {
         let mut cmd = Command::new(program);
         cmd.arg("--pty-daemon").env("COSMO_PTYD_DIR", dir).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+        // Its shells start with the environment the user has, not what the
+        // app set for itself.
+        crate::process::scrub_own_env(&mut cmd);
         cmd
     };
     #[cfg(windows)]
