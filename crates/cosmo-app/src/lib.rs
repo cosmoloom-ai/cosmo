@@ -130,6 +130,11 @@ impl log::Log for ToolkitLog {
             return;
         }
         let msg = format!("{} {}: {}", r.level(), r.target(), r.args());
+        // The toolkit asks for a font no one has on purpose (to learn the
+        // fallback): not a problem, not for the log.
+        if msg.contains("font-that-is-not-installed") {
+            return;
+        }
         if r.level() > log::Level::Warn {
             cosmo_core::store::log_debug(&msg);
             return;
