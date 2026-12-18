@@ -3039,11 +3039,22 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
         let Some(this) = owner(p) else { return Empty.into_any_element() };
         let Some(md) = this.read(cx).md.clone() else { return Empty.into_any_element() };
         let label = this.read(cx).path.clone();
+        let root = this.read(cx).root.clone();
+        let base = label.as_deref().and_then(|p| root.join(p).parent().map(Path::to_path_buf)).unwrap_or_else(|| root.clone());
         div()
             .size_full()
             .min_w_0()
             .on_mouse_down(MouseButton::Right, move |ev, window, cx| crate::ui::context_menu::selection_menu(ev.position, label.clone(), window, cx))
-            .child(TextView::new(&md).markdown_extensions(viewers::extensions()).scrollable(true).selectable(true).size_full().px(px(32.)).py(px(20.)))
+            .child(
+                TextView::new(&md)
+                    .markdown_extensions(viewers::extensions())
+                    .image_source(move |uri| md_image(&base, &root, uri.as_ref()))
+                    .scrollable(true)
+                    .selectable(true)
+                    .size_full()
+                    .px(px(32.))
+                    .py(px(20.)),
+            )
             .into_any_element()
     });
 
@@ -3194,6 +3205,62 @@ fn register_natives(me: &WeakEntity<CodeViewer>, cx: &mut App) {
             .children(children)
             .into_any_element()
     });
+}
+
+/// Where an image of a Markdown file comes from: a web address as it is, a
+/// `data:` image decoded, any other path read from disk, relative to the
+/// file's folder (`base`), or to the worktree (`root`) when it starts with
+/// `/` and is not there.
+fn md_image(base: &Path, root: &Path, uri: &str) -> ImageSource {
+    if uri.starts_with("data:") {
+        let decoded = data_url::DataUrl::process(uri).ok().and_then(|d| {
+            let mime = d.mime_type();
+            let format = ImageFormat::from_mime_type(&format!("{}/{}", mime.type_, mime.subtype))?;
+            let (bytes, _) = d.decode_to_vec().ok()?;
+            Some(std::sync::Arc::new(Image::from_bytes(format, bytes)))
+        });
+        return decoded.map(ImageSource::Image).unwrap_or_else(|| ImageSource::from(uri));
+    }
+    let lower = uri.to_ascii_lowercase();
+    if lower.starts_with("http://") || lower.starts_with("https://") {
+        return ImageSource::from(uri);
+    }
+    let raw = uri.strip_prefix("file://").unwrap_or(uri);
+    let raw = raw.split(['?', '#']).next().unwrap_or(raw);
+    let raw = cosmo_core::links::percent_decode(raw).unwrap_or_else(|| raw.to_string());
+    let p = Path::new(&raw);
+    let path = if p.is_absolute() && p.exists() {
+        p.to_path_buf()
+    } else if let Some(rest) = raw.strip_prefix('/') {
+        root.join(rest)
+    } else {
+        base.join(p)
+    };
+    ImageSource::from(path)
+}
+
+#[cfg(test)]
+mod md_image_tests {
+    use super::md_image;
+    use gpui_kit::{ImageSource, Resource};
+    use std::path::{Path, PathBuf};
+
+    fn path_of(s: ImageSource) -> Option<PathBuf> {
+        match s {
+            ImageSource::Resource(Resource::Path(p)) => Some(p.to_path_buf()),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn markdown_images_are_found_beside_the_file() {
+        let (base, root) = (Path::new("/w/docs"), Path::new("/w"));
+        assert_eq!(path_of(md_image(base, root, "logo.png")), Some(PathBuf::from("/w/docs/logo.png")));
+        assert_eq!(path_of(md_image(base, root, "./img/a%20b.png?raw=1")), Some(PathBuf::from("/w/docs/./img/a b.png")));
+        assert_eq!(path_of(md_image(base, root, "/assets/x.png")), Some(PathBuf::from("/w/assets/x.png")));
+        assert!(matches!(md_image(base, root, "https://example.com/a.png"), ImageSource::Resource(Resource::Uri(_))));
+        assert!(matches!(md_image(base, root, "data:image/png;base64,iVBORw0KGgo="), ImageSource::Image(_)));
+    }
 }
 
 #[cfg(test)]

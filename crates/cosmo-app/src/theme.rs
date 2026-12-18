@@ -305,7 +305,10 @@ fn bump_revision() {
 static BLUR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub fn set_blur(on: bool) {
-    BLUR.store(on, std::sync::atomic::Ordering::Relaxed);
+    if BLUR.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
+        // The scripts' layers take the see-through colours on the next frame.
+        bump_revision();
+    }
 }
 
 /// The window's background for the setting.

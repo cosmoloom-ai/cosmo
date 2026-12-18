@@ -548,6 +548,10 @@ impl DiagramsPage {
             self.zoom = ((bw - left - 40.) / e.w).min((bh - bottom - 40.) / e.h).clamp(0.1, 1.5);
             self.pan = point(left + (bw - left - e.w * self.zoom) / 2. - e.x * self.zoom, 24. + (bh - bottom - 24. - e.h * self.zoom) / 2. - e.y * self.zoom);
             self.fit_pending = false;
+        } else if bw > 0. {
+            // An empty drawing keeps the view it has: the first shape drawn
+            // must stay where it was put, not bring a zoom with it.
+            self.fit_pending = false;
         }
         cx.notify();
     }

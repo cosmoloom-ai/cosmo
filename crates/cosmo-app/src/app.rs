@@ -40,7 +40,7 @@ use cosmo_core::inbox::{InboxKind, InboxState};
 use cosmo_core::workspace::Workspace;
 use gpui_kit::*;
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 /// How long "Quit Completely" waits for the background core's answer, in
@@ -1090,7 +1090,12 @@ impl CosmoApp {
         if more > 0 {
             lines.push(tf("trust.more", &[("n", &more.to_string())]));
         }
-        let mut body = vec![];
+        // The folder itself: two projects may share a name.
+        let shown = match cosmo_core::home::dir().and_then(|h| root.strip_prefix(&h).ok().map(Path::to_path_buf)) {
+            Some(rel) if !cfg!(windows) => format!("~/{}", rel.display()),
+            _ => root.display().to_string(),
+        };
+        let mut body = vec![shown];
         if !lines.is_empty() {
             body.push(tf("trust.body_scripts", &[("name", &name)]));
             body.push(lines.iter().map(|l| format!("  {l}")).collect::<Vec<_>>().join("\n"));

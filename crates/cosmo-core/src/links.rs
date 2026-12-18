@@ -244,7 +244,8 @@ fn expand(path: &str, cwd: Option<&Path>) -> Option<PathBuf> {
     Some(if p.is_absolute() { p } else { cwd?.join(p) })
 }
 
-fn percent_decode(s: &str) -> Option<String> {
+/// `%xx` escapes decoded (`None`: not valid UTF-8 afterwards, or a broken escape).
+pub fn percent_decode(s: &str) -> Option<String> {
     let mut out = Vec::with_capacity(s.len());
     let b = s.as_bytes();
     let mut i = 0;

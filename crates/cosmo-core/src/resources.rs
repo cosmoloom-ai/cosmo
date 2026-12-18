@@ -49,6 +49,11 @@ impl Sampler {
         self.sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_cpu().with_memory());
         self.children.clear();
         for (pid, p) in self.sys.processes() {
+            // Linux lists a process's threads too, each with the whole
+            // process's memory: counted, 70 threads made 400 MB look like 30 GB.
+            if p.thread_kind().is_some() {
+                continue;
+            }
             if let Some(parent) = p.parent() {
                 self.children.entry(parent.as_u32()).or_default().push(pid.as_u32());
             }
@@ -64,7 +69,7 @@ impl Sampler {
     pub fn usage(&self, pid: u32) -> Usage {
         let mut u = Usage::default();
         for p in self.tree(pid) {
-            if let Some(proc_) = self.sys.process(Pid::from_u32(p)) {
+            if let Some(proc_) = self.sys.process(Pid::from_u32(p)).filter(|p| p.thread_kind().is_none()) {
                 u.add(Usage { cpu: proc_.cpu_usage(), memory: proc_.memory(), processes: 1 });
             }
         }
@@ -130,6 +135,11 @@ mod tests {
         s.refresh();
         let me = s.app();
         assert!(me.processes >= 1 && me.memory > 0, "{me:?}");
+        // Threads are not processes: this test's own threads add nothing.
+        let _threads: Vec<_> = (0..4).map(|_| std::thread::spawn(|| std::thread::sleep(std::time::Duration::from_millis(400)))).collect();
+        s.refresh();
+        let again = s.app();
+        assert!(again.memory < me.memory.max(1) * 3, "threads counted as processes: {me:?} -> {again:?}");
         let (used, total) = s.memory();
         assert!(total > 0 && used <= total);
         assert_eq!(s.usage(u32::MAX - 7).processes, 0);
