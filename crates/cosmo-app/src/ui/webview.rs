@@ -425,6 +425,31 @@ fn inner_page(url: &str) -> bool {
     ["about:", "data:", "blob:"].iter().any(|s| lower.starts_with(s))
 }
 
+/// A Windows virtual key as the app's keys name it (`k`, `5`, `f2`, `,`,
+/// `tab`), for the keys shortcuts use; `None` for the others.
+#[cfg(any(windows, test))]
+fn key_name(vk: u32) -> Option<String> {
+    let c = |c: char| Some(c.to_string());
+    match vk {
+        0x41..=0x5A => c((vk as u8 as char).to_ascii_lowercase()),
+        0x30..=0x39 => c(vk as u8 as char),
+        0x70..=0x7B => Some(format!("f{}", vk - 0x6F)),
+        0x09 => Some("tab".into()),
+        0xBA => c(';'),
+        0xBB => c('='),
+        0xBC => c(','),
+        0xBD => c('-'),
+        0xBE => c('.'),
+        0xBF => c('/'),
+        0xC0 => c('`'),
+        0xDB => c('['),
+        0xDC => c('\\'),
+        0xDD => c(']'),
+        0xDE => c('\''),
+        _ => None,
+    }
+}
+
 /// What the page's script ([`hook_script`]) puts before its messages to
 /// the app: messages without it are the page's own
 /// (`window.ipc.postMessage`).
@@ -441,6 +466,34 @@ const MARK: &str = "\u{1}cosmo ";
 /// Ctrl letters a page keeps (editing, find, print, reload, zoom) and quit:
 /// never passed on to the app ([`hook_script`], [`Ask::parse`]).
 const KEEP: &str = "acfglpqrsuvxyz";
+
+/// Windows: Ctrl (and maybe Shift) with `key` is a shortcut the app binds
+/// everywhere, as the user has the keys now (the palette, Quick Open, a new
+/// session, their own commands), and not a page's editing key.
+#[cfg(windows)]
+fn app_stroke(shift: bool, key: &str) -> bool {
+    stroke_of_app(false, shift, key)
+}
+
+/// [`app_stroke`] with the chords of macOS (`mac`) or the other systems.
+#[cfg(any(windows, test))]
+fn stroke_of_app(mac: bool, shift: bool, key: &str) -> bool {
+    use cosmo_core::keybindings::Chord;
+    if !shift && key.len() == 1 && "acvxyz".contains(key) {
+        return false;
+    }
+    let want = format!("ctrl-{}{key}", if shift { "shift-" } else { "" });
+    let keys = crate::keymap::overrides();
+    let mut chords = crate::keymap::entries()
+        .into_iter()
+        .filter(|e| e.context.is_none())
+        .flat_map(|e| match keys.get(e.id) {
+            Some(list) => list.to_vec(),
+            None => (e.defaults)(mac).into_iter().filter_map(|s| Chord::parse(s).ok()).collect(),
+        })
+        .chain(keys.commands.iter().map(|c| c.chord.clone()));
+    chords.any(|c| c.to_gpui(mac) == want)
+}
 
 fn hook_script(windows: bool) -> String {
     let mut js = String::from(
@@ -572,6 +625,21 @@ impl Hub {
         if from_click && may_go_out(url) {
             open_outside(url);
         }
+    }
+
+    /// Windows: a Ctrl stroke pressed while the page has the keys, before
+    /// the page sees it. One of the app's own shortcuts goes to the app and
+    /// not to the page (`true`), as the menu's keys do on macOS; a held
+    /// key's repeats are kept from the page too, and sent nowhere.
+    #[cfg(windows)]
+    fn ctrl_key(&self, shift: bool, key: String, repeat: bool) -> bool {
+        if !app_stroke(shift, &key) {
+            return false;
+        }
+        if !repeat && let Some(pane) = self.pane() {
+            pane.send_key(shift, key);
+        }
+        true
     }
 
     /// A message from the page; `own`: from one of the app's own pages, not
@@ -707,6 +775,13 @@ impl WebPane {
                         .body(Cow::Owned(body))
                         .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
                 });
+            // No print, find, reload or zoom of WebView2's own: WKWebView has
+            // none either, and Ctrl+Shift+P is the palette, not printing.
+            #[cfg(windows)]
+            {
+                use wry::WebViewBuilderExtWindows;
+                b = b.with_browser_accelerator_keys(false);
+            }
             let h = hub.clone();
             // wry gives the address of the frame that sent it (WebView2: the
             // page's): only the app's own pages talk to the app.
@@ -743,6 +818,8 @@ impl WebPane {
         {
             let h = hub.clone();
             windows_events::on_crash(&web, move || h.crashed());
+            let h = hub.clone();
+            windows_events::on_ctrl_key(&web, move |shift, key, repeat| h.ctrl_key(shift, key, repeat));
             let h = hub.clone();
             windows_events::on_new_window(&web, move |clicked| h.clicked.set(Some(clicked)));
         }
@@ -816,6 +893,12 @@ impl WebPane {
         if !cfg!(windows) || !self.shown.get() || !native::holds_keys(self.view) || !native::typed_just_now() {
             return;
         }
+        self.send_key(shift, key);
+    }
+
+    /// Ctrl (and maybe Shift) with `key` to the app's window, as if pressed
+    /// there.
+    fn send_key(&self, shift: bool, key: String) {
         let Some(window) = self.window.get() else { return };
         let stroke = Keystroke { modifiers: Modifiers { control: true, shift, ..Default::default() }, key, key_char: None };
         KEYS.with(|k| {
@@ -993,6 +1076,45 @@ mod windows_events {
         let mut token = Default::default();
         // SAFETY: the web view's own COM object; the handler lives with it.
         let _ = unsafe { view.add_ProcessFailed(&handler, &mut token) };
+    }
+
+    /// Ask `take` about each Ctrl stroke (Shift maybe, not Alt or Win)
+    /// pressed while the page has the keys, before the page sees it, in any
+    /// of its frames: `take(shift, key, repeat)` true keeps it from the page.
+    pub fn on_ctrl_key(web: &wry::WebView, take: impl Fn(bool, String, bool) -> bool + 'static) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::{COREWEBVIEW2_KEY_EVENT_KIND, COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN, COREWEBVIEW2_PHYSICAL_KEY_STATUS};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT};
+        use wry::WebViewExtWindows;
+        let controller = web.controller();
+        let handler = webview2_com::AcceleratorKeyPressedEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else { return Ok(()) };
+            let mut kind = COREWEBVIEW2_KEY_EVENT_KIND::default();
+            let mut vk = 0u32;
+            let mut status = COREWEBVIEW2_PHYSICAL_KEY_STATUS::default();
+            // SAFETY: the event's own arguments, valid in this call.
+            unsafe {
+                args.KeyEventKind(&mut kind)?;
+                args.VirtualKey(&mut vk)?;
+                args.PhysicalKeyStatus(&mut status)?;
+            }
+            if kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN {
+                return Ok(());
+            }
+            // SAFETY: plain queries of the keyboard's state.
+            let down = |k: u16| unsafe { GetKeyState(i32::from(k)) } < 0;
+            if !down(VK_CONTROL) || down(VK_MENU) || down(VK_LWIN) || down(VK_RWIN) {
+                return Ok(());
+            }
+            let Some(key) = super::key_name(vk) else { return Ok(()) };
+            if take(down(VK_SHIFT), key, status.WasKeyDown.as_bool()) {
+                // SAFETY: as above.
+                unsafe { args.SetHandled(true)? };
+            }
+            Ok(())
+        }));
+        let mut token = Default::default();
+        // SAFETY: the web view's own COM object; the handler lives with it.
+        let _ = unsafe { controller.add_AcceleratorKeyPressed(&handler, &mut token) };
     }
 
     /// Tell `on` whether a new window the page asks for comes from a click.
@@ -1496,6 +1618,24 @@ mod tests {
         assert_eq!(Ask::parse("key ctrl-q"), None, "a page never quits the app");
         assert_eq!(Ask::parse("key cmd-k"), None);
         assert_eq!(Ask::parse("key ctrl-enter"), None);
+    }
+
+    #[test]
+    fn the_app_takes_its_own_shortcuts_from_a_page() {
+        assert_eq!(super::key_name(0x4B).as_deref(), Some("k"));
+        assert_eq!(super::key_name(0x50).as_deref(), Some("p"));
+        assert_eq!(super::key_name(0x71).as_deref(), Some("f2"));
+        assert_eq!(super::key_name(0xBC).as_deref(), Some(","));
+        assert_eq!(super::key_name(0x25), None, "arrows stay with the page");
+        assert!(super::stroke_of_app(false, false, "k"), "the palette");
+        assert!(super::stroke_of_app(false, true, "p"), "the palette, not printing");
+        assert!(super::stroke_of_app(false, false, "p"), "Quick Open");
+        assert!(super::stroke_of_app(false, false, ","), "Settings");
+        for k in ["a", "c", "v", "x", "y", "z"] {
+            assert!(!super::stroke_of_app(false, false, k), "{k}: the page's editing key");
+        }
+        assert!(!super::stroke_of_app(false, false, "b"), "not the app's: the page has it");
+        assert!(!super::stroke_of_app(false, false, "0"), "the canvas zooms with it");
     }
 
     #[test]
