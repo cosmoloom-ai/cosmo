@@ -80,8 +80,10 @@ fn tabs_split_drag_switch_and_restore() {
     let (r1, r3) = (ui.bounds(&format!("tab-group-{g1}")).unwrap(), ui.bounds(&format!("tab-group-{g3}")).unwrap());
     assert!(r1.bottom() <= r3.top(), "stacked: {r1:?} {r3:?}");
 
-    // A second tab in g3, then Ctrl+Tab goes back to t2 (recent switcher).
-    ui.keys(if mac { "cmd-t" } else { "ctrl-t" });
+    // A second tab in g3 (the terminal has the keys: off macOS Ctrl+T is
+    // the shell's, the new-terminal key opens a tab here), then Ctrl+Tab
+    // goes back to t2 (recent switcher).
+    ui.keys(if mac { "cmd-t" } else { "ctrl-shift-`" });
     ui.wait("the third terminal", 20, |ui| shells(ui) == 3);
     let t3 = layout(&mut ui, &root).active_tab().unwrap().to_string();
     assert_ne!(t3, t2);
@@ -94,7 +96,7 @@ fn tabs_split_drag_switch_and_restore() {
     // Next tab (all types) steps to t3 in the group's order; Mod+W closes it with its shell.
     ui.keys(if mac { "cmd-shift-]" } else { "ctrl-shift-]" });
     assert_eq!(layout(&mut ui, &root).active_tab(), Some(t3.as_str()));
-    ui.keys(if mac { "cmd-w" } else { "ctrl-w" });
+    ui.keys(if mac { "cmd-w" } else { "ctrl-shift-w" });
     ui.wait("the closed tab's terminal to go", 20, |ui| shells(ui) == 2);
     let l = layout(&mut ui, &root);
     assert!(l.tab(&t3).is_none());

@@ -118,10 +118,10 @@ pub fn entries() -> Vec<Entry> {
         entry!("tab.nextSameType", "shortcut.tab_next_same", PANES, Some(TAB_GROUPS), |_| vec!["Mod+Alt+]"], crate::places::tabs::NextTabSameType),
         entry!("tab.previousSameType", "shortcut.tab_prev_same", PANES, Some(TAB_GROUPS), |_| vec!["Mod+Alt+["], crate::places::tabs::PreviousTabSameType),
         entry!("tab.newTerminal", "shortcut.tab_new_terminal", PANES, Some(TAB_GROUPS), |_| vec!["Mod+T"], crate::places::tabs::NewTerminalTab),
-        entry!("tabGroup.close", "shortcut.tab_close", PANES, Some(TAB_GROUPS), |_| vec!["Mod+W"], crate::places::tabs::CloseActiveTab),
+        entry!("tabGroup.close", "shortcut.tab_close", PANES, Some(TAB_GROUPS), |mac| if mac { vec!["Mod+W"] } else { vec!["Ctrl+W", "Ctrl+Shift+W"] }, crate::places::tabs::CloseActiveTab),
         entry!("tab.closeAll", "shortcut.tab_close_files", PANES, Some(TAB_GROUPS), |_| vec!["Mod+Alt+W"], crate::places::tabs::CloseFileTabs),
-        entry!("tab.splitRight", "shortcut.tab_split_right", PANES, Some(TAB_GROUPS), |mac| if mac { vec!["Cmd+D"] } else { vec!["Ctrl+Shift+D"] }, crate::places::tabs::SplitGroupRight),
-        entry!("tab.splitDown", "shortcut.tab_split_down", PANES, Some(TAB_GROUPS), |mac| if mac { vec!["Cmd+Shift+D"] } else { vec!["Alt+Shift+D"] }, crate::places::tabs::SplitGroupDown),
+        entry!("tab.splitRight", "shortcut.tab_split_right", PANES, Some(TAB_GROUPS), |mac| if mac { vec!["Cmd+D"] } else { vec!["Ctrl+Shift+D", "Ctrl+Shift+O"] }, crate::places::tabs::SplitGroupRight),
+        entry!("tab.splitDown", "shortcut.tab_split_down", PANES, Some(TAB_GROUPS), |mac| if mac { vec!["Cmd+Shift+D"] } else { vec!["Alt+Shift+D", "Ctrl+Shift+E"] }, crate::places::tabs::SplitGroupDown),
         entry!("tabs.open", "shortcut.tabs_open", GENERAL, None, |_| vec![], crate::places::tabs::OpenTabs),
         entry!("tabs.popOut", "shortcut.tabs_pop_out", GENERAL, None, |_| vec![], crate::places::tabs::PopOutTabs),
         entry!("agents.popOut", "shortcut.board_pop_out", AGENTS, None, |_| vec![], crate::places::tabs::PopOutBoard),
@@ -244,9 +244,14 @@ pub fn bind_all(cx: &mut App) {
         };
         for c in &chords {
             bind(cx, c, (e.action)(), e.context);
+            // In the tab groups a new terminal opens as a tab there.
+            if e.id == "terminal.new" {
+                bind(cx, c, Box::new(crate::places::tabs::NewTerminalTab), Some(TAB_GROUPS));
+            }
             // In an agent terminal plain Ctrl+letter keys belong to the agent
-            // (Ctrl+K kills a line, Ctrl+I is Tab, Ctrl+N is next…).
-            if e.context.is_none() && !mac() && c.ctrl_only_letter() {
+            // (Ctrl+K kills a line, Ctrl+I is Tab, Ctrl+N is next, Ctrl+W
+            // deletes a word…), in the tab groups too.
+            if (e.context.is_none() || e.context == Some(TAB_GROUPS)) && !mac() && c.ctrl_only_letter() {
                 bind(cx, c, Box::new(NoAction {}), Some("Terminal"));
             }
         }

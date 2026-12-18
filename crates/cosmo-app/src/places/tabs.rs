@@ -90,9 +90,16 @@ pub fn bind_keys(cx: &mut App) {
             KeyBinding::new("ctrl-alt-[", PreviousTabSameType, c),
             KeyBinding::new("ctrl-t", NewTerminalTab, c),
             KeyBinding::new("ctrl-w", CloseActiveTab, c),
+            KeyBinding::new("ctrl-shift-w", CloseActiveTab, c),
             KeyBinding::new("ctrl-alt-w", CloseFileTabs, c),
             KeyBinding::new("ctrl-shift-d", SplitGroupRight, c),
+            KeyBinding::new("ctrl-shift-o", SplitGroupRight, c),
             KeyBinding::new("alt-shift-d", SplitGroupDown, c),
+            KeyBinding::new("ctrl-shift-e", SplitGroupDown, c),
+            // In a terminal plain Ctrl+letter keys are the program's
+            // (Ctrl+W deletes a word, Ctrl+T swaps letters), as everywhere.
+            KeyBinding::new("ctrl-t", NoAction, Some("Terminal")),
+            KeyBinding::new("ctrl-w", NoAction, Some("Terminal")),
         ]);
     }
 }
