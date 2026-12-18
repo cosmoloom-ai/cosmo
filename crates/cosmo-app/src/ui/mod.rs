@@ -4,10 +4,10 @@
 //! button per group and status shown by shape as well as colour.
 
 pub mod agent_picker;
-pub mod browser;
 pub mod confirm;
 pub mod context_menu;
 pub mod floating_terminal;
+pub mod links;
 pub mod motion;
 pub mod system;
 pub mod terminal;

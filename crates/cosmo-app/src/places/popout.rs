@@ -42,7 +42,7 @@ impl Popout {
 
 impl Render for Popout {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        // Web views (a browser tab) show here while nothing covers them.
+        // A web view placed here would show while nothing covers it.
         crate::ui::webview::begin_frame(true, window, cx);
         let p = pal(cx);
         div()

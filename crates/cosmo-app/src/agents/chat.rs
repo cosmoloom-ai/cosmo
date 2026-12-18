@@ -291,7 +291,7 @@ impl AgentsView {
     /// The conversation's right-click menu (Cosmo's, `ui::context_menu`):
     /// for the text selected Copy, Add to chat and Send to Agent / Crew;
     /// for the message under the pointer (`target`) Reply, Copy message and
-    /// its web links to open in Cosmo's browser.
+    /// its web links to open in the system's browser.
     pub(super) fn chat_menu_entries(&self, r: &RunInfo, text: &str, target: Option<usize>, cx: &mut Context<Self>) -> Vec<crate::ui::context_menu::Entry> {
         use crate::ui::context_menu::{Entry, Lead, keys, send_text_entries};
         let message: Option<String> = target.and_then(|ix| {
@@ -320,14 +320,14 @@ impl AgentsView {
             out.push(Entry::Sep);
             out.push(Entry::item("chat-reply", Lead::Icon(IconName::Reply), t("chat.reply_to_message"), op(super::Op::MenuReply)));
             out.push(Entry::item("chat-copy-msg", Lead::Icon(IconName::Copy), t("chat.copy_message"), op(super::Op::MenuCopyMsg)));
-            // The message's links (a few), each to a browser tab.
-            let links = crate::ui::browser::web_links(message.as_deref().unwrap_or_default());
+            // The message's links (a few), each to the system's browser.
+            let links = crate::ui::links::web_links(message.as_deref().unwrap_or_default());
             if !links.is_empty() {
                 out.push(Entry::Sep);
             }
             for (i, url) in links.into_iter().take(3).enumerate() {
-                let label = crate::i18n::tf("ctx.open_link_in_browser", &[("url", &crate::ui::browser::short_url(&url))]);
-                out.push(Entry::item(format!("chat-link-{i}"), Lead::Icon(IconName::Globe), label, move |_, cx| crate::ui::browser::open(&url, cx)));
+                let label = crate::i18n::tf("ctx.open_link_in_browser", &[("url", &crate::ui::links::short_url(&url))]);
+                out.push(Entry::item(format!("chat-link-{i}"), Lead::Icon(IconName::Globe), label, move |_, cx| cx.open_url(&url)));
             }
         }
         if !text.trim().is_empty() {

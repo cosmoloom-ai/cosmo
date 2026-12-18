@@ -43,11 +43,10 @@ futures = "0.3"
 # the lock file).
 raw-window-handle = "0.6"
 
-# Web pages inside the window (the screens canvas, the browser tab): the
-# system's own web view (WKWebView on macOS, WebView2 on Windows), with
-# DevTools in release builds too.
+# The screens canvas inside the window: the system's own web view
+# (WKWebView on macOS, WebView2 on Windows); DevTools in debug builds only.
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
-wry = { version = "0.58", default-features = false, features = ["devtools"] }
+wry = { version = "0.58", default-features = false }
 
 # The web view's NSView: placed, focused and asked about its history
 # (`ui::webview`).

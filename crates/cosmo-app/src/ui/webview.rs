@@ -17,10 +17,14 @@
 //! feature tip, the pet — tell where they are ([`note_float`]) and a web
 //! view under them gives up that strip, so they stay visible.
 //!
-//! What the system's web view does not tell the app by itself (the browser
-//! keys pressed in a page, the page taking the keys, a site moving on
-//! without loading a page) a small script in every page says
-//! ([`hook_script`]).
+//! Only the app's own pages load in one (the screens canvas: Cosmo browses
+//! no web); a link out of them opens in the system's browser. What the
+//! system's web view does not tell the app by itself (the page taking the
+//! keys, the app's shortcuts pressed in it) a small script in every page
+//! says ([`hook_script`]).
+
+// Without a web view (Linux for now) the page's plumbing goes unused.
+#![cfg_attr(not(web_view), allow(dead_code))]
 
 use gpui_kit::*;
 use std::cell::{Cell, RefCell};
@@ -236,8 +240,8 @@ pub fn float_marker() -> impl IntoElement {
 }
 
 /// A hover label that would land on a page in a native view (the page
-/// hides anything the app draws there, as under the browser pane's
-/// toolbar) goes beside what it labels instead: left of it, or over it when
+/// hides anything the app draws there: a button's label at the canvas's
+/// edge) goes beside what it labels instead: left of it, or over it when
 /// there is no room on the left. `el` is where that element is; without
 /// it, the pointer stands for it.
 pub fn clear_tip(view: AnyView, el: Option<Bounds<Pixels>>, window: &Window, cx: &mut App) -> AnyView {
@@ -304,6 +308,7 @@ fn clear_of_one(area: Bounds<Pixels>, t: Bounds<Pixels>) -> Bounds<Pixels> {
     }
 }
 
+/// A page of the app (the screens canvas) in the system's web view.
 pub struct WebPane {
     /// The system's web view (WKWebView, WebView2), through `wry`.
     #[cfg(web_view)]
@@ -321,16 +326,11 @@ pub struct WebPane {
     /// Where the page laid it out, and where it is now (clear of floats).
     area: Cell<Option<Bounds<Pixels>>>,
     bounds: Cell<Option<Bounds<Pixels>>>,
-    /// The app's focus while the page has the keys ([`Self::set_focus_handle`]).
-    focus: RefCell<Option<FocusHandle>>,
-    /// A page with no focus of its own in the app (the screens canvas):
-    /// where the app's focus was when the page took the keys. The keys
-    /// stay with the page until the app's focus moves from there.
+    /// Where the app's focus was when the page took the keys: they stay
+    /// with the page until the app's focus moves from there.
     anchor: RefCell<Option<Option<FocusHandle>>>,
     /// The scale it was placed at (a window moved to another screen).
     scale: Cell<f32>,
-    /// The page's zoom (1: as the page comes).
-    zoom: Cell<f64>,
     /// Whether it had the window's keys when last looked ([`Self::check_keys`]).
     held: Cell<bool>,
 }
@@ -355,64 +355,22 @@ pub fn parent_of(window: &Window) -> Option<Parent> {
     raw_window_handle::HasWindowHandle::window_handle(window).ok().map(|h| Parent(h.as_raw()))
 }
 
-/// What happens in a browsing web view ([`WebPane::browse`]); comes on the
-/// app's main thread, from the system's web view: only pass it on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(web_view), allow(dead_code))]
-pub enum WebEvent {
-    /// A page started loading (its address).
-    Started(String),
-    /// A page finished loading.
-    Finished(String),
-    Title(String),
-    /// The page is at this address now (a link, or the site moving on by
-    /// itself without loading a page).
-    Address(String),
-    /// A link the web view does not load (not a web page): the system opens it.
-    External(String),
-    /// A page asked for a new window with this address.
-    Popup(String),
-    /// The page's icon is at this address.
-    Icon(String),
-    /// ⌘L (Ctrl+L) in the page: the address bar takes the keys.
-    ToAddress,
-    /// The page took the keys (a click into it): the app's focus goes to it
-    /// ([`WebPane::took_focus`]).
-    Focused,
-    /// The page sent itself to an app's address (`zoommtg:`, `vscode:`):
-    /// open it only if the user says so.
-    Launch(String),
-    /// Whether a page is loading, and whether there is a page back and
-    /// forward in its history.
-    Loading { loading: bool, back: bool, forward: bool },
-    /// The page's process ended and keeps ending: the page is gone until
-    /// it is loaded again.
-    Crashed,
-    /// A download was saved here.
-    Downloaded(String),
+/// Whether `url` is a web page (`http`, `https`).
+fn web_page(url: &str) -> bool {
+    let lower = url.trim().to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
 }
 
-/// Whether the system may be asked to open `url` for a page: an app's
-/// address or `mailto:`, never a local file, script, page data or the
-/// engine's own pages.
+/// Whether the system may be asked to open `url` for a page: a web page,
+/// an app's address or `mailto:`, never a local file, script, page data or
+/// the engine's own pages.
 fn may_go_out(url: &str) -> bool {
     let lower = url.trim().to_ascii_lowercase();
     let Some((scheme, _)) = lower.split_once(':') else { return false };
     !scheme.is_empty()
         && !["file", "data", "blob", "javascript", "filesystem", "chrome", "chrome-extension", "chrome-untrusted", "devtools", "view-source", "about", "edge", "webkit", "x-apple-data-detectors", SCHEME]
             .contains(&scheme)
-        && !web_page(url)
 }
-
-/// Whether the browser pane loads `url` itself: web pages and `about:`.
-pub fn web_page(url: &str) -> bool {
-    let lower = url.trim().to_ascii_lowercase();
-    let lower = lower.strip_prefix(VIEW_SOURCE).unwrap_or(&lower);
-    lower.starts_with("http://") || lower.starts_with("https://") || lower.starts_with("about:")
-}
-
-/// The prefix of a page's source shown as a page (`view-source:https://…`).
-pub const VIEW_SOURCE: &str = "view-source:";
 
 /// Whether `url` is one of the app's own pages (the screens canvas and its
 /// screens): `cosmo://localhost/…`, which WebView2 serves as
@@ -433,22 +391,16 @@ fn inner_page(url: &str) -> bool {
 }
 
 /// What the page's script ([`hook_script`]) puts before its messages to
-/// the app: messages without it are the page's own (an app page's
-/// `window.ipc.postMessage`).
+/// the app: messages without it are the page's own
+/// (`window.ipc.postMessage`).
 const MARK: &str = "\u{1}cosmo ";
 
 /// The script every page of a web view runs first, in every frame: it tells
-/// the app when the page takes the keys and, in a browsing view, the
-/// browser keys pressed in it, the site moving on by itself
-/// (`history.pushState`, as YouTube does) and links opened another way.
-/// The app does what a message asks only as far as it is harmless (a page
-/// can send these too): the address shown is read from the web view
-/// itself, never from the message.
-///
-/// `builtin`: the web view has the browser keys itself (WebView2: reload,
-/// zoom, back and forward, DevTools, and new tabs on middle and Ctrl+click),
-/// so the script leaves those alone.
-fn hook_script(browse: bool, mac: bool, builtin: bool) -> String {
+/// the app when the page takes the keys and, with WebView2 (`windows`),
+/// passes the app's Ctrl shortcuts pressed in the page on. The app does
+/// what a message asks only as far as it is harmless (a page can send
+/// these too).
+fn hook_script(windows: bool) -> String {
     let mut js = String::from(
         "(function(){\
 if(window.__cosmoHook)return;\
@@ -458,44 +410,11 @@ var post=function(m){m='\\u0001cosmo '+m;try{if(h)h.postMessage(m);else if(windo
 addEventListener('focus',function(){post('focus');});\
 addEventListener('pointerdown',function(){post('focus');},true);",
     );
-    if browse {
-        js.push_str(&format!("var MAC={mac},BUILTIN={builtin};"));
-        js.push_str(
-            "if(window===window.top){\
-['pushState','replaceState'].forEach(function(k){var f=history[k];if(typeof f!=='function')return;history[k]=function(){var r=f.apply(this,arguments);post('nav');return r;};});\
-addEventListener('popstate',function(){post('nav');});\
-addEventListener('hashchange',function(){post('nav');});}\
-var key=function(e){\
-var k=e.key||'',c=e.code||'',p=MAC?e.metaKey:e.ctrlKey,o=MAC?e.ctrlKey:e.metaKey,s=e.shiftKey,a=e.altKey;\
-if(o)return '';\
-if(p&&!a&&!s&&(k==='l'||k==='L'))return 'address';\
-if(BUILTIN)return '';\
-if(k==='F12'&&!p&&!a&&!s)return 'devtools';\
-if(p&&s&&!a&&c==='KeyI')return 'devtools';\
-if(MAC&&p&&a&&!s&&c==='KeyI')return 'devtools';\
-if(k==='F5'&&!p&&!a)return 'reload';\
-if(p&&!a&&!s&&c==='KeyR')return 'reload';\
-if(p&&!a&&(k==='='||k==='+'||c==='NumpadAdd'))return 'zoom-in';\
-if(p&&!a&&!s&&(k==='-'||c==='NumpadSubtract'))return 'zoom-out';\
-if(p&&!a&&!s&&(k==='0'||c==='Numpad0'))return 'zoom-reset';\
-if(MAC&&p&&!a&&!s&&c==='BracketLeft')return 'back';\
-if(MAC&&p&&!a&&!s&&c==='BracketRight')return 'forward';\
-if(!MAC&&a&&!p&&!s&&k==='ArrowLeft')return 'back';\
-if(!MAC&&a&&!p&&!s&&k==='ArrowRight')return 'forward';\
-return '';};\
-addEventListener('keydown',function(e){var a=key(e);if(a){e.preventDefault();e.stopImmediatePropagation();post(a);}},true);\
-if(!BUILTIN){\
-var link=function(t){while(t&&t.nodeType===1){if(t.href&&(t.tagName==='A'||t.tagName==='AREA'))return String(t.href);t=t.parentNode;}return '';};\
-var open=function(e,u){if(!/^https?:/i.test(u))return;e.preventDefault();e.stopImmediatePropagation();post('open '+u);};\
-addEventListener('click',function(e){if(e.button===0&&(MAC?e.metaKey:e.ctrlKey)){var u=link(e.target);if(u)open(e,u);}},true);\
-addEventListener('auxclick',function(e){if(e.button===1){var u=link(e.target);if(u)open(e,u);}},true);}",
-        );
-    }
-    if builtin {
+    if windows {
         // WebView2 keeps the keys it has: the app's Ctrl shortcuts (Ctrl+K,
         // Ctrl+N, Ctrl+1…) pressed in a page reach the app through here, once
         // the page has left them alone. Not editing keys, nor those the web
-        // view acts on itself (find, print, reload, zoom, the address bar).
+        // view acts on itself (find, print, reload, zoom).
         js.push_str(
             "var CODE={Comma:',',Period:'.',Slash:'/',BracketLeft:'[',BracketRight:']',Backquote:'`',Semicolon:';',Quote:\"'\",Backslash:'\\\\',Tab:'tab'};\
 var KEEP='acfglpqrsuvxyz';\
@@ -517,106 +436,45 @@ setTimeout(function(){if(!e.defaultPrevented)post(m);},0);});",
 enum Ask {
     /// The page took the keys.
     Focus,
-    /// The site moved on by itself: read where it is now.
-    Moved,
-    Address,
-    Reload,
-    Back,
-    Forward,
-    DevTools,
-    /// In (greater), out (less) or back to 100% (equal).
-    Zoom(std::cmp::Ordering),
-    /// Open a link in a new tab (middle click, ⌘/Ctrl+click).
-    Open(String),
     /// An app shortcut pressed in the page (Windows: Ctrl and maybe Shift
-    /// with this key; see [`hook_script`]).
+    /// with this key).
     Key { shift: bool, key: String },
 }
 
 impl Ask {
     fn parse(m: &str) -> Option<Self> {
-        use std::cmp::Ordering::*;
-        Some(match m {
-            "focus" => Ask::Focus,
-            "nav" => Ask::Moved,
-            "address" => Ask::Address,
-            "reload" => Ask::Reload,
-            "back" => Ask::Back,
-            "forward" => Ask::Forward,
-            "devtools" => Ask::DevTools,
-            "zoom-in" => Ask::Zoom(Greater),
-            "zoom-out" => Ask::Zoom(Less),
-            "zoom-reset" => Ask::Zoom(Equal),
-            _ if m.starts_with("key ") => {
-                let stroke = m.strip_prefix("key ctrl-")?;
-                let (shift, key) = match stroke.strip_prefix("shift-") {
-                    Some(key) => (true, key),
-                    None => (false, stroke),
-                };
-                let one = |k: &str| k.len() == 1 && (k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) || ",./[]`;'\\".contains(k));
-                let f_key = key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=12).contains(&n));
-                // Never quit from a page.
-                if !(one(key) || f_key || key == "tab") || key == "q" {
-                    return None;
-                }
-                Ask::Key { shift, key: key.to_string() }
-            }
-            _ => {
-                let url = m.strip_prefix("open ")?;
-                if !web_page(url) || url.len() > 8192 {
-                    return None;
-                }
-                Ask::Open(url.to_string())
-            }
-        })
+        if m == "focus" {
+            return Some(Ask::Focus);
+        }
+        let stroke = m.strip_prefix("key ctrl-")?;
+        let (shift, key) = match stroke.strip_prefix("shift-") {
+            Some(key) => (true, key),
+            None => (false, stroke),
+        };
+        let one = |k: &str| k.len() == 1 && (k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) || ",./[]`;'\\".contains(k));
+        let f_key = key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=12).contains(&n));
+        // Never quit from a page.
+        if !(one(key) || f_key || key == "tab") || key == "q" {
+            return None;
+        }
+        Some(Ask::Key { shift, key: key.to_string() })
     }
-}
-
-/// The zoom one step in or out from `now` (as browsers step it), or back to 1.
-fn zoom_step(now: f64, dir: std::cmp::Ordering) -> f64 {
-    const STEPS: [f64; 13] = [0.5, 0.67, 0.75, 0.8, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0];
-    match dir {
-        std::cmp::Ordering::Equal => 1.0,
-        std::cmp::Ordering::Greater => STEPS.iter().copied().find(|s| *s > now + 1e-3).unwrap_or(3.0),
-        std::cmp::Ordering::Less => STEPS.iter().rev().copied().find(|s| *s < now - 1e-3).unwrap_or(0.5),
-    }
-}
-
-type OnEvent = std::sync::Arc<dyn Fn(WebEvent) + Send + Sync>;
-
-/// Whether a page is loading and whether it has a page back and forward,
-/// as last known (shared with a script's answer, which may come later).
-#[derive(Default)]
-struct History {
-    loading: std::sync::atomic::AtomicBool,
-    back: std::sync::atomic::AtomicBool,
-    forward: std::sync::atomic::AtomicBool,
 }
 
 /// What a web view's handlers share with it. They run on the app's main
 /// thread, from the system's web view, and reach the view through `me`
 /// (set once it is made).
 struct Hub {
-    /// Browsing the web (the browser pane), not an app page.
-    browse: bool,
-    on: OnEvent,
-    /// Where an app page's own messages go (`window.ipc.postMessage`).
-    ipc: Option<Box<dyn Fn(String)>>,
+    /// Where the page's own messages go (`window.ipc.postMessage`).
+    ipc: Box<dyn Fn(String)>,
+    /// The page's own address, to go back to when it is sent elsewhere.
+    home: String,
     me: RefCell<Weak<WebPane>>,
-    /// The page took the keys and the app has not moved its focus to the
-    /// page yet ([`WebEvent::Focused`]).
+    /// The page took the keys and the app has not noted where its own
+    /// focus was then ([`WebPane::note_anchor`]).
     taking: Cell<bool>,
-    history: std::sync::Arc<History>,
     /// When the page's process last ended by itself.
     crashes: RefCell<Vec<std::time::Instant>>,
-    /// Where downloads go, by their address (macOS tells only the address
-    /// when one is done).
-    downloads: RefCell<std::collections::HashMap<String, std::path::PathBuf>>,
-    /// When a link was last opened in a new tab from a page's message: a
-    /// page sending such messages by itself opens one a second at most.
-    opened: Cell<Option<std::time::Instant>>,
-    /// An app page's own address, to go back to when it is sent elsewhere.
-    home: Option<String>,
     /// Windows: whether the new window asked for now comes from a click
     /// (WebView2 tells, wry does not pass it on): one a page asks for by
     /// itself does not open.
@@ -625,173 +483,67 @@ struct Hub {
 }
 
 impl Hub {
-    fn new(browse: bool, on: OnEvent, ipc: Option<Box<dyn Fn(String)>>, home: Option<String>) -> Rc<Self> {
-        Rc::new(Self {
-            browse,
-            home,
-            clicked: Cell::new(None),
-            on,
-            ipc,
-            me: RefCell::new(Weak::new()),
-            taking: Cell::new(false),
-            history: Default::default(),
-            crashes: Default::default(),
-            downloads: Default::default(),
-            opened: Cell::new(None),
-        })
-    }
-
     fn pane(&self) -> Option<Rc<WebPane>> {
         self.me.borrow().upgrade()
     }
 
-    /// Whether the view loads `url` itself. A browsing view loads web
-    /// pages; an app page its own pages, and on macOS web pages too (the
-    /// system asks there for every frame's address too, and a screen may
-    /// embed a site). Anything else stays out; an app's address in a
-    /// browsing view is the user's to open ([`WebEvent::Launch`]).
+    /// Whether the view loads `url` itself: its own pages, and on macOS web
+    /// pages too (the system asks there for every frame's address alike,
+    /// and a screen may embed a site). A web page the page itself goes to
+    /// opens in the system's browser instead; anything else stays out.
     fn allows(&self, url: &str) -> bool {
-        if inner_page(url) || if self.browse { web_page(url) } else { own_page(url) || (cfg!(target_os = "macos") && web_page(url)) } {
+        if inner_page(url) || own_page(url) || (cfg!(target_os = "macos") && web_page(url)) {
             return true;
         }
-        if self.browse {
-            if may_go_out(url) {
-                (self.on)(WebEvent::Launch(url.to_string()));
-            }
-        } else if web_page(url) {
+        if web_page(url) {
             open_outside(url);
         }
         false
     }
 
-    /// A page asked for a new window (a click: the web view blocks those a
-    /// page opens by itself): a browsing view's web page opens in a tab,
-    /// anything else that may go out in the system's browser or app.
-    fn new_window(&self, url: &str) {
-        if self.clicked.take() == Some(false) {
-            return;
-        }
-        if self.browse && web_page(url) {
-            (self.on)(WebEvent::Popup(url.to_string()));
-        } else if web_page(url) || may_go_out(url) {
-            if self.browse {
-                (self.on)(WebEvent::External(url.to_string()));
-            } else {
-                open_outside(url);
-            }
-        }
-    }
-
-    /// The page took the window's keys (a click into it or one of its
-    /// frames): the app's focus follows ([`WebEvent::Focused`]).
-    fn took_keys(&self) {
-        self.taking.set(true);
-        if self.browse {
-            (self.on)(WebEvent::Focused);
-        }
-    }
-
-    /// An app page went to `url`, not one of its own (a screen's link out of
+    /// The page went to `url`, not one of its own (a screen's link out of
     /// the canvas): the system opens it and the page comes back. Windows
     /// stops such a page before it loads ([`Self::allows`]).
     fn left_home(&self, url: &str) {
         if own_page(url) || inner_page(url) {
             return;
         }
-        open_outside(url);
-        if let (Some(home), Some(pane)) = (&self.home, self.pane()) {
-            pane.load(home);
+        if may_go_out(url) {
+            open_outside(url);
+        }
+        if let Some(pane) = self.pane() {
+            pane.load(&self.home);
+        }
+    }
+
+    /// A page asked for a new window (a click: the web view blocks those a
+    /// page opens by itself): the system opens it (a web page, `mailto:`).
+    fn new_window(&self, url: &str) {
+        if self.clicked.take() != Some(false) && may_go_out(url) {
+            open_outside(url);
         }
     }
 
     /// A message from the page.
     fn message(&self, body: String) {
         let Some(ask) = body.strip_prefix(MARK) else {
-            if let Some(ipc) = &self.ipc {
-                ipc(body);
-            }
+            (self.ipc)(body);
             return;
         };
-        let Some(ask) = Ask::parse(ask) else { return };
-        if ask == Ask::Focus {
-            self.took_keys();
-            return;
-        }
-        let Some(pane) = self.pane() else { return };
-        if let Ask::Key { shift, key } = ask {
-            pane.app_key(shift, key);
-            return;
-        }
-        if !self.browse {
-            return;
-        }
-        match ask {
-            Ask::Focus => {}
-            Ask::Moved => {
-                if let Some(url) = pane.url() {
-                    (self.on)(WebEvent::Address(url));
-                }
-                self.tell_history(&pane);
-            }
-            Ask::Address => (self.on)(WebEvent::ToAddress),
-            Ask::Reload => pane.reload(),
-            Ask::Back => pane.go(-1),
-            Ask::Forward => pane.go(1),
-            Ask::DevTools => pane.toggle_dev_tools(),
-            Ask::Zoom(dir) => pane.set_zoom(zoom_step(pane.zoom.get(), dir)),
-            Ask::Key { .. } => {}
-            Ask::Open(url) => {
-                let now = std::time::Instant::now();
-                if self.opened.get().is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_secs(1)) {
-                    self.opened.set(Some(now));
-                    (self.on)(WebEvent::Popup(url));
+        match Ask::parse(ask) {
+            Some(Ask::Focus) => self.taking.set(true),
+            Some(Ask::Key { shift, key }) => {
+                if let Some(pane) = self.pane() {
+                    pane.app_key(shift, key);
                 }
             }
-        }
-    }
-
-    fn page_load(&self, started: bool, url: String) {
-        self.history.loading.store(started, std::sync::atomic::Ordering::Relaxed);
-        (self.on)(if started { WebEvent::Started(url) } else { WebEvent::Finished(url) });
-        if let Some(pane) = self.pane() {
-            self.tell_history(&pane);
-            if !started {
-                pane.ask_icon(self.on.clone());
-            }
-        }
-    }
-
-    /// Say whether the page loads and has a page back and forward.
-    fn tell_history(&self, pane: &WebPane) {
-        use std::sync::atomic::Ordering::Relaxed;
-        let h = &self.history;
-        let send = |on: &OnEvent, h: &History| on(WebEvent::Loading { loading: h.loading.load(Relaxed), back: h.back.load(Relaxed), forward: h.forward.load(Relaxed) });
-        #[cfg(all(web_view, target_os = "macos"))]
-        {
-            let (back, forward) = pane.mac_history();
-            h.back.store(back, Relaxed);
-            h.forward.store(forward, Relaxed);
-            send(&self.on, h);
-        }
-        // On Windows the page says (WebView2 has the navigation API), a moment later.
-        #[cfg(not(all(web_view, target_os = "macos")))]
-        {
-            send(&self.on, h);
-            let (on, h) = (self.on.clone(), self.history.clone());
-            pane.script_answer("JSON.stringify([!!(window.navigation&&navigation.canGoBack),!!(window.navigation&&navigation.canGoForward)])", move |out| {
-                let Ok(text) = serde_json::from_str::<String>(&out) else { return };
-                let Ok([back, forward]) = serde_json::from_str::<[bool; 2]>(&text) else { return };
-                h.back.store(back, Relaxed);
-                h.forward.store(forward, Relaxed);
-                send(&on, &h);
-            });
+            None => {}
         }
     }
 
     /// The page's process ended (a crash, out of memory, killed): it is
-    /// loaded again, up to three times a minute; past that a web page says
-    /// so, and an app page stays blank.
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    /// loaded again, up to three times a minute; past that it stays blank
+    /// until the page is opened again.
     fn crashed(&self) {
         let now = std::time::Instant::now();
         let again = {
@@ -801,41 +553,16 @@ impl Hub {
             times.len() <= 3
         };
         cosmo_core::store::log_warn(&format!("web: a page's process ended{}", if again { ", loading it again" } else { "" }));
-        if again {
-            if let Some(pane) = self.pane() {
-                pane.reload();
-            }
-        } else if self.browse {
-            (self.on)(WebEvent::Crashed);
-        }
-    }
-
-    /// A download is about to be saved at `path` (the system's choice: the
-    /// Downloads folder, under a name not yet taken there).
-    fn download_started(&self, url: String, path: &std::path::Path) -> bool {
-        self.downloads.borrow_mut().insert(url, path.to_path_buf());
-        true
-    }
-
-    fn download_done(&self, url: String, path: Option<std::path::PathBuf>, ok: bool) {
-        let noted = self.downloads.borrow_mut().remove(&url);
-        if ok && let Some(path) = path.filter(|p| !p.as_os_str().is_empty()).or(noted) {
-            (self.on)(WebEvent::Downloaded(path.to_string_lossy().into_owned()));
+        if again && let Some(pane) = self.pane() {
+            pane.load(&self.home);
         }
     }
 }
 
-/// A web page's agent on macOS. WKWebView's own has no `Version/… Safari/…`,
-/// so sites (Google, among others) take it for an old or unknown browser
-/// and send their bare fallback pages; Safari's agent (the same engine)
-/// gets the real ones. WebView2 names itself as Edge already.
-#[cfg(target_os = "macos")]
-const SAFARI_AGENT: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
-
-/// Where web views keep their data (cookies, storage, the cache): the
-/// app's config folder, a folder apart for builds run from `target/`.
-/// WebView2 needs one it can write to (beside the program, its default,
-/// it may not); WKWebView keeps its own.
+/// Where web views keep their data (storage, the cache): the app's config
+/// folder, a folder apart for builds run from `target/`. WebView2 needs one
+/// it can write to (beside the program, its default, it may not);
+/// WKWebView keeps its own.
 #[cfg(web_view)]
 fn data_dir() -> std::path::PathBuf {
     let from_target = std::env::current_exe().is_ok_and(|exe| exe.ancestors().skip(1).take(6).any(|d| d.join("CACHEDIR.TAG").is_file()));
@@ -851,56 +578,58 @@ thread_local! {
 }
 
 impl WebPane {
-    /// A web view in `parent` that loads `cosmo://localhost/<page>`;
-    /// messages the page posts (`window.ipc.postMessage`) go to `ipc`.
-    /// Starts hidden. Call outside GPUI updates (see [`Parent`]), then
-    /// [`register`](Self::register) it.
+    /// A web view in `parent` that loads `cosmo://localhost/<page>`, whose
+    /// files `serve` gives; messages the page posts
+    /// (`window.ipc.postMessage`) go to `ipc`. Starts hidden. Call outside
+    /// GPUI updates (see [`Parent`]), then [`register`](Self::register) it.
     pub fn new(parent: Parent, page: &str, serve: Serve, ipc: impl Fn(String) + 'static, background: Hsla) -> anyhow::Result<Rc<Self>> {
-        let on: OnEvent = std::sync::Arc::new(|ev| {
-            if let WebEvent::External(url) = ev {
-                open_outside(&url);
-            }
+        let hub = Rc::new(Hub {
+            ipc: Box::new(ipc),
+            home: format!("{SCHEME}://localhost/{page}"),
+            me: RefCell::new(Weak::new()),
+            taking: Cell::new(false),
+            crashes: Default::default(),
+            clicked: Cell::new(None),
         });
-        let home = format!("{SCHEME}://localhost/{page}");
-        let hub = Hub::new(false, on, Some(Box::new(ipc)), Some(home.clone()));
-        Self::make(parent, &home, Some((serve, background)), hub)
-    }
-
-    /// A web view in `parent` that browses the web from `url` (the browser
-    /// pane). What happens in it comes to `on` ([`WebEvent`]): pages
-    /// starting and finishing (their address), titles, icons, links to open
-    /// elsewhere. Only `http`, `https` and `about:` pages load in it; any
-    /// other link (`mailto:`, an app's scheme) goes to `on` as
-    /// [`WebEvent::Launch`] and the page stays. A page asking for a new
-    /// window (`target="_blank"`) comes as [`WebEvent::Popup`]. Starts
-    /// hidden; call outside GPUI updates (see [`Parent`]), then
-    /// [`register`](Self::register) it. Pages stay white underneath, as in
-    /// any browser.
-    pub fn browse(parent: Parent, url: &str, on: impl Fn(WebEvent) + Send + Sync + 'static) -> anyhow::Result<Rc<Self>> {
-        let hub = Hub::new(true, std::sync::Arc::new(on), None, None);
-        Self::make(parent, url, None, hub)
+        Self::make(parent, serve, background, hub)
     }
 
     #[cfg(not(web_view))]
-    fn make(_: Parent, _: &str, _: Option<(Serve, Hsla)>, _: Rc<Hub>) -> anyhow::Result<Rc<Self>> {
+    fn make(_: Parent, _: Serve, _: Hsla, _: Rc<Hub>) -> anyhow::Result<Rc<Self>> {
         anyhow::bail!("no web view on this platform")
     }
 
     #[cfg(web_view)]
-    fn make(parent: Parent, url: &str, app_page: Option<(Serve, Hsla)>, hub: Rc<Hub>) -> anyhow::Result<Rc<Self>> {
+    fn make(parent: Parent, serve: Serve, background: Hsla, hub: Rc<Hub>) -> anyhow::Result<Rc<Self>> {
+        use std::borrow::Cow;
         use wry::dpi::{LogicalPosition, LogicalSize};
+        use wry::http::{Response, StatusCode, header::CACHE_CONTROL, header::CONTENT_TYPE};
         let parent_view = native::handle_of(parent).ok_or_else(|| anyhow::anyhow!("no window to put a web view in"))?;
-        let browse = hub.browse;
+        let rgba = background.to_rgb();
+        let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
         let web = CONTEXT.with(|c| -> anyhow::Result<wry::WebView> {
             let mut c = c.borrow_mut();
             let context = c.get_or_insert_with(|| wry::WebContext::new(Some(data_dir())));
             let mut b = wry::WebViewBuilder::new_with_web_context(context)
-                .with_url(url)
+                .with_url(&hub.home)
                 .with_visible(false)
                 .with_focused(false)
-                .with_devtools(true)
+                .with_devtools(cfg!(debug_assertions))
                 .with_bounds(wry::Rect { position: LogicalPosition::new(0., 0.).into(), size: LogicalSize::new(1., 1.).into() })
-                .with_initialization_script_for_main_only(hook_script(browse, cfg!(target_os = "macos"), cfg!(windows)), false);
+                .with_background_color((byte(rgba.r), byte(rgba.g), byte(rgba.b), 255))
+                .with_initialization_script_for_main_only(hook_script(cfg!(windows)), false)
+                .with_custom_protocol(SCHEME.into(), move |_, request| {
+                    let (status, body, kind) = match serve(request.uri().path()) {
+                        Some((body, kind)) => (StatusCode::OK, body, kind),
+                        None => (StatusCode::NOT_FOUND, Vec::new(), "text/plain"),
+                    };
+                    Response::builder()
+                        .status(status)
+                        .header(CONTENT_TYPE, kind)
+                        .header(CACHE_CONTROL, "no-store")
+                        .body(Cow::Owned(body))
+                        .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
+                });
             let h = hub.clone();
             b = b.with_ipc_handler(move |req| h.message(req.into_body()));
             let h = hub.clone();
@@ -910,51 +639,15 @@ impl WebPane {
                 h.new_window(&to);
                 wry::NewWindowResponse::Deny
             });
-            match app_page {
-                Some((serve, background)) => {
-                    use std::borrow::Cow;
-                    use wry::http::{Response, StatusCode, header::CACHE_CONTROL, header::CONTENT_TYPE};
-                    b = b.with_custom_protocol(SCHEME.into(), move |_, request| {
-                        let (status, body, kind) = match serve(request.uri().path()) {
-                            Some((body, kind)) => (StatusCode::OK, body, kind),
-                            None => (StatusCode::NOT_FOUND, Vec::new(), "text/plain"),
-                        };
-                        Response::builder()
-                            .status(status)
-                            .header(CONTENT_TYPE, kind)
-                            .header(CACHE_CONTROL, "no-store")
-                            .body(Cow::Owned(body))
-                            .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
-                    });
-                    let rgba = background.to_rgb();
-                    let byte = |v: f32| (v.clamp(0., 1.) * 255.).round() as u8;
-                    b = b.with_background_color((byte(rgba.r), byte(rgba.g), byte(rgba.b), 255));
-                    // macOS asks about every frame's address alike, so a web page
-                    // may load in a screen; the page itself going there is seen
-                    // only as it starts loading (the main frame's alone).
-                    let h = hub.clone();
-                    b = b.with_on_page_load_handler(move |ev, url| {
-                        if matches!(ev, wry::PageLoadEvent::Started) {
-                            h.left_home(&url);
-                        }
-                    });
+            // macOS asks about every frame's address alike, so a web page may
+            // load in a screen; the page itself going there is seen only as
+            // it starts loading (the main frame's alone).
+            let h = hub.clone();
+            b = b.with_on_page_load_handler(move |ev, url| {
+                if matches!(ev, wry::PageLoadEvent::Started) {
+                    h.left_home(&url);
                 }
-                None => {
-                    let h = hub.clone();
-                    b = b.with_on_page_load_handler(move |ev, url| h.page_load(matches!(ev, wry::PageLoadEvent::Started), url));
-                    let h = hub.clone();
-                    b = b.with_document_title_changed_handler(move |t| (h.on)(WebEvent::Title(t)));
-                    let h = hub.clone();
-                    b = b.with_download_started_handler(move |url, path| h.download_started(url, path));
-                    let h = hub.clone();
-                    b = b.with_download_completed_handler(move |url, path, ok| h.download_done(url, path, ok));
-                    b = b.with_back_forward_navigation_gestures(true);
-                    #[cfg(target_os = "macos")]
-                    {
-                        b = b.with_user_agent(SAFARI_AGENT);
-                    }
-                }
-            }
+            });
             #[cfg(target_os = "macos")]
             {
                 use wry::WebViewBuilderExtDarwin;
@@ -982,33 +675,17 @@ impl WebPane {
             placed: Default::default(),
             area: Default::default(),
             bounds: Default::default(),
-            focus: Default::default(),
             anchor: Default::default(),
             scale: Cell::new(0.),
-            zoom: Cell::new(1.),
             held: Cell::new(false),
         });
         *pane.hub.me.borrow_mut() = Rc::downgrade(&pane);
         Ok(pane)
     }
 
-    /// The app's focus that stands for the page (the browser pane's): while
-    /// it is elsewhere, the page does not keep the window's keys.
-    pub fn set_focus_handle(&self, focus: FocusHandle) {
-        *self.focus.borrow_mut() = Some(focus);
-    }
-
-    /// The app's focus went to the page ([`WebEvent::Focused`]).
-    pub fn took_focus(&self) {
-        self.hub.taking.set(false);
-    }
-
-    /// The app's focus is somewhere else than the page, and not because the
-    /// page has just taken the keys.
+    /// The app's focus is somewhere else than where it was when the page
+    /// took the keys.
     fn left_by_app(&self, window: &Window, cx: &App) -> bool {
-        if let Some(focus) = self.focus.borrow().clone() {
-            return !focus.is_focused(window) && !self.hub.taking.get();
-        }
         let now = window.focused(cx);
         if self.hub.taking.replace(false) {
             *self.anchor.borrow_mut() = Some(now);
@@ -1024,10 +701,10 @@ impl WebPane {
         }
     }
 
-    /// A page with no focus of its own that has just taken the keys: note
-    /// where the app's focus is now (see `anchor`), between frames too.
+    /// The page has just taken the keys: note where the app's focus is now
+    /// (see `anchor`), between frames too.
     fn note_anchor(&self, cx: &mut App) {
-        if self.focus.borrow().is_some() || !self.hub.taking.get() {
+        if !self.hub.taking.get() {
             return;
         }
         let Some(id) = self.window.get() else { return };
@@ -1039,12 +716,12 @@ impl WebPane {
     }
 
     /// Whether the page has the window's keys now. When it has just taken
-    /// them, the app hears of it as from the page's script: a frame of
-    /// the page may not say so (WebView2 hears only the page itself).
+    /// them, that counts as the page's script saying so: a frame of the
+    /// page may not (WebView2 hears only the page itself).
     fn check_keys(&self) -> bool {
         let holds = native::holds_keys(self.view);
         if holds && !self.held.get() {
-            self.hub.took_keys();
+            self.hub.taking.set(true);
         }
         self.held.set(holds);
         holds
@@ -1141,93 +818,12 @@ impl WebPane {
         let _ = js;
     }
 
-    /// Run `js` in the page and give `on` its result as JSON (later, on the
-    /// app's main thread).
-    #[cfg_attr(all(web_view, target_os = "macos"), allow(dead_code))]
-    fn script_answer(&self, js: &str, on: impl Fn(String) + Send + 'static) {
-        #[cfg(web_view)]
-        let _ = self.web.evaluate_script_with_callback(js, on);
-        #[cfg(not(web_view))]
-        let _ = (js, on);
-    }
-
-    /// Ask the page for its icon's address (its `<link rel="icon">`, else
-    /// `/favicon.ico` of its origin); it comes to `on` as [`WebEvent::Icon`].
-    fn ask_icon(&self, on: OnEvent) {
-        const JS: &str = "(function(){var l=document.querySelector('link[rel~=\"icon\"],link[rel=\"apple-touch-icon\"]');return (l&&l.href)?l.href:(location.origin&&location.origin!=='null'?location.origin+'/favicon.ico':'');})()";
-        self.script_answer(JS, move |out| {
-            // The result comes as JSON (a quoted string).
-            let href = serde_json::from_str::<String>(&out).unwrap_or(out);
-            if web_page(&href) {
-                on(WebEvent::Icon(href));
-            }
-        });
-    }
-
-    /// Where the page is now, as the web view knows it.
-    fn url(&self) -> Option<String> {
-        #[cfg(web_view)]
-        return self.web.url().ok().filter(|u| !u.is_empty());
-        #[cfg(not(web_view))]
-        None
-    }
-
-    /// Whether the page has a page back and forward in its history.
-    #[cfg(all(web_view, target_os = "macos"))]
-    fn mac_history(&self) -> (bool, bool) {
-        use objc2::runtime::{AnyObject, Bool};
-        let wk = native::mac::obj(self.view);
-        if wk.is_null() {
-            return (false, false);
-        }
-        // SAFETY: the web view's own WKWebView, alive while the pane is.
-        unsafe {
-            let wk: &AnyObject = &*wk;
-            let back: Bool = objc2::msg_send![wk, canGoBack];
-            let forward: Bool = objc2::msg_send![wk, canGoForward];
-            (back.as_bool(), forward.as_bool())
-        }
-    }
-
-    /// Load `url` (the browser pane's address bar).
-    pub fn load(&self, url: &str) {
+    /// Load `url` (the page's own address again).
+    fn load(&self, url: &str) {
         #[cfg(web_view)]
         let _ = self.web.load_url(url);
         #[cfg(not(web_view))]
         let _ = url;
-    }
-
-    /// Load the page again.
-    pub fn reload(&self) {
-        #[cfg(web_view)]
-        let _ = self.web.reload();
-    }
-
-    /// One step back (`-1`) or forward (`1`) in the page's history.
-    pub fn go(&self, step: i32) {
-        self.run_script(&format!("history.go({step})"));
-    }
-
-    /// Stop loading the page.
-    pub fn stop(&self) {
-        self.run_script("window.stop()");
-    }
-
-    /// Open DevTools for the page, or close them.
-    fn toggle_dev_tools(&self) {
-        #[cfg(web_view)]
-        if self.web.is_devtools_open() {
-            self.web.close_devtools();
-        } else {
-            self.web.open_devtools();
-        }
-    }
-
-    /// Zoom the page (1: as it comes).
-    fn set_zoom(&self, zoom: f64) {
-        self.zoom.set(zoom);
-        #[cfg(web_view)]
-        let _ = self.web.zoom(zoom);
     }
 }
 
@@ -1590,7 +1186,6 @@ mod native {
     }
 
     #[cfg(not(target_os = "macos"))]
-    #[cfg_attr(not(web_view), allow(dead_code))]
     pub fn retain(_h: Handle) {}
 
     #[cfg(not(target_os = "macos"))]
@@ -1604,7 +1199,7 @@ pub fn css(c: Hsla) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{Ask, clear_of, hook_script, may_go_out, own_page, web_page, zoom_step};
+    use super::{Ask, clear_of, hook_script, may_go_out, own_page, web_page};
 
     #[test]
     fn an_app_page_knows_its_own_pages() {
@@ -1619,40 +1214,25 @@ mod tests {
     }
 
     #[test]
-    fn the_browser_loads_web_pages_only() {
-        assert!(web_page("https://example.com/a?b"));
-        assert!(web_page("HTTP://localhost:3000"));
-        assert!(web_page("about:blank"));
-        assert!(!web_page("file:///etc/passwd"));
-        assert!(!web_page("mailto:someone@example.com"));
-        assert!(!web_page("cosmo://localhost/canvas.html"));
-        assert!(!web_page("javascript:alert(1)"));
-        // A web page's source, as a page of its own; nothing else's.
-        assert!(web_page("view-source:https://example.com/"));
-        assert!(!web_page("view-source:file:///etc/passwd"));
-    }
-
-    #[test]
-    fn only_apps_addresses_go_to_the_system() {
+    fn only_web_pages_and_apps_addresses_go_to_the_system() {
+        assert!(web_page("https://example.com/a?b") && web_page("HTTP://localhost:3000"));
+        assert!(!web_page("about:blank") && !web_page("file:///etc/passwd") && !web_page("cosmo://localhost/canvas.html"));
+        assert!(may_go_out("https://example.com"));
         assert!(may_go_out("mailto:someone@example.com"));
         assert!(may_go_out("zoommtg://zoom.us/join?confno=1"));
-        assert!(!may_go_out("https://example.com"));
         assert!(!may_go_out("file:///etc/passwd"));
         assert!(!may_go_out("javascript:alert(1)"));
         assert!(!may_go_out("data:text/html,hi"));
+        assert!(!may_go_out("about:blank"));
         assert!(!may_go_out("cosmo://localhost/canvas.html"));
         assert!(!may_go_out("no scheme"));
     }
 
     #[test]
     fn pages_ask_for_harmless_things_only() {
-        use std::cmp::Ordering::*;
-        assert_eq!(Ask::parse("address"), Some(Ask::Address));
-        assert_eq!(Ask::parse("zoom-in"), Some(Ask::Zoom(Greater)));
-        assert_eq!(Ask::parse("open https://example.com/a"), Some(Ask::Open("https://example.com/a".into())));
-        assert_eq!(Ask::parse("open file:///etc/passwd"), None, "only web pages open in a tab");
-        assert_eq!(Ask::parse("open javascript:alert(1)"), None);
+        assert_eq!(Ask::parse("focus"), Some(Ask::Focus));
         assert_eq!(Ask::parse("something else"), None);
+        assert_eq!(Ask::parse("open https://example.com/a"), None, "no browser to open it in");
         assert_eq!(Ask::parse("key ctrl-k"), Some(Ask::Key { shift: false, key: "k".into() }));
         assert_eq!(Ask::parse("key ctrl-shift-t"), Some(Ask::Key { shift: true, key: "t".into() }));
         assert_eq!(Ask::parse("key ctrl-1"), Some(Ask::Key { shift: false, key: "1".into() }));
@@ -1663,28 +1243,12 @@ mod tests {
     }
 
     #[test]
-    fn zoom_steps_as_browsers_do() {
-        use std::cmp::Ordering::*;
-        assert_eq!(zoom_step(1.0, Greater), 1.1);
-        assert_eq!(zoom_step(1.0, Less), 0.9);
-        assert_eq!(zoom_step(3.0, Greater), 3.0);
-        assert_eq!(zoom_step(0.5, Less), 0.5);
-        assert_eq!(zoom_step(1.75, Equal), 1.0);
-    }
-
-    #[test]
-    fn the_page_script_knows_the_browser_keys() {
-        let mac = hook_script(true, true, false);
-        for ask in ["address", "devtools", "reload", "zoom-in", "zoom-out", "zoom-reset", "back", "forward", "'nav'", "'focus'", "'open '"] {
-            assert!(mac.contains(ask), "{ask}");
-        }
-        // An app page's script only says when the page takes the keys.
-        let app = hook_script(false, true, false);
-        assert!(app.contains("'focus'") && !app.contains("keydown") && !app.contains("pushState"));
-        assert!(app.starts_with("(function(){") && app.ends_with("})();"));
-        // WebView2 passes the app's Ctrl shortcuts on, in app pages too.
-        assert!(hook_script(false, false, true).contains("'key ctrl-'"));
-        assert!(!mac.contains("'key ctrl-'"));
+    fn the_page_script_says_when_the_page_takes_the_keys() {
+        let mac = hook_script(false);
+        assert!(mac.contains("'focus'") && !mac.contains("keydown"));
+        assert!(mac.starts_with("(function(){") && mac.ends_with("})();"));
+        // WebView2 passes the app's Ctrl shortcuts on.
+        assert!(hook_script(true).contains("'key ctrl-'"));
     }
 
     use gpui_kit::{Bounds, point, px, size};
