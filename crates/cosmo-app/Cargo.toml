@@ -42,6 +42,15 @@ futures = "0.3"
 # The window handle the web views go into (GPUI's own version, already in
 # the lock file).
 raw-window-handle = "0.6"
+# WebKitGTK, GTK and cairo looked up at run time for the Linux web view
+# (`ui::web_gtk`): the app runs where they are missing. Already in the lock
+# file.
+libloading = "0.8"
+# The UI toolkit's own warnings (renderer, display server) into cosmo.log.
+log = "0.4"
+# `data:` images in a Markdown preview (already in the lock file, through
+# the text view).
+data-url = "0.3"
 
 # The screens canvas inside the window: the system's own web view
 # (WKWebView on macOS, WebView2 on Windows); DevTools in debug builds only.

@@ -235,8 +235,16 @@ function build(s, ghost) {
   body.appendChild(frame);
   f.frame = frame;
   frame.addEventListener("load", () => wireCanvasFrame(f));
-  head.addEventListener("pointerdown", (e) => startMove(e, f));
-  head.addEventListener("dblclick", () => fullscreen(f.s.name));
+  // A second press on the title soon after the first opens the screen full
+  // size. Counted here, not by `dblclick`: the first press selects the
+  // screen, and the page drawn afresh after it may never see a second click.
+  head.addEventListener("pointerdown", (e) => {
+    const now = performance.now();
+    const twice = e.button === 0 && lastPress.name === f.s.name && now - lastPress.at < 450 && Math.abs(e.clientX - lastPress.x) + Math.abs(e.clientY - lastPress.y) < 8;
+    lastPress = twice ? { name: null, at: 0, x: 0, y: 0 } : { name: f.s.name, at: now, x: e.clientX, y: e.clientY };
+    if (twice) { e.preventDefault(); e.stopPropagation(); fullscreen(f.s.name); return; }
+    startMove(e, f);
+  });
   return f;
 }
 
@@ -361,10 +369,16 @@ function select(name, notify) {
 }
 
 // Moving a frame by its title.
+/** The last press on a screen's title (for a double press). */
+let lastPress = { name: null, at: 0, x: 0, y: 0 };
+
 function startMove(e, f) {
   if (e.button !== 0) return;
   e.preventDefault();
   e.stopPropagation();
+  // The user has the canvas now: it no longer fits itself (a panel opening
+  // beside it would move the screen from under the pointer).
+  auto = false;
   select(f.s.name, true);
   const start = { x: e.clientX, y: e.clientY, sx: f.s.x, sy: f.s.y };
   let moved = false;
@@ -512,7 +526,7 @@ function wireCanvasFrame(f) {
     wheel(e, r.left + e.clientX * view.z, r.top + e.clientY * view.z);
   }, { passive: false });
   doc.addEventListener("gesturestart", (e) => e.preventDefault());
-  doc.addEventListener("pointerdown", () => { if (selected !== f.s.name) select(f.s.name, true); }, true);
+  doc.addEventListener("pointerdown", () => { auto = false; if (selected !== f.s.name) select(f.s.name, true); }, true);
   doc.addEventListener("click", (e) => {
     const el = elementOf(e.target);
     const to = linkTarget(el);
@@ -521,7 +535,7 @@ function wireCanvasFrame(f) {
       e.preventDefault();
       if (byName(to)) { select(to, true); focusOn(byName(to)); }
       else toast(label("missing").replace("{name}", to));
-    } else if (a && !isLocal(a.getAttribute("href"))) e.preventDefault();
+    } else if (a && !isLocal(a.getAttribute("href"))) { e.preventDefault(); openOutside(a.getAttribute("href")); }
   }, true);
   doc.addEventListener("submit", (e) => formSubmit(e, (to) => { select(to, true); focusOn(byName(to)); }), true);
   doc.addEventListener("keydown", (e) => { if (e.key === "Escape") key(e); });
@@ -529,6 +543,13 @@ function wireCanvasFrame(f) {
 
 /** An in-page link (`#section`, `javascript:`) does its own thing. */
 const isLocal = (href) => !href || href.trim().startsWith("#") || /^javascript:/i.test(href.trim());
+
+/** A link to the web (or a mail address) opens in the system's browser; any
+ *  other link (a file that is not a screen) goes nowhere. */
+const openOutside = (href) => {
+  const url = (href || "").trim();
+  if (/^(https?:\/\/|mailto:)/i.test(url)) send({ type: "open", url });
+};
 
 /** A form that submits to another screen goes there; one that would leave
  *  the prototype stays. */
@@ -692,7 +713,7 @@ function wireFullFrame() {
       e.preventDefault();
       if (byName(to)) go(to, true);
       else toast(label("missing").replace("{name}", to));
-    } else if (a && !isLocal(a.getAttribute("href"))) e.preventDefault();
+    } else if (a && !isLocal(a.getAttribute("href"))) { e.preventDefault(); openOutside(a.getAttribute("href")); }
     else if (!full.hot && !interactive(el)) flash(doc);
   }, true);
   doc.addEventListener("submit", (e) => formSubmit(e, (to) => go(to, true)), true);

@@ -101,6 +101,48 @@ pub struct SelectWorkspace(pub usize);
 #[action(namespace = cosmo, no_json)]
 pub struct SelectSession(pub usize);
 
+/// What the UI toolkit reports (a renderer that cannot draw, a display
+/// server that refuses a window) goes to `cosmo.log`: its warnings and
+/// errors, each different message once; everything with `COSMO_LOG=debug`.
+struct ToolkitLog {
+    seen: std::sync::Mutex<std::collections::HashSet<String>>,
+    debug: bool,
+}
+
+impl ToolkitLog {
+    fn install() {
+        let debug = cosmo_core::store::log_level() == cosmo_core::store::LogLevel::Debug;
+        let me = Box::leak(Box::new(ToolkitLog { seen: Default::default(), debug }));
+        if log::set_logger(me).is_ok() {
+            log::set_max_level(if debug { log::LevelFilter::Debug } else { log::LevelFilter::Warn });
+        }
+    }
+}
+
+impl log::Log for ToolkitLog {
+    fn enabled(&self, m: &log::Metadata) -> bool {
+        m.level() <= log::Level::Warn || (self.debug && m.level() <= log::Level::Debug)
+    }
+
+    fn log(&self, r: &log::Record) {
+        if !self.enabled(r.metadata()) {
+            return;
+        }
+        let msg = format!("{} {}: {}", r.level(), r.target(), r.args());
+        if r.level() > log::Level::Warn {
+            cosmo_core::store::log_debug(&msg);
+            return;
+        }
+        // Once each, and not without end: a toolkit may warn every frame.
+        let new = self.seen.lock().map(|mut s| s.len() < 500 && s.insert(msg.clone())).unwrap_or(false);
+        if new {
+            cosmo_core::store::log_warn(&msg);
+        }
+    }
+
+    fn flush(&self) {}
+}
+
 /// The app: the program's `main`.
 pub fn run() {
     // Opened by "Restart to update": wait until the version it replaced has
@@ -122,6 +164,7 @@ pub fn run() {
     // agent CLIs (Homebrew, npm, nvm…) are found. Before any thread starts.
     cosmo_core::shells::import_login_shell_path();
     log_panics();
+    ToolkitLog::install();
     gpui_kit::application().with_assets(assets::AppAssets).run(|cx| {
         cosmo_core::perf::mark_ui_thread();
         cosmo_core::perf::phase("app run");

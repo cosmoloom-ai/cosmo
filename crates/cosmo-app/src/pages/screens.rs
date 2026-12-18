@@ -94,9 +94,11 @@ impl ScreensPage {
         let _ = window;
         let me = cx.weak_entity();
         // The web view's area: placed by the script, laid out here.
-        crate::jsui::bridge::native(cx, "screens_canvas", move |_, _, _, _| {
+        crate::jsui::bridge::native(cx, "screens_canvas", move |_, _, _, cx| {
+            // Linux draws the page itself: an open `<select>` list goes over it.
+            let list = me.upgrade().and_then(|v| v.read(cx).pane.clone()).and_then(|p| p.options().map(|o| options_list(p, o, cx)));
             let (me, painter) = (me.clone(), me.clone());
-            canvas(
+            let page = canvas(
                 move |bounds, window, cx| {
                     if let Some(me) = me.upgrade() {
                         me.update(cx, |this, cx| this.place_pane(bounds, window, cx));
@@ -108,8 +110,8 @@ impl ScreensPage {
                     }
                 },
             )
-            .size_full()
-            .into_any_element()
+            .size_full();
+            div().size_full().relative().child(page).children(list).into_any_element()
         });
         let subs = vec![cx.observe(&state, |this, state, cx| {
             if state.read(cx).revision != this.rev {
@@ -298,6 +300,12 @@ impl ScreensPage {
                 }
             }
             Some("ready") => self.push(cx),
+            // A web link clicked in a screen: the system's browser opens it.
+            Some("open") => {
+                if let Some(url) = v["url"].as_str().map(str::trim).filter(|u| web_link(u)) {
+                    cx.open_url(url);
+                }
+            }
             _ => {}
         }
     }
@@ -655,4 +663,58 @@ impl Render for ScreensPage {
                 cx.notify();
             }))
     }
+}
+
+/// The list of a `<select>` opened in a page the app draws itself (Linux):
+/// under the field at `at` (points, in the page's area); a click outside
+/// it closes it.
+fn options_list(pane: std::rc::Rc<WebPane>, (at, items): webview::PageOptions, cx: &App) -> AnyElement {
+    let p = pal(cx);
+    let close = pane.clone();
+    let catcher = div().id("screens-options-outside").absolute().inset_0().occlude().on_mouse_down(MouseButton::Left, move |_, _, cx| {
+        close.pick_option(None);
+        cx.stop_propagation();
+    });
+    let rows = items.into_iter().enumerate().map(|(i, webview::OptionItem { label, group, enabled, selected })| {
+        let pick = pane.clone();
+        let row = div().id(("screens-option", i)).px_2().py(px(3.)).text_sm().whitespace_nowrap();
+        if group {
+            row.text_color(p.fg3).font_weight(FontWeight::SEMIBOLD).child(label)
+        } else if !enabled {
+            row.text_color(p.fg3).child(label)
+        } else {
+            row.text_color(if selected { p.accent } else { p.fg })
+                .when(selected, |r| r.bg(p.sel))
+                .hover(|r| r.bg(p.hover))
+                .cursor_pointer()
+                .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                    pick.pick_option(Some(i));
+                    cx.stop_propagation();
+                })
+                .child(label)
+        }
+    });
+    let list = div()
+        .id("screens-options")
+        .absolute()
+        .left(at.origin.x)
+        .top(at.origin.y + at.size.height)
+        .min_w(at.size.width.max(px(120.)))
+        .max_h(px(320.))
+        .overflow_y_scroll()
+        .occlude()
+        .py_1()
+        .rounded_md()
+        .border_1()
+        .border_color(p.line)
+        .bg(p.raised)
+        .shadow_md()
+        .children(rows);
+    div().absolute().inset_0().child(catcher).child(list).into_any_element()
+}
+
+/// A link a screen may open in the browser: a web address or a mail address.
+fn web_link(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    (lower.starts_with("https://") || lower.starts_with("http://") || lower.starts_with("mailto:")) && !url.chars().any(char::is_control)
 }

@@ -1,8 +1,10 @@
 //! A web page inside a GPUI window: the system's own web view through
 //! `wry` (WKWebView on macOS, WebView2 on Windows), its native view placed
-//! as a child of the window over an area a page lays out. Where there is
-//! none ([`supported`] is false: Linux for now, the headless tests) callers
-//! show something else.
+//! as a child of the window over an area a page lays out. On Linux the app
+//! draws the page itself, WebKitGTK rendering it off screen
+//! ([`super::web_gtk`]), which works in X11 and Wayland sessions alike.
+//! Where there is none ([`supported`] is false: the headless tests; on
+//! Linux, no WebKitGTK installed) callers show something else.
 //!
 //! A native view is always drawn above GPUI's content, so it must not show
 //! while anything is meant to be on top of it: each window's root decides
@@ -33,7 +35,37 @@ use std::rc::{Rc, Weak};
 /// Whether a web view can be made here (not in the headless UI tests,
 /// which have no real window to put one in).
 pub fn supported() -> bool {
-    cfg!(web_view) && !cfg!(test)
+    (cfg!(web_view) || cfg!(target_os = "linux")) && !cfg!(test)
+}
+
+/// Whether a Ctrl letter is one a page keeps ([`KEEP`]).
+pub fn page_keeps(c: char) -> bool {
+    KEEP.contains(c)
+}
+
+/// An open `<select>` list of a page the app draws (Linux): where its field
+/// is (points, in the page's area) and its items.
+pub type PageOptions = (Bounds<Pixels>, Vec<OptionItem>);
+pub use super::web_gtk::engine::OptionItem;
+
+/// What the off-screen web view (Linux) does with an address.
+pub struct GtkPolicy {
+    /// It loads in the view (the app's own pages, what loads inside a
+    /// page, and web pages in a screen's frame).
+    pub load: bool,
+    /// The system may be asked to open it.
+    pub may_go_out: bool,
+    /// One of the app's own pages.
+    pub own: bool,
+    pub own_or_inner: bool,
+}
+
+/// [`GtkPolicy`] for `url`: as on macOS, where the system asks about every
+/// frame's address alike.
+pub fn gtk_policy(url: &str) -> GtkPolicy {
+    let own = own_page(url);
+    let inner = inner_page(url);
+    GtkPolicy { load: own || inner || web_page(url), may_go_out: may_go_out(url), own, own_or_inner: own || inner }
 }
 
 /// The scheme of the app's own pages (`cosmo://localhost/<page>`).
@@ -333,6 +365,9 @@ pub struct WebPane {
     scale: Cell<f32>,
     /// Whether it had the window's keys when last looked ([`Self::check_keys`]).
     held: Cell<bool>,
+    /// Linux: the page the app draws itself.
+    #[cfg(target_os = "linux")]
+    gtk: super::web_gtk::View,
 }
 
 /// The window a web view goes into, taken while the window is at hand
@@ -410,7 +445,8 @@ fn hook_script(windows: bool) -> String {
 if(window.__cosmoHook)return;\
 try{Object.defineProperty(window,'__cosmoHook',{value:true});}catch(e){}\
 var h=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.ipc;\
-var post=function(m){m='\\u0001cosmo '+m;try{if(h)h.postMessage(m);else if(window.chrome&&window.chrome.webview)window.chrome.webview.postMessage(m);else if(window.ipc)window.ipc.postMessage(m);}catch(e){}};\
+var bridge=function(){var w=window;for(var i=0;i<8;i++){try{if(w.chrome&&w.chrome.webview)return w.chrome.webview;if(w.parent===w)return null;w=w.parent;}catch(e){return null;}}return null;};\
+var post=function(m){m='\\u0001cosmo '+m;try{var b;if(h)h.postMessage(m);else if((b=bridge()))b.postMessage(m);else if(window.ipc)window.ipc.postMessage(m);}catch(e){}};\
 addEventListener('focus',function(){post('focus');});\
 addEventListener('pointerdown',function(){post('focus');},true);",
     );
@@ -576,7 +612,7 @@ impl Hub {
 /// folder, a folder apart for builds run from `target/`. WebView2 needs one
 /// it can write to (beside the program, its default, it may not);
 /// WKWebView keeps its own.
-#[cfg(web_view)]
+#[cfg(any(web_view, target_os = "linux"))]
 fn data_dir() -> std::path::PathBuf {
     let from_target = std::env::current_exe().is_ok_and(|exe| exe.ancestors().skip(1).take(6).any(|d| d.join("CACHEDIR.TAG").is_file()));
     let dir = cosmo_core::config::AppConfig::dir().join(if from_target { "web-dev" } else { "web" });
@@ -607,9 +643,32 @@ impl WebPane {
         Self::make(parent, serve, background, hub)
     }
 
-    #[cfg(not(web_view))]
+    #[cfg(not(any(web_view, target_os = "linux")))]
     fn make(_: Parent, _: Serve, _: Hsla, _: Rc<Hub>) -> anyhow::Result<Rc<Self>> {
         anyhow::bail!("no web view on this platform")
+    }
+
+    #[cfg(target_os = "linux")]
+    fn make(_parent: Parent, serve: Serve, background: Hsla, hub: Rc<Hub>) -> anyhow::Result<Rc<Self>> {
+        let rgb = background.to_rgb();
+        let bg = (f64::from(rgb.r), f64::from(rgb.g), f64::from(rgb.b));
+        let gtk = super::web_gtk::View::new(hub.home.clone(), data_dir(), serve, String::new(), bg, gtk_events::sender()).map_err(|e| anyhow::anyhow!("WebKitGTK: {e}"))?;
+        let pane = Rc::new(Self {
+            view: native::Handle::default(),
+            parent: native::Handle::default(),
+            hub,
+            shown: Default::default(),
+            window: Default::default(),
+            placed: Default::default(),
+            area: Default::default(),
+            bounds: Default::default(),
+            anchor: Default::default(),
+            scale: Cell::new(0.),
+            held: Cell::new(false),
+            gtk,
+        });
+        *pane.hub.me.borrow_mut() = Rc::downgrade(&pane);
+        Ok(pane)
     }
 
     #[cfg(web_view)]
@@ -772,6 +831,11 @@ impl WebPane {
     /// the window's keys from getting lost between frames.
     pub fn register(self: &Rc<Self>, cx: &mut App) {
         ensure_loop(cx);
+        #[cfg(target_os = "linux")]
+        {
+            self.gtk.set_focus_handle(cx.focus_handle());
+            gtk_events::listen(cx);
+        }
         cx.default_global::<Registry>().panes.push(Rc::downgrade(self));
     }
 
@@ -780,17 +844,57 @@ impl WebPane {
     /// clear of what floats over it, if web views may show then.
     ///
     /// Call it in the prepaint of the area's element.
-    pub fn place(&self, area: Bounds<Pixels>, _window: &mut Window, _cx: &App) {
+    pub fn place(&self, area: Bounds<Pixels>, window: &mut Window, cx: &App) {
         if let Some(id) = DRAWING.with(Cell::get) {
             self.window.set(Some(id));
         }
         self.placed.set(true);
         self.area.set(Some(area));
+        #[cfg(target_os = "linux")]
+        self.gtk.place(area, window, cx);
+        let _ = (window, cx);
     }
 
     /// Draw the page in its area (the paint of the element whose prepaint
     /// placed it). A native view draws itself: nothing to do.
-    pub fn paint(&self, _window: &mut Window, _cx: &mut App) {}
+    pub fn paint(&self, window: &mut Window, cx: &mut App) {
+        #[cfg(target_os = "linux")]
+        self.gtk.paint(window, cx);
+        // Windows: a press in the app (never in the page, WebView2 has
+        // those) gives the app back the keys the page took. On macOS the
+        // press itself moves the keys.
+        #[cfg(all(web_view, windows))]
+        {
+            let me = self.hub.me.borrow().clone();
+            window.on_mouse_event(move |_: &MouseDownEvent, phase, _, _| {
+                if phase == DispatchPhase::Capture
+                    && let Some(p) = me.upgrade()
+                    && native::holds_keys(p.view)
+                {
+                    p.release_keys();
+                }
+            });
+        }
+        let _ = (window, cx);
+    }
+
+    /// Linux: the open `<select>` list of the page, to draw over it
+    /// (positioned in the page's area); `None` elsewhere.
+    pub fn options(&self) -> Option<PageOptions> {
+        #[cfg(target_os = "linux")]
+        {
+            self.gtk.options.borrow().clone()
+        }
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+
+    /// Linux: pick item `index` of the open `<select>` list, or close it.
+    pub fn pick_option(&self, index: Option<usize>) {
+        #[cfg(target_os = "linux")]
+        self.gtk.pick_option(index.map(|i| i as u32));
+        let _ = index;
+    }
 
     /// Move it to its area, clear of the floating things.
     fn apply(&self, floats: &[Bounds<Pixels>]) {
@@ -820,6 +924,8 @@ impl WebPane {
         self.shown.set(on);
         #[cfg(web_view)]
         let _ = self.web.set_visible(on);
+        #[cfg(target_os = "linux")]
+        self.gtk.set_active(on);
         if !on {
             // Keys go back to the app once it is gone.
             self.release_keys();
@@ -832,7 +938,9 @@ impl WebPane {
     pub fn run_script(&self, js: &str) {
         #[cfg(web_view)]
         let _ = self.web.evaluate_script(js);
-        #[cfg(not(web_view))]
+        #[cfg(target_os = "linux")]
+        self.gtk.run_script(js);
+        #[cfg(not(any(web_view, target_os = "linux")))]
         let _ = js;
     }
 
@@ -840,7 +948,9 @@ impl WebPane {
     fn load(&self, url: &str) {
         #[cfg(web_view)]
         let _ = self.web.load_url(url);
-        #[cfg(not(web_view))]
+        #[cfg(target_os = "linux")]
+        self.gtk.load(url);
+        #[cfg(not(any(web_view, target_os = "linux")))]
         let _ = url;
     }
 }
@@ -898,6 +1008,111 @@ mod windows_events {
         let mut token = Default::default();
         // SAFETY: the web view's own COM object; the handler lives with it.
         let _ = unsafe { view.add_NewWindowRequested(&handler, &mut token) };
+    }
+}
+
+/// Linux: what the off-screen pages tell the app ([`super::web_gtk`]),
+/// handled on the app's thread.
+#[cfg(target_os = "linux")]
+mod gtk_events {
+    use super::super::web_gtk::{Event, engine::Hover};
+    use super::{Registry, WebPane};
+    use gpui_kit::*;
+    use std::cell::RefCell;
+    use std::rc::{Rc, Weak};
+
+    type Tx = futures::channel::mpsc::UnboundedSender<Event>;
+    type Rx = futures::channel::mpsc::UnboundedReceiver<Event>;
+
+    thread_local! {
+        static CHANNEL: RefCell<Option<(Tx, Option<Rx>)>> = const { RefCell::new(None) };
+    }
+
+    /// Where the engine sends its events (made once).
+    pub fn sender() -> Tx {
+        CHANNEL.with(|c| {
+            let mut c = c.borrow_mut();
+            let (tx, _) = c.get_or_insert_with(|| {
+                let (tx, rx) = futures::channel::mpsc::unbounded();
+                (tx, Some(rx))
+            });
+            tx.clone()
+        })
+    }
+
+    /// Start handling the events (once, from the first page registered).
+    pub fn listen(cx: &mut App) {
+        use futures::StreamExt as _;
+        let _ = sender();
+        let Some(mut rx) = CHANNEL.with(|c| c.borrow_mut().as_mut().and_then(|(_, rx)| rx.take())) else { return };
+        cx.spawn(async move |cx| {
+            while let Some(ev) = rx.next().await {
+                cx.update(|cx| handle(ev, cx));
+            }
+        })
+        .detach();
+    }
+
+    fn pane(id: u64, cx: &App) -> Option<Rc<WebPane>> {
+        cx.try_global::<Registry>()?.panes.iter().filter_map(Weak::upgrade).find(|p| p.gtk.id == id)
+    }
+
+    fn redraw(p: &WebPane, cx: &mut App) {
+        let Some(id) = p.window.get() else { return };
+        if let Some(handle) = cx.windows().into_iter().find(|w| w.window_id() == id) {
+            let _ = handle.update(cx, |_, window, _| window.refresh());
+        }
+    }
+
+    fn handle(ev: Event, cx: &mut App) {
+        match ev {
+            Event::Painted(id) => {
+                if let Some(p) = pane(id, cx) {
+                    redraw(&p, cx);
+                }
+            }
+            Event::Message(id, body, own) => {
+                // Text the page copied (Ctrl+C, Ctrl+X: `web_gtk`).
+                if let Some(text) = body.strip_prefix(super::MARK).and_then(|m| m.strip_prefix("copied ")) {
+                    if own && super::super::web_gtk::take_copying() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+                    }
+                    return;
+                }
+                if let Some(p) = pane(id, cx) {
+                    p.hub.message(body, own);
+                }
+            }
+            Event::Outside(url) => super::open_outside(&url),
+            Event::Crashed(id) => {
+                if let Some(p) = pane(id, cx) {
+                    p.hub.crashed();
+                }
+            }
+            Event::Pointer(id, hover) => {
+                if let Some(p) = pane(id, cx) {
+                    let changed = p.gtk.hover() != hover;
+                    p.gtk.set_hover(hover);
+                    if changed {
+                        redraw(&p, cx);
+                    }
+                }
+            }
+            Event::Options(id, at, items) => {
+                if let Some(p) = pane(id, cx) {
+                    let at = Bounds::new(point(px(at.x as f32), px(at.y as f32)), size(px(at.w as f32), px(at.h as f32)));
+                    *p.gtk.options.borrow_mut() = Some((at, items));
+                    redraw(&p, cx);
+                }
+            }
+            Event::OptionsClosed(id) => {
+                if let Some(p) = pane(id, cx) {
+                    p.gtk.options.borrow_mut().take();
+                    redraw(&p, cx);
+                }
+            }
+        }
+        let _ = Hover::Other;
     }
 }
 
@@ -981,6 +1196,7 @@ mod native {
     }
 
     /// The native parent of a GPUI window.
+    #[cfg(any(target_os = "macos", windows))]
     pub fn handle_of(parent: super::Parent) -> Option<Handle> {
         use raw_window_handle::RawWindowHandle as R;
         let h = match parent.0 {
@@ -991,6 +1207,12 @@ mod native {
             _ => return None,
         };
         (h != 0).then_some(Handle(h))
+    }
+
+    /// No native parent: the page is drawn by the app (Linux).
+    #[cfg(not(any(target_os = "macos", windows)))]
+    pub fn handle_of(_parent: super::Parent) -> Option<Handle> {
+        None
     }
 
     /// The web view's own native view: its WKWebView, its HWND.

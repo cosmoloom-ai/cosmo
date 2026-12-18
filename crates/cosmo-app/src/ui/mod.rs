@@ -11,6 +11,7 @@ pub mod links;
 pub mod motion;
 pub mod system;
 pub mod terminal;
+pub mod web_gtk;
 pub mod webview;
 
 pub use confirm::{Confirm, confirm_dialog};
