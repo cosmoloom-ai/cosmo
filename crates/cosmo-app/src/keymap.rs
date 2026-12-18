@@ -60,7 +60,9 @@ pub fn entries() -> Vec<Entry> {
     use crate::places::terminal::{ClosePane, FocusPaneDown, FocusPaneLeft, FocusPaneRight, FocusPaneUp, SplitDown, SplitRight, ZoomPane};
     use crate::places::terminal::{CloseTab, NextPane, NextTab, PreviousPane, PreviousTab, RenamePane, ResizePaneDown, ResizePaneLeft, ResizePaneRight, ResizePaneUp, SwapPaneDown, SwapPaneLeft, SwapPaneRight, SwapPaneUp};
     vec![
-        entry!("app.palette", "shortcut.palette", GENERAL, None, |_| vec!["Mod+K"], TogglePalette),
+        // Off macOS Ctrl+K belongs to the program in a terminal (it kills
+        // the line): Ctrl+Shift+P opens the palette from there too.
+        entry!("app.palette", "shortcut.palette", GENERAL, None, |mac| if mac { vec!["Mod+K"] } else { vec!["Mod+K", "Ctrl+Shift+P"] }, TogglePalette),
         entry!("task.new", "shortcut.new_task", GENERAL, None, |_| vec!["Mod+N"], NewTask),
         entry!("session.new", "shortcut.new_session", GENERAL, None, |_| vec!["Mod+Shift+T"], NewSession),
         entry!("worktree.new", "shortcut.new_worktree", GENERAL, None, |_| vec!["Mod+Shift+N"], NewWorktreeAction),

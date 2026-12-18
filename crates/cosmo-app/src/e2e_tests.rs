@@ -1625,6 +1625,15 @@ fn plain_terminal_opens_closes_and_kills_its_shell() {
     assert!(ui.bounds(&format!("shell-{id}")).is_some(), "the sidebar lists it");
     let session = started(&mut ui).expect("a running shell");
 
+    // Off macOS Ctrl+K is the shell's in a terminal (it kills the line):
+    // Ctrl+Shift+P opens the palette from there.
+    if !cfg!(target_os = "macos") {
+        ui.keys("ctrl-shift-p");
+        assert!(ui.bounds("palette").is_some(), "Ctrl+Shift+P opens the palette from a terminal");
+        ui.keys("escape");
+        assert!(ui.bounds("palette").is_none());
+    }
+
     // The shell writes its process id, then starts a long-lived program
     // that writes its own.
     let (shell_pid, child_pid) = (tools.join("shell.pid"), tools.join("child.pid"));
