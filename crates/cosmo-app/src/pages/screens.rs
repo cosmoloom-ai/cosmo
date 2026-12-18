@@ -696,9 +696,6 @@ fn options_list(pane: std::rc::Rc<WebPane>, (at, items): webview::PageOptions, c
     });
     let list = div()
         .id("screens-options")
-        .absolute()
-        .left(at.origin.x)
-        .top(at.origin.y + at.size.height)
         .min_w(at.size.width.max(px(120.)))
         .max_h(px(320.))
         .overflow_y_scroll()
@@ -710,6 +707,10 @@ fn options_list(pane: std::rc::Rc<WebPane>, (at, items): webview::PageOptions, c
         .bg(p.raised)
         .shadow_md()
         .children(rows);
+    // Over everything (a panel beside the canvas would cut it), kept in the
+    // window; placed under the select, from the page's corner.
+    let below = point(at.origin.x, at.origin.y + at.size.height);
+    let list = deferred(anchored().position_mode(AnchoredPositionMode::Local).position(below).snap_to_window_with_margin(px(8.)).child(list)).with_priority(2);
     div().absolute().inset_0().child(catcher).child(list).into_any_element()
 }
 

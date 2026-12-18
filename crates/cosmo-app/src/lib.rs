@@ -102,6 +102,24 @@ pub struct SelectWorkspace(pub usize);
 #[action(namespace = cosmo, no_json)]
 pub struct SelectSession(pub usize);
 
+/// The folder the command line names: `~` is the home folder (a launcher
+/// may pass it unexpanded) and a relative path is taken from the current
+/// folder, so the workspace remembers where it is. Not a folder: nothing,
+/// with a line in the log.
+fn start_folder(arg: &str) -> Option<std::path::PathBuf> {
+    if arg.starts_with('-') {
+        return None;
+    }
+    let path = cosmo_core::term_settings::expand_home(arg);
+    let path = std::path::absolute(&path).unwrap_or(path);
+    if path.is_dir() {
+        Some(path)
+    } else {
+        cosmo_core::store::log_warn(&format!("start: `{arg}` is not a folder; opening the last workspaces"));
+        None
+    }
+}
+
 /// What the UI toolkit reports (a renderer that cannot draw, a display
 /// server that refuses a window) goes to `cosmo.log`: its warnings and
 /// errors, each different message once; everything with `COSMO_LOG=debug`.
@@ -185,7 +203,7 @@ pub fn run() {
         fonts::register(cx);
         cosmo_core::config::secrets::warm();
         let config = cosmo_core::config::AppConfig::load();
-        let initial = std::env::args().nth(1).map(std::path::PathBuf::from).filter(|p| p.is_dir());
+        let initial = std::env::args().nth(1).and_then(|a| start_folder(&a));
         app::prefetch_start(&config, initial.clone());
         // Agents and terminals keep running in the background core when
         // the window closes (Settings › General).

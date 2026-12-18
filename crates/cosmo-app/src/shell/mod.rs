@@ -49,6 +49,10 @@ pub struct StripView {
     strip: StripProps,
     os: &'static str,
     maximized: bool,
+    /// The app draws minimise / maximise / close: not on Linux when the
+    /// window manager decorates the window itself (X11, a Wayland
+    /// compositor with server-side decorations), which has its own.
+    controls: bool,
     bell_keys: Option<String>,
     inbox_keys: Option<String>,
 }
@@ -70,6 +74,7 @@ pub fn strip_view(strip: StripProps, window: &Window) -> StripView {
         strip,
         os: os(),
         maximized: window.is_maximized(),
+        controls: !(cfg!(target_os = "linux") && matches!(window.window_decorations(), gpui_kit::Decorations::Server)),
         bell_keys: crate::tips::keys_of("notifications.toggle"),
         inbox_keys: crate::tips::keys_of("inbox.toggle"),
     }

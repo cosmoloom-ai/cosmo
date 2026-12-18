@@ -7,6 +7,7 @@
 //
 // Placed by `CosmoApp::strip` (and the welcome screen). Props:
 //   os: "windows" | "linux" | "macos"   welcome: bool   maximized: bool
+//   controls: bool (false: the window manager draws the window's buttons)
 //   crumbs: [string]   side_hidden: bool   side_toggles: number   side_sliding: bool
 //   unread: number   bell_open: bool   bell_keys: string
 //   inbox: number    inbox_open: bool  inbox_keys: string
@@ -36,7 +37,7 @@ export default class Strip extends Surface {
 
     let strip = probe(row().id("strip"), "strip").h(40).flex_none().gap(8);
     if (props.welcome) {
-      return strip.child(drag).child(div().pr(8).child(this.controls(os, !!props.maximized, p)));
+      return strip.child(drag).child(div().pr(8).child(this.controls(os, !!props.maximized, p, props.controls !== false)));
     }
 
     if (props.side_hidden || props.side_sliding) strip = strip.child(this.sideLead(cx, os, props, p));
@@ -45,7 +46,7 @@ export default class Strip extends Surface {
       .child(drag.child(this.breadcrumb(props.crumbs ?? [], p)))
       .child(this.bell(props, p))
       .child(this.inboxButton(props, p))
-      .child(this.controls(os, !!props.maximized, p));
+      .child(this.controls(os, !!props.maximized, p, props.controls !== false));
   }
 
   /**
@@ -151,9 +152,10 @@ export default class Strip extends Surface {
       .when((props.inbox ?? 0) > 0, (d) => d.child(countBadge(props.inbox, p)));
   }
 
-  /** Minimise / maximise / close; none on macOS (the system draws its own). */
-  controls(os, maximized, p) {
-    if (os === "macos") return div();
+  /** Minimise / maximise / close; none on macOS, nor where the window
+   *  manager draws its own (`shown` false). */
+  controls(os, maximized, p, shown) {
+    if (os === "macos" || !shown) return div();
     const linux = os === "linux";
     const button = (id, icon, area, close) => {
       let b = hit(id)
