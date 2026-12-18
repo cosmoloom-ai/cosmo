@@ -25,15 +25,7 @@
 # This target's files from an earlier run are removed from dist/ first.
 #
 # Every package carries cosmo-desktop, the `cosmo` CLI, LICENSE,
-# THIRD_PARTY_NOTICES.md, THIRD_PARTY_CRATES.txt (cargo-about) and
-# CHROMIUM_CREDITS.html (Chromium's licences), and
-# Chromium (CEF, fetched by packaging/cef/fetch) with the program its
-# processes run: in Contents/Frameworks on macOS (the framework and the
-# `Cosmo Helper*.app` bundles), beside the program on Windows and in the
-# update's cosmo/ folder, in /usr/lib/cosmo-desktop for the .deb and AppImage
-# (with cosmo-web-helper). On Windows cosmo-desktop.exe is CEF's bootstrap
-# program, which holds Chromium's sandbox, and the app is cosmo-desktop.dll
-# beside it (packaging/windows/program).
+# THIRD_PARTY_NOTICES.md and THIRD_PARTY_CRATES.txt (cargo-about).
 #
 # Tools: Rust, Zig 0.16 (docs/development.md, Build), cargo-packager 0.11.8
 # and cargo-about 0.9.3:
@@ -105,7 +97,6 @@ cargo_target=${CARGO_TARGET_DIR:-$repo/target}
 built="$cargo_target/$triple/release"
 work="$cargo_target/$triple/package"
 programs="$work/bin"      # what ships: debug info taken out
-chromium="$work/chromium" # Chromium as it ships (see chromium())
 debuginfo="$work/symbols"
 notices="$work/stage"     # LICENSE and both notices files
 
@@ -117,7 +108,6 @@ preflight() {
     [[ -s $f ]] || die "$f is missing or empty"
   done
   command -v cargo >/dev/null || missing+=(cargo)
-  command -v python3 >/dev/null || command -v python >/dev/null || missing+=("python3 (packaging/cef/fetch)")
   command -v zig >/dev/null || missing+=("zig (0.16)")
   cargo packager --version >/dev/null 2>&1 || missing+=("cargo-packager 0.11.8")
   if ! command -v cargo-about >/dev/null 2>&1; then
@@ -187,54 +177,32 @@ record_dist() {
 }
 
 compile() {
-  # Chromium (CEF) for this target: the build links it (CEF_PATH).
-  local cef
-  cef=$(bash packaging/cef/fetch "$triple") || die "no CEF build for $triple"
-  eval "$cef"
-  export CEF_PATH
   # macOS keeps debug info in .dSYM bundles; Windows writes .pdb files and
   # Linux gets it split below (Cargo.toml, [profile.release]).
   [[ $os == macos ]] && export CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed
   # COSMO_RELEASE: this build looks for in-app updates (cosmo-core update.rs).
-  if [[ $os == windows ]]; then
-    # The app as a library for CEF's bootstrap program, which holds
-    # Chromium's sandbox and runs Chromium's processes as itself
-    # (packaging/windows/program): no program of its own, no helper.
-    COSMO_RELEASE=1 cargo rustc --release --locked --target "$triple" -p cosmo-app --lib --crate-type cdylib
-  else
-    COSMO_RELEASE=1 cargo build --release --locked --target "$triple" -p cosmo-app
-  fi
+  COSMO_RELEASE=1 cargo build --release --locked --target "$triple" -p cosmo-app
   # The CLI alone, so it is built without cosmo-core's `terminal` feature
   # and links no Ghostty (docs/development.md, Build).
   cargo build --release --locked --target "$triple" -p cosmo-cli
-  local p made=(cosmo-desktop cosmo cosmo-web-helper)
-  [[ $os == windows ]] && made=(cosmo_app.dll cosmo.exe)
-  for p in "${made[@]}"; do
-    [[ -f $built/$p ]] || die "the build left no $built/$p"
+  for p in cosmo-desktop cosmo; do
+    [[ -f $built/$p$ext ]] || die "the build left no $built/$p$ext"
   done
 }
 
 split_debug_info() {
   rm -rf "$work"
   mkdir -p "$programs" "$debuginfo" "$notices" dist
+  cp "$built/cosmo-desktop$ext" "$built/cosmo$ext" "$programs/"
   case $os in
-    windows)
-      # cosmo-desktop.exe (CEF's bootstrap program) and cosmo-desktop.dll.
-      bash packaging/windows/program "$built" "$programs" "$version"
-      cp "$built/cosmo.exe" "$programs/"
-      cp "$built/cosmo_app.pdb" "$built/cosmo.pdb" "$debuginfo/"
-      ;;
-    *) cp "$built/cosmo-desktop" "$built/cosmo" "$built/cosmo-web-helper" "$programs/" ;;
-  esac
-  case $os in
-    windows) ;;
+    windows) cp "$built/cosmo_desktop.pdb" "$built/cosmo.pdb" "$debuginfo/" ;;
     # Cargo leaves the .dSYM bundles as links into build/: -L copies what
     # they point to, not the links.
-    macos) cp -RL "$built/cosmo-desktop.dSYM" "$built/cosmo.dSYM" "$built/cosmo-web-helper.dSYM" "$debuginfo/" ;;
+    macos) cp -RL "$built/cosmo-desktop.dSYM" "$built/cosmo.dSYM" "$debuginfo/" ;;
     linux)
       local oc p
       oc=$(objcopy_for)
-      for p in cosmo-desktop cosmo cosmo-web-helper; do
+      for p in cosmo-desktop cosmo; do
         "$oc" --only-keep-debug "$programs/$p" "$debuginfo/$p.debug"
         "$oc" --strip-debug --add-gnu-debuglink="$debuginfo/$p.debug" "$programs/$p"
       done
@@ -242,55 +210,8 @@ split_debug_info() {
   esac
 }
 
-# Chromium as it ships, in $chromium. Windows and Linux: CEF's runtime
-# (libcef, its graphics libraries, V8's snapshot) and its resources (*.pak,
-# icudtl.dat, locales/), all in one folder (the app looks for them beside
-# itself, or in ../lib/cosmo-desktop), with the program Chromium's processes
-# run: on Linux cosmo-web-helper, on Windows the app's own (cosmo-desktop.exe,
-# CEF's bootstrap program, with the app in cosmo-desktop.dll, which goes
-# here). Not shipped: the import library, CEF's bootstrap programs as they
-# come and chrome-sandbox. Chromium's sandbox (ui/web_engine.rs, `sandbox`):
-# on Windows the bootstrap program's; on Linux the namespace one, which needs
-# no setuid chrome-sandbox. macOS: the framework (its
-# Libraries/libcef_sandbox.dylib is the sandbox the helpers enter) and the
-# five helper bundles, for Contents/Frameworks.
-chromium() {
-  rm -rf "$chromium" && mkdir -p "$chromium"
-  case $os in
-    macos)
-      cp -R "$CEF_PATH/Chromium Embedded Framework.framework" "$chromium/"
-      bash packaging/cef/mac-helpers "$chromium" "$programs/cosmo-web-helper" dev.cosmo.desktop "$version"
-      ;;
-    *)
-      local f
-      # packaging/cef/fetch's layout: CEF's Release/ and Resources/ in one.
-      for f in "$CEF_PATH"/*; do
-        case ${f##*/} in
-          archive.json) ;;
-          *.dll | *.so | *.so.* | *.bin | *.json | *.pak | *.dat) cp "$f" "$chromium/" ;;
-        esac
-      done
-      cp -R "$CEF_PATH/locales" "$chromium/"
-      case $os in
-        windows) cp "$programs/cosmo-desktop.dll" "$chromium/" ;;
-        *) cp "$programs/cosmo-web-helper" "$chromium/" ;;
-      esac
-      # CEF's Linux libraries come with their debug info (libcef.so: 1.5 GB).
-      if [[ $os == linux ]]; then
-        for f in "$chromium"/*.so "$chromium"/*.so.*; do
-          [[ -f $f ]] && "$(objcopy_for)" --strip-debug "$f"
-        done
-      fi
-      [[ -f $chromium/libcef$([[ $os == windows ]] && echo .dll || echo .so) ]] || die "no libcef in $CEF_PATH"
-      [[ -d $chromium/locales ]] || die "no locales/ in $CEF_PATH"
-      ;;
-  esac
-}
-
 gather_notices() {
   cp LICENSE THIRD_PARTY_NOTICES.md "$notices/"
-  # Chromium's third-party licences (THIRD_PARTY_NOTICES.md, Web views).
-  cp "$CEF_PATH/CREDITS.html" "$notices/CHROMIUM_CREDITS.html"
   local crates="$notices/THIRD_PARTY_CRATES.txt"
   if command -v cargo-about >/dev/null 2>&1; then
     cargo about generate --locked --fail -c about.toml packaging/about.hbs -o "$crates"
@@ -355,20 +276,10 @@ installers() {
     hook="beforeEachPackageCommand = \"bash '$repo/packaging/macos/sign-app' '$work/Cosmo.app'\""
   fi
   site=${COSMO_HOMEPAGE:-https://github.com/${GITHUB_REPOSITORY:-cosmoloom-ai/cosmo}}
-  # Chromium: macOS bundles go in Contents/Frameworks; elsewhere the folder's
-  # files are resources (Windows: the install folder; Linux: /usr/lib/cosmo-desktop).
-  local frameworks="" web_files="" b
-  if [[ $os == macos ]]; then
-    for b in "$chromium"/*; do frameworks+="'$b', "; done
-    frameworks="frameworks = [${frameworks%, }]"
-  else
-    web_files="{ src = '$(winpath "$chromium")', target = \".\" },"
-  fi
   sed -e "s|@VERSION@|$version|g" -e "s|@HOMEPAGE@|$site|g" -e "s|@TRIPLE@|$triple|g" \
       -e "s|@ROOT@|$(winpath "$repo")|g" -e "s|@OUT@|$(winpath "$work")|g" \
       -e "s|@BIN@|$(winpath "$programs")|g" -e "s|@STAGE@|$(winpath "$notices")|g" \
-      -e "s|@BEFORE_EACH@|$hook|" -e "s|@FRAMEWORKS@|$frameworks|" -e "s|@CHROMIUM@|$web_files|" \
-      packaging/packager.toml >"$config"
+      -e "s|@BEFORE_EACH@|$hook|" packaging/packager.toml >"$config"
   # macOS takes its icon as an .icns. cargo-packager can make one from the
   # PNGs but refuses a 1024 px image unless it is named @2x, so iconutil makes
   # it from a proper iconset (every size and its @2x) and the config names it alone.
@@ -408,7 +319,6 @@ update_archive() {
     top=cosmo
     mkdir -p "$tree/cosmo"
     cp "$programs/cosmo-desktop$ext" "$programs/cosmo$ext" "$notices"/* "$tree/cosmo/"
-    cp -R "$chromium"/. "$tree/cosmo/"
     [[ $os == linux ]] && cp crates/cosmo-app/assets/icon/icon-512.png "$tree/cosmo/cosmo.png"
   fi
   tar -czf "dist/cosmo-$key.tar.gz" -C "$tree" "$top"
@@ -417,7 +327,7 @@ update_archive() {
   # The release check: the notices made it into the archive unchanged.
   local inside=cosmo
   [[ $os == macos ]] && inside=Cosmo.app/Contents/Resources
-  for f in LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_CRATES.txt CHROMIUM_CREDITS.html; do
+  for f in LICENSE THIRD_PARTY_NOTICES.md THIRD_PARTY_CRATES.txt; do
     tar -xOzf "dist/cosmo-$key.tar.gz" "$inside/$f" | cmp -s - "$notices/$f" || die "$f is missing from cosmo-$key.tar.gz"
   done
 }
@@ -427,7 +337,7 @@ update_archive() {
 note "Cosmo $version for $key ($triple), formats $formats"
 preflight
 if ((dry_run)); then
-  note "dry run: would build cosmo-app (COSMO_RELEASE=1; Windows: as cosmo-desktop.dll for CEF's bootstrap program) and cosmo-cli into $built"
+  note "dry run: would build cosmo-app (COSMO_RELEASE=1) and cosmo-cli into $built"
   note "dry run: would write packager config $work/packager.toml and run cargo packager -f $formats"
   case $os in
     windows) note "dry run: dist/cosmo-windows-$shown-setup.exe" ;;
@@ -442,8 +352,7 @@ clear_dist
 compile
 split_debug_info
 gather_notices
-sign_windows "$programs/cosmo-desktop.exe" "$programs/cosmo.exe" "$programs/cosmo-desktop.dll"
-chromium
+sign_windows "$programs/cosmo-desktop.exe" "$programs/cosmo.exe"
 installers
 update_archive
 record_dist

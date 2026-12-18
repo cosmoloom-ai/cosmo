@@ -12,7 +12,7 @@
 //! The session id resumes it (`qwen --resume <id>`). Approvals come from the
 //! terminal, like Gemini's.
 
-use super::follow::{JsonlReader, Layout, first_str, fresh_dirs, fresh_files, head_json, json_args, push_tool};
+use super::follow::{JsonlReader, Layout, first_str, fresh_dir, fresh_files, head_json, json_args, push_tool};
 use super::{ChatItem, ChatOp, ReaderContext, Signal, result_text};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -33,7 +33,10 @@ pub struct Qwen {
 
 impl Layout for Qwen {
     fn recent(&self, since: SystemTime) -> Vec<PathBuf> {
-        fresh_dirs(&self.root, since).into_iter().flat_map(|p| fresh_files(&p.join("chats"), since, |n| n.ends_with(".jsonl"))).collect()
+        // A new chat goes into `<project>/chats`: that folder's time moves,
+        // the project's own does not.
+        let chats = std::fs::read_dir(&self.root).into_iter().flatten().flatten().map(|e| e.path().join("chats"));
+        chats.filter(|c| fresh_dir(c, since)).flat_map(|c| fresh_files(&c, since, |n| n.ends_with(".jsonl"))).collect()
     }
 
     fn by_id(&self, session: &str) -> Option<PathBuf> {
@@ -125,6 +128,10 @@ mod tests {
         let chats = root.join("p").join("chats");
         std::fs::create_dir_all(&chats).unwrap();
         std::fs::write(chats.join("s1.jsonl"), lines.join("\n") + "\n").unwrap();
+        // A project used before: its own folder's time is old, a new chat
+        // changes only `chats`.
+        #[cfg(unix)]
+        std::fs::File::open(root.join("p")).unwrap().set_modified(SystemTime::now() - std::time::Duration::from_secs(30 * 86_400)).unwrap();
         // Another folder's session is not taken.
         let other = root.join("q").join("chats");
         std::fs::create_dir_all(&other).unwrap();

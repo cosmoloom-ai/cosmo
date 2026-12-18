@@ -135,15 +135,18 @@ pub fn fresh_files(dir: &Path, since: SystemTime, want: impl Fn(&str) -> bool) -
         .collect()
 }
 
-/// Sub-folders of `dir` changed at or after `since` (a day's slack: a folder's
-/// time moves only when an entry is added or removed).
+/// Sub-folders of `dir` changed at or after `since` (a day's slack). A
+/// folder's time moves only when an entry is added to it or removed: this
+/// finds the folders new files go straight into, never their parents.
 pub fn fresh_dirs(dir: &Path, since: SystemTime) -> Vec<PathBuf> {
     let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
-    rd.flatten()
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-        .filter(|e| e.metadata().and_then(|m| m.modified()).map(|m| m + Duration::from_secs(86_400) >= since).unwrap_or(true))
-        .map(|e| e.path())
-        .collect()
+    rd.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_dir())).map(|e| e.path()).filter(|p| fresh_dir(p, since)).collect()
+}
+
+/// Whether an entry was added to (or removed from) the folder `dir` since
+/// `since`, with a day's slack.
+pub fn fresh_dir(dir: &Path, since: SystemTime) -> bool {
+    std::fs::metadata(dir).and_then(|m| m.modified()).map(|m| m + Duration::from_secs(86_400) >= since).unwrap_or(false)
 }
 
 /// The first `n` lines of a file that parse as JSON.

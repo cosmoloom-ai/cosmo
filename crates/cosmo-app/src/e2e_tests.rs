@@ -560,8 +560,9 @@ fn launcher_runs_in_new_worktree_and_on_current_branch() {
 }
 
 /// A held permission request shows as a chat card and an Inbox approval;
-/// "Stop all agents" (Settings, the command palette) asks first, stops
-/// every running agent and leaves Cosmo open.
+/// "Stop all agents" (the Agents page's running group, Settings, the
+/// command palette) asks first, stops every running agent and leaves Cosmo
+/// open.
 #[test]
 fn stop_all_agents_keeps_the_app_open() {
     let Some(_g) = setup() else { return };
@@ -573,7 +574,14 @@ fn stop_all_agents_keeps_the_app_open() {
     ui.new_task("Second long job", false);
     ui.wait("two running agents", 60, |ui| ui.runs().iter().filter(|r| r.state.is_live()).count() == 2);
     let win = ui.cx.windows()[0];
-    ui.cx.update(|w, cx| w.dispatch_action(Box::new(crate::StopAllAgents), cx));
+    // Agents › Sessions: the button sits on the running group's header.
+    ui.click("nav-agents");
+    ui.click("hub-t-sessions");
+    ui.wait("the Stop all agents button", 30, |ui| {
+        ui.frame();
+        ui.bounds("hub-stop-all").is_some()
+    });
+    ui.click("hub-stop-all");
     ui.cx.run_until_parked();
     ui.frame();
     assert!(ui.runs().iter().all(|r| r.state.is_live()), "nothing stops before the answer");
@@ -1146,11 +1154,9 @@ fn terminal_typing_and_code_lines_to_session_and_crew() {
 
 /// Right-click in the code viewer opens Cosmo's menu, not the system's:
 /// the edit rows, the file's rows and the selected lines to a session
-/// (the agents' list a level down). Then a web address opens in a
-/// browser tab of the Tabs place, which keeps it across a restart of the
-/// place.
+/// (the agents' list a level down).
 #[test]
-fn code_context_menu_and_browser_tab() {
+fn code_context_menu() {
     let Some(_g) = setup() else { return };
     let root = repo();
     let tools = temp("cosmo-ui-tools");
@@ -1196,29 +1202,6 @@ fn code_context_menu_and_browser_tab() {
     ui.wait("the quoted lines to reach the agent", 30, |_| std::fs::read_to_string(&typed).is_ok_and(|t| t.lines().count() >= 2));
     assert!(ui.read(|s| s.feeds.quoted("main.rs")).contains(&(1, 2)), "the lines are marked as sent");
 
-    // A web address: a browser tab in the Tabs place.
-    ui.cx.update(|_, cx| crate::ui::browser::open("localhost:3000/login", cx));
-    ui.pump(300);
-    assert_eq!(ui.place(), crate::state::Place::Tabs);
-    let store = ui.read(|s| s.ws.as_ref().map(|w| w.store.clone())).expect("a workspace");
-    let l = cosmo_core::tabs::load(&store, &root);
-    assert!(
-        l.tabs().iter().any(|t| matches!(&t.kind, cosmo_core::tabs::TabKind::Browser { url } if url == "http://localhost:3000/login")),
-        "the browser tab is in the layout: {:?}",
-        l.tabs().iter().map(|t| &t.kind).collect::<Vec<_>>()
-    );
-    assert!(ui.bounds("browser").is_some(), "the browser pane is on screen");
-    assert!(ui.bounds("br-reload").is_some() && ui.bounds("br-external").is_some());
-
-    // New browser tab (Mod+Shift+B): one each time, the address bar waiting.
-    for _ in 0..2 {
-        ui.cx.dispatch_action(crate::places::tabs::NewBrowserTab);
-        ui.pump(200);
-    }
-    let blank = cosmo_core::tabs::TabKind::Browser { url: String::new() };
-    let l = cosmo_core::tabs::load(&store, &root);
-    assert_eq!(l.tabs().iter().filter(|t| t.kind == blank).count(), 2, "two new tabs");
-    assert!(ui.bounds("browser").is_some());
     assert!(ui.close());
 }
 

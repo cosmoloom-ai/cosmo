@@ -121,8 +121,7 @@ fn main_open(window: AnyWindowHandle, cx: &App) -> bool {
 
 /// The app quits (registered once for the app in `main`, so it runs
 /// however the window went): sessions are saved and what runs is stopped
-/// or detached, the browser tabs' cookies are written, and a ready update
-/// goes in place. When the main window closed first, closing it already
+/// or detached, and a ready update goes in place. When the main window closed first, closing it already
 /// saved and stopped everything ([`CosmoApp::may_close`]).
 pub fn on_quit(cx: &mut App) {
     if let Some((_, state, window)) = MainWindow::get(cx)
@@ -131,7 +130,6 @@ pub fn on_quit(cx: &mut App) {
     {
         state.update(cx, |s, _| s.shutdown());
     }
-    crate::ui::web_engine::on_quit();
     cosmo_core::awake::hold(false);
     crate::updater::on_quit(cx);
 }
@@ -1667,7 +1665,6 @@ impl CosmoApp {
                 }
             }
             Command::PluginAction(id) => crate::plugin_host::invoke(&self.state, &id, "palette", None, cx),
-            Command::Browse(url) => crate::ui::browser::open(url.as_deref().unwrap_or_default(), cx),
             Command::PluginPane(plugin, entrypoint) => {
                 if let Err(e) = crate::plugin_host::open_pane(&self.state, &plugin, &entrypoint, None, cx) {
                     self.state.update(cx, |s, cx| {
@@ -2270,7 +2267,7 @@ impl Render for CosmoApp {
         // Native web views (the screens canvas) are drawn above everything:
         // they show only while their page is on screen with nothing over it.
         // Each page places its own; one not placed this frame hides (the
-        // Screens canvas, a browser tab).
+        // Screens canvas when another page is on screen).
         let web_ok = self.overlay.is_none()
             && !self.inbox
             && self.bell.is_none()

@@ -4,16 +4,13 @@
 //! button per group and status shown by shape as well as colour.
 
 pub mod agent_picker;
-pub mod browser;
 pub mod confirm;
 pub mod context_menu;
 pub mod floating_terminal;
+pub mod links;
 pub mod motion;
 pub mod system;
 pub mod terminal;
-pub mod web_engine;
-pub mod web_osr;
-pub mod web_selftest;
 pub mod webview;
 
 pub use confirm::{Confirm, confirm_dialog};

@@ -128,8 +128,9 @@ impl Roots {
 
 /// `.jsonl` files under `root` (at most `depth` folders down; `subagents`
 /// folders are skipped) modified at or after `since` (Unix seconds), with
-/// their modification time. Folders older than a day before `since` are not
-/// entered.
+/// their modification time. Every folder is entered: a folder's own time
+/// moves only when an entry is added to it, not when a file in it grows
+/// (a resumed session) or one deeper down is added (Codex's `YYYY/MM/DD`).
 pub fn files_newer(root: &Path, since: i64, depth: usize) -> Vec<(PathBuf, i64)> {
     let mut out = Vec::new();
     walk(root, since, depth, &mut out);
@@ -147,7 +148,7 @@ fn walk(dir: &Path, since: i64, depth: usize, out: &mut Vec<(PathBuf, i64)>) {
         let Ok(meta) = e.metadata() else { continue };
         let m = mtime(&meta);
         if meta.is_dir() {
-            if depth > 0 && m + 86_400 >= since && p.file_name().is_none_or(|n| n != "subagents") {
+            if depth > 0 && p.file_name().is_none_or(|n| n != "subagents") {
                 walk(&p, since, depth - 1, out);
             }
         } else if p.extension().is_some_and(|x| x == "jsonl") && m >= since {
@@ -585,6 +586,30 @@ mod tests {
 
     fn roots(base: &Path) -> Roots {
         Roots { claude_projects: base.join("claude"), codex_sessions: base.join("codex") }
+    }
+
+    /// Folders keep the time an entry was last added to them: a resumed
+    /// session's file grows in an old folder, and a year's folder is older
+    /// than its newest day's. Both are found.
+    #[cfg(unix)]
+    #[test]
+    fn files_in_folders_of_any_age_are_found() {
+        let base = temp("old-folders");
+        let day = base.join("codex/2026/12/18");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::write(day.join("rollout-a.jsonl"), "{}\n").unwrap();
+        let project = base.join("claude/old-project");
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(project.join("resumed.jsonl"), "{}\n").unwrap();
+        let month_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 86_400);
+        for dir in ["codex", "codex/2026", "codex/2026/12", "claude", "claude/old-project"] {
+            std::fs::File::open(base.join(dir)).unwrap().set_modified(month_ago).unwrap();
+        }
+        let since = crate::model::now() - 60;
+        let names = |v: Vec<(PathBuf, i64)>| v.into_iter().map(|(p, _)| p.file_name().unwrap().to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(names(files_newer(&base.join("codex"), since, 3)), ["rollout-a.jsonl"]);
+        assert_eq!(names(files_newer(&base.join("claude"), since, 1)), ["resumed.jsonl"]);
+        std::fs::remove_dir_all(base).unwrap();
     }
 
     fn seed(base: &Path) {

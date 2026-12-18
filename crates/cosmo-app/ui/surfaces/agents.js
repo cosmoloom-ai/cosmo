@@ -14,7 +14,7 @@
 import { div } from "gpui-kit";
 import { t } from "cosmo";
 import { Surface } from "../lib/surface.js";
-import { BASE, agentGlyph, btnIcon, iconButton, col, crewGlyph, cutText, empty, enter, field, fieldText, hit, ico, menuRow, probe, row, sectionLabel, seg, statusDot, toggle, withTip } from "../lib/kit.js";
+import { BASE, agentGlyph, btnIcon, col, crewGlyph, cutText, empty, enter, field, fieldText, hit, ico, menuRow, probe, row, sectionLabel, seg, statusDot, toggle, withTip } from "../lib/kit.js";
 import { count, pick, tabStrip, toggleMenu, view, viewMenu } from "../lib/places.js";
 
 const TABS = [
@@ -69,16 +69,7 @@ export default class Agents extends Surface {
       .border_color(p.sheet_line)
       // The tabs scroll sideways in a narrow window; the chosen one stays in sight.
       .child(tabs)
-      .child(
-        row()
-          .flex_none()
-          .gap(8)
-          // Sessions: stop every running one (as in settings), beside "New
-          // session", while any runs; an icon only, so the tabs keep their
-          // room in a narrow window.
-          .when(s.tab === "sessions" && s.n_live > 0, (d) => d.child(iconButton("hub-stop-all", "square", t("settings.stop_agents"), 28, 14, p, () => this.emit("stop_all"))))
-          .child(action),
-      );
+      .child(row().flex_none().gap(8).child(action));
 
     let body;
     switch (s.tab) {
@@ -130,8 +121,13 @@ export default class Agents extends Surface {
     let list = col().w_full().max_w(880).mx_auto().p(16).gap(2);
     for (const [key, group] of [["hub.live", s.sessions.live], ["hub.recent", s.sessions.recent]]) {
       if (group.length === 0) continue;
-      let head = row().px(12).pt(12).pb(4).child(div().flex_1().child(sectionLabel(t(key), p)));
-      if (key === "hub.live") head = head.child(withTip(btnIcon("hub-sleep", "moon-star", t("hub.sleep"), "ghost", true, th), t("hub.sleep_tip")).on_click(() => this.emit("sleep")));
+      let head = row().px(12).pt(12).pb(4).gap(4).child(div().flex_1().child(sectionLabel(t(key), p)));
+      // The running ones: put them to sleep, or stop them all (red and
+      // written out, as in settings; asks first).
+      if (key === "hub.live")
+        head = head
+          .child(withTip(btnIcon("hub-sleep", "moon-star", t("hub.sleep"), "ghost", true, th), t("hub.sleep_tip")).on_click(() => this.emit("sleep")))
+          .child(btnIcon("hub-stop-all", "square", t("settings.stop_agents"), "danger", true, th).on_click(() => this.emit("stop_all")));
       list = list.child(head).children(group.map((r) => this.sessionRow(r, th)));
     }
     return col()

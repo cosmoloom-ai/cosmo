@@ -1,10 +1,9 @@
-// Ports panel: the workspace's listening ports, with Open in Cosmo (the
-// browser pane, a tab), Open (in the system's browser) and Stop (the
-// process). Opened from the status bar or the palette; looked at again on
+// Ports panel: the workspace's listening ports, with Open (in the system's
+// browser) and Stop (the process). Opened from the status bar or the palette; looked at again on
 // open and with "Look again".
 //
 // Reads the `ports` topic ({ rows: [{ port, process, owner, matched, pid,
-// url }], scanning }); runs `ports.browse`, `ports.open`, `ports.stop`,
+// url }], scanning }); runs `ports.open`, `ports.stop`,
 // `ports.refresh`. Callbacks: close().
 
 import { div } from "gpui-kit";
@@ -51,12 +50,6 @@ export default class Ports extends Surface {
                 .tooltip(`${r.owner} · ${r.matched}`)
                 .child(`${r.owner} · ${r.matched} · pid ${r.pid ?? "-"}`),
             ),
-        )
-        .child(
-          iconButton(`port-browse-${i}`, "globe", t("ports.open_in_cosmo"), 26, 13, p).on_click(() => {
-            this.act("ports.browse", { url: r.url });
-            this.emit("close");
-          }),
         )
         .child(iconButton(`port-open-${i}`, "external-link", t("ports.open"), 26, 13, p).on_click(() => this.act("ports.open", { url: r.url })))
         .when(r.pid !== null && r.pid !== undefined, (d) =>

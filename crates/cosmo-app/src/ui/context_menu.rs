@@ -390,14 +390,14 @@ pub fn selection_menu(at: Point<Pixels>, label: Option<String>, window: &mut Win
     open(at, entries, window, cx);
 }
 
-/// "Open in Cosmo's browser" when `text` is one web address.
+/// "Open in browser" (the system's) when `text` is one web address.
 pub fn browse_entry(text: &str) -> Option<Entry> {
     let url = text.trim();
-    if url.contains(char::is_whitespace) || !crate::ui::webview::web_page(url) {
+    if url.contains(char::is_whitespace) || !crate::ui::links::web_address(url) {
         return None;
     }
     let url = url.to_string();
-    Some(Entry::item("ctx-browse", Lead::Icon(IconName::Globe), t("ctx.open_in_browser"), move |_, cx| crate::ui::browser::open(&url, cx)))
+    Some(Entry::item("ctx-browse", Lead::Icon(IconName::Globe), t("ctx.open_in_browser"), move |_, cx| cx.open_url(&url)))
 }
 
 // ---- sending --------------------------------------------------------------
