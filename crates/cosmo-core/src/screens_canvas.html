@@ -437,7 +437,11 @@ function wheel(e, x, y) {
     apply();
     return;
   }
-  const d = Math.max(-60, Math.min(60, wheelPx(e, e.deltaY)));
+  const raw = wheelPx(e, e.deltaY);
+  // A mouse wheel's notch (a big step) zooms one step, whatever the system
+  // counts it as.
+  if (Math.abs(raw) >= 50) { zoomAt(view.z * (raw < 0 ? 1.2 : 1 / 1.2), x, y); return; }
+  const d = Math.max(-60, Math.min(60, raw));
   // A pinch reports small steps: let it zoom a little faster.
   zoomAt(view.z * Math.exp(-d * (e.ctrlKey ? 0.01 : 0.004)), x, y);
 }
@@ -478,6 +482,10 @@ stage.addEventListener("pointerdown", (e) => {
   if (!(onEmpty || space || e.button === 1)) return;
   if (onEmpty && e.button === 0 && !space) select(null, true);
   e.preventDefault();
+  // The press is kept from moving the keys (it pans): take them from a
+  // screen's field here, so the canvas's own keys (zoom) work again.
+  const had = document.activeElement;
+  if (had && had !== document.body && had.blur) had.blur();
   const start = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
   stage.classList.add("panning", "busy");
   const move = (ev) => { auto = false; view.x = start.vx + ev.clientX - start.x; view.y = start.vy + ev.clientY - start.y; apply(); };
