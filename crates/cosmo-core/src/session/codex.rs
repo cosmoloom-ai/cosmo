@@ -27,23 +27,30 @@ pub fn sessions_dir() -> PathBuf {
         .join("sessions")
 }
 
-/// Rollout files under `root` modified after `since` (directories older
-/// than that are not entered: the tree is date-sorted and can be large).
+/// Rollout files under `root` modified after `since`. The tree is filed by
+/// date (`YYYY/MM/DD`) and can be large: of each level only the newest two
+/// folders by name are entered (a run that starts just before midnight
+/// writes into the next day's). A folder's own time says nothing here: a
+/// year's changes only when a month is added to it.
 fn recent_rollouts(root: &Path, since: SystemTime, depth: usize, out: &mut Vec<PathBuf>) {
     let Ok(rd) = std::fs::read_dir(root) else { return };
+    let mut dirs = Vec::new();
     for e in rd.flatten() {
         let p = e.path();
         let Ok(meta) = e.metadata() else { continue };
-        let fresh = meta.modified().map(|m| m + Duration::from_secs(86_400) >= since).unwrap_or(true);
         if meta.is_dir() {
-            if depth < 4 && fresh {
-                recent_rollouts(&p, since, depth + 1, out);
-            }
+            dirs.push(p);
         } else if p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("rollout-"))
             && p.extension().is_some_and(|x| x == "jsonl")
             && meta.modified().map(|m| m >= since).unwrap_or(false)
         {
             out.push(p);
+        }
+    }
+    if depth < 4 {
+        dirs.sort();
+        for d in dirs.into_iter().rev().take(2) {
+            recent_rollouts(&d, since, depth + 1, out);
         }
     }
 }
@@ -446,6 +453,35 @@ mod tests {
         again.file = Some(file);
         chat.apply(again.poll().0);
         assert_eq!(chat.entries().len(), 4, "{:?}", chat.entries());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A year's folder keeps the time its last month was added: a session
+    /// started weeks later is found all the same.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_rollout_is_found_under_an_old_year_folder() {
+        use crate::session::transcripts::{test_context, test_home};
+        let root = test_home("codex-old-year");
+        let day = root.join("sessions/2026/12/18");
+        std::fs::create_dir_all(&day).unwrap();
+        // Older days and months stay where they are, unread.
+        std::fs::create_dir_all(root.join("sessions/2026/11/30")).unwrap();
+        std::fs::create_dir_all(root.join("sessions/2025/12/31")).unwrap();
+        let file = day.join("rollout-2026-12-18T17-35-02-01a28993-eac5-73e2-b7db-530e2eadd7a7.jsonl");
+        let cwd = root.join("project");
+        let meta = format!(r#"{{"type":"session_meta","payload":{{"id":"01a28993-eac5-73e2-b7db-530e2eadd7a7","cwd":"{}"}}}}"#, cwd.display());
+        std::fs::write(&file, format!("{meta}\n")).unwrap();
+        let month_ago = SystemTime::now() - Duration::from_secs(30 * 86_400);
+        for dir in ["sessions", "sessions/2026", "sessions/2026/12"] {
+            std::fs::File::open(root.join(dir)).unwrap().set_modified(month_ago).unwrap();
+        }
+        let mut ctx = test_context(cwd);
+        ctx.home = Some(root.clone());
+        let mut reader = CodexReader::new(ctx);
+        let (_, signals) = reader.poll();
+        assert!(signals.iter().any(|s| matches!(s, Signal::SourcePath(p) if *p == file)), "{signals:?}");
+        assert!(signals.iter().any(|s| matches!(s, Signal::SessionId(id) if id == "01a28993-eac5-73e2-b7db-530e2eadd7a7")), "{signals:?}");
         std::fs::remove_dir_all(root).unwrap();
     }
 

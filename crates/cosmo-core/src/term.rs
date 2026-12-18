@@ -121,6 +121,14 @@ pub fn title_activity(title: &str) -> Option<Activity> {
 /// start-up dialogs), "Press enter to continue" (Codex's), and numbered
 /// option lists with a selection marker (`❯ 1. Yes` / `2. No`). Not "esc to
 /// cancel": Gemini and Antigravity show it while they work.
+/// Codex's composer: `›`, then what is typed in it (or its hint). A
+/// menu's cursor (`› 1. Yes`) is not one.
+fn is_composer_line(line: &str) -> bool {
+    let Some(rest) = line.trim_start().strip_prefix('›') else { return false };
+    let numbered = rest.trim_start().split_once(". ").is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    (rest.is_empty() || rest.starts_with(' ')) && !numbered
+}
+
 pub fn screen_asks(lines: &[String]) -> bool {
     const PATTERNS: &[&str] = &[
         "(y/n)",
@@ -1171,6 +1179,12 @@ impl TermSession {
         self.shared.lock().map(|mut s| s.active_lines(&self.generation)).unwrap_or_default()
     }
 
+    /// Whether a composer of Codex's kind (a line starting with `›`) is on
+    /// screen.
+    pub fn shows_composer(&self) -> bool {
+        self.lines().iter().any(|l| is_composer_line(l))
+    }
+
     pub fn title(&self) -> String {
         self.with(|vt| vt.title()).unwrap_or_default()
     }
@@ -1368,6 +1382,18 @@ mod tests {
         assert!(!screen_asks(&["> 1. fix the bug".into(), "  ? for shortcuts".into()]));
         // Gemini's and Antigravity's working footer is not a question.
         assert!(!screen_asks(&["⠙ Thinking".into(), "──────".into(), "> ".into(), "──────".into(), "  esc to cancel".into()]));
+    }
+
+    #[test]
+    fn codex_composer_is_told_from_its_menus() {
+        assert!(is_composer_line("›"));
+        assert!(is_composer_line("› Ask Codex to do anything"));
+        assert!(is_composer_line("  › fix the bug"));
+        // A menu's cursor, a quote and other text are not the composer.
+        assert!(!is_composer_line("› 1. Yes, allow"));
+        assert!(!is_composer_line("  › 2. No, ask me"));
+        assert!(!is_composer_line("›› nested"));
+        assert!(!is_composer_line("> fix the bug"));
     }
 
     /// A batch file is never started with an argument cmd.exe would read

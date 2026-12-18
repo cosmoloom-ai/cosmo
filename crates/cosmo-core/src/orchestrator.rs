@@ -2437,7 +2437,11 @@ impl Orchestrator {
         const HOOK_GRACE: Duration = Duration::from_secs(30);
         let asks = activity == Activity::Blocked || t.asks();
         let h = &mut self.runs[ix];
-        let settled = !asks && (t.quiet_for().is_some_and(|q| q >= QUIET) || t.age() >= SETTLE_AT_LATEST);
+        // Codex keeps its first composer editable while it starts (a
+        // message typed there is sent once it is up) and animates it, so
+        // its screen never goes quiet: the composer on screen is enough.
+        let composer = h.info.agent == AgentKind::CODEX && t.shows_composer();
+        let settled = !asks && (composer || t.quiet_for().is_some_and(|q| q >= QUIET) || t.age() >= SETTLE_AT_LATEST);
         if settled && (!h.hooked || t.age() >= HOOK_GRACE) {
             h.mark_ready();
             return true;
