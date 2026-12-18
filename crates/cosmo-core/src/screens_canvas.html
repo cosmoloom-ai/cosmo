@@ -453,6 +453,12 @@ window.addEventListener("gestureend", (e) => { if (pinch) e.preventDefault(); pi
 
 let space = false;
 window.addEventListener("keydown", (e) => key(e));
+// Nothing here scrolls (the canvas pans and zooms): a field focused in a
+// screen (a select opening) must not scroll the frame around it.
+document.addEventListener("scroll", (e) => {
+  const t = e.target === document ? document.scrollingElement : e.target;
+  if (t && (t.scrollTop || t.scrollLeft)) { t.scrollTop = 0; t.scrollLeft = 0; }
+}, true);
 function key(e) {
   if (full.name) {
     if (e.key === "Escape") { e.preventDefault(); fullscreen(null); }
