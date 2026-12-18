@@ -400,6 +400,10 @@ const MARK: &str = "\u{1}cosmo ";
 /// passes the app's Ctrl shortcuts pressed in the page on. The app does
 /// what a message asks only as far as it is harmless (a page can send
 /// these too).
+/// Ctrl letters a page keeps (editing, find, print, reload, zoom) and quit:
+/// never passed on to the app ([`hook_script`], [`Ask::parse`]).
+const KEEP: &str = "acfglpqrsuvxyz";
+
 fn hook_script(windows: bool) -> String {
     let mut js = String::from(
         "(function(){\
@@ -453,8 +457,9 @@ impl Ask {
         };
         let one = |k: &str| k.len() == 1 && (k.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit()) || ",./[]`;'\\".contains(k));
         let f_key = key.strip_prefix('f').and_then(|n| n.parse::<u8>().ok()).is_some_and(|n| (1..=12).contains(&n));
-        // Never quit from a page.
-        if !(one(key) || f_key || key == "tab") || key == "q" {
+        // Never the keys the page keeps for itself ([`KEEP`]: editing, find,
+        // print, reload, zoom) nor quit, whatever a page's own script sends.
+        if !(one(key) || f_key || key == "tab") || (key.len() == 1 && KEEP.contains(key)) {
             return None;
         }
         Some(Ask::Key { shift, key: key.to_string() })
@@ -519,25 +524,33 @@ impl Hub {
     /// A page asked for a new window (a click: the web view blocks those a
     /// page opens by itself): the system opens it (a web page, `mailto:`).
     fn new_window(&self, url: &str) {
-        if self.clicked.take() != Some(false) && may_go_out(url) {
+        // Windows hears it from WebView2 just before (`windows_events`):
+        // nothing heard is no click. WKWebView itself refuses the windows a
+        // page opens without one.
+        let from_click = if cfg!(windows) { self.clicked.take() == Some(true) } else { true };
+        if from_click && may_go_out(url) {
             open_outside(url);
         }
     }
 
-    /// A message from the page.
-    fn message(&self, body: String) {
+    /// A message from the page; `own`: from one of the app's own pages, not
+    /// a web page in a frame of it (or one the view was sent to for a
+    /// moment). Others only say that they took the keys.
+    fn message(&self, body: String, own: bool) {
         let Some(ask) = body.strip_prefix(MARK) else {
-            (self.ipc)(body);
+            if own {
+                (self.ipc)(body);
+            }
             return;
         };
         match Ask::parse(ask) {
             Some(Ask::Focus) => self.taking.set(true),
-            Some(Ask::Key { shift, key }) => {
+            Some(Ask::Key { shift, key }) if own => {
                 if let Some(pane) = self.pane() {
                     pane.app_key(shift, key);
                 }
             }
-            None => {}
+            _ => {}
         }
     }
 
@@ -631,7 +644,12 @@ impl WebPane {
                         .unwrap_or_else(|_| Response::new(Cow::Borrowed(&[][..])))
                 });
             let h = hub.clone();
-            b = b.with_ipc_handler(move |req| h.message(req.into_body()));
+            // wry gives the address of the frame that sent it (WebView2: the
+            // page's): only the app's own pages talk to the app.
+            b = b.with_ipc_handler(move |req| {
+                let own = own_page(&req.uri().to_string());
+                h.message(req.into_body(), own);
+            });
             let h = hub.clone();
             b = b.with_navigation_handler(move |to| h.allows(&to));
             let h = hub.clone();
@@ -1199,6 +1217,17 @@ pub fn css(c: Hsla) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_page_cannot_send_the_keys_it_keeps() {
+        assert!(super::hook_script(true).contains(&format!("var KEEP='{}'", super::KEEP)));
+        for k in super::KEEP.chars() {
+            assert_eq!(super::Ask::parse(&format!("key ctrl-{k}")), None, "{k}");
+            assert_eq!(super::Ask::parse(&format!("key ctrl-shift-{k}")), None, "{k}");
+        }
+        assert!(super::Ask::parse("key ctrl-k").is_some());
+        assert!(super::Ask::parse("key ctrl-shift-tab").is_some());
+    }
+
     use super::{Ask, clear_of, hook_script, may_go_out, own_page, web_page};
 
     #[test]
