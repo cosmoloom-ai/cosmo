@@ -131,7 +131,6 @@ pub fn on_quit(cx: &mut App) {
     {
         state.update(cx, |s, _| s.shutdown());
     }
-    crate::ui::web_engine::on_quit();
     cosmo_core::awake::hold(false);
     crate::updater::on_quit(cx);
 }

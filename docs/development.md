@@ -41,8 +41,8 @@ Rust target, static library only). It looks for Zig in this order:
    `C:\Users\<you>\.local\zig\zig-x86_64-windows-0.16.0\zig.exe`);
 3. `zig` on PATH.
 
-Any other version stops the build with a clear message. To pin Zig, set `ZIG` in your environment
-or in your own `~/.cargo/config.toml` (the repository's `.cargo/config.toml` is checked in):
+Any other version stops the build with a clear message. To pin Zig for one checkout, put it in a
+local, untracked `.cargo/config.toml`:
 
 ```toml
 [env]
@@ -71,58 +71,6 @@ speed), so a workspace build's CLI still carries the Ghostty objects `cosmo-core
 code refers to (about 2.7 MB; it never calls them). For a package, build the CLI on its own:
 `cargo build --release -p cosmo-cli` leaves out the `terminal` feature (about 0.8 MB).
 
-**Chromium (CEF).** Every web view in the app (the Plan > Screens canvas and the browser tabs) is
-Chromium, embedded with CEF through the `cef` crate (`crates/cosmo-app/src/ui/web_engine.rs` starts
-it, `ui/webview.rs` places its views). The build links the CEF build named in
-`packaging/cef/builds.json`; a plain `cargo build` (or `cargo build --release`) gets it by itself.
-The checked-in `.cargo/config.toml` points the `cef` crate's build script at Cosmo's own GitHub
-release (`cef-158.0.7`, the official CEF builds from cef-builds.spotifycdn.com, with an `index.json`
-naming them) and at `.cef/` (git-ignored): the first build downloads the build for its target
-there, checks its SHA-1 and unpacks it; later builds reuse it. Programs built this way run with
-Chromium straight from `target/<profile>/`.
-
-`packaging/cef/fetch` gets the same build, laid out the same way, into `~/.cache/cosmo-cef`
-and prints `CEF_PATH`; the packages and CI use it (`eval "$(bash packaging/cef/fetch)"`), and a
-`CEF_PATH` set in the environment wins over `.cargo/config.toml`. To move to a new CEF, bump the
-`cef` crate (its version names the CEF it wants), upload the four `minimal` archives (under their
-CEF names) and a new `index.json` to a new release, and update `builds.json` and the URL in
-`.cargo/config.toml`. Chromium's subprocesses run `cosmo-web-helper` (a second
-program of cosmo-app), never `cosmo-desktop`, whose first argument is a folder to open; a
-Windows package is the exception (below).
-
-Chromium runs with its sandbox (`ui/web_engine.rs`, `sandbox`; `COSMO_WEB_NO_SANDBOX=1` turns it
-off to tell a sandbox problem apart). `bash packaging/web-selftest` checks it for real, as CI
-does on every platform: the app starts Chromium with no window, a page runs and paints, and the
-page's process must be found in the sandbox (`ui/web_selftest.rs`).
-
-- macOS: a program built in `target/` lays out `target/<profile>/Cosmo Dev.app`: the framework (a
-  copy, an APFS clone: the sandbox lets the helpers read only inside the bundle) and the five
-  `Cosmo Helper*.app` bundles, and starts itself from it. Each helper enters the sandbox from the
-  framework's `libcef_sandbox.dylib` before it loads anything. GPUI's application class gets the
-  methods Chromium asks of `NSApp` (`isHandlingSendEvent`, …) when Chromium starts. Debug builds
-  use a mock keychain, so Chromium never asks for the login keychain.
-- Windows: Chromium's sandbox lives in CEF's bootstrap program, which loads the app from a library
-  of the same name and runs Chromium's processes as itself. So a package's `cosmo-desktop.exe` is
-  that program (with Cosmo's icon and version information) and the app is `cosmo-desktop.dll`
-  beside it: cosmo-app's library built with `cargo rustc -p cosmo-app --lib --crate-type cdylib`,
-  entered at `RunWinMain` (`src/lib.rs`; `packaging/windows/program`). The library loads in the
-  sandboxed processes too, where the window system is locked off, so everything that reaches it
-  (user32, gdi32, Direct3D…) is delay-loaded (`build.rs`), and `cosmo-win-program imports --check`
-  refuses a library that loads one as it starts. A build run from `target/` (`cargo run`) is a
-  plain program with `cosmo-web-helper` and no sandbox. `libcef.dll` is delay-loaded; the build
-  copies CEF's runtime next to the programs in `target/<profile>/`.
-- Linux: Chromium's namespace sandbox, where the system lets programs make user namespaces;
-  where it does not (Ubuntu 23.10 and later allow them only to programs an AppArmor rule names) or
-  as root, Chromium runs without it and the app says so in its log.
-- Linux: on X11 the views are child windows, as on macOS and Windows. Native Wayland has no child
-  windows (cef issue 2804): there Chromium draws off-screen and GPUI paints each frame it gives,
-  passing the pointer, keys and typed text back (`ui/web_osr.rs`). `COSMO_WEB_OSR=1` draws
-  off-screen on any platform, to try that path; `COSMO_X11=1` runs the app through XWayland
-  instead.
-
-Without Chromium beside the program (a test run, a copy without it) web views say they are not
-available and the rest of the app works.
-
 **Linux** needs GPUI's system libraries (X11 and Wayland are both built in) and D-Bus for the
 keyring (API keys go to the Secret Service, so they survive a logout), e.g. on Debian / Ubuntu:
 `pkg-config libxcb1-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev
@@ -133,7 +81,7 @@ time, so no full Xcode is needed. An Apple Silicon Mac also builds for Intel:
 `rustup target add x86_64-apple-darwin`, then `cargo build --release --target x86_64-apple-darwin`.
 
 **CI** (`.github/workflows/ci.yml` at the repository root): on every push to `main`
-and every pull request, Windows, macOS and Linux each fetch Chromium (`packaging/cef/fetch`), build the workspace with all targets, run
+and every pull request, Windows, macOS and Linux each build the workspace with all targets, run
 clippy with `-D warnings` and the tests; a licence job checks every crate's licence against
 `about.toml` with cargo-about. Rust 1.100.1 and Zig 0.16.0 are pinned there, and `target/` is
 cached with the Zig version in the key (only `main` pushes save caches).

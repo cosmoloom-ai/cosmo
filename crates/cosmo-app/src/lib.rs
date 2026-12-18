@@ -1,6 +1,5 @@
-//! Cosmo desktop app: everything but the program's entry point, which is
-//! `main.rs` ([`run`]) or, in a Windows package, CEF's bootstrap program
-//! loading this library as `cosmo-desktop.dll` (`RunWinMain`).
+//! Cosmo desktop app: everything but the program's entry point, `main.rs`
+//! ([`run`]).
 //!
 //! Settings live in the user's config folder; `COSMO_CONFIG_DIR=<dir>` keeps
 //! them in another folder (a clean profile for tests and screenshots), and
@@ -102,8 +101,7 @@ pub struct SelectWorkspace(pub usize);
 #[action(namespace = cosmo, no_json)]
 pub struct SelectSession(pub usize);
 
-/// The app: the program's `main` (and `RunWinMain`'s, for the app's own
-/// process).
+/// The app: the program's `main`.
 pub fn run() {
     // Opened by "Restart to update": wait until the version it replaced has
     // exited, so the two never run side by side (`update::relaunch`).
@@ -120,25 +118,9 @@ pub fn run() {
         }
         return;
     }
-    // macOS, a build run from target/: from an app bundle, where
-    // Chromium's helpers find it (`ui::web_engine::run_from_dev_bundle`).
-    #[cfg(target_os = "macos")]
-    ui::web_engine::run_from_dev_bundle();
-    // CI: Chromium and its sandbox, checked without the app's window.
-    if let Some(report) = std::env::var_os("COSMO_WEB_SELFTEST") {
-        ui::web_selftest::run(report.into());
-    }
     // macOS/Linux launchers give a bare PATH: take the login shell's, so
     // agent CLIs (Homebrew, npm, nvm…) are found. Before any thread starts.
     cosmo_core::shells::import_login_shell_path();
-    // Linux, COSMO_X11 set: the window goes through X11 (XWayland on a
-    // Wayland desktop), where Chromium's web views have a window to sit in
-    // (`ui::web_engine::wayland`). GPUI takes Wayland whenever it is set.
-    #[cfg(target_os = "linux")]
-    if std::env::var_os("COSMO_X11").is_some() && std::env::var_os("DISPLAY").is_some_and(|d| !d.is_empty()) {
-        // SAFETY: no other thread is running yet.
-        unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
-    }
     log_panics();
     gpui_kit::application().with_assets(assets::AppAssets).run(|cx| {
         cosmo_core::perf::mark_ui_thread();
@@ -202,23 +184,6 @@ pub fn run() {
         })
         .detach();
     });
-}
-
-/// Windows package: `cosmo-desktop.exe` is CEF's bootstrap program, which
-/// holds Chromium's sandbox, and loads the app from `cosmo-desktop.dll`
-/// (this library; packaging/package). It calls this for the app and for
-/// each of Chromium's processes, which go to Chromium (`--type=…`); the
-/// app's own runs [`run`]. `sandbox_info` is the sandbox the bootstrap
-/// program made, for Chromium (`ui::web_engine`).
-#[cfg(windows)]
-#[unsafe(no_mangle)]
-#[allow(non_snake_case)]
-pub extern "C" fn RunWinMain(_instance: *mut std::ffi::c_void, _command_line: *const u16, _show: i32, sandbox_info: *mut u8, _version_info: *mut std::ffi::c_void) -> i32 {
-    if let Some(code) = ui::web_engine::bootstrapped(sandbox_info) {
-        return code;
-    }
-    run();
-    0
 }
 
 /// Write every panic (message, place, thread and backtrace) to `cosmo.log`

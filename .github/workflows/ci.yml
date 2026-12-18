@@ -22,8 +22,6 @@ on:
       - ".gitmodules"
       - "about.toml"
       - "packaging/about.hbs"
-      - "packaging/cef/**"
-      - "packaging/package"
       - ".github/workflows/ci.yml"
   pull_request:
     paths: *code
@@ -86,13 +84,6 @@ jobs:
       - uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
           version: ${{ env.ZIG_VERSION }}
-      # Chromium (CEF), which cosmo-app links: the official build for this
-      # platform from Cosmo's own GitHub release, SHA-1 checked.
-      - name: Chromium
-        run: |
-          cef=$(bash packaging/cef/fetch)
-          eval "$cef"
-          echo "CEF_PATH=$CEF_PATH" >> "$GITHUB_ENV"
       - name: Restore build cache
         id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -112,8 +103,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libxcb1-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev \
-            libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev libdbus-1-dev \
-            xvfb
+            libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev libdbus-1-dev
       - name: Build
         id: build
         run: cargo build --workspace --all-targets --locked
@@ -125,14 +115,6 @@ jobs:
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
       - name: Tests
         run: cargo test --workspace --locked
-      # Chromium's sandbox for real: the app starts Chromium with no window,
-      # a page runs and paints, and the page's process must be found in the
-      # sandbox (packaging/web-selftest; Linux under a virtual display).
-      # Windows as a package lays it out: CEF's bootstrap program as
-      # cosmo-desktop.exe and the app as cosmo-desktop.dll beside it.
-      - name: Chromium sandbox
-        timeout-minutes: 20
-        run: bash packaging/web-selftest
       # The in-app update for real: the newest release's manifest and this
       # platform's tarball from GitHub, staged and put in place over a
       # scratch install, then its CLI run (update.rs, the ignored test).

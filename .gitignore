@@ -1,7 +1,6 @@
 /target
 /target/
 /.cosmo/
-/.cargo/*
-!/.cargo/config.toml
-/.cef/
+/.cargo/
 /dist/
+/.cef/

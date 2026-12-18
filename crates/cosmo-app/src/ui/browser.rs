@@ -13,9 +13,9 @@
 //! terminal setting on), a chat message's links and a selected address
 //! (the right-click menu).
 //!
-//! The page is a Chromium view ([`WebPane::browse`], the Chromium that
-//! ships with the app), placed over the pane's area like the Screens canvas
-//! and hidden whenever anything is drawn over the window. Where there is
+//! The page is the system's own web view ([`WebPane::browse`]: WKWebView on
+//! macOS, WebView2 on Windows), placed over the pane's area like the
+//! Screens canvas and hidden whenever anything is drawn over the window. Where there is
 //! none ([`webview::supported`]; the headless UI tests) the pane shows the
 //! address with a button to open it in the system's browser. Only web pages
 //! load in it ([`webview::web_page`]); other links go to the system.
@@ -198,7 +198,7 @@ pub struct BrowserView {
     can_forward: bool,
     /// A page's ask to open an app is on screen (one at a time).
     asking: bool,
-    /// The last download said (Chromium tells of a finished one more than once).
+    /// The last download said (a web view may tell of a finished one more than once).
     downloaded: String,
     /// The page's icon (its site's), for the tab.
     favicon: Option<Arc<Image>>,
@@ -439,9 +439,9 @@ impl BrowserView {
         }
     }
 
-    /// Make the web view in a task of its own: Chromium may run its message
-    /// loop while it starts, which must not happen inside an update (see
-    /// [`webview::Parent`]). The next frame places it.
+    /// Make the web view in a task of its own: WebView2 runs the Windows
+    /// message loop while it starts, which must not happen inside an update
+    /// (see [`webview::Parent`]). The next frame places it.
     fn make_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(parent) = webview::parent_of(window) else {
             self.failed = true;

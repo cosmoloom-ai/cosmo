@@ -5,9 +5,7 @@ edition.workspace = true
 license.workspace = true
 description = "Cosmo desktop app (GPUI)."
 
-# The app is the library; `cosmo-desktop` is its program. A Windows package
-# builds the library as `cosmo-desktop.dll` for CEF's bootstrap program
-# instead (packaging/package, `RunWinMain` in lib.rs).
+# The app is the library; `cosmo-desktop` is its program.
 [lib]
 path = "src/lib.rs"
 # Its doc comments hold no examples to run.
@@ -19,7 +17,6 @@ path = "src/main.rs"
 
 [dependencies]
 anyhow.workspace = true
-dirs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 ureq.workspace = true
@@ -40,35 +37,30 @@ base64 = "0.22"
 # The Markdown slash menu's completion items (the editor's LSP types;
 # already in the lock file through GPUI Component).
 lsp-types = "0.97"
-# Messages from the screens canvas's web view to the app.
+# Messages from the web views to the app.
 futures = "0.3"
-# The window handle the screens canvas's web view goes into (GPUI's own
-# version, already in the lock file).
+# The window handle the web views go into (GPUI's own version, already in
+# the lock file).
 raw-window-handle = "0.6"
 
-# Web pages inside the window (the screens canvas, the browser tab):
-# Chromium through CEF on every platform. The CEF build comes from Cosmo's
-# own GitHub release (packaging/cef: `CEF_PATH`), not from the build script.
-cef = "=158.1.1"
-# Only for the folder its build script found CEF in (DEP_CEF_DLL_WRAPPER_CEF_DIR, build.rs).
-cef-dll-sys = "=158.1.1"
+# Web pages inside the window (the screens canvas, the browser tab): the
+# system's own web view (WKWebView on macOS, WebView2 on Windows), with
+# DevTools in release builds too.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+wry = { version = "0.58", default-features = false, features = ["devtools"] }
 
-# CEF asks the app's NSApplication about the event it is handling; GPUI's
-# application class is taught to answer (`ui::web_engine::mac`).
+# The web view's NSView: placed, focused and asked about its history
+# (`ui::webview`).
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 
 # Notice sounds from memory (winmm's PlaySound) and own files through MCI;
-# the web self-test's process list and integrity levels (`ui::web_selftest`).
+# the web view's window and its keys (`ui::webview`).
 [target.'cfg(windows)'.dependencies]
-windows-sys = { workspace = true, features = ["Win32_Media_Audio", "Win32_Media_Multimedia", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation", "Win32_Security", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
-
-# The web view's X11 child window is moved and shown through X11 (GPUI's
-# own version of x11rb, already in the lock file).
-[target.'cfg(target_os = "linux")'.dependencies]
-x11rb = "0.13"
-# Chromium's sandbox: whether user namespaces can be made (`ui::web_engine`).
-libc.workspace = true
+windows-sys = { workspace = true, features = ["Win32_Media_Audio", "Win32_Media_Multimedia", "Win32_UI_WindowsAndMessaging", "Win32_UI_Input_KeyboardAndMouse", "Win32_Foundation", "Win32_System_SystemInformation"] }
+# WebView2's own events wry does not pass on (the page's process ending);
+# wry's version.
+webview2-com = "0.39"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1"
