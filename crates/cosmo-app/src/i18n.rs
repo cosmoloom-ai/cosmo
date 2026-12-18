@@ -33,11 +33,7 @@ pub fn t(key: &str) -> String {
 
 /// Translate and substitute `{name}` placeholders.
 pub fn tf(key: &str, args: &[(&str, &str)]) -> String {
-    let mut s = t(key);
-    for (k, v) in args {
-        s = s.replace(&format!("{{{k}}}"), v);
-    }
-    s
+    cosmo_core::i18n::fill(&t(key), args)
 }
 
 #[cfg(test)]

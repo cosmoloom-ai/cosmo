@@ -142,6 +142,14 @@ impl Vt {
             return false;
         }
         self.feed_search();
+        // Ghostty brings the match to the viewport's top row, under the
+        // find box: show a few lines before it too (fewer on a short screen,
+        // where the match must stay in view).
+        let lines = (self.rows / 4).min(3);
+        if lines > 0 && self.finder.spans.iter().any(|s| s.selected && s.row < 2) {
+            self.scroll(-(lines as isize));
+            self.feed_search();
+        }
         true
     }
 

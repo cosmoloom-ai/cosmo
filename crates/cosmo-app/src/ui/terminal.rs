@@ -1706,6 +1706,7 @@ impl TerminalView {
         } else {
             match progress.selected {
                 Some(i) => tf("term.find_of", &[("n", &(i + 1).to_string()), ("total", &progress.total.to_string())]),
+                None if progress.total == 1 => t("term.find_count_one"),
                 None => tf("term.find_count", &[("total", &progress.total.to_string())]),
             }
         };

@@ -83,11 +83,40 @@ pub fn t(key: &str) -> String {
 
 /// Translate and substitute `{name}` placeholders.
 pub fn tf(key: &str, args: &[(&str, &str)]) -> String {
-    let mut s = t(key);
-    for (k, v) in args {
-        s = s.replace(&format!("{{{k}}}"), v);
+    fill(&t(key), args)
+}
+
+/// Substitute the `{name}` placeholders of `template` (others stay as they
+/// are), and settle each "(s)" right after a word by the placeholder
+/// nearest before it: "{n} agent(s)" reads "1 agent" or "2 agents".
+pub fn fill(template: &str, args: &[(&str, &str)]) -> String {
+    let mut out = String::with_capacity(template.len() + 16);
+    let mut last: Option<&str> = None;
+    let mut rest = template;
+    while !rest.is_empty() {
+        if let Some(after) = rest.strip_prefix('{')
+            && let Some(end) = after.find('}')
+            && let Some((_, v)) = args.iter().find(|(k, _)| *k == &after[..end])
+        {
+            out.push_str(v);
+            last = Some(v);
+            rest = &after[end + 1..];
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("(s)")
+            && out.chars().last().is_some_and(char::is_alphabetic)
+        {
+            if last.is_none_or(|v| v.trim() != "1") {
+                out.push('s');
+            }
+            rest = after;
+            continue;
+        }
+        let c = rest.chars().next().unwrap_or_default();
+        out.push(c);
+        rest = &rest[c.len_utf8()..];
     }
-    s
+    out
 }
 
 /// The `{name}` placeholders of a string, sorted, each once.
@@ -128,6 +157,24 @@ pub fn parity_problems(en: &str, other: &str) -> Vec<String> {
     }
     problems.sort();
     problems
+}
+
+#[cfg(test)]
+mod plural_tests {
+    use super::fill;
+
+    #[test]
+    fn counted_words_agree_with_their_number() {
+        assert_eq!(fill("{n} running agent(s)", &[("n", "1")]), "1 running agent");
+        assert_eq!(fill("{n} running agent(s)", &[("n", "3")]), "3 running agents");
+        assert_eq!(fill("{a} agent(s) and {t} terminal(s)", &[("a", "1"), ("t", "2")]), "1 agent and 2 terminals");
+        assert_eq!(fill("{n} file(s) or folder(s)", &[("n", "1")]), "1 file or folder");
+        // Not after a word, or no number: left alone / plural.
+        assert_eq!(fill("Timeout (s)", &[]), "Timeout (s)");
+        assert_eq!(fill("Delete file(s)?", &[]), "Delete files?");
+        // Unknown placeholders stay; values are not read again.
+        assert_eq!(fill("{x} {n}", &[("n", "{x}(s)")]), "{x} {x}(s)");
+    }
 }
 
 #[cfg(test)]

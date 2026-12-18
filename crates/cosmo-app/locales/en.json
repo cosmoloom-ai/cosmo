@@ -481,6 +481,7 @@
   "term.equalize": "Equalize panes",
   "term.find": "Find",
   "term.find_count": "{total} matches",
+  "term.find_count_one": "1 match",
   "term.find_next": "Next match (older)",
   "term.find_none": "No matches",
   "term.find_of": "{n} of {total}",
