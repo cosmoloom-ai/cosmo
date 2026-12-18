@@ -1404,6 +1404,11 @@ fn register_natives(me: &WeakEntity<TabsPlace>, cx: &mut App) {
         d = on!(d, NextTabSameType, |t, c| t.cycle(true, true, c));
         d = on!(d, PreviousTabSameType, |t, c| t.cycle(false, true, c));
         d = on!(d, NewTerminalTab, |t, c| t.new_terminal(None, c));
+        // The app's "New Terminal" key opens a tab here. Its binding has no
+        // context, which ranks with the deepest (the terminal that has the
+        // keys) and outranks a binding in the tab groups' context: the
+        // action itself is taken here, before the app's own handler.
+        d = on!(d, crate::NewTerminal, |t, c| t.new_terminal(None, c));
         d = on!(d, CloseActiveTab, |t, c| t.close_active(c));
         d = on!(d, CloseFileTabs, |t, c| t.close_file_tabs(c));
         d = on!(d, SplitGroupRight, |t, c| t.split(Axis::Row, c));

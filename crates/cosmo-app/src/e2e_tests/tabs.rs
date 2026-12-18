@@ -81,9 +81,10 @@ fn tabs_split_drag_switch_and_restore() {
     assert!(r1.bottom() <= r3.top(), "stacked: {r1:?} {r3:?}");
 
     // A second tab in g3 (the terminal has the keys: off macOS Ctrl+T is
-    // the shell's, the new-terminal key opens a tab here), then Ctrl+Tab
-    // goes back to t2 (recent switcher).
-    ui.keys(if mac { "cmd-t" } else { "ctrl-shift-`" });
+    // the shell's; the app's new-terminal key, bound everywhere, opens a
+    // tab here on every system), then Ctrl+Tab goes back to t2 (recent
+    // switcher).
+    ui.keys("ctrl-shift-`");
     ui.wait("the third terminal", 20, |ui| shells(ui) == 3);
     let t3 = layout(&mut ui, &root).active_tab().unwrap().to_string();
     assert_ne!(t3, t2);
