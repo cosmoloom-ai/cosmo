@@ -434,7 +434,9 @@ const MARK: &str = "\u{1}cosmo ";
 /// the app when the page takes the keys and, with WebView2 (`windows`),
 /// passes the app's Ctrl shortcuts pressed in the page on. The app does
 /// what a message asks only as far as it is harmless (a page can send
-/// these too).
+/// these too). A frame posts through the topmost `chrome.webview` it can
+/// reach: a frame's own reaches only the frame's event, which wry does not
+/// listen to.
 /// Ctrl letters a page keeps (editing, find, print, reload, zoom) and quit:
 /// never passed on to the app ([`hook_script`], [`Ask::parse`]).
 const KEEP: &str = "acfglpqrsuvxyz";
@@ -445,7 +447,7 @@ fn hook_script(windows: bool) -> String {
 if(window.__cosmoHook)return;\
 try{Object.defineProperty(window,'__cosmoHook',{value:true});}catch(e){}\
 var h=window.webkit&&window.webkit.messageHandlers&&window.webkit.messageHandlers.ipc;\
-var bridge=function(){var w=window;for(var i=0;i<8;i++){try{if(w.chrome&&w.chrome.webview)return w.chrome.webview;if(w.parent===w)return null;w=w.parent;}catch(e){return null;}}return null;};\
+var bridge=function(){var w=window,b=null;for(var i=0;i<8;i++){try{if(w.chrome&&w.chrome.webview)b=w.chrome.webview;if(w.parent===w)break;w=w.parent;}catch(e){break;}}return b;};\
 var post=function(m){m='\\u0001cosmo '+m;try{var b;if(h)h.postMessage(m);else if((b=bridge()))b.postMessage(m);else if(window.ipc)window.ipc.postMessage(m);}catch(e){}};\
 addEventListener('focus',function(){post('focus');});\
 addEventListener('pointerdown',function(){post('focus');},true);",

@@ -291,10 +291,13 @@ static LAST_SIZE: AtomicU32 = AtomicU32::new(0);
 /// The size to start a new terminal at: the size the UI last gave one, so a
 /// new agent starts at its real size. Resizing right after the start makes
 /// Windows' ConPTY repaint its screen, which can drop lines from the history.
+/// Never smaller than 60×12: the last one laid out may be a narrow pane
+/// (a split), and a shell that starts that small says so (PowerShell turns
+/// its predictions off under 50×5).
 pub fn start_size() -> (u16, u16) {
     match LAST_SIZE.load(Ordering::Relaxed) {
         0 => (120, 36),
-        v => ((v >> 16) as u16, v as u16),
+        v => (((v >> 16) as u16).max(60), (v as u16).max(12)),
     }
 }
 

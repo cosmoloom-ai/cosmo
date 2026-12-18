@@ -1711,14 +1711,14 @@ impl TerminalView {
             }
         };
         let focused = f.input.read(cx).focus_handle(cx).is_focused(window);
-        Some(
-            div()
+        // Against the pane's right edge, narrower in a narrow pane (never
+        // past its left edge).
+        let bar = div()
                 .id("term-find")
                 .debug_selector(|| "term-find".into())
-                .absolute()
-                .top(px(8.))
-                .right(px(16.))
                 .w(px(340.))
+                .min_w_0()
+                .flex_shrink(1.)
                 .flex()
                 .flex_row()
                 .items_center()
@@ -1735,9 +1735,8 @@ impl TerminalView {
                 .child(div().flex_none().min_w(px(56.)).text_size(px(12.)).text_color(p.fg3).whitespace_nowrap().child(count))
                 .child(crate::ui::icon_button_sized("term-find-prev", IconName::ChevronUp, t("term.find_previous"), 24., 14., cx).on_click(cx.listener(|this, _, _, cx| this.find_step(false, cx))))
                 .child(crate::ui::icon_button_sized("term-find-next", IconName::ChevronDown, t("term.find_next"), 24., 14., cx).on_click(cx.listener(|this, _, _, cx| this.find_step(true, cx))))
-                .child(crate::ui::icon_button_sized("term-find-close", IconName::X, t("common.close"), 24., 14., cx).on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))))
-                .into_any_element(),
-        )
+                .child(crate::ui::icon_button_sized("term-find-close", IconName::X, t("common.close"), 24., 14., cx).on_click(cx.listener(|this, _, window, cx| this.close_find(window, cx))));
+        Some(div().absolute().top(px(8.)).left(px(8.)).right(px(16.)).flex().flex_row().justify_end().child(bar).into_any_element())
     }
 }
 

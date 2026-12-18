@@ -782,6 +782,11 @@ Allowed node types: {}. Allowed edge types: {}.",
         let b = self.bounds.get();
         let (zoom, pan) = (self.zoom, self.pan);
         let Some(mut doc) = self.doc.clone() else { return };
+        // A shape placed by hand stays where it was put: the view is the
+        // user's now (the inspector opening beside the canvas must not fit
+        // the drawing again, a single shape at 150%).
+        self.user_view = true;
+        self.fit_pending = false;
         let taken = doc.taken_ids();
         let id = diagrams::unique_id(node_type, &taken);
         let mut n = Node { id: id.clone(), node_type: node_type.into(), label: tf("diagrams.new_node", &[("type", &t(&format!("dnode.{node_type}")).to_lowercase())]), ..Default::default() };
