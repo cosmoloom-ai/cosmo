@@ -531,7 +531,7 @@ impl TabsPlace {
         self.waiting_agent = Some((group, before, Instant::now()));
         let cwd = self.folder.clone();
         self.state.update(cx, |s, cx| {
-            s.request(UiRequest::Launch(LaunchOpts { session: true, cwd: Some(cwd), ..Default::default() }));
+            s.request(UiRequest::Launch(LaunchOpts { session: true, cwd: Some(cwd), stay: true, ..Default::default() }));
             cx.notify();
         });
     }

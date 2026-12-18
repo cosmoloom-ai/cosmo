@@ -50,6 +50,8 @@ pub struct Launcher {
     branches: Vec<String>,
     /// A plain session (see the module docs).
     session: bool,
+    /// Stay on the page that opened the launcher ([`LaunchOpts::stay`]).
+    stay: bool,
     /// Run in this folder; its branch once read.
     cwd: Option<std::path::PathBuf>,
     cwd_branch: Option<String>,
@@ -108,6 +110,7 @@ impl Launcher {
             worktree,
             branches: vec![],
             session: opts.session,
+            stay: opts.stay,
             cwd: opts.cwd,
             cwd_branch: None,
         }
@@ -178,7 +181,7 @@ impl Launcher {
         let is_agent = matches!(self.pick, Pick::Agent(_));
         // A crew's leader needs the brief (its members, the protocol).
         let plain = self.session && is_agent;
-        let cwd = self.cwd.clone();
+        let (cwd, stay) = (self.cwd.clone(), self.stay);
         self.state.update(cx, |s, cx| {
             // Remember the choices for next time.
             if is_agent {
@@ -192,7 +195,11 @@ impl Launcher {
             s.prefs.access = self.access;
             s.prefs.new_worktree = worktree;
             s.save_prefs();
+            let place = s.place;
             s.start_run(RunSpec { title, prompt: text, seat, crew_id, task_id: None, placement, cwd, parent: None, is_leader: true, plain });
+            if stay {
+                s.place = place;
+            }
             cx.notify();
         });
         cx.emit(LauncherEvent::Done);

@@ -945,6 +945,8 @@
   "search.back": "Back to files",
   "search.case": "Match case",
   "search.count": "{n} results in {files} files",
+  "search.count_one_one": "1 result in 1 file",
+  "search.count_one": "{n} results in 1 file",
   "search.exclude": "Files to exclude",
   "search.filters": "Include and exclude",
   "search.in_folder": "In {folder}",

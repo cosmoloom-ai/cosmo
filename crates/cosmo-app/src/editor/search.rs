@@ -232,7 +232,12 @@ impl SearchPanel {
         } else if !self.query.is_empty() {
             let n = self.found.total.to_string();
             let f = self.found.files.len().to_string();
-            let mut s = tf("search.count", &[("n", &n), ("files", &f)]);
+            let key = match (self.found.total, self.found.files.len()) {
+                (1, 1) => "search.count_one_one",
+                (_, 1) => "search.count_one",
+                _ => "search.count",
+            };
+            let mut s = tf(key, &[("n", &n), ("files", &f)]);
             if self.found.truncated {
                 s.push_str(" \u{b7} ");
                 s.push_str(&t("search.truncated"));

@@ -143,6 +143,9 @@ pub struct LaunchOpts {
     pub crew: Option<String>,
     /// Run in this folder (a worktree from the sidebar) instead of choosing.
     pub cwd: Option<std::path::PathBuf>,
+    /// Stay on the current page once the session starts (Tabs opens it as
+    /// a tab of its own) instead of showing it on the Agents page.
+    pub stay: bool,
 }
 
 /// Something only the root view can do (it owns the overlays).

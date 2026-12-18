@@ -945,6 +945,8 @@
   "search.back": "Dosyalara dön",
   "search.case": "Büyük/küçük harf eşleştir",
   "search.count": "{files} dosyada {n} sonuç",
+  "search.count_one_one": "1 dosyada 1 sonuç",
+  "search.count_one": "1 dosyada {n} sonuç",
   "search.exclude": "Hariç tutulacak dosyalar",
   "search.filters": "Dahil et ve hariç tut",
   "search.in_folder": "{folder} içinde",
