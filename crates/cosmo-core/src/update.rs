@@ -478,6 +478,23 @@ pub enum Outcome {
     Held { offer: Offer, until: i64 },
 }
 
+/// Background checks: every hour after one that worked.
+pub const CHECK_EVERY: i64 = 60 * 60;
+/// The longest wait after checks that failed.
+pub const RETRY_MAX: i64 = 30 * 60;
+
+/// Seconds until the next background check after `fails` failed ones in a
+/// row. A failure is retried within a minute, then less and less often (2,
+/// 4, 8, 16, at most 30 minutes): the first check, a little after the app
+/// opens, often runs before the network is up (a computer that has just
+/// started or woken), and an update must not wait half an hour for it.
+pub fn next_check_in(fails: u32) -> i64 {
+    match fails {
+        0 => CHECK_EVERY,
+        n => (60i64 << (n - 1).min(6)).min(RETRY_MAX),
+    }
+}
+
 /// The newest release of the channel, if it is newer than `current` (and
 /// signed, when this build has an update key), with the delay applied
 /// (`now` in seconds since 1970).
@@ -2026,6 +2043,14 @@ mod tests {
         assert!(notes_on_startup(&cfg, "0.2.0").is_none());
         assert_eq!(load_notes(&cfg).unwrap().version, "0.2.0");
         let _ = std::fs::remove_dir_all(&cfg);
+    }
+
+    #[test]
+    fn a_failed_check_is_retried_soon_then_less_often() {
+        assert_eq!(next_check_in(0), 60 * 60);
+        let waits: Vec<i64> = (1..=8).map(next_check_in).collect();
+        assert_eq!(waits, [60, 120, 240, 480, 960, 1800, 1800, 1800]);
+        assert_eq!(next_check_in(u32::MAX), RETRY_MAX);
     }
 
     #[test]

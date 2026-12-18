@@ -1,7 +1,8 @@
 //! The app's own updates (`cosmo_core::update`): updater with
 //! Settings. A release build checks a little after it opens and
-//! every hour (Settings → General → Updates: Off / Check / Automatic, the
-//! channel and the update delay). In Automatic a newer version is
+//! every hour; a check that failed (no network yet) is retried within a
+//! minute, then less and less often (Settings → General → Updates: Off /
+//! Check / Automatic, the channel and the update delay). In Automatic a newer version is
 //! downloaded, checked and installed when Cosmo quits; in Check, Cosmo
 //! says so and downloads when asked. Once one is ready the status bar shows
 //! Pill, "Restart to update". After an update, its release notes
@@ -19,10 +20,6 @@ use cosmo_core::update::{self as up, Channel, Install, Outcome, UpdateMode};
 use gpui_kit::component::text::{TextView, TextViewState};
 use gpui_kit::*;
 use std::time::Duration;
-
-/// Clock: every hour; after a failure, again in half an hour.
-const EVERY: i64 = 60 * 60;
-const RETRY: i64 = 30 * 60;
 
 /// Held while the files beside the install change: the start's clean-up
 /// (on its own thread, since `<install>.old` is a whole previous version),
@@ -57,9 +54,10 @@ pub struct Updater {
     pub phase: Phase,
     pub offer: Option<up::Offer>,
     pub ready: Option<up::Ready>,
-    /// When the last check ended (seconds since 1970) and whether it failed.
+    /// When the last check ended (seconds since 1970) and how many in a
+    /// row have failed (`up::next_check_in`).
     pub checked: Option<i64>,
-    failed: bool,
+    fails: u32,
     install: Install,
     /// This program, as it was when the app started (on Windows an update
     /// renames the running file aside, so it is read before).
@@ -178,7 +176,7 @@ impl Updater {
             offer: None,
             ready,
             checked: None,
-            failed: false,
+            fails: 0,
             install,
             exe: here.exe,
             relaunch: false,
@@ -199,7 +197,7 @@ impl Updater {
         }
         let due = match self.checked {
             None => true,
-            Some(at) => now() - at >= if self.failed { RETRY } else { EVERY },
+            Some(at) => now() - at >= up::next_check_in(self.fails),
         };
         if due {
             self.check(false, cx);
@@ -232,7 +230,7 @@ impl Updater {
     fn checked(&mut self, res: Option<anyhow::Result<Outcome>>, manual: bool, before: Phase, cx: &mut Context<Self>) {
         self.checked = Some(now());
         let res = res.unwrap_or_else(|| Err(anyhow::anyhow!("update check stopped")));
-        self.failed = res.is_err();
+        self.fails = if res.is_err() { self.fails.saturating_add(1) } else { 0 };
         match res {
             Ok(Outcome::UpToDate) => {
                 self.offer = None;
