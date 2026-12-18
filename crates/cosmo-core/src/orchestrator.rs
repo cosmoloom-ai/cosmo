@@ -2345,7 +2345,7 @@ impl Orchestrator {
             {
                 let h = &mut self.runs[ix];
                 let last = match &term {
-                    Some(t) => t.lines().into_iter().rev().find(|l| !l.trim().is_empty()),
+                    Some(t) => status_line(&t.lines()),
                     None => h.log.lock().ok().and_then(|l| l.iter().rev().find(|l| !l.trim().is_empty()).cloned()),
                 };
                 if let Some(last) = last
@@ -3946,6 +3946,54 @@ fn path_with_cosmo_cli() -> Option<String> {
         parts.extend(std::env::split_paths(&path));
     }
     std::env::join_paths(parts).ok().map(|p| p.to_string_lossy().to_string())
+}
+
+/// What an agent's terminal says it is doing: its last line that is not the
+/// program's own frame (the prompt box, its rules, the footer with the
+/// permission mode and key hints), without the "esc to interrupt" hint.
+pub fn status_line(lines: &[String]) -> Option<String> {
+    const CHROME: &[&str] = &["shift+tab", "? for shortcuts", "accept edits on", "bypass permissions on", "plan mode on", "auto-accept edits", "ctrl+t to", "ctrl-t to", "⏎ send"];
+    let frame = |l: &str| {
+        let t = l.trim();
+        let lower = t.to_lowercase();
+        t.is_empty()
+            || crate::detect::places::is_rule(t)
+            || t.chars().all(|c| matches!(c, '─' | '━' | '═' | '-' | '╭' | '╮' | '╰' | '╯' | '│' | ' '))
+            || t.starts_with(['❯', '>', '›', '│', '╭', '╰', '┃'])
+            || t.starts_with("⏵⏵")
+            || t.starts_with("▸▸")
+            || t.starts_with('⏸')
+            || CHROME.iter().any(|c| lower.contains(c))
+    };
+    let line = lines.iter().rev().find(|l| !frame(l))?;
+    let mut t = line.trim().to_string();
+    for hint in [" · esc to interrupt", "· esc to interrupt", " • esc to interrupt", "• esc to interrupt", ", esc to interrupt", "esc to interrupt"] {
+        t = t.replace(hint, "");
+    }
+    let t = t.replace("()", "").trim().to_string();
+    (!t.is_empty()).then_some(t)
+}
+
+#[cfg(test)]
+mod status_line_tests {
+    use super::status_line;
+
+    fn lines(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn the_working_line_skips_the_agents_own_frame() {
+        let claude = lines(&["> say hi", "", "✻ Thinking… (12s · ↓ 300 tokens · esc to interrupt)", "", "────────", "❯ ", "────────", "  ⏵⏵ accept edits on (shift+tab to cycle) · esc to interrupt"]);
+        assert_eq!(status_line(&claude).as_deref(), Some("✻ Thinking… (12s · ↓ 300 tokens)"));
+        // Windows draws the footer's arrows another way.
+        let windows = lines(&["✻ Pondering…", "────", "> ", "────", "  ▸▸ accept edits on (shift+tab to cycle) · esc to interrupt · ← …"]);
+        assert_eq!(status_line(&windows).as_deref(), Some("✻ Pondering…"));
+        // A plain program's output is its last line.
+        assert_eq!(status_line(&lines(&["building", "compiling foo", ""])).as_deref(), Some("compiling foo"));
+        assert_eq!(status_line(&lines(&["────", "❯ "])), None);
+        assert_eq!(status_line(&lines(&["• Working (12s • esc to interrupt)", "", "› "])).as_deref(), Some("• Working (12s)"));
+    }
 }
 
 #[cfg(test)]
