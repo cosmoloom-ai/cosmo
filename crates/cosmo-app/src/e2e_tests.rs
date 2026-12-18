@@ -560,8 +560,9 @@ fn launcher_runs_in_new_worktree_and_on_current_branch() {
 }
 
 /// A held permission request shows as a chat card and an Inbox approval;
-/// "Stop all agents" (Settings, the command palette) asks first, stops
-/// every running agent and leaves Cosmo open.
+/// "Stop all agents" (the Agents page's running group, Settings, the
+/// command palette) asks first, stops every running agent and leaves Cosmo
+/// open.
 #[test]
 fn stop_all_agents_keeps_the_app_open() {
     let Some(_g) = setup() else { return };
@@ -573,7 +574,14 @@ fn stop_all_agents_keeps_the_app_open() {
     ui.new_task("Second long job", false);
     ui.wait("two running agents", 60, |ui| ui.runs().iter().filter(|r| r.state.is_live()).count() == 2);
     let win = ui.cx.windows()[0];
-    ui.cx.update(|w, cx| w.dispatch_action(Box::new(crate::StopAllAgents), cx));
+    // Agents › Sessions: the button sits on the running group's header.
+    ui.click("nav-agents");
+    ui.click("hub-t-sessions");
+    ui.wait("the Stop all agents button", 30, |ui| {
+        ui.frame();
+        ui.bounds("hub-stop-all").is_some()
+    });
+    ui.click("hub-stop-all");
     ui.cx.run_until_parked();
     ui.frame();
     assert!(ui.runs().iter().all(|r| r.state.is_live()), "nothing stops before the answer");

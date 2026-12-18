@@ -111,8 +111,6 @@ struct Props {
     tab: &'static str,
     fixed: bool,
     n_runs: usize,
-    /// Sessions running now (the header's Stop all shows with any).
-    n_live: usize,
     sessions: Sessions,
     broadcast: Broadcast,
     crews: Vec<CrewRow>,
@@ -432,12 +430,11 @@ impl Render for AgentsPlace {
                 }
             }
         }
-        let (n_runs, n_live) = (runs.len(), runs.iter().filter(|r| r.state.is_live()).count());
+        let n_runs = runs.len();
         let props = Props {
             tab: tab_key(tab),
             fixed: self.fixed.is_some(),
             n_runs,
-            n_live,
             broadcast: if sessions.live.is_empty() { Broadcast::default() } else { self.broadcast_props(cx) },
             sessions,
             crews: self.crew_rows(),
