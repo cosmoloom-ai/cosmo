@@ -1577,7 +1577,7 @@ dependencies = [
 
 [[package]]
 name = "cosmo-app"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "cosmo-cli"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "cosmo-core",
@@ -1614,7 +1614,7 @@ dependencies = [
 
 [[package]]
 name = "cosmo-core"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1649,7 +1649,7 @@ dependencies = [
 
 [[package]]
 name = "cosmo-update-sign"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "ed25519-dalek",
 ]
