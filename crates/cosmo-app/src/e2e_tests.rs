@@ -2390,8 +2390,13 @@ fn chat_working_row_follows_the_turn() {
     ui.click_text("composer");
     ui.type_text("nasilsin");
     ui.keys("enter");
-    ui.wait("the reply", 30, |ui| ui.chat(&run).iter().any(|i| matches!(i, ChatItem::AgentText { text } if text == "Fine, thanks")));
-    assert_eq!(ui.runs()[0].state, RunState::Working, "the turn has not ended yet");
+    // The reply (the transcript) and the turn's start (the hook, then the
+    // next state tick) come by different ways: on a busy machine the reply
+    // can show a moment before the state follows, so both are waited for.
+    ui.wait("the reply, inside the turn", 30, |ui| {
+        ui.chat(&run).iter().any(|i| matches!(i, ChatItem::AgentText { text } if text == "Fine, thanks"))
+            && ui.runs()[0].state == RunState::Working
+    });
     assert!(ui.bounds("chat-working").is_some(), "the turn runs: the working row shows");
     std::fs::remove_file(&hold).unwrap();
     ui.wait("the turn to end", 30, |ui| ui.runs()[0].state == RunState::Idle);
