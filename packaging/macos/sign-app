@@ -63,7 +63,18 @@ security list-keychains -d user -s "$keychain" "${user_keychains[@]}"
 identity=$(security find-identity -v -p codesigning "$keychain" | sed -n 's/^ *[0-9]*) \([0-9A-F]\{40\}\) "Developer ID Application:.*/\1/p' | head -1)
 [[ -n $identity ]] || { echo "sign-app: the .p12 holds no Developer ID Application identity" >&2; exit 1; }
 
-developer_id() { codesign --force --timestamp --keychain "$keychain" --sign "$identity" "$@"; }
+# The secure timestamp comes from Apple's server, which now and then gives
+# none ("A timestamp was expected but was not found"): try again a few times.
+developer_id() {
+  local try
+  for try in 1 2 3 4 5; do
+    codesign --force --timestamp --keychain "$keychain" --sign "$identity" "$@" && return 0
+    [[ $try == 5 ]] && break
+    echo "sign-app: codesign failed (try $try of 5); trying again in $((try * 15)) s" >&2
+    sleep $((try * 15))
+  done
+  return 1
+}
 if is_app; then
   developer_id --options runtime "$subject/Contents/MacOS/cosmo"
   developer_id --options runtime --entitlements "$entitlements" "$subject"
