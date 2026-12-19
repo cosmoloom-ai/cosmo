@@ -785,9 +785,14 @@ impl TerminalPlace {
         });
         let handle = view.read(cx).focus_handle(cx);
         let pane = id.to_string();
-        let focus_sub = cx.on_focus(&handle, window, move |this, _, cx| {
+        let focus_sub = cx.on_focus(&handle, window, move |this, window, cx| {
             this.note_focus(&pane);
-            this.select(pane.clone(), cx);
+            // Focus listeners run while the window draws, and a change made
+            // then neither asks for a frame nor wakes observers: the accent
+            // frame and the sidebar would wait for an unrelated frame
+            // (seconds with a steady cursor). Select once the draw is over.
+            let pane = pane.clone();
+            cx.defer_in(window, move |this, _, cx| this.select(pane, cx));
         });
         let pane = id.to_string();
         // Only what the place shows of the view (its image chips) redraws

@@ -451,7 +451,10 @@ impl TerminalView {
         register_native(cx);
         let focus = cx.focus_handle();
         let subs = vec![
-            cx.on_focus(&focus, window, |this, _, cx| {
+            // Focus listeners run while the window draws, when a notify asks
+            // for no frame: redraw once the draw is over, so the cursor
+            // shows the change at once.
+            cx.on_focus(&focus, window, |this, window, cx| {
                 this.blink_on = true;
                 this.report_focus(true);
                 this.has_focus = true;
@@ -460,12 +463,12 @@ impl TerminalView {
                     this.quiet_polls = 0;
                     this.poll = Self::poll_task(cx);
                 }
-                cx.notify();
+                cx.defer_in(window, |_, _, cx| cx.notify());
             }),
-            cx.on_blur(&focus, window, |this, _, cx| {
+            cx.on_blur(&focus, window, |this, window, cx| {
                 this.report_focus(false);
                 this.has_focus = false;
-                cx.notify();
+                cx.defer_in(window, |_, _, cx| cx.notify());
             }),
             // Uploaded inline images leave the GPU with the view.
             cx.on_release(|this, cx| {
