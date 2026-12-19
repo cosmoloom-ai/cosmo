@@ -488,6 +488,12 @@ pub fn page_key(k: &Keystroke) -> Option<u32> {
             let c = if m.shift { c.to_ascii_uppercase() } else { c };
             return Some(c as u32);
         }
+        // A page's own zoom keys (the Screens canvas zooms with them), as
+        // the page has them on the other systems.
+        if matches!(c, '=' | '+' | '-' | '0') {
+            let c = if c == '=' && m.shift { '+' } else { c };
+            return Some(c as u32);
+        }
     }
     None
 }
@@ -557,6 +563,11 @@ mod tests {
         assert_eq!(page_key(&ks("n", true, false)), None);
         assert_eq!(page_key(&ks("q", true, false)), None);
         assert_eq!(page_key(&ks("tab", true, false)), None);
+        // The page's zoom keys.
+        assert_eq!(page_key(&ks("=", true, false)), Some('=' as u32));
+        assert_eq!(page_key(&ks("=", true, true)), Some('+' as u32));
+        assert_eq!(page_key(&ks("-", true, false)), Some('-' as u32));
+        assert_eq!(page_key(&ks("0", true, false)), Some('0' as u32));
         // Plain letters are typed text, not keys.
         assert_eq!(page_key(&ks("a", false, false)), None);
     }
