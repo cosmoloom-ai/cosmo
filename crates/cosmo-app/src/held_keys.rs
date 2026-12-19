@@ -22,8 +22,8 @@ thread_local! {
 const HELD: Duration = Duration::from_millis(1600);
 
 pub fn init(cx: &mut App) {
-    cx.intercept_keystrokes(|ev, window, cx| {
-        if pressed(&ev.keystroke.key, Instant::now()) && runs_toggle(&ev.keystroke, window) {
+    cx.intercept_keystrokes(|ev, _, cx| {
+        if pressed(&ev.keystroke.key, Instant::now()) && runs_toggle(&ev.keystroke, &ev.context_stack, cx) {
             cx.stop_propagation();
         }
     })
@@ -47,10 +47,11 @@ pub fn release_all() {
     DOWN.with(|d| d.borrow_mut().clear());
 }
 
-/// Whether the binding `k` runs here now is a toggle.
-fn runs_toggle(k: &Keystroke, window: &Window) -> bool {
-    let first = window.possible_bindings_for_input(std::slice::from_ref(k)).into_iter().find(|b| b.keystrokes().len() == 1);
-    first.is_some_and(|b| is_toggle(b.action().name()))
+/// Whether the binding `k` runs where the keys are (`context`) is a toggle.
+fn runs_toggle(k: &Keystroke, context: &[KeyContext], cx: &App) -> bool {
+    let keymap = cx.key_bindings();
+    let (bindings, _) = keymap.borrow().bindings_for_input(std::slice::from_ref(k), context);
+    bindings.first().is_some_and(|b| is_toggle(b.action().name()))
 }
 
 fn is_toggle(action: &str) -> bool {

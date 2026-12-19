@@ -120,6 +120,24 @@ fn palette_filters_moves_and_runs() {
     assert!(ui.close());
 }
 
+/// A shortcut held down runs once: the system's repeats of Ctrl+K do not
+/// close the palette again, and a fresh press does.
+#[test]
+fn a_held_toggle_key_runs_once() {
+    let Some(_g) = setup() else { return };
+    let root = repo();
+    let tools = temp("cosmo-ui-tools");
+    let mut ui = Ui::open(config(&fake_agent(&tools), &temp("cosmo-ui-wt")), &root);
+    ui.hold("ctrl-k", 6);
+    ui.wait("the palette", 15, |ui| ui.bounds("palette").is_some());
+    ui.pump(300);
+    assert!(ui.bounds("palette").is_some(), "the repeats left the palette open");
+    ui.keys("ctrl-k");
+    ui.pump(300);
+    assert!(ui.bounds("palette").is_none(), "a new press closed it");
+    assert!(ui.close());
+}
+
 /// What is typed in the dialogs' fields reaches their controllers: a board
 /// status renamed with Enter, a crew saved under the name typed.
 #[test]

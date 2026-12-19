@@ -444,7 +444,14 @@ impl Ui {
 
     fn type_text(&mut self, text: &str) {
         self.frame();
-        self.cx.simulate_input(text);
+        // Each key is let go after it is pressed (`held_keys`): "oo" is
+        // two presses, not a held key.
+        let mut buf = [0u8; 4];
+        for c in text.chars() {
+            crate::held_keys::release_all();
+            self.cx.simulate_input(c.encode_utf8(&mut buf));
+        }
+        crate::held_keys::release_all();
         self.cx.run_until_parked();
     }
 
@@ -452,9 +459,23 @@ impl Ui {
         let keys = self.cx.update(|_, cx| platform_keys(keys, cx));
         // Each key is let go after it is pressed (`held_keys`).
         for stroke in keys.split_whitespace() {
-            self.cx.simulate_keystrokes(stroke);
             crate::held_keys::release_all();
+            self.cx.simulate_keystrokes(stroke);
         }
+        crate::held_keys::release_all();
+        self.cx.run_until_parked();
+    }
+
+    /// `key` held down: pressed `times` times with no release between (the
+    /// system's repeats), then let go.
+    fn hold(&mut self, key: &str, times: usize) {
+        let key = self.cx.update(|_, cx| platform_keys(key, cx));
+        crate::held_keys::release_all();
+        for _ in 0..times {
+            self.cx.simulate_keystrokes(&key);
+            self.pump(30);
+        }
+        crate::held_keys::release_all();
         self.cx.run_until_parked();
     }
 
