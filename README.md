@@ -100,7 +100,7 @@ Download the file for your platform from the
 | Platform | File |
 | --- | --- |
 | **Windows** x64 | `cosmo-windows-x64-setup.exe` — installs for the current user, no admin prompt |
-| **macOS** Apple Silicon | `cosmo-macos-arm64.dmg` — not notarized yet: on first launch, allow it in System Settings → Privacy & Security → Open Anyway |
+| **macOS** Apple Silicon | `cosmo-macos-arm64.dmg` — signed and notarized by Apple |
 | **Linux** x86-64 / ARM64 | `cosmo-linux-x86_64.AppImage` / `cosmo-linux-aarch64.AppImage` — `chmod +x` and run |
 | **Debian / Ubuntu** | `sudo apt install ./cosmo-desktop_<version>_amd64.deb` (or `_arm64.deb`) |
 
@@ -108,7 +108,8 @@ Every package includes the app and the `cosmo` CLI, and Cosmo keeps itself up to
 (Settings → General → Updates).
 
 > [!NOTE]
-> Releases are not code-signed yet. On **Windows**, SmartScreen asks once: *More info → Run anyway*.
+> The macOS app is signed and notarized. The Windows files are not code-signed yet: SmartScreen
+> asks once, *More info → Run anyway*.
 > See the [code signing policy](#code-signing-policy).
 
 Linux needs an X11 or Wayland session and a Vulkan driver.
@@ -253,6 +254,8 @@ Features and bigger changes start with an issue. Report security problems privat
 [SECURITY.md](SECURITY.md) explains.
 
 ## Code signing policy
+
+macOS releases are signed with a Developer ID certificate and notarized by Apple.
 
 Windows releases are to be signed with a certificate issued to SignPath Foundation: free code
 signing provided by [SignPath.io](https://about.signpath.io), certificate by
