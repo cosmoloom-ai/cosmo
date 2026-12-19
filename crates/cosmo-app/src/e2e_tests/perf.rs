@@ -673,7 +673,8 @@ fn perf_overlay_cycles() {
     let only = std::env::var("COSMO_PERF_ONLY").unwrap_or_default();
     let overlays: Vec<(&str, Toggle)> = vec![
         ("palette", Toggle::Keys("ctrl-k", "escape")),
-        ("jump", Toggle::Keys("ctrl-shift-j", "escape")),
+        // macOS binds it without Shift (⌘J).
+        ("jump", Toggle::Keys(if cfg!(target_os = "macos") { "cmd-j" } else { "ctrl-shift-j" }, "escape")),
         ("launcher", Toggle::Keys("ctrl-n", "escape")),
         ("session", Toggle::Keys("ctrl-shift-t", "escape")),
         ("worktree", Toggle::Keys("ctrl-shift-n", "escape")),
