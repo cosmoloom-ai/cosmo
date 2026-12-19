@@ -2282,9 +2282,10 @@ fn finished_out_of_sight_is_unseen_until_opened() {
 /// A fake agent that starts like Claude (SessionStart names its
 /// transcript) and then, for every typed line, has a turn the way Claude
 /// reports one: UserPromptSubmit, its reply in the transcript, and its Stop
-/// hook a few seconds later, printing as it works meanwhile (a screen quiet
-/// for 5 s in a turn reads as idle, and a slow machine took that long to
-/// show the reply). It never runs `cosmo done`.
+/// hook 8 s later, or once the test lets go of `.cosmo/runs/<id>.hold` (at
+/// most 30 s), printing as it works meanwhile (a screen quiet for 5 s in a
+/// turn reads as idle; a slow machine takes seconds to show the reply). It
+/// never runs `cosmo done`.
 fn turn_agent(dir: &Path) -> PathBuf {
     if cfg!(windows) {
         let script = dir.join("fake-turns.cmd");
@@ -2309,7 +2310,7 @@ echo !LINE!>> \"!ME!.typed.txt\"\r\n\
 echo {\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"x\"}> \"!ME!.turn.json\"\r\n\
 cosmo hook claude < \"!ME!.turn.json\" >nul\r\n\
 echo {\"type\":\"assistant\",\"uuid\":\"reply-!N!\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Fine, thanks\"}]}}>> \"!TX!\"\r\n\
-for /L %%i in (1,1,8) do (ping -n 2 127.0.0.1 >nul & echo working %%i)\r\n\
+for /L %%i in (1,1,30) do (if %%i LEQ 8 (ping -n 2 127.0.0.1 >nul & echo working %%i) else (if exist \"!ME!.hold\" (ping -n 2 127.0.0.1 >nul & echo working %%i)))\r\n\
 echo {\"hook_event_name\":\"Stop\"}> \"!ME!.stop.json\"\r\n\
 cosmo hook claude < \"!ME!.stop.json\" >nul\r\n\
 echo replied\r\n\
@@ -2336,7 +2337,7 @@ while IFS= read -r LINE; do\n\
   echo '{\"hook_event_name\":\"UserPromptSubmit\",\"prompt\":\"x\"}' > \"$ME.turn.json\"\n\
   cosmo hook claude < \"$ME.turn.json\" > /dev/null\n\
   printf '{\"type\":\"assistant\",\"uuid\":\"reply-%s\",\"message\":{\"role\":\"assistant\",\"content\":[{\"type\":\"text\",\"text\":\"Fine, thanks\"}]}}\\n' \"$N\" >> \"$TX\"\n\
-  i=0; while [ $i -lt 8 ]; do sleep 1; i=$((i+1)); echo working $i; done\n\
+  i=0; while [ $i -lt 30 ] && { [ $i -lt 8 ] || [ -e \"$ME.hold\" ]; }; do sleep 1; i=$((i+1)); echo working $i; done\n\
   echo '{\"hook_event_name\":\"Stop\"}' > \"$ME.stop.json\"\n\
   cosmo hook claude < \"$ME.stop.json\" > /dev/null\n\
   echo replied\n\
@@ -2381,6 +2382,10 @@ fn chat_working_row_follows_the_turn() {
         assert!(Instant::now() < deadline, "the session never came up: {:?}\n{}", r.state, ui.log(&r.id));
     }
     let run = ui.runs()[0].id.clone();
+    // The turn lasts until the test has looked (a slow machine shows the
+    // reply late).
+    let hold = root.join(format!(".cosmo/runs/{run}.hold"));
+    std::fs::write(&hold, "").unwrap();
 
     ui.click_text("composer");
     ui.type_text("nasilsin");
@@ -2388,6 +2393,7 @@ fn chat_working_row_follows_the_turn() {
     ui.wait("the reply", 30, |ui| ui.chat(&run).iter().any(|i| matches!(i, ChatItem::AgentText { text } if text == "Fine, thanks")));
     assert_eq!(ui.runs()[0].state, RunState::Working, "the turn has not ended yet");
     assert!(ui.bounds("chat-working").is_some(), "the turn runs: the working row shows");
+    std::fs::remove_file(&hold).unwrap();
     ui.wait("the turn to end", 30, |ui| ui.runs()[0].state == RunState::Idle);
     ui.pump(500);
     assert!(ui.bounds("chat-working").is_none(), "the turn ended: no working row");
