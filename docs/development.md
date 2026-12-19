@@ -193,11 +193,13 @@ and added to the published release with `bash packaging/release-add <tag>` (from
 `--dry-run` shows the result first): it uploads them and brings `latest.json`
 (`release-manifest.py --merge`) and `SHA256SUMS` up to date, so the updater offers them too.
 
-**Signing** is off for now: the Windows files ship unsigned, `Cosmo.app` is signed ad hoc (Apple
-Silicon needs that much to run it) and the DMG is not notarized. `packaging/package` signs whatever
-it finds secrets for in its environment, so to turn it on, uncomment the secrets in
-`.github/workflows/release.yml` ("Build and pack") and add them (repository Settings → Secrets and
-variables → Actions):
+**Signing.** `packaging/package` signs whatever it finds secrets for in its environment, and
+`release.yml` passes them only to a tag's build and to a build run by hand ("Build and pack"). On
+macOS it is on: `Cosmo.app` carries a Developer ID signature and the DMG is notarized and stapled,
+so Gatekeeper opens it without a warning. On Windows it is off for now: the files ship unsigned
+(uncomment the Windows secrets in `release.yml` once there is a certificate). A local build without
+the secrets signs `Cosmo.app` ad hoc (Apple Silicon needs that much to run it). The secrets
+(repository Settings → Secrets and variables → Actions):
 
 | Secret | Use |
 | --- | --- |
