@@ -2,7 +2,7 @@
 resolver = "3"
 members = ["crates/ghostty-sys", "crates/cosmo-core", "crates/cosmo-cli", "crates/cosmo-app", "packaging/update-sign"]
 # Third-party crates kept here with changes (see each one's README.md); not ours to lint.
-exclude = ["vendor/gpui-pre-windows"]
+exclude = ["vendor/gpui-pre-windows", "vendor/gpui-pre-linux"]
 
 [workspace.package]
 version = "0.1.10"
@@ -54,7 +54,9 @@ debug = false
 inherits = "dev"
 debug = true
 
-# GPUI's Windows platform, with frames on demand: an idle window no longer
-# wakes the app on every vsync (see vendor/gpui-pre-windows/README.md).
+# GPUI's Windows and Linux platforms, with frames on demand: an idle window no
+# longer wakes the app on every vsync (Windows) or refresh tick (X11). See each
+# crate's README.md.
 [patch.crates-io]
 gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
+gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
