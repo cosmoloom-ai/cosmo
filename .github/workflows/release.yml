@@ -15,7 +15,7 @@
 #
 # Signing (packaging/package signs whatever it has secrets for; see "Build
 # and pack" below and docs/development.md). Only a tag's build and a build
-# run by hand get the secrets (SIGN), never a pull request's or the weekly
+# run by hand get the secrets (USE_SIGNING_KEYS), never a pull request's or the weekly
 # build:
 #   macOS    on: Cosmo.app gets its Developer ID signature and the DMG is
 #            notarized and stapled (APPLE_CERTIFICATE_P12, base64 Developer ID
@@ -58,7 +58,9 @@ env:
   IS_TAG: ${{ github.ref_type == 'tag' }}
   # Builds that may use the signing secrets: a release, or a build run by
   # hand (only people who can push can start one) to check the signing.
-  SIGN: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
+  # Not named SIGN: linuxdeploy's AppImage plugin GPG-signs the AppImage
+  # whenever a SIGN variable is set, whatever its value.
+  USE_SIGNING_KEYS: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
 
 defaults:
   run:
@@ -186,16 +188,16 @@ jobs:
       - name: Build and pack
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
-          # Signing secrets for SIGN builds only (see the top of this file):
+          # Signing secrets for USE_SIGNING_KEYS builds only (see the top of this file):
           # a pull request's build must never get a signing key.
-          APPLE_CERTIFICATE_P12: ${{ env.SIGN == 'true' && secrets.APPLE_CERTIFICATE_P12 || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ env.SIGN == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          APPLE_API_KEY: ${{ env.SIGN == 'true' && secrets.APPLE_API_KEY || '' }}
-          APPLE_API_KEY_ID: ${{ env.SIGN == 'true' && secrets.APPLE_API_KEY_ID || '' }}
-          APPLE_API_ISSUER: ${{ env.SIGN == 'true' && secrets.APPLE_API_ISSUER || '' }}
+          APPLE_CERTIFICATE_P12: ${{ env.USE_SIGNING_KEYS == 'true' && secrets.APPLE_CERTIFICATE_P12 || '' }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ env.USE_SIGNING_KEYS == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          APPLE_API_KEY: ${{ env.USE_SIGNING_KEYS == 'true' && secrets.APPLE_API_KEY || '' }}
+          APPLE_API_KEY_ID: ${{ env.USE_SIGNING_KEYS == 'true' && secrets.APPLE_API_KEY_ID || '' }}
+          APPLE_API_ISSUER: ${{ env.USE_SIGNING_KEYS == 'true' && secrets.APPLE_API_ISSUER || '' }}
           # Windows: off until its certificate is set up.
-          # WINDOWS_CERTIFICATE: ${{ env.SIGN == 'true' && secrets.WINDOWS_CERTIFICATE || '' }}
-          # WINDOWS_CERTIFICATE_PASSWORD: ${{ env.SIGN == 'true' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
+          # WINDOWS_CERTIFICATE: ${{ env.USE_SIGNING_KEYS == 'true' && secrets.WINDOWS_CERTIFICATE || '' }}
+          # WINDOWS_CERTIFICATE_PASSWORD: ${{ env.USE_SIGNING_KEYS == 'true' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
         run: bash packaging/package "${{ matrix.triple }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
