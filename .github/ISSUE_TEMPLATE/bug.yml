@@ -1,0 +1,68 @@
+name: Bug report
+description: Something in Cosmo doesn't work as it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search [open and closed issues](https://github.com/cosmoloom-ai/cosmo/issues?q=is%3Aissue) first.
+        Security problems go to [SECURITY.md](https://github.com/cosmoloom-ai/cosmo/blob/main/SECURITY.md), not here.
+        Keep it short and factual: what you saw, not a guess at the cause.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The shortest steps that make it happen again.
+      placeholder: |
+        1. Open a folder
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Cosmo version
+      description: Settings → General → Updates.
+      placeholder: "0.1.9"
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - macOS
+        - Windows
+        - Linux (X11)
+        - Linux (Wayland)
+        - Linux (not sure which)
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent
+      description: If an agent is involved, which one and its version.
+      placeholder: "Claude Code 3.1.0"
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or crash report
+      description: The smallest useful excerpt. Remove tokens, paths and other personal data.
+      render: text
+  - type: checkboxes
+    id: confirm
+    attributes:
+      label: Before you submit
+      options:
+        - label: I ran into this myself and can reproduce it.
+          required: true
+        - label: I searched existing issues, open and closed.
+          required: true

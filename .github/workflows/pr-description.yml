@@ -1,0 +1,33 @@
+# A pull request's description fills in the template
+# (.github/pull_request_template.md, CONTRIBUTING.md): every section has
+# text, and the systems it was tested on are ticked. Drafts and Dependabot
+# are skipped; the check runs again whenever the description is edited.
+name: pr-description
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-description-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  sections:
+    name: Description filled in
+    if: github.event.pull_request.draft == false && github.event.pull_request.user.login != 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts/pr-description.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check the sections
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 .github/scripts/pr-description.py

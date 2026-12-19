@@ -246,6 +246,12 @@ cargo build --release
 
 See [docs/development.md](docs/development.md) for platform notes, tests and packaging.
 
+## Contributing
+
+Bug reports, ideas and pull requests are welcome: read [CONTRIBUTING.md](CONTRIBUTING.md) first.
+Features and bigger changes start with an issue. Report security problems privately, as
+[SECURITY.md](SECURITY.md) explains.
+
 ## Code signing policy
 
 Windows releases are to be signed with a certificate issued to SignPath Foundation: free code

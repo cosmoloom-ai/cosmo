@@ -1,0 +1,11 @@
+# Actions are pinned to commits; this keeps the pins current, once a month,
+# in one pull request. Rust crates are updated by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]
