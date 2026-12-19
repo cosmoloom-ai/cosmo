@@ -30,7 +30,7 @@
 # and every Monday on main, so a release day never finds the packaging or a
 # runner image broken.
 name: release
-run-name: ${{ github.ref_type == 'tag' && format('release {0}', github.ref_name) || github.event_name == 'pull_request' && format('build PR #{0}', github.event.pull_request.number) || format('build {0}', github.ref_name) }}
+run-name: "${{ github.ref_type == 'tag' && format('release {0}', github.ref_name) || github.event_name == 'pull_request' && format('build PR #{0}', github.event.pull_request.number) || format('build {0}', github.ref_name) }}"
 
 on:
   push:
