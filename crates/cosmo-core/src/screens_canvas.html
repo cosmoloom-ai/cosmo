@@ -484,8 +484,16 @@ stage.addEventListener("pointerdown", (e) => {
   e.preventDefault();
   // The press is kept from moving the keys (it pans): take them from a
   // screen's field here, so the canvas's own keys (zoom) work again.
+  // WebKit keeps the caret in a frame's field when only the frame lets go.
   const had = document.activeElement;
-  if (had && had !== document.body && had.blur) had.blur();
+  if (had && had !== document.body) {
+    try {
+      const inner = had.contentDocument && had.contentDocument.activeElement;
+      if (inner && inner.blur) inner.blur();
+    } catch (_) { /* another origin's frame */ }
+    if (had.blur) had.blur();
+    window.focus();
+  }
   const start = { x: e.clientX, y: e.clientY, vx: view.x, vy: view.y };
   stage.classList.add("panning", "busy");
   const move = (ev) => { auto = false; view.x = start.vx + ev.clientX - start.x; view.y = start.vy + ev.clientY - start.y; apply(); };
