@@ -135,6 +135,19 @@ fn a_held_toggle_key_runs_once() {
     ui.keys("ctrl-k");
     ui.pump(300);
     assert!(ui.bounds("palette").is_none(), "a new press closed it");
+    // Two quick presses whose release never came (⌘K on macOS) are two
+    // presses: open, then closed.
+    ui.press_twice_unreleased("ctrl-k");
+    ui.pump(300);
+    assert!(ui.bounds("palette").is_none(), "the second press closed it again");
+    ui.keys("ctrl-k");
+    ui.wait("the palette once more", 15, |ui| ui.bounds("palette").is_some());
+    // A key let go while the palette has the keys is heard (the palette is
+    // drawn outside the app's root).
+    ui.cx.simulate_keystrokes("a");
+    assert!(crate::held_keys::is_down("a"));
+    ui.cx.simulate_event(gpui_kit::KeyUpEvent { keystroke: gpui_kit::Keystroke::parse("a").unwrap() });
+    assert!(!crate::held_keys::is_down("a"), "the release was heard");
     assert!(ui.close());
 }
 

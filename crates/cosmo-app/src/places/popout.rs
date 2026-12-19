@@ -48,7 +48,6 @@ impl Render for Popout {
         div()
             .id("popout")
             .debug_selector(|| "popout".into())
-            .capture_key_up(|ev: &KeyUpEvent, _, _| crate::held_keys::released(&ev.keystroke.key))
             .size_full()
             .flex()
             .bg(p.sheet)

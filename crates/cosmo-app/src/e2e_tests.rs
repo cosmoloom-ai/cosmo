@@ -466,15 +466,31 @@ impl Ui {
         self.cx.run_until_parked();
     }
 
-    /// `key` held down: pressed `times` times with no release between (the
-    /// system's repeats), then let go.
-    fn hold(&mut self, key: &str, times: usize) {
+    /// `key` held down: pressed, then repeated `repeats` times as the
+    /// system repeats a held key (no release between, each marked held),
+    /// then let go.
+    fn hold(&mut self, key: &str, repeats: usize) {
+        let key = self.cx.update(|_, cx| platform_keys(key, cx));
+        let os = self.cx.update(|_, cx| cx.platform_info().os);
+        let keystroke = gpui_kit::Keystroke::parse_with_os(&key, os).unwrap();
+        crate::held_keys::release_all();
+        self.cx.simulate_keystrokes(&key);
+        for _ in 0..repeats {
+            self.pump(30);
+            self.cx.simulate_event(gpui_kit::KeyDownEvent { keystroke: keystroke.clone(), is_held: true, prefer_character_input: false });
+        }
+        crate::held_keys::release_all();
+        self.cx.run_until_parked();
+    }
+
+    /// `key` pressed twice with no release heard between, each press new
+    /// (macOS sends no release for a key pressed with ⌘).
+    fn press_twice_unreleased(&mut self, key: &str) {
         let key = self.cx.update(|_, cx| platform_keys(key, cx));
         crate::held_keys::release_all();
-        for _ in 0..times {
-            self.cx.simulate_keystrokes(&key);
-            self.pump(30);
-        }
+        self.cx.simulate_keystrokes(&key);
+        self.pump(100);
+        self.cx.simulate_keystrokes(&key);
         crate::held_keys::release_all();
         self.cx.run_until_parked();
     }
