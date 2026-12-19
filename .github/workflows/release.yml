@@ -1,6 +1,9 @@
-# A release: push a tag `v<version>` matching Cargo.toml.
+# A release: push a tag `v<version>` matching Cargo.toml (docs/cicd.md).
 #
-# Each target builds and packs on its own runner with packaging/package
+# First the gate: the tag's version is Cargo.toml's, the tag is on main and
+# the code in it passed ci.yml (waiting for a run still going), so nothing
+# untested is ever published and no runner builds for a tag that would
+# fail. Then each target builds and packs on its own runner with packaging/package
 # (installer formats through cargo-packager): NSIS on Windows, a DMG on macOS (Apple Silicon), AppImage
 # and .deb on Linux, plus the bare app as cosmo-<target>.tar.gz for in-app
 # updates and the debug symbols. Then one job publishes everything to a
@@ -13,29 +16,41 @@
 # Signing is off for now: the Windows installer is unsigned and Cosmo.app is
 # signed ad hoc (enough for Apple Silicon to run it), not notarized. To turn
 # it on later, uncomment the secrets in "Build and pack" below (packaging/package
-# signs whatever it has secrets for), then add them (docs/development.md, Releases):
+# signs whatever it has secrets for; only tag builds get them, never a pull
+# request's or the weekly build), then add them to the `release` environment
+# (docs/cicd.md, Secrets):
 #   Windows  WINDOWS_CERTIFICATE (base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD
 #   macOS    APPLE_CERTIFICATE_P12 (base64 Developer ID Application .p12),
 #            APPLE_CERTIFICATE_PASSWORD; notarization with APPLE_API_KEY,
 #            APPLE_API_KEY_ID, APPLE_API_ISSUER or APPLE_ID, APPLE_PASSWORD,
 #            APPLE_TEAM_ID
 #
-# workflow_dispatch builds and packs without publishing (to try a change).
+# Without a tag it builds and packs every target but publishes nothing: run
+# by hand (workflow_dispatch), on a pull request that changes the packaging,
+# and every Monday on main, so a release day never finds the packaging or a
+# runner image broken.
 name: release
-run-name: ${{ github.ref_type == 'tag' && format('release {0}', github.ref_name) || format('build {0}', github.ref_name) }}
+run-name: ${{ github.ref_type == 'tag' && format('release {0}', github.ref_name) || github.event_name == 'pull_request' && format('build PR #{0}', github.event.pull_request.number) || format('build {0}', github.ref_name) }}
 
 on:
   push:
     tags: ["v*"]
+  pull_request:
+    paths:
+      - "packaging/**"
+      - ".github/workflows/release.yml"
+  schedule:
+    - cron: "17 3 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Never cancel: a cancelled tag run leaves no release.
+# A newer push to a pull request cancels its older build. Anything else is
+# never cancelled: a cancelled tag run leaves no release.
 concurrency:
-  group: release-${{ github.ref }}
-  cancel-in-progress: false
+  group: release-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   RUST_TOOLCHAIN: 1.100.1
@@ -48,7 +63,83 @@ defaults:
     shell: bash
 
 jobs:
+  # Only for a tag. A failed gate publishes nothing and builds nothing;
+  # after fixing what it names, "Re-run all jobs" runs it again.
+  gate:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    # Waits for a ci.yml run still going on the tag's commit.
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      checks: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The history down to the commit ci.yml last checked, and main.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Version matches the tag
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          want="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+          [ "$want" = "$TAG" ] || { echo "::error::tag $TAG but Cargo.toml says $want"; exit 1; }
+      - name: The tag is on main
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            || { echo "::error::$TAG is not on main: push main first, then the tag"; exit 1; }
+      # The newest commit up to the tag that ci.yml checked (its `ci` job,
+      # not skipped) must have passed, and after it nothing ci.yml checks
+      # may have changed but `version = "…"` lines: the "Sürüm x.y.z"
+      # commit, which ci.yml skips when pushed alone. Commits ci.yml never
+      # ran on (docs only, or not the last of their push) are passed over.
+      - name: The code passed ci.yml
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          checked=(crates Cargo.toml Cargo.lock vendor cosmo-plugins .gitmodules about.toml packaging/about.hbs .github/workflows/ci.yml)
+          verdict() {
+            gh api "repos/$REPO/commits/$1/check-runs?check_name=ci&per_page=100" \
+              --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last
+                    | if . == null then "none" elif .status != "completed" then "running" else .conclusion end'
+          }
+          sha=$GITHUB_SHA
+          base=
+          for _ in $(seq 200); do
+            state=$(verdict "$sha")
+            waited=0
+            while [ "$state" = running ] && [ $waited -lt 80 ]; do
+              echo "ci.yml is still running on ${sha:0:9}; waiting"
+              sleep 60
+              waited=$((waited + 1))
+              state=$(verdict "$sha")
+            done
+            case $state in
+              success) base=$sha; break ;;
+              none | skipped) sha=$(git rev-parse --verify --quiet "$sha^1") || break ;;
+              *)
+                echo "::error::ci.yml on ${sha:0:9} ($(git log -1 --format=%s "$sha")): $state. Fix it, or run ci.yml on main again, then re-run this release."
+                exit 1 ;;
+            esac
+          done
+          [ -n "$base" ] || { echo "::error::no commit up to the tag passed ci.yml: run ci.yml on main (Actions tab), then re-run this release"; exit 1; }
+          echo "ci.yml passed on ${base:0:9}: $(git log -1 --format=%s "$base")"
+          other=$(git diff --unified=0 "$base" "$GITHUB_SHA" -- "${checked[@]}" \
+            | grep -E '^[+-]' | grep -vE '^(\+\+\+|---) ' | grep -vE '^[+-]version = "[^"]*"$' || true)
+          if [ -n "$other" ]; then
+            echo "::error::code changed after ${base:0:9}, the last commit ci.yml passed; push it to main and let ci.yml pass first"
+            git diff --stat "$base" "$GITHUB_SHA" -- "${checked[@]}"
+            exit 1
+          fi
+
   build:
+    needs: gate
+    # After the gate for a tag; without a tag there is no gate (skipped).
+    if: ${{ !cancelled() && (needs.gate.result == 'success' || needs.gate.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -86,13 +177,6 @@ jobs:
             pkg-config libxcb1-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev \
             libwayland-dev libvulkan-dev libfontconfig-dev libfreetype-dev libdbus-1-dev \
             binutils file
-      - name: Version matches the tag
-        if: env.IS_TAG == 'true'
-        env:
-          TAG: ${{ github.ref_name }}
-        run: |
-          want="v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
-          [ "$want" = "$TAG" ] || { echo "tag $TAG but Cargo.toml says $want"; exit 1; }
       - name: Install cargo-packager and cargo-about
         run: |
           cargo install --locked cargo-packager@0.11.8
@@ -100,17 +184,18 @@ jobs:
       - name: Build and pack
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
-          # Signing is off for now (see the top of this file).
-          # WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          # WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
-          # APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-          # APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          # APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
-          # APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
-          # APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
-          # APPLE_ID: ${{ secrets.APPLE_ID }}
-          # APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          # APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          # Signing is off for now (see the top of this file). Tag builds
+          # only: a pull request's build must never get a signing key.
+          # WINDOWS_CERTIFICATE: ${{ env.IS_TAG == 'true' && secrets.WINDOWS_CERTIFICATE || '' }}
+          # WINDOWS_CERTIFICATE_PASSWORD: ${{ env.IS_TAG == 'true' && secrets.WINDOWS_CERTIFICATE_PASSWORD || '' }}
+          # APPLE_CERTIFICATE_P12: ${{ env.IS_TAG == 'true' && secrets.APPLE_CERTIFICATE_P12 || '' }}
+          # APPLE_CERTIFICATE_PASSWORD: ${{ env.IS_TAG == 'true' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
+          # APPLE_API_KEY: ${{ env.IS_TAG == 'true' && secrets.APPLE_API_KEY || '' }}
+          # APPLE_API_KEY_ID: ${{ env.IS_TAG == 'true' && secrets.APPLE_API_KEY_ID || '' }}
+          # APPLE_API_ISSUER: ${{ env.IS_TAG == 'true' && secrets.APPLE_API_ISSUER || '' }}
+          # APPLE_ID: ${{ env.IS_TAG == 'true' && secrets.APPLE_ID || '' }}
+          # APPLE_PASSWORD: ${{ env.IS_TAG == 'true' && secrets.APPLE_PASSWORD || '' }}
+          # APPLE_TEAM_ID: ${{ env.IS_TAG == 'true' && secrets.APPLE_TEAM_ID || '' }}
         run: bash packaging/package "${{ matrix.triple }}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -124,6 +209,11 @@ jobs:
     if: github.event_name == 'push' && github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Its secrets (COSMO_UPDATE_SIGNING_KEY) and, when set in the
+    # repository's settings, required reviewers who approve the release.
+    environment:
+      name: release
+      url: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}
     permissions:
       contents: write
     steps:

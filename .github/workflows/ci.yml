@@ -30,10 +30,12 @@ on:
 permissions:
   contents: read
 
-# A newer push cancels older runs of the same branch or pull request.
+# A newer push to a pull request cancels its older run. Every push to main
+# runs to the end (a group of its own): release.yml publishes a tag only
+# once the code in it passed here, so each main commit needs a verdict.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   RUST_TOOLCHAIN: 1.100.1
