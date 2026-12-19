@@ -109,6 +109,7 @@ Every package includes the app and the `cosmo` CLI, and Cosmo keeps itself up to
 
 > [!NOTE]
 > Releases are not code-signed yet. On **Windows**, SmartScreen asks once: *More info → Run anyway*.
+> See the [code signing policy](#code-signing-policy).
 
 Linux needs an X11 or Wayland session and a Vulkan driver.
 
@@ -244,6 +245,29 @@ cargo build --release
 ```
 
 See [docs/development.md](docs/development.md) for platform notes, tests and packaging.
+
+## Code signing policy
+
+Windows releases are to be signed with a certificate issued to SignPath Foundation: free code
+signing provided by [SignPath.io](https://about.signpath.io), certificate by
+[SignPath Foundation](https://signpath.org). We have applied; until then the Windows files ship
+unsigned. Every signed file is built by GitHub Actions from this repository, and each release is
+approved by hand before it is signed.
+
+- Committers and reviewers: [members of cosmoloom-ai](https://github.com/orgs/cosmoloom-ai/people)
+- Approvers: [owners of cosmoloom-ai](https://github.com/orgs/cosmoloom-ai/people?query=role%3Aowner)
+
+## Privacy
+
+Cosmo collects no telemetry or analytics. It connects to other systems only:
+
+- to GitHub, to check for and download its own updates (turn this off in
+  Settings → General → Updates);
+- to services you set up yourself: AI providers with your API keys, issue trackers and code hosts
+  with your tokens, and web pages you open in it.
+
+Crash reports stay on your computer until you choose to share them. The coding agents you run in
+Cosmo are separate programs: they talk to their own services, under their own privacy policies.
 
 ## License
 
