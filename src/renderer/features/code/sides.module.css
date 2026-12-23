@@ -1,0 +1,7 @@
+.sides { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0 }
+.sides[data-two] { flex-direction: row }
+.side { flex: 1 1 0; display: flex; flex-direction: column; min-width: 0; min-height: 0 }
+/* The line has the left one's part at its left, whatever is in the files. */
+.sides[data-two] > .side:first-child { flex: var(--share) 1 0 }
+.sides[data-two] > .side:last-child { flex: calc(1 - var(--share)) 1 0 }
+.switch { flex: none; align-self: flex-start; max-width: calc(100% - 24px); margin: 6px 12px 0 }

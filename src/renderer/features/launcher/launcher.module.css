@@ -1,0 +1,63 @@
+/* The suggestions reach over its lower edge. */
+.dialog { border-radius: 18px; overflow: visible }
+.window { display: flex; flex-direction: column; min-height: 0 }
+.brief { position: relative; flex: 0 1 auto; display: flex; flex-direction: column; min-height: 104px; padding: 22px 24px 0 }
+.text { flex: 0 1 auto; width: 100%; min-height: 82px; max-height: 42vh; padding: 0; border: 0; outline: 0; background: none; font: 400 var(--large) / 25px var(--ui); color: var(--fg); resize: none; field-sizing: content }
+.text:focus-visible { box-shadow: none }
+.text::placeholder { color: var(--fg3) }
+/* The suggestions hang under the brief: over it there is no room. */
+.brief > [data-suggest] { inset: calc(100% - 8px) 16px auto; max-height: 256px }
+
+.tools { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 16px 14px }
+.option { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 8px; font-size: var(--small); color: var(--fg2); white-space: nowrap }
+.option > svg { flex: none; color: var(--fg3) }
+.option > svg:last-child:not(:first-child) { color: var(--fg4) }
+.option:hover:enabled, .option[aria-expanded='true'] { background: var(--hover) }
+.option[aria-pressed='true'] { background: var(--active); color: var(--fg) }
+.option[aria-pressed='true'] > svg { color: var(--fg) }
+.still { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; font-size: var(--small); color: var(--fg3) }
+.source { max-width: 360px }
+.source > svg { flex: none }
+
+.who { flex: none; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 0 20px }
+.card { position: relative; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 8px 0 12px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line-strong); transition: background var(--quick) }
+.card:hover { background: var(--hover) }
+.card[data-on] { background: var(--active); box-shadow: inset 0 0 0 1.5px var(--fg2) }
+.pick { position: absolute; inset: 0; border-radius: inherit }
+.card > :nth-child(2) { flex: none; pointer-events: none }
+.cardText { flex: 1; display: flex; flex-direction: column; align-items: flex-start; pointer-events: none }
+.cardText > * { max-width: 100% }
+.cardText b { font-weight: 500 }
+.cardText small { font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.model { position: relative; display: flex; align-items: center; gap: 3px; height: 18px; margin-left: -4px; padding: 0 3px 0 4px; border-radius: 5px; font-size: var(--small); color: var(--fg2); pointer-events: auto }
+.model > svg { flex: none; color: var(--fg4) }
+.model:hover, .model[aria-expanded='true'] { background: var(--line-strong) }
+.mark { flex: none; position: relative; display: flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; color: var(--fg) }
+span.mark { pointer-events: none }
+button.mark:hover { background: var(--line-strong) }
+/* Over the end of the text: until it is wanted, that has the room. */
+.mark[data-add] { position: absolute; right: 8px; background: var(--raised); color: var(--fg3); opacity: 0 }
+.card:hover .mark[data-add], .card:focus-within .mark[data-add] { opacity: 1 }
+.more { display: flex; align-items: center; justify-content: center; gap: 8px; height: 56px; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); color: var(--fg2) }
+.more:hover, .more[aria-expanded='true'] { background: var(--hover) }
+.none { padding: 0 20px }
+
+.note { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 16px; padding: 0 24px; line-height: 18px; color: var(--fg3) }
+.note:not(:empty) { padding-block: 12px 14px }
+.foot { flex: none; display: flex; align-items: center; gap: 2px; padding: 12px 16px; border-top: 1px solid var(--line) }
+.foot > :global(.grow) { min-width: 8px }
+.foot > button:last-child { flex: none; margin-left: 6px; min-width: 96px; justify-content: center }
+.foot kbd { background: none; box-shadow: none; padding: 0; color: inherit; opacity: 0.55 }
+.may { font-size: var(--small) }
+.folder { flex: 1; max-width: 200px }
+
+.starts { width: 340px; padding-bottom: 0 }
+.search { position: sticky; top: -4px; z-index: 1; width: 100%; margin: -4px 0 4px; padding: 6px 12px; background: var(--raised); border-bottom: 1px solid var(--line) }
+.startList { max-height: 260px; padding-bottom: 4px; overflow-y: auto }
+.startList button { display: flex; align-items: center; gap: 10px; width: calc(100% - 8px); height: 30px; margin: 0 4px; padding: 0 8px; border-radius: 6px; text-align: left }
+.startList button > svg { flex: none; color: var(--fg3) }
+.startList button > :nth-child(2) { flex: 1 1 auto }
+.startList button > small { flex: 0 1 auto; max-width: 45%; font-size: var(--small); color: var(--fg3) }
+.startList button[aria-selected='true'] { background: var(--hover) }
+.startList p, .said { padding: 6px 12px 8px; font-size: var(--small); color: var(--fg3) }
+.sources { width: 420px; max-width: 420px }

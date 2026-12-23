@@ -1,0 +1,21 @@
+.tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-right: 2px }
+.find { flex: 1 1 160px; width: auto; min-width: 0; max-width: 320px }
+.board { flex: 1; display: flex; gap: 8px; min-height: 0; padding-bottom: 4px; overflow-x: auto }
+.board[data-dragging], .board[data-dragging] * { cursor: grabbing }
+.column { flex: 1 0 224px; display: flex; flex-direction: column; min-height: 0; max-width: 340px; border-radius: 12px; background: var(--sunk) }
+/* Where a dragged card would go. */
+.column:has([data-dropline]) { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-strong) }
+.column > header { flex: none; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px }
+.column h2 { font-weight: 500 }
+.column > header span { color: var(--fg3); font-size: var(--small); font-variant-numeric: tabular-nums }
+.cards { flex: 1; min-height: 0; padding: 2px 8px 24px; overflow-y: auto }
+.card { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; padding: 10px 8px 6px 12px; border-radius: 10px; background: var(--card); box-shadow: var(--shadow-card); cursor: pointer }
+.card:hover { background: color-mix(in srgb, var(--fg) 3%, var(--card)) }
+.card[data-open] { box-shadow: 0 0 0 1.5px var(--fg3) }
+.card:focus-visible { outline: none; box-shadow: var(--ring-focus) }
+.card p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; line-height: 19px }
+.card footer { display: flex; align-items: center; gap: 6px; min-height: 22px; color: var(--fg3); font-size: var(--small) }
+.card footer button { opacity: 0 }
+.card:hover footer button, .card:focus-within footer button { opacity: 1 }
+.board [data-dragged] { opacity: 0.35 }
+.board > [data-ghost] { position: fixed; z-index: 20; margin: 0; pointer-events: none; box-shadow: var(--shadow-pop) }

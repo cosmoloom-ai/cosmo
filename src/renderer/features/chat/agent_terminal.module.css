@@ -1,0 +1,2 @@
+.box { display: flex; flex-direction: column; height: min(340px, 45vh); border-radius: 14px; background: var(--term-bg); box-shadow: var(--shadow-card); overflow: hidden; animation: global(rise) var(--slow) var(--ease) }
+.box > header { flex: none; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 14px; background: var(--card); font-size: var(--small); font-weight: 500; color: var(--fg2) }

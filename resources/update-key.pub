@@ -1,0 +1,8 @@
+# Cosmo's update keys, built into the app: it takes an update only when the release's latest.json.sig is a signature of its
+# latest.json by one of these keys. One Ed25519 public key per line (64 hex digits), any text after it a note.
+# No key (only these comments): updates are neither signed nor checked.
+#
+# To make one: `node scripts/release-manifest.mjs keygen <new file outside the repository>`, add the line it prints below, and
+# give the release the file's text as COSMO_UPDATE_SIGNING_KEY. Keep a copy of the file: without it the apps that know this
+# key take no update any more. To replace a key, list both here and give the release both files' text; drop the old one from
+# here at once, and from the release when no app that knows only the old key is left.

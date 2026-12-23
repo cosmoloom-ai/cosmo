@@ -1,0 +1,13 @@
+.preview { margin: 8px 12px; padding: 12px 14px; border-radius: 8px; overflow: hidden; background: var(--term-bg); color: var(--t-fg); box-shadow: var(--ring); white-space: pre }
+.blue { color: var(--t-blue) }
+.green { color: var(--t-green) }
+.red { color: var(--t-red) }
+.dim { color: var(--t-dim) }
+
+.swatch { flex: none; display: flex; align-items: center; justify-content: center; gap: 2px; width: 26px; height: 16px; border-radius: 4px; box-shadow: var(--ring) }
+.swatch i { width: 4px; height: 8px; border-radius: 1px }
+
+.form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px }
+.form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--small); color: var(--fg2) }
+.form > div { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px }
+.form > div label { flex-direction: row; font-size: inherit; color: inherit }

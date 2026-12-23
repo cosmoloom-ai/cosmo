@@ -1,0 +1,144 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`agy > becomes chat > chat 1`] = `
+[
+  "user_message Create a file hello.txt that holds the word hello. Then answ…",
+  "tool write_file /work/hello.txt → ok",
+  "diff /work/hello.txt added hello",
+  "agent_text done",
+  "user_message Run the shell command: touch denied.txt . If it is refused, …",
+  "tool run_command touch denied.txt → error",
+  "user_message Count from 1 to 400 in words, one per line.",
+  "thinking Initial interpretation assumes a potential pending system co…",
+  "agent_text one|two|three|four|five|six|seven|eight|nine|ten|eleven|twel…",
+  "status Interrupted",
+]
+`;
+
+exports[`agy > becomes chat > signals 1`] = `
+[
+  "session_id",
+  "ready",
+  "turn_started",
+  "permission_asked",
+  "permission_taken",
+  "turn_ended",
+  "turn_started",
+  "permission_asked",
+  "permission_taken",
+  "turn_ended",
+  "turn_started",
+  "turn_ended",
+]
+`;
+
+exports[`claude > becomes chat > chat 1`] = `
+[
+  "user_message Create a file hello.txt that holds the word hello, with the …",
+  "tool Write /work/hello.txt → ok",
+  "diff /work/hello.txt added hello",
+  "agent_text done",
+  "user_message Run the shell command: touch denied.txt . If it is refused, …",
+  "tool Bash touch denied.txt → error",
+  "agent_text refused",
+  "user_message Run the shell command: sleep 6 . Then answer with the one wo…",
+  "tool Bash sleep 6 → ok",
+  "user_message Also say the word steered in your answer.",
+  "agent_text slept steered",
+  "user_message Count from 1 to 400 in words, one per line.",
+  "agent_text one|two|three|four|five|six|seven|eight|nine|ten|eleven|twel…",
+  "status Interrupted",
+]
+`;
+
+exports[`claude > becomes chat > signals 1`] = `
+[
+  "ready",
+  "turn_started",
+  "session_id",
+  "permission_asked",
+  "permission_taken",
+  "turn_ended",
+  "turn_started",
+  "permission_asked",
+  "permission_taken",
+  "turn_ended",
+  "turn_started",
+  "turn_ended",
+  "turn_started",
+  "interrupted",
+  "turn_ended",
+]
+`;
+
+exports[`codex > becomes chat > chat 1`] = `
+[
+  "user_message Create a file hello.txt that holds the word hello by applyin…",
+  "agent_text I’ll apply the patch and verify the file.",
+  "tool apply_patch /work/hello.txt → ok",
+  "diff /work/hello.txt added hello",
+  "tool shell cat hello.txt → ok",
+  "agent_text done",
+  "user_message Run the shell command: touch denied.txt . Ask for approval. …",
+  "agent_text I’ll request approval to run \`touch denied.txt\`.",
+  "tool shell touch denied.txt → error",
+  "agent_text refused",
+  "user_message Run the shell command: sleep 6 . Then answer with the one wo…",
+  "agent_text I’ll run \`sleep 6\` and wait for it to finish.",
+  "tool shell sleep 6 → ok",
+  "user_message Also say the word steered in your answer.",
+  "agent_text slept steered",
+  "user_message Count from 1 to 400 in words, one per line.",
+  "agent_text one|two|three|four|five|six|seven|eight|nine|ten|eleven|twel…",
+  "status Interrupted",
+]
+`;
+
+exports[`codex > becomes chat > signals 1`] = `
+[
+  "session_id",
+  "ready",
+  "turn_started",
+  "permission_asked",
+  "permission_taken",
+  "turn_ended",
+  "turn_started",
+  "permission_asked",
+  "permission_taken",
+  "turn_ended",
+  "turn_started",
+  "turn_ended",
+  "turn_started",
+  "turn_ended",
+]
+`;
+
+exports[`opencode > becomes chat > chat 1`] = `
+[
+  "user_message Create a file hello.txt that holds the word hello. Then answ…",
+  "thinking **Creating the file**||Okay, the user wants me to create a f…",
+  "tool write hello.txt → ok",
+  "diff hello.txt added hello",
+  "agent_text done",
+  "user_message Run the shell command: touch denied.txt . If it is refused, …",
+  "tool shell touch denied.txt → ok",
+  "thinking **Deciding on response**||Okay, the command worked, so it wa…",
+  "agent_text done",
+  "user_message Count from 1 to 400 in words, one per line.",
+  "thinking **Planning the number list**||Okay, the user wants me to cou…",
+  "status Interrupted",
+]
+`;
+
+exports[`opencode > becomes chat > signals 1`] = `
+[
+  "session_id",
+  "ready",
+  "turn_started",
+  "turn_ended",
+  "turn_started",
+  "turn_ended",
+  "turn_started",
+  "turn_ended",
+]
+`;

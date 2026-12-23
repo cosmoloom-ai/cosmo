@@ -1,0 +1,39 @@
+.dialog { height: min(760px, calc(100vh - 64px)) }
+/* Only its own frame: the messages of the app are in the dialog on top too. */
+.dialog > :first-child { height: 100% }
+.alone { flex: 1; display: flex; align-items: center; justify-content: center; padding: 0 24px 56px }
+
+.sides { flex: 1; display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 0 }
+.sides > nav { display: flex; flex-direction: column; min-height: 0; padding: 0 8px 12px; gap: 2px }
+.sides > nav > ul { flex: 1; min-height: 0; margin: 0; padding: 0; overflow-y: auto; list-style: none }
+.row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 12px; border-radius: 8px; color: var(--fg2); text-align: left; transition: background var(--quick) }
+.row:hover { background: var(--hover) }
+.row[aria-current] { background: var(--active); color: var(--fg) }
+.names { flex: 1; display: flex; flex-direction: column; min-width: 0 }
+.names b { font-weight: 500 }
+.names small { color: var(--fg3) }
+.state { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--done) }
+/* On its way, or out of reach. */
+.row:not([data-state='running']) .state { background: none; box-shadow: inset 0 0 0 1.5px var(--fg3) }
+.absent { flex: none; display: flex; align-items: center; gap: 10px; min-height: 32px; padding: 0 12px; border-radius: 8px; color: var(--fg3) }
+.absent:hover { background: var(--hover); color: var(--fg2) }
+
+.device { display: flex; flex-direction: column; min-width: 0; min-height: 0; margin: 0 12px 12px 0; border-radius: 12px; background: var(--sunk) }
+.device > header, .device > footer { flex: none; display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 12px }
+.device > header { padding-left: 16px; gap: 8px }
+.device > header b { font-weight: 600 }
+.device > footer small { color: var(--fg3) }
+.stage { flex: 1; display: flex; align-items: center; justify-content: center; min-height: 0; padding: 4px 16px }
+.screen { max-width: 100%; max-height: 100%; border-radius: 18px; box-shadow: 0 0 0 1px var(--line), var(--shadow-pop); outline-offset: 3px; touch-action: none }
+.screen[data-live] { cursor: pointer }
+.screen[hidden] { display: none }
+
+.missing { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; max-width: 620px; color: var(--fg2); text-align: center }
+.missing > svg { color: var(--fg3) }
+.missing h3 { margin-top: 6px; font-size: var(--heading); font-weight: 600; color: var(--fg) }
+.tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; width: 100%; margin-top: 20px; text-align: left }
+.tool { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 16px; border-radius: 12px; background: var(--sunk); color: var(--fg2) }
+.tool > b { font-weight: 600; color: var(--fg) }
+.tool > button { margin-top: auto }
+.hint { width: 280px; padding: 0 }
+.hint .tool { background: none }

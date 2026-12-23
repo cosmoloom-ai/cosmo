@@ -1,0 +1,431 @@
+diff --git a/docs/tutorial/parameter-types/index.md b/docs/tutorial/parameter-types/index.md
+index f5da3e9..b9dce47 100644
+--- a/docs/tutorial/parameter-types/index.md
++++ b/docs/tutorial/parameter-types/index.md
+@@ -57,6 +57,31 @@ Error: Invalid value for '--age': Input should be a valid integer, unable to par
+ 
+ </div>
+ 
++## Validate and transform values with Pydantic
++
++Imagine you want to reserve a seat at a concert. The seat number must be positive, and you want to print the row letter in uppercase.
++
++You can use Pydantic's `PositiveInt` for the seat number. With `AfterValidator(str.upper)`, Pydantic converts the row to uppercase after validating it as a string.
++
++{* docs_src/parameter_types/index/tutorial002.py hl[4,11:12] *}
++
++<div class="termy">
++
++```console
++$ uv run python main.py 2 --row b
++
++Row B, seat 2
++
++$ uv run python main.py 0
++
++Usage: main.py [OPTIONS] {seat}
++Try 'main.py --help' for help.
++
++Error: Invalid value for 'seat': Input should be greater than 0
++```
++
++</div>
++
+ ## Watch next
+ 
+ See more about specific types and validations in the next sections...
+diff --git a/docs_src/parameter_types/index/tutorial002.py b/docs_src/parameter_types/index/tutorial002.py
+new file mode 100644
+index 0000000..56e9597
+--- /dev/null
++++ b/docs_src/parameter_types/index/tutorial002.py
+@@ -0,0 +1,18 @@
++from typing import Annotated
++
++import typer
++from pydantic import AfterValidator, PositiveInt
++
++app = typer.Typer()
++
++
++@app.command()
++def main(
++    seat: PositiveInt,
++    row: Annotated[str, typer.Option(), AfterValidator(str.upper)] = "A",
++):
++    print(f"Row {row}, seat {seat}")
++
++
++if __name__ == "__main__":
++    app()
+diff --git a/typer/_adapters.py b/typer/_adapters.py
+index 448c54a..eb6fd66 100644
+--- a/typer/_adapters.py
++++ b/typer/_adapters.py
+@@ -7,7 +7,14 @@ from enum import Enum
+ from pathlib import Path
+ from typing import TYPE_CHECKING, Annotated, Any, get_args, get_origin
+ 
+-from pydantic import AfterValidator, BeforeValidator, Field, TypeAdapter, ValidationInfo
++from pydantic import (
++    AfterValidator,
++    BeforeValidator,
++    Field,
++    GetPydanticSchema,
++    TypeAdapter,
++    ValidationInfo,
++)
+ from pydantic.errors import PydanticSchemaGenerationError
+ 
+ from ._click import _compat
+@@ -76,6 +83,17 @@ def build_adapter(annotation: Any, parameter_info: ParameterInfo) -> TypeAdapter
+     Otherwise, delegate to build_leaf_adapter.
+     """
+     origin = get_origin(annotation)
++    if origin is Annotated:
++        base, *metadata = get_args(annotation)
++        # Apply the user's metadata to the same schema Typer uses for the bare type.
++        schema = GetPydanticSchema(
++            lambda source, _: build_adapter(source, parameter_info).core_schema
++        )
++        if parameter_info.min is not None or parameter_info.max is not None:
++            # Keep Field(ge=..., le=...) from overwriting Typer's range on the same schema.
++            metadata.insert(0, AfterValidator(lambda value: value))
++        return TypeAdapter(Annotated[base, schema, *metadata])
++
+     if origin is list:
+         validate_annotation_structure(annotation)
+         list_type = get_args(annotation)[0]
+diff --git a/typer/_click/core.py b/typer/_click/core.py
+index a405a27..a86f8ba 100644
+--- a/typer/_click/core.py
++++ b/typer/_click/core.py
+@@ -993,15 +993,15 @@ class Parameter(ABC):
+         with augment_usage_errors(ctx, param=cast(_TyperParameter, self)):
+             value, source = self.consume_value(ctx, opts)
+ 
+-            ctx.set_parameter_source(self.name, source)
+-
+-            # Process the value through the parameter's type.
+-            try:
+-                value = self.process_value(ctx, value)
+-            except Exception:
+-                if not ctx.resilient_parsing:
+-                    raise
+-                value = None
++            # Prompts already process the value so they can retry invalid input.
++            if source is not ParameterSource.PROMPT:
++                ctx.set_parameter_source(self.name, source)
++                try:
++                    value = self.process_value(ctx, value)
++                except Exception:
++                    if not ctx.resilient_parsing:
++                        raise
++                    value = None
+ 
+         if self.expose_value:
+             ctx.params[self.name] = value
+diff --git a/typer/_coercion.py b/typer/_coercion.py
+index 52ded22..42c947a 100644
+--- a/typer/_coercion.py
++++ b/typer/_coercion.py
+@@ -13,6 +13,7 @@ from ._param_types import (
+     _open_cli_file,
+     annotation_from_prompt,
+     choice_coercion_annotation,
++    cli_type,
+     file_coercion_annotation,
+     is_file_annotation,
+     lenient_issubclass,
+@@ -33,6 +34,7 @@ if TYPE_CHECKING:
+ @dataclass(frozen=True)
+ class TypeDescriptor:
+     annotation: ParameterAnnotation
++    validation_annotation: ParameterAnnotation
+     parameter_info: ParameterInfo
+     file_annotation: Any | None
+ 
+@@ -118,12 +120,13 @@ def resolve_type_descriptor(
+     parameter_info: ParameterInfo,
+ ) -> TypeDescriptor:
+     """Create type descriptor for one parameter annotation."""
+-    validate_annotation_structure(annotation)
+-    file_annotation = file_coercion_annotation(annotation)
++    base_type = cli_type(annotation)
++    validate_annotation_structure(base_type)
+     return TypeDescriptor(
+-        annotation=annotation,
++        annotation=base_type,
++        validation_annotation=annotation,
+         parameter_info=parameter_info,
+-        file_annotation=file_annotation,
++        file_annotation=file_coercion_annotation(annotation),
+     )
+ 
+ 
+@@ -241,7 +244,9 @@ def build_runtime_param(descriptor: TypeDescriptor) -> RuntimeParam:
+     }
+     if descriptor.file_annotation is not None:
+         return FileRuntimeParam(**args, file_annotation=descriptor.file_annotation)
+-    adapter = _adapters.try_build_adapter(**args)
++    adapter = _adapters.try_build_adapter(
++        descriptor.validation_annotation, descriptor.parameter_info
++    )
+     if adapter is not None:
+         return AdapterRuntimeParam(**args, adapter=adapter)
+     return PassThroughRuntimeParam(**args)
+diff --git a/typer/_param_types.py b/typer/_param_types.py
+index 356e0c7..2de152b 100644
+--- a/typer/_param_types.py
++++ b/typer/_param_types.py
+@@ -18,6 +18,7 @@ from ._click.utils import (
+ )
+ from ._display import get_error_msg
+ from ._typing import (
++    Annotated,
+     get_args,
+     get_origin,
+     is_literal_type,
+@@ -88,37 +89,35 @@ def parse_param_annotation(
+     param: ParamMeta, default: Any | None
+ ) -> ParameterAnnotation:
+     """Parse the annotation for a callback parameter."""
+-    if param.annotation is not param.empty:
+-        main_type = param.annotation
+-        origin = get_origin(main_type)
+-
+-        if origin is not None:
+-            if is_union(origin):
+-                types = []
+-                for type_ in get_args(main_type):
+-                    if type_ is NoneType:
+-                        continue
+-                    types.append(type_)
+-                assert len(types) == 1, "Typer currently doesn't support Union types"
+-                main_type = types[0]
+-                origin = get_origin(main_type)
+-
+-            if lenient_issubclass(origin, list):
+-                element_type = get_args(main_type)[0]
+-                assert not get_origin(element_type), (
+-                    "List types with complex sub-types are not currently supported"
+-                )
+-                return main_type
+-            if lenient_issubclass(origin, tuple):
+-                type_args = get_args(main_type)
+-                for type_ in type_args:
+-                    assert not get_origin(type_), (
+-                        "Tuple types with complex sub-types are not currently supported"
+-                    )
+-                return main_type
+-            return main_type
+-        return main_type
+-    return infer_annotation_from_default(default)
++    if param.annotation is param.empty:
++        return infer_annotation_from_default(default)
++    annotation = param.annotation
++    if is_union(get_origin(annotation)):
++        types = [t for t in get_args(annotation) if t is not NoneType]
++        assert len(types) == 1, "Typer currently doesn't support Union types"
++        annotation = types[0]
++    if param.metadata:
++        return Annotated[annotation, *param.metadata]
++    return annotation
++
++
++def unwrap_annotated(annotation: Any) -> Any:
++    if get_origin(annotation) is Annotated:
++        return get_args(annotation)[0]
++    return annotation
++
++
++def cli_type(annotation: Any) -> Any:
++    """Get the type used for CLI parsing and help, without validation metadata."""
++    annotation = unwrap_annotated(annotation)
++    origin = get_origin(annotation)
++    if origin is list or origin is tuple:
++        args = tuple(unwrap_annotated(arg) for arg in get_args(annotation))
++        assert not any(get_origin(arg) for arg in args), (
++            f"{origin.__name__.title()} types with complex sub-types are not currently supported"
++        )
++        return origin[args]
++    return annotation
+ 
+ 
+ # ENUM #
+@@ -284,11 +283,12 @@ CLI_FILE_TYPES = (FileTextWrite, FileText, FileBinaryRead, FileBinaryWrite)
+ 
+ 
+ def is_file_annotation(annotation: Any) -> bool:
+-    return lenient_issubclass(annotation, CLI_FILE_TYPES)
++    return lenient_issubclass(unwrap_annotated(annotation), CLI_FILE_TYPES)
+ 
+ 
+ def file_coercion_annotation(annotation: Any) -> Any | None:
+     """Return the file marker type when this parameter opens files."""
++    annotation = unwrap_annotated(annotation)
+     origin = get_origin(annotation)
+     if origin is list:
+         args = get_args(annotation)
+@@ -308,6 +308,7 @@ def file_coercion_annotation(annotation: Any) -> Any | None:
+ def resolve_file_mode(parameter_info: ParameterInfo, annotation: Any) -> str:
+     if parameter_info.mode is not None:
+         return parameter_info.mode
++    annotation = unwrap_annotated(annotation)
+     if lenient_issubclass(annotation, FileBinaryWrite):
+         return "wb"
+     if lenient_issubclass(annotation, FileTextWrite):
+diff --git a/typer/core.py b/typer/core.py
+index 5bdbb2f..24598e6 100644
+--- a/typer/core.py
++++ b/typer/core.py
+@@ -104,8 +104,11 @@ class _TyperParameter(_click.core.Parameter):
+         return self._runtime_param
+ 
+     def process_value(self, ctx: _click.Context, value: Any) -> Any:
+-        # Skip coercion for bool flags that already yield bools
+-        if not (self.type_descriptor.annotation is bool and isinstance(value, bool)):
++        # Only plain bool flags can skip validation.
++        if not (
++            self.type_descriptor.validation_annotation is bool
++            and isinstance(value, bool)
++        ):
+             value = self.get_runtime_param().coerce(value, param=self, ctx=ctx)
+         if self.required and self.value_is_missing(value):
+             raise _click.exceptions.MissingParameter(ctx=ctx, param=self)
+@@ -783,7 +786,7 @@ class TyperOption(_TyperParameter):
+             # Refs: https://github.com/pallets/click/pull/3030#discussion_r2289180249
+             if default is not None:
+                 default = bool(default)
+-            return _click.termui.confirm(self.prompt, default)
++            return self.process_value(ctx, _click.termui.confirm(self.prompt, default))
+ 
+         # If show_default is set to True/False, provide this to `prompt` as well. For
+         # non-bool values of `show_default`, we use `prompt`'s default behavior
+@@ -843,8 +846,9 @@ class TyperOption(_TyperParameter):
+             and (self.required or self.prompt_required)
+             and not ctx.resilient_parsing
+         ):
+-            value = self.prompt_for_value(ctx)
+             source = _click.core.ParameterSource.PROMPT
++            ctx.set_parameter_source(self.name, source)
++            value = self.prompt_for_value(ctx)
+ 
+         return value, source
+ 
+diff --git a/typer/main.py b/typer/main.py
+index d0be102..96196d6 100644
+--- a/typer/main.py
++++ b/typer/main.py
+@@ -1464,24 +1464,23 @@ def _get_param(param: ParamMeta) -> TyperArgument | TyperOption:
+         default_value = param.default
+         parameter_info = OptionInfo()
+ 
+-    annotation = parse_param_annotation(param, default_value)
+-    annotation_args = get_args(annotation)
+-    is_list = lenient_issubclass(get_origin(annotation), list)
++    descriptor = resolve_type_descriptor(
++        annotation=parse_param_annotation(param, default_value),
++        parameter_info=parameter_info,
++    )
++    annotation = descriptor.annotation
++    is_list = descriptor.is_list
+     is_flag = None
+     if isinstance(parameter_info, OptionInfo):
+         if annotation is bool:
+             is_flag = True
+         elif (
+             is_list
+-            and annotation_args == (bool,)
++            and get_args(annotation) == (bool,)
+             and parameter_info.param_decls
+             and any("/" in decl for decl in parameter_info.param_decls)
+         ):
+             is_flag = True
+-    descriptor = resolve_type_descriptor(
+-        annotation=annotation,
+-        parameter_info=parameter_info,
+-    )
+     tuple_nargs = descriptor.tuple_arity
+ 
+     if isinstance(parameter_info, OptionInfo):
+diff --git a/typer/models.py b/typer/models.py
+index 2924bca..f638f39 100644
+--- a/typer/models.py
++++ b/typer/models.py
+@@ -603,10 +603,12 @@ class ParamMeta:
+         name: str,
+         default: Any = inspect.Parameter.empty,
+         annotation: Any = inspect.Parameter.empty,
++        metadata: Sequence[Any] = (),
+     ) -> None:
+         self.name = name
+         self.default = default
+         self.annotation = annotation
++        self.metadata = metadata
+ 
+ 
+ class DeveloperExceptionConfig:
+diff --git a/typer/utils.py b/typer/utils.py
+index addf933..86c3514 100644
+--- a/typer/utils.py
++++ b/typer/utils.py
+@@ -91,27 +91,21 @@ class DefaultFactoryAndDefaultValueError(Exception):
+         )
+ 
+ 
+-def _split_annotation_from_typer_annotations(
+-    base_annotation: type[Any],
+-) -> tuple[type[Any], list[ParameterInfo]]:
+-    if get_origin(base_annotation) is not Annotated:
+-        return base_annotation, []
+-    base_annotation, *maybe_typer_annotations = get_args(base_annotation)
+-    return base_annotation, [
+-        annotation
+-        for annotation in maybe_typer_annotations
+-        if isinstance(annotation, ParameterInfo)
+-    ]
+-
+-
+ def get_params_from_function(func: Callable[..., Any]) -> dict[str, ParamMeta]:
+-    signature = inspect.signature(func, eval_str=True)
+-    type_hints = get_type_hints(func)
++    signature = inspect.signature(func)
++    type_hints = get_type_hints(func, include_extras=True)
+     params = {}
+     for param in signature.parameters.values():
+-        annotation, typer_annotations = _split_annotation_from_typer_annotations(
+-            param.annotation,
+-        )
++        annotation = type_hints.get(param.name, param.annotation)
++        typer_annotations = []
++        metadata = []
++        if get_origin(annotation) is Annotated:
++            annotation, *extras = get_args(annotation)
++            for item in extras:
++                if isinstance(item, ParameterInfo):
++                    typer_annotations.append(item)
++                else:
++                    metadata.append(item)
+         if len(typer_annotations) > 1:
+             raise MultipleTyperAnnotationsError(param.name)
+ 
+@@ -160,9 +154,6 @@ def get_params_from_function(func: Callable[..., Any]) -> dict[str, ParamMeta]:
+                 parameter_info.default = param.default
+ 
+             default = parameter_info
+-        elif param.name in type_hints:
+-            # Resolve forward references.
+-            annotation = type_hints[param.name]
+ 
+         if isinstance(default, ParameterInfo):
+             parameter_info = copy(default)
+@@ -181,7 +172,7 @@ def get_params_from_function(func: Callable[..., Any]) -> dict[str, ParamMeta]:
+             default = parameter_info
+ 
+         params[param.name] = ParamMeta(
+-            name=param.name, default=default, annotation=annotation
++            name=param.name, default=default, annotation=annotation, metadata=metadata
+         )
+     return params
+ 

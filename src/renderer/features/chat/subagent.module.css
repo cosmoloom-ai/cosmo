@@ -1,0 +1,5 @@
+.subagent { position: absolute; inset: 0; z-index: 3; display: flex; flex-direction: column; background: var(--sheet); animation: global(slide) var(--slow) var(--ease) }
+.subagent:focus-visible { outline: 0; box-shadow: none }
+.subagent > header { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 16px 0 12px }
+.subagent > header b { font-weight: 500 }
+.subagent > header small { flex: none; padding: 2px 8px; border-radius: 6px; background: var(--sunk); font-size: var(--small); color: var(--fg3) }

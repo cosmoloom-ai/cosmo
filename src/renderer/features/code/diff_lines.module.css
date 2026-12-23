@@ -1,0 +1,10 @@
+.lines { flex: 1; overflow: auto; font: 400 12.5px / 20px var(--mono); padding: 8px 0 }
+.line { display: flex; width: max(100%, var(--longest) + 96px); height: 20px }
+.line[data-kind='added'] { background: var(--add-bg) }
+.line[data-kind='removed'] { background: var(--del-bg) }
+.line[data-kind='hunk'], .line[data-kind='meta'] { color: var(--fg3); background: var(--sunk) }
+.number { flex: none; width: 56px; padding-right: 12px; text-align: right; color: var(--fg4); font-variant-numeric: tabular-nums }
+.sign { flex: none; width: 18px; color: var(--fg3) }
+.line[data-kind='added'] :is(.sign, .number) { color: var(--add) }
+.line[data-kind='removed'] :is(.sign, .number) { color: var(--del) }
+.line code { white-space: pre; tab-size: 4; user-select: text; cursor: text; padding-right: 24px }

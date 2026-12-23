@@ -1,0 +1,778 @@
+diff --git a/Readme.md b/Readme.md
+index 6417743..5c09a3f 100644
+--- a/Readme.md
++++ b/Readme.md
+@@ -1135,6 +1135,7 @@ There is more information available about:
+ - [Help in Depth](./docs/help-in-depth.md) configuring help output
+ - [options taking varying arguments](./docs/options-in-depth.md)
+ - [parsing life cycle and hooks](./docs/parsing-and-hooks.md)
++- [shell completion](./docs/shell-completion.md) for bash, zsh, fish and PowerShell
+ - [Release Policy](./docs/release-policy.md)
+ 
+ ## Support
+diff --git a/docs/shell-completion.md b/docs/shell-completion.md
+new file mode 100644
+index 0000000..79e5814
+--- /dev/null
++++ b/docs/shell-completion.md
+@@ -0,0 +1,43 @@
++# Shell completion
++
++A program can complete its subcommands, options and values in bash, zsh, fish and PowerShell. Switch it on with `.completionCommand()`:
++
++```js
++program
++  .name('prog')
++  .completionCommand();
++```
++
++This adds a subcommand which prints the script for a shell. The users of your program load it in the start file of their shell:
++
++```sh
++eval "$(prog completion bash)"      # ~/.bashrc
++eval "$(prog completion zsh)"       # ~/.zshrc, after compinit
++prog completion fish | source       # ~/.config/fish/config.fish
++prog completion powershell | Out-String | Invoke-Expression   # $PROFILE
++```
++
++Give another name with `.completionCommand('name')`. To write the script yourself, for example while installing, use `program.completionScript(shell)`.
++
++## Values
++
++The `.choices()` of options and command-arguments are completed. To suggest values without checking them, use `.completions()`:
++
++```js
++program.command('deploy')
++  .addOption(new Option('-e, --env <name>').choices(['prod', 'staging']))
++  .addArgument(new Argument('<service>').completions(() => fs.readdirSync('services')))
++  .addArgument(new Argument('[size]').completions([{ value: 's', description: 'one machine' }, 'm']));
++```
++
++A function gets the typed part of the value and returns an array. It runs each time the user presses Tab, so it should be quick. If there is nothing to suggest, the shell completes file names.
++
++## How it works
++
++The scripts run the program with the words on the command line. `.parse()` then prints the candidates and exits, without calling any action or hook. With `.exitOverride()` it throws a `CommanderError` with the code `commander.completion`. Avoid work and output before `.parse()`, as it slows down or disturbs the completion.
++
++You can get the candidates yourself, for example in a test. The last word is the one which is being typed:
++
++```js
++program.getCompletions(['deploy', '--env', 'p']); // [{ value: 'prod', description: '' }]
++```
+diff --git a/lib/argument.js b/lib/argument.js
+index 6da521d..091d363 100644
+--- a/lib/argument.js
++++ b/lib/argument.js
+@@ -17,6 +17,7 @@ export class Argument {
+     this.defaultValue = undefined;
+     this.defaultValueDescription = undefined;
+     this.argChoices = undefined;
++    this.completionValues = undefined;
+ 
+     switch (name[0]) {
+       case '<': // e.g. <required>
+@@ -111,6 +112,18 @@ export class Argument {
+     return this;
+   }
+ 
++  /**
++   * Suggest values for shell completion, without checking them like `.choices()` does.
++   * Pass an array, or a function which gets the typed part of the value and returns an array.
++   *
++   * @param {(string | { value: string, description?: string })[] | ((typed: string) => (string | { value: string, description?: string })[])} values
++   * @return {Argument}
++   */
++  completions(values) {
++    this.completionValues = typeof values === 'function' ? values : [...values];
++    return this;
++  }
++
+   /**
+    * Make argument required.
+    *
+diff --git a/lib/command.js b/lib/command.js
+index c57ea3a..1259215 100644
+--- a/lib/command.js
++++ b/lib/command.js
+@@ -6,6 +6,12 @@ import process from 'node:process';
+ import { stripVTControlCharacters } from 'node:util';
+ 
+ import { Argument, humanReadableArgName } from './argument.js';
++import {
++  answerRequest,
++  completionScript,
++  getCompletions,
++  shells,
++} from './completion.js';
+ import { CommanderError } from './error.js';
+ import { Help } from './help.js';
+ import { Option, DualOptions } from './option.js';
+@@ -80,6 +86,7 @@ export class Command extends EventEmitter {
+     this._addImplicitHelpCommand = undefined; // undecided whether true or false yet, not inherited
+     /** @type {Command} */
+     this._helpCommand = undefined; // lazy initialised, inherited
++    this._hasCompletion = false; // whether the scripts for shell completion may ask for candidates
+     this._helpConfiguration = {};
+     /** @type {string | undefined} */
+     this._helpGroupHeading = undefined; // soft initialised when added to parent
+@@ -116,7 +123,7 @@ export class Command extends EventEmitter {
+ 
+   /**
+    * @returns {Command[]}
+-   * @private
++   * @package
+    */
+ 
+   _getCommandAndAncestors() {
+@@ -477,6 +484,67 @@ export class Command extends EventEmitter {
+     return null;
+   }
+ 
++  /**
++   * Switch on shell completion, by adding a command which prints the script for a shell.
++   *
++   * @example
++   *    program.completionCommand(); // eval "$(program completion bash)"
++   *    program.completionCommand('shell-completion');
++   *
++   * @param {string} [name]
++   * @return {Command} `this` command for chaining
++   */
++
++  completionCommand(name = 'completion') {
++    this._hasCompletion = true;
++    const command = this.command(name)
++      .addArgument(this.createArgument('<shell>').choices(shells))
++      .action((shell) => {
++        this._outputConfiguration.writeOut(this.completionScript(shell));
++      });
++    command.description('print the script for shell completion');
++    return this;
++  }
++
++  /**
++   * Get the script which makes a shell complete the words of this program. The script needs `.completionCommand()`.
++   *
++   * @param {string} shell - 'bash', 'zsh', 'fish' or 'powershell'
++   * @return {string}
++   */
++
++  completionScript(shell) {
++    return completionScript(this._name || 'program', shell);
++  }
++
++  /**
++   * Get the candidates for the last of the words after this command. It may be an empty string.
++   *
++   * @example
++   *    program.getCompletions(['deploy', '--env', 'p']); // [{ value: 'prod', description: '' }]
++   *
++   * @param {string[]} words
++   * @return {{ value: string, description: string }[]}
++   */
++
++  getCompletions(words) {
++    return getCompletions(this, words);
++  }
++
++  /**
++   * Print the candidates and exit, when one of the completion scripts asks for them.
++   *
++   * @param {string[]} args
++   * @private
++   */
++
++  _answerCompletionRequest(args) {
++    const answer = this._hasCompletion ? answerRequest(this, args) : undefined;
++    if (answer === undefined) return;
++    this._outputConfiguration.writeOut(answer);
++    this._exit(0, 'commander.completion', '(completion)');
++  }
++
+   /**
+    * Add hook for life cycle event.
+    *
+@@ -1081,6 +1149,7 @@ Expecting one of '${allowedValues.join("', '")}'`);
+   parse(argv, parseOptions) {
+     this._prepareForParse();
+     const userArgs = this._prepareUserArgs(argv, parseOptions);
++    this._answerCompletionRequest(userArgs);
+     this._parseCommand([], userArgs);
+ 
+     return this;
+@@ -1110,6 +1179,7 @@ Expecting one of '${allowedValues.join("', '")}'`);
+   async parseAsync(argv, parseOptions) {
+     this._prepareForParse();
+     const userArgs = this._prepareUserArgs(argv, parseOptions);
++    this._answerCompletionRequest(userArgs);
+     await this._parseCommand([], userArgs);
+ 
+     return this;
+@@ -1655,7 +1725,7 @@ Expecting one of '${allowedValues.join("', '")}'`);
+   /**
+    * Find matching command.
+    *
+-   * @private
++   * @package
+    * @return {Command | undefined}
+    */
+   _findCommand(name) {
+diff --git a/lib/completion.js b/lib/completion.js
+new file mode 100644
+index 0000000..48a4782
+--- /dev/null
++++ b/lib/completion.js
+@@ -0,0 +1,443 @@
++import { stripVTControlCharacters } from 'node:util';
++
++/**
++ * @typedef {import('./command.js').Command} Command
++ * @typedef {import('./option.js').Option} Option
++ * @typedef {import('./argument.js').Argument} Argument
++ * @typedef {{ value: string, description: string }} Candidate
++ */
++
++/**
++ * The candidates for the last of `words`, which are the words after the command.
++ *
++ * @param {Command} command
++ * @param {string[]} words
++ * @return {Candidate[]}
++ */
++export function getCompletions(command, words) {
++  const typed = String(words.at(-1) ?? '');
++  const place = findPlace(command, words.slice(0, -1).map(String));
++  const seen = new Set();
++  return candidatesAt(place, typed).filter(({ value }) => {
++    if (!value.startsWith(typed) || seen.has(value)) return false;
++    seen.add(value);
++    return true;
++  });
++}
++
++/**
++ * Follow the words like `.parse()` does, without storing anything.
++ *
++ * @param {Command} command
++ * @param {string[]} words
++ */
++function findPlace(command, words) {
++  const place = {
++    command,
++    /** number of command-arguments so far */
++    operands: 0,
++    /** after `--`, or after the first command-argument with passThroughOptions */
++    literal: false,
++    /** in the help command, which takes the name of a subcommand */
++    help: false,
++    /** @type {Option | undefined} the option which takes the next word as its value */
++    option: undefined,
++    /** whether that option takes any word, not only one which does not look like an option */
++    greedy: false,
++    /** flags of options which can not be given again */
++    given: new Set(),
++  };
++  const expectValue = (option, greedy) => {
++    place.option = option;
++    place.greedy = Boolean(option && greedy);
++  };
++
++  for (const word of words) {
++    if (place.literal) {
++      place.operands++;
++    } else if (
++      place.option &&
++      (place.greedy || !isOptionLike(place.command, word))
++    ) {
++      expectValue(place.option.variadic ? place.option : undefined, false);
++    } else if (word === '--') {
++      expectValue(undefined);
++      place.literal = true;
++    } else if (isOptionLike(place.command, word)) {
++      const { options, needsValue } = readOption(place.command, word);
++      for (const option of options) {
++        if (!option.variadic) place.given.add(option.short).add(option.long);
++      }
++      const last = needsValue ? options.at(-1) : undefined;
++      expectValue(last, last?.required);
++    } else {
++      addOperand(place, word);
++    }
++  }
++  return place;
++}
++
++/**
++ * @param {ReturnType<typeof findPlace>} place
++ * @param {string} word
++ */
++function addOperand(place, word) {
++  const { command, operands } = place;
++  if (operands === 0 && !place.help) {
++    const subcommand = command._findCommand(word);
++    if (subcommand) {
++      place.command = subcommand;
++      return;
++    }
++    if (command._getHelpCommand()?.name() === word) {
++      place.help = true;
++      return;
++    }
++  }
++  place.operands++;
++  if (command._passThroughOptions) place.literal = true;
++}
++
++/**
++ * The known options in a word like `--long`, `--long=value`, `-s`, `-svalue` or `-abc`.
++ *
++ * @param {Command} command
++ * @param {string} word
++ * @return {{ options: Option[], needsValue: boolean }}
++ */
++function readOption(command, word) {
++  const takesValue = (option) => option.required || option.optional;
++  const exact = findOption(command, word);
++  if (exact) return { options: [exact], needsValue: takesValue(exact) };
++
++  if (word.startsWith('--')) {
++    const option = findOption(command, word.split('=', 1)[0]);
++    return {
++      options: option && takesValue(option) ? [option] : [],
++      needsValue: false,
++    };
++  }
++
++  const options = [];
++  for (let i = 1; i < word.length; i++) {
++    const option = findOption(command, `-${word[i]}`);
++    if (!option) break;
++    options.push(option);
++    const last = i === word.length - 1;
++    if (last) return { options, needsValue: takesValue(option) };
++    if (
++      option.required ||
++      (option.optional && command._combineFlagAndOptionalValue)
++    )
++      break;
++  }
++  return { options, needsValue: false };
++}
++
++/**
++ * Commands whose options are recognised in `command`, itself first.
++ *
++ * @param {Command} command
++ * @return {Command[]}
++ */
++function commandsInScope(command) {
++  return command
++    ._getCommandAndAncestors()
++    .filter(
++      (cmd) =>
++        cmd === command ||
++        !(cmd._enablePositionalOptions || cmd._passThroughOptions),
++    );
++}
++
++/**
++ * @param {Command} command
++ * @param {string} flag
++ * @return {Option | undefined}
++ */
++function findOption(command, flag) {
++  // The program looks for its options before a subcommand does.
++  const options = commandsInScope(command)
++    .reverse()
++    .flatMap((cmd) => cmd.options);
++  const helpOption = command._getHelpOption();
++  if (helpOption) options.push(helpOption);
++  return options.find((option) => option.is(flag));
++}
++
++/**
++ * @param {Command} command
++ * @param {string} word
++ * @return {boolean}
++ */
++function isOptionLike(command, word) {
++  if (word.length < 2 || !word.startsWith('-')) return false;
++  if (!/^-(\d+|\d*\.\d+)([eE][+-]?\d+)?$/.test(word)) return true;
++  // A negative number, unless digits are used as options.
++  return command
++    ._getCommandAndAncestors()
++    .some((cmd) => cmd.options.some(({ short }) => /^-\d$/.test(short)));
++}
++
++/**
++ * @param {ReturnType<typeof findPlace>} place
++ * @param {string} typed
++ * @return {Candidate[]}
++ */
++function candidatesAt(place, typed) {
++  const { command, option: expecting } = place;
++  const mayBeOption = typed.startsWith('-') && !place.literal;
++  if (expecting && (place.greedy || !mayBeOption)) {
++    return valuesOf(expecting, typed);
++  }
++  if (mayBeOption) {
++    const [flag, value] = splitLongFlag(typed);
++    if (value === undefined) return flagsAt(place);
++    const option = findOption(command, flag);
++    if (!option?.required && !option?.optional) return [];
++    return valuesOf(option, value).map((candidate) => ({
++      ...candidate,
++      value: `${flag}=${candidate.value}`,
++    }));
++  }
++  if (place.help) {
++    return place.operands === 0
++      ? commandsOf(command, (cmd) => cmd !== command._getHelpCommand())
++      : [];
++  }
++  const args = command.registeredArguments;
++  const last = args.at(-1);
++  const argument = args[place.operands] ?? (last?.variadic ? last : undefined);
++  return [
++    ...(place.operands === 0 ? commandsOf(command) : []),
++    ...(argument ? valuesOf(argument, typed) : []),
++  ];
++}
++
++/**
++ * @param {string} word
++ * @return {[flag: string, value?: string]}
++ */
++function splitLongFlag(word) {
++  const index = word.startsWith('--') ? word.indexOf('=') : -1;
++  return index < 0 ? [word] : [word.slice(0, index), word.slice(index + 1)];
++}
++
++/**
++ * @param {Command} command
++ * @param {(cmd: Command) => boolean} [filter]
++ * @return {Candidate[]}
++ */
++function commandsOf(command, filter = () => true) {
++  const helper = command.createHelp();
++  return helper
++    .visibleCommands(command)
++    .filter(filter)
++    .map((cmd) => candidate(cmd.name(), helper.subcommandDescription(cmd)));
++}
++
++/**
++ * @param {ReturnType<typeof findPlace>} place
++ * @return {Candidate[]}
++ */
++function flagsAt({ command, given }) {
++  const own = command.createHelp().visibleOptions(command);
++  const inherited = commandsInScope(command)
++    .slice(1)
++    .flatMap((cmd) => cmd.options.filter((option) => !option.hidden));
++  return [...own, ...inherited].flatMap(({ short, long, description }) =>
++    [short, long]
++      .filter((flag) => flag && !given.has(flag))
++      .map((flag) => candidate(flag, description)),
++  );
++}
++
++/**
++ * @param {Option | Argument} source
++ * @param {string} typed
++ * @return {Candidate[]}
++ */
++function valuesOf(source, typed) {
++  let values = source.completionValues ?? source.argChoices;
++  if (typeof values === 'function') {
++    try {
++      values = values(typed);
++    } catch {
++      return [];
++    }
++  }
++  if (!Array.isArray(values)) return [];
++  return values.map((value) =>
++    typeof value === 'object' && value !== null
++      ? candidate(value.value, value.description)
++      : candidate(value),
++  );
++}
++
++/**
++ * @param {unknown} value
++ * @param {string} [description]
++ * @return {Candidate}
++ */
++const candidate = (value, description) => ({
++  value: String(value),
++  description: stripVTControlCharacters(description ?? '')
++    .replace(/\s+/g, ' ')
++    .trim(),
++});
++
++/**
++ * The first word when a script asks a program for candidates. The words follow, the last one with a `:` before it,
++ * because an empty one gets lost in some versions of PowerShell.
++ */
++const REQUEST = '__complete';
++
++/**
++ * The answer to a request of one of the scripts, or undefined when `args` is something else.
++ *
++ * @param {Command} program
++ * @param {string[]} args
++ * @return {string | undefined}
++ */
++export function answerRequest(program, args) {
++  if (args[0] !== REQUEST) return undefined;
++  const words = args.slice(1);
++  words.push((words.pop() ?? '').replace(/^:/, ''));
++  return getCompletions(program, words)
++    .filter(({ value }) => value && !/[\t\r\n]/.test(value))
++    .map(({ value, description }) =>
++      description ? `${value}\t${description}\n` : `${value}\n`,
++    )
++    .join('');
++}
++
++/** @type {Record<string, (name: string, id: string) => string>} */
++const scripts = {
++  // COMP_WORDS is split at `=` and `:` in some versions of bash and not in others, so put the words together first.
++  // Readline replaces only what follows the last of these characters.
++  bash: (name, id) => `# bash completion for ${name}
++_${id}_completion() {
++  local program=\${COMP_WORDS[0]} rest=\${COMP_LINE:0:COMP_POINT}
++  local i word trimmed current quote= done= breaks out value
++  local -a words
++  words=()
++  for ((i = 0; i <= COMP_CWORD; i++)); do
++    word=\${COMP_WORDS[i]}
++    trimmed=\${rest#"\${rest%%[![:space:]]*}"}
++    if ((i == 0)) || [[ $trimmed != "$rest" ]]; then
++      words+=("$word")
++    else
++      words[\${#words[@]}-1]+=$word
++    fi
++    if ((i == COMP_CWORD)); then current=$trimmed; fi
++    rest=\${trimmed#"$word"}
++  done
++  # The word as far as the cursor, without quotes.
++  word=\${words[\${#words[@]}-1]}
++  current=\${word%"\${word#*"$current"}"}
++  case $current in
++    \\"* | \\'*)
++      quote=\${current:0:1}
++      current=\${current:1}
++      ;;
++    *) current=\${current//\\\\/} ;;
++  esac
++  unset "words[\${#words[@]}-1]"
++  case $program in
++    \\~/*) program=$HOME/\${program#*/} ;;
++  esac
++  type -P "$program" >/dev/null || program='${name}'
++  out=$("$program" ${REQUEST} "\${words[@]:1}" ":$current" 2>/dev/null </dev/null)
++  if [[ -z $quote ]]; then
++    breaks=\${COMP_WORDBREAKS//[[:space:]\\"\\']/}
++    done=\${current%"\${current##*[$breaks]}"}
++  fi
++  COMPREPLY=()
++  while IFS=$'\\t' read -r value _; do
++    [[ -n $value ]] || continue
++    value=\${value#"$done"}
++    if [[ -z $quote && $value == *[\\ \\"\\'\\\\\\$\\\`\\&\\;\\|\\<\\>\\(\\)\\*\\?\\[\\]\\{\\}\\!\\#\\~]* ]]; then
++      value=$(printf %q "$value")
++    fi
++    COMPREPLY+=("$value")
++  done <<<"$out"
++}
++complete -o default -F _${id}_completion '${name}'
++`,
++
++  zsh: (name, id) => `#compdef ${name}
++# zsh completion for ${name}
++_${id}_completion() {
++  local program=\${(Q)words[1]} line
++  local -a previous values lines
++  previous=("\${(@Q)words[2,CURRENT-1]}")
++  (( CURRENT > 2 )) || previous=()
++  [[ $program == '~/'* ]] && program=$HOME/\${program#*/}
++  whence -p -- "$program" >/dev/null || program='${name}'
++  for line in "\${(@f)$("$program" ${REQUEST} "\${previous[@]}" ":\${(Q)PREFIX}" 2>/dev/null </dev/null)}"; do
++    [[ -n $line ]] || continue
++    values+=("\${line%%$'\\t'*}")
++    lines+=("\${line/$'\\t'/  -- }")
++  done
++  if (( $#values )); then
++    compadd -l -V ${id} -d lines -a values
++  else
++    _files
++  fi
++}
++compdef _${id}_completion '${name}'
++`,
++
++  fish: (name, id) => `# fish completion for ${name}
++function __${id}_completion
++    set -l words (commandline -opc)
++    set -l current (commandline -ct)
++    set -l program $words[1]
++    set -e words[1]
++    set -l found ($program ${REQUEST} $words ":$current" 2>/dev/null </dev/null)
++    if test (count $found) -gt 0
++        printf '%s\\n' $found
++    else
++        __fish_complete_path "$current"
++    end
++end
++complete -c '${name}' -f -a '(__${id}_completion)'
++`,
++
++  powershell: (name) => `# PowerShell completion for ${name}
++Register-ArgumentCompleter -Native -CommandName '${name}' -ScriptBlock {
++  param($wordToComplete, $commandAst, $cursorPosition)
++  $elements = @($commandAst.CommandElements)
++  $program = $elements[0].Extent.Text.Trim('"', "'")
++  $words = @($elements | Select-Object -Skip 1 | Where-Object { $_.Extent.EndOffset -lt $cursorPosition } | ForEach-Object {
++    if ($_ -is [System.Management.Automation.Language.StringConstantExpressionAst]) { $_.Value } else { $_.Extent.Text }
++  })
++  $words += ':' + $wordToComplete.Trim('"', "'")
++  & $program ${REQUEST} @words 2>$null | ForEach-Object {
++    $value, $description = $_ -split "\`t", 2
++    $text = if ($value -match '[^\\w./:=@%+,-]') { "'" + $value.Replace("'", "''") + "'" } else { $value }
++    if (-not $description) { $description = $value }
++    [System.Management.Automation.CompletionResult]::new($text, $value, 'ParameterValue', $description)
++  }
++}
++`,
++};
++
++export const shells = Object.keys(scripts);
++
++/**
++ * @param {string} name - of the program
++ * @param {string} shell
++ * @return {string}
++ */
++export function completionScript(name, shell) {
++  if (!shells.includes(shell)) {
++    throw new Error(
++      `no completion for shell '${shell}', use one of ${shells.join(', ')}`,
++    );
++  }
++  return scripts[shell](
++    name.replaceAll("'", ''),
++    name.replace(/[^A-Za-z0-9_]/g, '_'),
++  );
++}
+diff --git a/lib/option.js b/lib/option.js
+index ff8886a..08001d2 100644
+--- a/lib/option.js
++++ b/lib/option.js
+@@ -31,6 +31,7 @@ export class Option {
+     this.parseArg = undefined;
+     this.hidden = false;
+     this.argChoices = undefined;
++    this.completionValues = undefined;
+     this.conflictsWith = [];
+     this.implied = undefined;
+     this.helpGroupHeading = undefined; // soft initialised when option added to command
+@@ -194,6 +195,18 @@ export class Option {
+     return this;
+   }
+ 
++  /**
++   * Suggest values for shell completion, without checking them like `.choices()` does.
++   * Pass an array, or a function which gets the typed part of the value and returns an array.
++   *
++   * @param {(string | { value: string, description?: string })[] | ((typed: string) => (string | { value: string, description?: string })[])} values
++   * @return {Option}
++   */
++  completions(values) {
++    this.completionValues = typeof values === 'function' ? values : [...values];
++    return this;
++  }
++
+   /**
+    * Return option name.
+    *
+diff --git a/typings/index.d.ts b/typings/index.d.ts
+index 1b33aaa..606dd30 100644
+--- a/typings/index.d.ts
++++ b/typings/index.d.ts
+@@ -44,6 +44,18 @@ export interface ErrorOptions {
+   exitCode?: number;
+ }
+ 
++export type CompletionShell = 'bash' | 'zsh' | 'fish' | 'powershell';
++
++export interface Completion {
++  value: string;
++  description: string;
++}
++
++export type CompletionValue = string | { value: string; description?: string };
++
++export type CompletionValues =
++  readonly CompletionValue[] | ((typed: string) => readonly CompletionValue[]);
++
+ export class Argument {
+   description: string;
+   required: boolean;
+@@ -80,6 +92,12 @@ export class Argument {
+    */
+   choices(values: readonly string[]): this;
+ 
++  /**
++   * Suggest values for shell completion, without checking them like `.choices()` does.
++   * Pass an array, or a function which gets the typed part of the value and returns an array.
++   */
++  completions(values: CompletionValues): this;
++
+   /**
+    * Make argument required.
+    */
+@@ -182,6 +200,12 @@ export class Option {
+    */
+   choices(values: readonly string[]): this;
+ 
++  /**
++   * Suggest values for shell completion, without checking them like `.choices()` does.
++   * Pass an array, or a function which gets the typed part of the value and returns an array.
++   */
++  completions(values: CompletionValues): this;
++
+   /**
+    * Return option name.
+    */
+@@ -535,6 +559,29 @@ export class Command {
+   /** @deprecated since v12, instead use helpCommand */
+   addHelpCommand(enable?: boolean): this;
+ 
++  /**
++   * Switch on shell completion, by adding a command which prints the script for a shell.
++   *
++   * @example
++   * ```ts
++   * program.completionCommand(); // eval "$(program completion bash)"
++   * program.completionCommand('shell-completion');
++   * ```
++   *
++   * @returns `this` command for chaining
++   */
++  completionCommand(name?: string): this;
++
++  /**
++   * Get the script which makes a shell complete the words of this program. The script needs `.completionCommand()`.
++   */
++  completionScript(shell: CompletionShell): string;
++
++  /**
++   * Get the candidates for the last of the words after this command. It may be an empty string.
++   */
++  getCompletions(words: readonly string[]): Completion[];
++
+   /**
+    * Add hook for life cycle event.
+    */

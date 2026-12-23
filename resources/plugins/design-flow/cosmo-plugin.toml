@@ -1,0 +1,5 @@
+id = "design-flow"
+name = "Design Flow"
+version = "0.1.0"
+description = "Intent, requirements and tasks, and analysing an existing project."
+skills = ["cosmo-analyze", "cosmo-requirements", "cosmo-tasks"]

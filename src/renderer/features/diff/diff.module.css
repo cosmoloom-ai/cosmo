@@ -1,0 +1,69 @@
+.view { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; font: 400 12px / 20px var(--mono) }
+.list { flex: 1; min-height: 0; overflow: auto; outline: none; overflow-anchor: none; contain: strict }
+.list[data-split] { overflow-x: hidden }
+.all { position: relative; min-width: 100%; width: max-content }
+.list[data-wrap] .all, .list[data-split] .all { width: 100% }
+.shown { position: absolute; inset: 0 0 auto }
+
+.line { position: relative; display: flex; min-width: 100%; height: 20px; contain: layout style }
+.list[data-wrap] .line { height: auto; min-height: 20px }
+.half { position: relative; display: flex; flex: 1 1 0; min-width: 0; overflow: hidden }
+.half + .half { border-left: 1px solid var(--line) }
+.no { position: sticky; left: 0; z-index: 1; flex: none; width: 48px; padding-right: 10px; text-align: right; color: var(--fg4); background: var(--diff-ground, var(--sunk)); user-select: none; cursor: default }
+.view[data-picks] .no { cursor: pointer }
+.view[data-picks] .no:hover { color: var(--fg) }
+.sign { flex: none; width: 18px; padding-left: 5px; color: var(--fg3); user-select: none }
+.code { flex: 1 0 auto; padding-right: 24px; white-space: pre; tab-size: 4 }
+.list[data-wrap] .code { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; padding-right: 12px }
+.half .code { transform: translateX(calc(var(--shift, 0) * -1px)) }
+.half .no, .half .sign { background: var(--diff-ground, var(--sunk)); z-index: 1 }
+
+.added, .added .sign { background: var(--add-bg) }
+.removed, .removed .sign { background: var(--del-bg) }
+.added .sign { color: var(--add) }
+.removed .sign { color: var(--del) }
+.added .no { color: var(--add); background: color-mix(in srgb, var(--add) 10%, var(--diff-ground, var(--sunk))) }
+.removed .no { color: var(--del); background: color-mix(in srgb, var(--del) 9%, var(--diff-ground, var(--sunk))) }
+.half .sign { background: none }
+.half.added .sign, .half.removed .sign { background: none }
+.missing { background: repeating-linear-gradient(135deg, transparent 0 5px, var(--line) 5px 6px) }
+.added mark { background: var(--add-bg-strong) }
+.removed mark { background: var(--del-bg-strong) }
+.code mark { border-radius: 3px; color: inherit }
+.picked .no { color: var(--fg); background: color-mix(in srgb, var(--fg) 16%, var(--diff-ground, var(--sunk))) }
+.picked::after { content: ''; position: absolute; inset: 0; background: color-mix(in srgb, var(--fg) 5%, transparent); pointer-events: none }
+/* The change stepped to: a bar beside its numbers. */
+.current .no { box-shadow: inset 2px 0 var(--fg2) }
+.author { position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--author) }
+
+.gap { position: sticky; left: 0; display: flex; align-items: center; gap: 4px; width: var(--width); height: 28px; padding: 0 8px 0 4px; font: 400 var(--small) var(--ui); color: var(--fg3); background: color-mix(in srgb, var(--fg) 3%, transparent) }
+.gap button { height: 22px; padding: 0 8px; border-radius: 6px }
+.gap button:hover { background: var(--hover); color: var(--fg) }
+.hint { flex: 1; min-width: 0; font-family: var(--mono); color: var(--fg4) }
+.meta { height: 20px; padding: 0 12px; color: var(--fg3) }
+.extra { position: sticky; left: 0; width: var(--width); padding: 6px 12px 8px 48px; font: 400 var(--base) / 18px var(--ui) }
+
+/* Stands at the right end of what is in view, however long the line and wherever it is scrolled to. */
+.tools { order: -1; position: sticky; left: calc(var(--width) - 8px); z-index: 2; width: 0 }
+.tools > span { position: absolute; top: -3px; right: 0; display: flex; gap: 1px; height: 26px; padding: 2px; border-radius: 8px; white-space: nowrap; background: var(--raised); box-shadow: var(--shadow-pop); font: 500 var(--small) var(--ui) }
+.half .tools { position: absolute; top: 3px; left: auto; right: 8px }
+.tools button { display: flex; align-items: center; gap: 5px; height: 22px; padding: 0 8px; border-radius: 6px; color: var(--fg2) }
+.tools button:hover { background: var(--hover); color: var(--fg) }
+
+.shift { flex: none; overflow-x: auto; overflow-y: hidden; height: 10px }
+.shift > div { height: 1px }
+
+.pictures { flex: 1; display: flex; flex-direction: column; min-height: 0; font: 400 var(--base) var(--ui) }
+.pictureHead { flex: none; display: flex; align-items: center; justify-content: center; gap: 12px; height: 40px }
+.pictureHead input { width: 160px }
+.sides { flex: 1; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 12px; min-height: 0; padding: 0 12px 12px }
+.side { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0 }
+.side figcaption { display: flex; gap: 8px; font-size: var(--small); color: var(--fg3) }
+.canvas { position: relative; flex: 1; display: grid; place-items: center; min-height: 0; border-radius: 8px; overflow: hidden }
+.canvas > * { grid-area: 1 / 1; max-width: 100%; max-height: 100%; min-height: 0; object-fit: contain }
+/* What is clear in a picture shows as squares. */
+.canvas img { background: repeating-conic-gradient(var(--hover) 0 25%, transparent 0 50%) 0 0 / 16px 16px }
+.over { clip-path: inset(0 0 0 var(--at)) }
+.onion { opacity: var(--at) }
+.edge { position: absolute; inset: 0 auto 0 var(--at); width: 1px; background: var(--fg) }
+.quiet { flex: 1; display: grid; place-items: center; padding: 24px; font: 400 var(--base) var(--ui); color: var(--fg3); text-align: center }

@@ -1,0 +1,17 @@
+{
+  "order": 2,
+  "size": "M",
+  "kind": "a feature through several layers, with documentation",
+  "title": "Validate CLI parameters with Pydantic metadata from Annotated",
+  "project": "typer",
+  "repo": "https://github.com/fastapi/typer",
+  "licence": "MIT",
+  "start": "0d02a7dd8781bdb5f8354291e0e92f53b582869d",
+  "solution": "7bb68659ce8b046ff2c1a04ba4a3d5d079cf6990",
+  "date": "2026-12-18",
+  "install": ["uv venv -q .venv", "VIRTUAL_ENV=.venv uv pip install -q -e . --group tests"],
+  "env": { "TERMINAL_WIDTH": "3000" },
+  "tests": ["tests"],
+  "restore": ["pyproject.toml"],
+  "test": [".venv/bin/python -m pytest -q -p no:cacheprovider -n 4 --junitxml={report} tests"]
+}

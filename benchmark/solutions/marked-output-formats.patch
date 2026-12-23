@@ -1,0 +1,492 @@
+diff --git a/bin/formats.js b/bin/formats.js
+new file mode 100644
+index 0000000..7f01563
+--- /dev/null
++++ b/bin/formats.js
+@@ -0,0 +1,269 @@
++/**
++ * Output formats of the command line tool besides HTML.
++ *
++ * Text is laid out as lines, a line is a list of pieces `{ text, styles }`.
++ * `text` writes only the text of the pieces, `terminal` their styles as well.
++ */
++
++const sgr = { bold: 1, italic: 3, underline: 4, code: 36, strike: 9 };
++const named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: '\'', nbsp: '\u00a0' };
++
++const reference = /&(?:#(\d{1,7})|#[xX]([\da-fA-F]{1,6})|(amp|lt|gt|quot|apos|nbsp));/g;
++const control = /[\0-\x08\x0b-\x1f\x7f-\x9f]/g;
++const lineBreak = /<br(?:\s[^>]*)?\/?>/gi;
++const hiddenHtml = /<!--[^]*?(?:-->|$)|<(script|style)\b[^]*?(?:<\/\1\s*>|$)/gi;
++const tag = /<[!?/a-z](?:"[^"]*"|'[^']*'|[^'">])*>/gi;
++const space = /([ \t]*\n\s*|[ \t]+)/;
++
++const clean = text => text.replace(control, '');
++
++function decode(text) {
++  return clean(text.replace(reference, (_, decimal, hex, name) => {
++    if (name) return named[name];
++    const code = decimal ? Number(decimal) : parseInt(hex, 16);
++    const valid = code > 0 && code <= 0x10ffff && (code < 0xd800 || code > 0xdfff);
++    return valid ? String.fromCodePoint(code) : '\ufffd';
++  }));
++}
++
++const lengthOf = text => [...text].length;
++const textOf = line => line.map(piece => piece.text).join('');
++const indent = (lines, first, rest = ' '.repeat(first.length)) =>
++  lines.map((line, i) => [{ text: i ? rest : first }, ...line]);
++
++/**
++ * Inline tokens as pieces. `{ hard: true }` is a hard line break.
++ */
++function inline(tokens, styles = []) {
++  return tokens.flatMap(token => {
++    const inside = (style) => inline(token.tokens ?? [], style ? [...styles, style] : styles);
++    switch (token.type) {
++      case 'strong':
++        return inside('bold');
++      case 'em':
++        return inside('italic');
++      case 'del':
++        return inside('strike');
++      case 'codespan':
++        return [{ text: clean(token.text), styles: [...styles, 'code'] }];
++      case 'br':
++        return [{ hard: true }];
++      case 'html':
++        return token.text.match(lineBreak) ? [{ hard: true }] : [];
++      case 'image':
++        return [{ text: plain(token.tokens ?? [token]), styles }];
++      case 'checkbox':
++        return [{ text: token.checked ? '[x] ' : '[ ] ', styles }];
++      case 'link': {
++        const text = token.autolink ? [{ text: clean(token.text), styles }] : inside();
++        const address = token.autolink ? clean(token.href) : decode(token.href);
++        if ([address, address.replace(/^mailto:/i, '')].includes(textOf(text))) return text;
++        return [...text, { text: ' (', styles }, { text: address, styles: [...styles, 'underline'] }, { text: ')', styles }];
++      }
++      default:
++        return token.tokens ? inside() : [{ text: decode(token.text ?? token.raw), styles }];
++    }
++  });
++}
++
++/**
++ * Only the text of inline tokens, for alternative texts.
++ */
++function plain(tokens) {
++  return tokens.map(token => {
++    if (token.type === 'html') return '';
++    if (token.type === 'br') return ' ';
++    if (token.type === 'codespan') return clean(token.text);
++    return token.tokens ? plain(token.tokens) : decode(token.text ?? token.raw);
++  }).join('');
++}
++
++/**
++ * Breaks pieces into lines. Without a width the lines of the source stay.
++ */
++function wrap(pieces, width) {
++  const lines = [];
++  let line = [];
++  let word = [];
++  let gap;
++
++  function endLine() {
++    lines.push(line);
++    line = [];
++    gap = undefined;
++  }
++
++  function endWord() {
++    if (!word.length) return;
++    if (line.length && lengthOf(textOf([...line, ...(gap ? [gap] : []), ...word])) > width) {
++      endLine();
++    } else if (gap && line.length) {
++      line.push(gap);
++    }
++    line.push(...word);
++    word = [];
++    gap = undefined;
++  }
++
++  for (const piece of pieces) {
++    if (piece.hard) {
++      endWord();
++      endLine();
++      continue;
++    }
++    piece.text.split(space).forEach((text, i) => {
++      if (i % 2 === 0) {
++        if (text) word.push({ ...piece, text });
++        return;
++      }
++      endWord();
++      if (!text.includes('\n')) {
++        gap ??= { ...piece, text };
++      } else if (width) {
++        gap = { ...piece, text: ' ' };
++      } else if (line.length) {
++        endLine();
++      }
++    });
++  }
++  endWord();
++  if (line.length) lines.push(line);
++  return lines;
++}
++
++function table({ header, align, rows }) {
++  const cells = [header, ...rows].map(row => row.map(cell => {
++    const pieces = inline(cell.tokens).map(piece => piece.hard ? { text: ' ' } : piece);
++    return wrap(pieces, Infinity)[0] ?? [];
++  }));
++  const widths = header.map((_, i) => Math.max(...cells.map(row => lengthOf(textOf(row[i])))));
++  const lines = cells.map(row => row.flatMap((cell, i) => {
++    const free = widths[i] - lengthOf(textOf(cell));
++    const left = align[i] === 'right' ? free : align[i] === 'center' ? free >> 1 : 0;
++    return [{ text: (i ? ' | ' : '') + ' '.repeat(left) }, ...cell, { text: ' '.repeat(free - left) }];
++  }));
++  lines.splice(1, 0, [{ text: widths.map(width => '-'.repeat(width)).join('-+-') }]);
++  return lines;
++}
++
++function list({ items, ordered, start, loose }, width) {
++  return items.flatMap((item, i) => {
++    const marker = ordered ? `${Number(start) + i}. ` : '- ';
++    let tokens = item.tokens;
++    // The box of a tight task stands before the block with its text.
++    if (tokens[0]?.type === 'checkbox' && tokens[1]?.tokens) {
++      const [box, first, ...rest] = tokens;
++      tokens = [{ ...first, tokens: [box, ...first.tokens] }, ...rest];
++    }
++    const lines = blocks(tokens, narrow(width, marker.length), loose);
++    return [...(i && loose ? [[]] : []), ...indent(lines.length ? lines : [[]], marker)];
++  });
++}
++
++const narrow = (width, by) => width && Math.max(1, width - by);
++
++function block(token, width) {
++  switch (token.type) {
++    case 'space':
++    case 'def':
++      return [];
++    case 'hr':
++      return [[{ text: '---' }]];
++    case 'heading': {
++      const lines = wrap(inline(token.tokens, ['bold']), width);
++      const longest = Math.max(0, ...lines.map(line => lengthOf(textOf(line))));
++      if (token.depth < 3 && longest) lines.push([{ text: (token.depth === 1 ? '=' : '-').repeat(longest), styles: ['bold'] }]);
++      return lines;
++    }
++    case 'code':
++      return indent(clean(token.text).split('\n').map(text => [{ text, styles: ['code'] }]), '    ');
++    case 'blockquote':
++      return indent(blocks(token.tokens, narrow(width, 2)), '> ', '> ');
++    case 'list':
++      return list(token, width);
++    case 'table':
++      return table(token);
++    case 'html': {
++      const parts = token.text.replace(hiddenHtml, '').split(lineBreak);
++      return wrap(parts.flatMap((part, i) => [...(i ? [{ hard: true }] : []), { text: decode(part.replace(tag, '')) }]), width);
++    }
++    default:
++      return wrap(inline([token]), width);
++  }
++}
++
++function blocks(tokens, width, loose = true) {
++  const lines = [];
++  for (const token of tokens) {
++    const next = block(token, width);
++    if (loose && lines.length && next.length) lines.push([]);
++    lines.push(...next);
++  }
++  return lines;
++}
++
++/**
++ * A line without spaces at its end.
++ */
++function trimmed(line) {
++  const pieces = [...line];
++  while (pieces.length) {
++    const last = pieces.pop();
++    const text = last.text.replace(/[ \t]+$/, '');
++    if (text) return [...pieces, { ...last, text }];
++  }
++  return pieces;
++}
++
++/**
++ * A line with escape sequences. Each run of the same style is complete by itself.
++ */
++function styled(line) {
++  let result = '';
++  let current = '';
++  for (const { text, styles = [] } of line) {
++    if (!text) continue;
++    const next = [...new Set(styles.map(style => sgr[style]))].join(';');
++    if (next !== current) {
++      result += (current && '\x1b[0m') + (next && `\x1b[${next}m`);
++      current = next;
++    }
++    result += text;
++  }
++  return result + (current && '\x1b[0m');
++}
++
++/**
++ * Plain text, or text with styles for a terminal.
++ */
++export function formatText(tokens, { width, styles = false } = {}) {
++  return blocks(tokens, width)
++    .map(trimmed)
++    .map(styles ? styled : textOf)
++    .join('\n') + '\n';
++}
++
++function escape(text) {
++  return text.replace(/[&<>"]/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[char]);
++}
++
++/**
++ * A complete HTML document.
++ */
++export function formatPage(html, tokens, { name, css = [] } = {}) {
++  const heading = tokens.find(token => token.type === 'heading' && token.depth === 1);
++  const title = (heading && wrap(inline(heading.tokens), Infinity).map(textOf).join(' ')) || name || 'marked';
++  return [
++    '<!DOCTYPE html>',
++    '<html>',
++    '<head>',
++    '<meta charset="utf-8">',
++    `<title>${escape(title)}</title>`,
++    ...css.map(address => `<link rel="stylesheet" href="${escape(address)}">`),
++    '</head>',
++    '<body>',
++    html.replace(/\n+$/, ''),
++    '</body>',
++    '</html>',
++  ].join('\n') + '\n';
++}
+diff --git a/bin/main.js b/bin/main.js
+index c3c5150..c488ff7 100644
+--- a/bin/main.js
++++ b/bin/main.js
+@@ -7,14 +7,16 @@
+  */
+ 
+ import { promises } from 'node:fs';
+-import { dirname, resolve } from 'node:path';
++import { dirname, parse, resolve } from 'node:path';
+ import { homedir } from 'node:os';
+ import { createRequire } from 'node:module';
+ import { pathToFileURL } from 'node:url';
+ import { marked } from '../lib/marked.esm.js';
++import { formatPage, formatText } from './formats.js';
+ 
+ const { access, readFile, writeFile } = promises;
+ const require = createRequire(import.meta.url);
++const formats = ['html', 'page', 'text', 'terminal', 'tokens'];
+ 
+ /**
+  * @param {Process} nodeProcess inject process so it can be mocked in tests.
+@@ -75,7 +77,9 @@ export async function main(nodeProcess) {
+     let output;
+     let string;
+     let arg;
+-    let tokens;
++    let format = 'html';
++    let width;
++    const css = [];
+     let config;
+     let opt;
+     let noclobber;
+@@ -149,7 +153,25 @@ export async function main(nodeProcess) {
+           break;
+         case '-t':
+         case '--tokens':
+-          tokens = true;
++          format = 'tokens';
++          break;
++        case '-f':
++        case '--format':
++          format = getOptionValue(arg);
++          if (!formats.includes(format)) {
++            throw new Error(`marked: unknown format '${format}', use one of ${formats.join(', ')}`);
++          }
++          break;
++        case '--width': {
++          const value = getOptionValue(arg);
++          if (!/^0*[1-9]\d*$/.test(value)) {
++            throw new Error(`marked: option '--width' requires a whole number above 0, not '${value}'`);
++          }
++          width = Number(value);
++          break;
++        }
++        case '--css':
++          css.push(getOptionValue(arg));
+           break;
+         case '-c':
+         case '--config':
+@@ -197,7 +219,8 @@ export async function main(nodeProcess) {
+         return await readFile(input, 'utf8');
+       }
+       if (files.length > 0) {
+-        return await readFile(files.pop(), 'utf8');
++        input = files.pop();
++        return await readFile(input, 'utf8');
+       }
+       return await getStdin();
+     }
+@@ -260,13 +283,49 @@ export async function main(nodeProcess) {
+     }
+ 
+     const options = { ...marked.defaults, ...cliOptions };
+-    const html = tokens
+-      ? JSON.stringify(marked.lexer(data, options), null, 2)
+-      : await marked.parse(data, options);
++    const { stdout, env } = nodeProcess;
++
++    async function getTokens() {
++      const { hooks, walkTokens } = options;
++      if (hooks) {
++        hooks.options = options;
++        hooks.block = true;
++      }
++      const source = hooks ? await hooks.preprocess(data) : data;
++      const lexed = marked.lexer(source, options);
++      const tokens = hooks ? await hooks.processAllTokens(lexed) : lexed;
++      if (walkTokens) {
++        await Promise.all(marked.walkTokens(tokens, walkTokens));
++      }
++      return tokens;
++    }
++
++    async function render() {
++      switch (format) {
++        case 'tokens':
++          return JSON.stringify(marked.lexer(data, options), null, 2);
++        case 'text':
++          return formatText(await getTokens(), { width });
++        case 'terminal':
++          return formatText(await getTokens(), {
++            width: width ?? (!output && stdout.isTTY && stdout.columns ? stdout.columns : undefined),
++            styles: !env.NO_COLOR,
++          });
++        case 'page':
++          return formatPage(await marked.parse(data, options), marked.lexer(data, options), {
++            name: string === undefined && input ? parse(input).name : undefined,
++            css,
++          });
++        default:
++          return await marked.parse(data, options);
++      }
++    }
++
++    const result = await render();
+ 
+     if (output) {
+       try {
+-        return await writeFile(output, html, { flag: noclobber ? 'wx' : 'w' });
++        return await writeFile(output, result, { flag: noclobber ? 'wx' : 'w' });
+       } catch(err) {
+         if (noclobber && err.code === 'EEXIST') {
+           throw Error('marked: output file \'' + output + '\' already exists, disable the \'-n\' / \'--no-clobber\' flag to overwrite\n');
+@@ -275,7 +334,8 @@ export async function main(nodeProcess) {
+       }
+     }
+ 
+-    const { stdout } = nodeProcess;
++    // The other formats end with a line break already.
++    const end = format === 'html' || format === 'tokens' ? '\n' : '';
+     await new Promise((resolve, reject) => {
+       function onWriteError(err) {
+         if (err.code === 'EPIPE') {
+@@ -287,7 +347,7 @@ export async function main(nodeProcess) {
+ 
+       // A failed write calls the callback and also emits an 'error' event.
+       stdout.once('error', onWriteError);
+-      stdout.write(html + '\n', (err) => {
++      stdout.write(result + end, (err) => {
+         if (err) {
+           onWriteError(err);
+         } else {
+diff --git a/docs/INDEX.md b/docs/INDEX.md
+index 66a2acd..ad76d67 100644
+--- a/docs/INDEX.md
++++ b/docs/INDEX.md
+@@ -75,6 +75,23 @@ $ cat readme.html
+ $ marked --help
+ ```
+ 
++*CLI output formats*
++
++HTML is the default. `--format` (`-f`) chooses another format:
++
++| Format | Output |
++| --- | --- |
++| `html` | an HTML fragment |
++| `page` | a complete HTML document; `--css <address>` links a stylesheet and may be given several times |
++| `text` | plain text; `--width <columns>` limits the length of the lines |
++| `terminal` | text with styles, for reading in a terminal; no styles if `NO_COLOR` is set |
++| `tokens` | the token list as JSON, the same as `--tokens` |
++
++``` bash
++$ marked --format terminal readme.md
++$ marked --format page --css style.css -i readme.md -o readme.html
++```
++
+ *CLI Config*
+ 
+ A config file can be used to configure the marked cli.
+diff --git a/man/marked.1.md b/man/marked.1.md
+index b47ad19..bbff74d 100644
+--- a/man/marked.1.md
++++ b/man/marked.1.md
+@@ -2,7 +2,7 @@
+ 
+ ## SYNOPSIS
+ 
+-`marked` [`-o` <output file>] [`-i` <input file>] [`-s` <markdown string>] [`-c` <config file>] [`--help`] [`--version`] [`--tokens`] [`--no-clobber`] [`--pedantic`] [`--gfm`] [`--breaks`] [`--no-etc...`] [`--silent`] [filename]
++`marked` [`-o` <output file>] [`-i` <input file>] [`-s` <markdown string>] [`-c` <config file>] [`--help`] [`--version`] [`--tokens`] [`-f` <format>] [`--width` <columns>] [`--css` <address>] [`--no-clobber`] [`--pedantic`] [`--gfm`] [`--breaks`] [`--no-etc...`] [`--silent`] [filename]
+ 
+ ## DESCRIPTION
+ 
+@@ -27,6 +27,14 @@ marked -o out.html -i in.md --gfm
+ marked --output="hello world.html" -i in.md --no-breaks
+ ```
+ 
++```sh
++marked --format terminal README.md
++```
++
++```sh
++marked --format page --css style.css -i in.md -o out.html
++```
++
+ ## OPTIONS
+ 
+ * --
+@@ -48,6 +56,17 @@ Specify config file to use instead of the default `~/.marked.json` or `~/.marked
+ * -t, --tokens
+ Output a token list instead of html.
+ 
++* -f, --format [format]
++Output format: `html` (default), `page` (a complete html document), `text` (plain text), `terminal` (text with styles for reading in a terminal) or `tokens` (the same as `--tokens`).
++`terminal` writes no styles if the environment variable `NO_COLOR` is set.
++
++* --width [columns]
++Longest line for the formats `text` and `terminal`. Code blocks and tables are not wrapped.
++Without it the lines of the source stay, and `terminal` uses the width of the terminal it writes to.
++
++* --css [address]
++Link a stylesheet in the format `page`. May be given several times.
++
+ * -n, --no-clobber
+ Do not overwrite `output` if it exists.
+ 

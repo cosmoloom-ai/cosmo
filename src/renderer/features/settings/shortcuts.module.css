@@ -1,0 +1,13 @@
+.keys { position: relative; display: flex; align-items: center; border-radius: 6px }
+.keys > button:first-child { display: flex; align-items: center; min-height: 26px; padding: 0 4px; border-radius: 6px }
+.keys > button:first-child:hover { background: var(--hover) }
+.keys[data-recording] > button { padding: 0 8px; background: var(--sel); font-size: var(--small) }
+.keys em { font-style: normal; color: var(--fg2) }
+/* The cross lies on the corner of its keys, and shows where the pointer or the keyboard is. */
+.keys > button:nth-child(2) { position: absolute; top: -6px; right: -6px; border-radius: 10px; background: var(--lift); box-shadow: var(--shadow-pop); opacity: 0 }
+.keys:is(:hover, :focus-within) > button:nth-child(2) { opacity: 1 }
+
+.form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px }
+.form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--small); color: var(--fg2) }
+.form > div { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px }
+.form > p { grid-column: 1 / -1; font-size: var(--small); color: var(--fg3) }

@@ -1,0 +1,12 @@
+# Pi coding agent.
+agent = "pi"
+revision = "2026.12.11"
+
+# A spinner next to "Working" (alone, or inside a rule).
+[[rule]]
+id = "working"
+state = "working"
+rank = 50
+shows = true
+in = "tail(12)"
+when = 'has "working..." or line /^(── )?[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Working( ─+)?$/'

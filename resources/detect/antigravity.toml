@@ -1,0 +1,45 @@
+# Antigravity CLI (agy).
+agent = "agy"
+names = ["antigravity", "antigravity-cli"]
+revision = "2026.12.11"
+
+# "↑/↓ Navigate · tab Amend" under an Allow once / Deny list.
+[[rule]]
+id = "permission"
+state = "blocked"
+rank = 90
+shows = true
+in = "tail(3)"
+when = 'has "navigate" and (has "tab amend" or has "esc skip")'
+
+[[rule]]
+id = "permission-list"
+state = "blocked"
+rank = 88
+shows = true
+in = "tail(10)"
+when = 'line /^\s*❯\s*Allow once\b/ or has "requesting permission for:"'
+
+[[rule]]
+id = "project-trust"
+state = "blocked"
+rank = 85
+shows = true
+in = "tail(8)"
+when = 'has "do you trust the contents of this project?"'
+
+# "esc to cancel" under the prompt box while it works.
+[[rule]]
+id = "cancel-footer"
+state = "working"
+rank = 50
+shows = true
+in = "footer"
+when = 'has "esc to cancel"'
+
+[[rule]]
+id = "spinner"
+state = "working"
+rank = 40
+in = "tail(12)"
+when = 'line /^\s*[\x{2801}-\x{28FF}]+\s+\S/'

@@ -1,0 +1,129 @@
+/* `page` is the whole view, `detail` the pane with what is picked. */
+:where(.page > *) { animation: global(appear) var(--normal) var(--ease) }
+.page { container: page / inline-size; flex: 1; display: flex; flex-direction: column; min-height: 0 }
+/* A list with what is picked in it. Where there is room for one only, the list shows until something is picked. */
+.panes { flex: 1; display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 8px; min-height: 0; padding: 0 8px 8px 12px }
+.panes[data-alone] { grid-template-columns: minmax(0, 1fr); padding-left: 8px }
+.panes[data-wide] { grid-template-columns: minmax(300px, 1fr) minmax(0, 1.15fr) }
+.panes[data-places] { grid-template-columns: 208px minmax(0, 1fr) }
+.panes[data-places][data-wide] { grid-template-columns: 208px minmax(260px, 1fr) minmax(0, 1.15fr) }
+.side { display: flex; flex-direction: column; gap: 6px; min-width: 0; min-height: 0 }
+.detail { container: detail / inline-size; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-radius: 10px; background: var(--sunk); overflow: hidden }
+.back { display: none }
+.pick { display: none; flex: none; align-items: center; gap: 6px; padding: 0 8px 6px }
+.pick > :first-child { flex: 1 }
+.narrow { display: none }
+@container page (max-width: 1040px) {
+  .panes[data-places], .panes[data-places][data-wide] { grid-template-columns: minmax(280px, 1fr) minmax(0, 1.15fr) }
+  .panes[data-places]:not([data-wide]) { grid-template-columns: minmax(0, 1fr) }
+  .panes[data-places] > .places { display: none }
+  .panes[data-places][data-open] { grid-template-columns: minmax(0, 1fr) }
+  .panes[data-places][data-open] > * { display: none }
+  .panes[data-places][data-open] > .places { display: flex }
+  .narrow { display: flex }
+}
+@container page (max-width: 760px) {
+  .panes, .panes[data-wide], .panes[data-places][data-wide] { grid-template-columns: minmax(0, 1fr) }
+  .panes[data-picked] > .side { display: none }
+  .panes:not([data-picked]) > .detail { display: none }
+  .panes[data-checkouts] > .side { display: none }
+  .panes[data-checkouts] > .detail { display: flex }
+  .back { display: grid }
+  .pick { display: flex }
+}
+
+.tools { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; min-height: 30px; padding-right: 2px }
+/* The field takes the room; what stands before it in a small window does not. */
+.tools > :has(> input) { flex: 1 1 170px; width: auto; min-width: 0 }
+/* A choice that is as wide as what is chosen. */
+.choice { flex: 0 1 auto; width: auto; min-width: 0; max-width: 240px }
+.rows { flex: 1; min-height: 0; outline: none; border-radius: 8px }
+.rows:focus-visible { box-shadow: 0 0 0 2px var(--ring-focus) }
+.row { position: relative; display: flex; align-items: center; gap: 10px; height: calc(100% - 2px); padding: 0 10px; border-radius: 8px }
+.row:hover { background: var(--hover) }
+.row[aria-selected='true'] { background: var(--sel) }
+.row > svg { flex: none }
+.two { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px }
+.two > :first-child { font-weight: 500 }
+.under { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--small); color: var(--fg3) }
+.branch { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; gap: 1px }
+.branch > .cut { max-width: 100% }
+.branch > [data-current] { font-weight: 600 }
+.agent { display: flex; align-items: center; gap: 7px; max-width: 100%; height: 18px; font-size: var(--small); color: var(--fg3) }
+.agent:hover { color: var(--fg) }
+.end { flex: none; font-size: var(--small); color: var(--fg3); font-variant-numeric: tabular-nums }
+/* Out of sight, not gone: the keyboard gets there, too. */
+.does { position: absolute; right: 4px; display: flex; gap: 1px; padding-left: 16px; background: linear-gradient(90deg, transparent, var(--raised) 14px); border-radius: 6px; opacity: 0; pointer-events: none }
+.row:hover .does, .row:focus-within .does, .does:has([aria-expanded='true']) { opacity: 1; pointer-events: auto }
+.title { flex: none; display: flex; align-items: center; height: 28px; padding: 6px 4px 0 10px; font-size: var(--small); font-weight: 600; color: var(--fg3) }
+.title > button { margin-left: auto }
+.label { flex: none; height: 18px; padding: 0 6px; border-radius: 9px; background: var(--bubble); font-size: var(--micro); line-height: 18px; color: var(--fg2); white-space: nowrap }
+
+.graph { flex: none; display: block }
+.commit { gap: 8px; padding: 0 10px 0 4px }
+.commit .hash { flex: none; width: 52px; font: 400 var(--micro) var(--mono); color: var(--fg4) }
+.who { flex: 0 1 96px; min-width: 40px; font-size: var(--small); color: var(--fg3) }
+.refs { flex: 0 1 auto; display: flex; gap: 4px; min-width: 0; max-width: 40% }
+.ref { flex: 0 1000 auto; min-width: 24px; height: 18px; padding: 0 6px; border-radius: 4px; background: var(--bubble); font-size: var(--micro); line-height: 18px; color: var(--fg2) }
+/* The branch that is checked out is shortened last. */
+.ref[data-head] { flex-shrink: 1; color: var(--sheet); background: var(--fg2) }
+.ref[data-tag] { background: none; box-shadow: inset 0 0 0 1px var(--line-strong) }
+
+.head { flex: none; display: flex; align-items: flex-start; gap: 6px; padding: 12px 10px 10px 16px }
+.head h2 { font-size: var(--heading); font-weight: 600; line-height: 20px; overflow-wrap: anywhere; user-select: text; cursor: text }
+.facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-top: 4px; font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.facts code { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 400 var(--small) var(--mono); color: var(--fg2) }
+.actions { flex: none; display: flex; align-items: center; gap: 4px; margin-left: auto }
+.tabs { flex: none; display: flex; align-items: center; gap: 8px; padding: 0 12px 10px 16px }
+.words { flex: none; max-height: 30%; overflow-y: auto; padding: 0 16px 10px; color: var(--fg2); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text }
+
+.files { flex: 1; display: flex; flex-direction: column; min-height: 0 }
+.fileSide { flex: none; display: flex; flex-direction: column; max-height: 34% }
+.fileList { min-height: 0; padding: 0 8px; outline: none }
+.viewed { flex: none; padding: 0 16px 6px; font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.fileView { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-top: 1px solid var(--line) }
+@container detail (min-width: 900px) {
+  .files { flex-direction: row }
+  .fileSide { width: 280px; max-height: none }
+  .fileList { flex: 1; height: auto !important }
+  .fileView { border-top: 0; border-left: 1px solid var(--line) }
+}
+.fileRow { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 8px; border-radius: 6px }
+.fileRow:hover { background: var(--hover) }
+.fileRow[aria-selected='true'] { background: var(--sel) }
+.fileRow[data-viewed] { opacity: 0.6 }
+
+.talk { flex: 1; overflow-y: auto; padding: 0 16px 16px }
+.said { padding: 10px 0 14px; border-top: 1px solid var(--line) }
+.said > header { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: var(--small); color: var(--fg3) }
+.said > header b { font-weight: 600; color: var(--fg) }
+.said > header > button { margin-left: auto }
+.event { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: var(--small); color: var(--fg3) }
+.thread { margin: 6px 0 12px; border-radius: 10px; background: var(--sheet); box-shadow: 0 0 0 1px var(--line) }
+.thread > header { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 6px 0 12px; font-size: var(--small); color: var(--fg3) }
+.thread > header .path { flex: 0 1 auto; display: flex; min-width: 0; font-family: var(--mono); color: var(--fg2) }
+.thread .said { padding: 8px 12px 10px }
+.answer { display: flex; align-items: flex-end; gap: 6px; padding: 8px 6px 6px 12px; border-top: 1px solid var(--line) }
+.answer textarea { flex: 1; min-width: 0 }
+.write { flex: none; display: flex; flex-direction: column; gap: 6px; margin: 0 12px 12px; padding: 8px 6px 6px 12px; border-radius: 10px; background: var(--sheet); box-shadow: 0 0 0 1px var(--line-strong) }
+.write footer { display: flex; justify-content: flex-end; gap: 6px }
+
+.stack { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 0 12px 10px 16px; font-size: var(--small); color: var(--fg3) }
+.stack button { display: flex; align-items: center; gap: 5px; height: 24px; max-width: 220px; padding: 0 8px; border-radius: 6px; background: var(--bubble); color: var(--fg2) }
+.stack button[aria-current] { color: var(--fg); box-shadow: inset 0 0 0 1px var(--line-strong) }
+
+.checks { flex: 1; overflow-y: auto; padding: 0 8px 12px }
+.check { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 32px; padding: 0 8px; border-radius: 6px; text-align: left }
+button.check:hover { background: var(--hover) }
+.check > .end { margin-left: auto }
+.steps { padding: 2px 0 6px 24px }
+.steps .check { min-height: 26px; font-size: var(--small); color: var(--fg2) }
+.log { max-height: 420px; margin: 2px 8px 8px 32px; padding: 10px 12px; overflow: auto; border-radius: 8px; background: var(--sheet); font: 400 11px / 17px var(--mono); white-space: pre; user-select: text; cursor: text }
+.warning { flex: none; padding: 0 12px 10px 16px }
+.settable { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 12px 10px 16px }
+.hinted { flex: none; padding: 0 10px; font-size: var(--small); color: var(--fg3) }
+.ask { flex: none; display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 10px; border-radius: 8px; color: var(--fg2); font-size: var(--small); text-align: left }
+.ask:hover { background: var(--hover) }
+.ask kbd { margin-left: auto; color: var(--fg3) }
+.quiet { padding: 16px; font-size: var(--body); color: var(--fg3) }
+.waiting { padding: 16px; animation: global(appear) var(--normal) 200ms both }

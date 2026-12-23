@@ -1,0 +1,10 @@
+.field { min-height: 0; height: 100% }
+.field > :global(.cm-editor) { height: 100% }
+.field :global(.cm-content) { padding: 8px 0 }
+.field :global(.cm-line) { padding: 0 10px }
+.field :global(.cm-activeLine) { background: none }
+.grow, .grow > :global(.cm-editor) { height: auto }
+.shown { background: var(--active) }
+.err { background: var(--err-soft); box-shadow: inset 2px 0 var(--err) }
+.wait { background: color-mix(in srgb, var(--t-orange) 12%, transparent); box-shadow: inset 2px 0 var(--t-orange) }
+.info { background: color-mix(in srgb, var(--t-blue) 10%, transparent); box-shadow: inset 2px 0 var(--t-blue) }

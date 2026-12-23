@@ -1,0 +1,10 @@
+.title { color: var(--fg2) }
+.question { color: var(--fg); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto }
+.what { max-height: 132px; padding: 8px 10px; border-radius: 8px; background: var(--sunk); font: 400 12px / 18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto }
+
+.answers { flex: 1; display: flex; flex-direction: column; gap: 8px; min-width: 0 }
+.options { display: flex; flex-wrap: wrap; gap: 6px }
+
+.yes, .no { display: flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 6px }
+.yes { background: var(--accent); color: var(--accent-fg) }
+.no { background: var(--active); color: var(--fg) }

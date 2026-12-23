@@ -1,0 +1,5 @@
+id = "git-flow"
+name = "Git & CI"
+version = "0.1.0"
+description = "Branch, commit and pull request conventions, and CI/CD pipelines."
+skills = ["cosmo-git", "cosmo-cicd"]

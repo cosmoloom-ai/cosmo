@@ -1,0 +1,4 @@
+.steps li { display: flex; align-items: center; gap: 8px; min-height: 28px }
+.steps svg { color: var(--fg4) }
+.steps li[data-done] { color: var(--fg3) }
+.steps li[data-done] svg, .ok { color: var(--done) }

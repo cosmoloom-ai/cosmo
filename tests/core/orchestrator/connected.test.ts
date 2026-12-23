@@ -1,0 +1,226 @@
+import { folder, program } from '../util/sandbox'
+import fs from 'node:fs'
+import path from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { eventually, itemsOf, runOf, stateOf } from './bench'
+import { connectedScript } from './connected_agent'
+import { AGENTS, heard, resting, says, start, texts } from './connected_bench'
+import { t } from '../../../src/core/i18n'
+import * as inbox from '../../../src/core/inbox'
+import { Places, slashItems } from '../../../src/core/session/composer'
+import type { Orchestrator } from '../../../src/core/orchestrator'
+import { AgentKind } from '../../../src/core/providers'
+
+describe.each(AGENTS)('%s, connected', (agent) => {
+  it('gets the message and answers, without a terminal', async () => {
+    const { o, id } = await start(agent, 'hello there')
+    await eventually(() => says(o, id)).toEqual(['heard hello there'])
+    await resting(o, id)
+    expect(texts(o, id, 'user_message')).toEqual(['hello there'])
+    expect(o.terminal(id)).toBeNull()
+    expect(o.run(id)).toMatchObject({ connected: true, starting: false, screen_prompt: false, last_line: 'heard hello there' })
+    o.sendFromChat(id, 'and again', false)
+    await eventually(() => says(o, id)).toEqual(['heard hello there', 'heard and again'])
+    await resting(o, id)
+    expect(texts(o, id, 'user_message')).toEqual(['hello there', 'and again'])
+    expect(o.conversation(id)).toMatch(/hello there[^]*heard hello there[^]*and again[^]*heard and again/)
+  })
+
+  it('gets a task whole; the chat shows what the user wrote', async () => {
+    const { o, id } = await start(agent, 'Build it.\nThen test it.', '', { plain: false })
+    await eventually(() => says(o, id)).toHaveLength(1)
+    expect(texts(o, id, 'user_message')).toEqual(['Build it.\nThen test it.'])
+    expect(JSON.stringify(heard(o))).toContain('Always finish with `cosmo done`')
+  })
+
+  it.each([[true, 'ran it', 'ok', 'allowed'], [false, 'did not run it', 'error', 'denied']])('asks before it runs something (%s)', async (allow, said, status, state) => {
+    const { o, id } = await start(agent, 'run rm x')
+    await eventually(() => stateOf(o, id)).toBe('waiting')
+    const [item] = inbox.load(o.workspace.store)
+    expect(item).toMatchObject({ kind: 'approval', state: 'open', run_id: id })
+    o.answerPermission(id, item!.permission!, allow)
+    await eventually(() => says(o, id)).toEqual([said])
+    expect(itemsOf(o, id)).toContainEqual(expect.objectContaining({ type: 'permission_request', detail: 'rm x', state }))
+    expect(itemsOf(o, id).filter((one) => one.type === 'tool_call')).toMatchObject([{ input: 'rm x', output: 'output', status }])
+    await resting(o, id)
+    expect(inbox.load(o.workspace.store)).toMatchObject([{ state: 'answered' }])
+  })
+
+  it('asks a question with choices, and gets the answer', async () => {
+    const { o, id } = await start(agent, 'question')
+    await eventually(() => stateOf(o, id)).toBe('waiting')
+    const card = itemsOf(o, id).find((item) => item.type === 'ask')
+    expect(card).toMatchObject({ text: 'Which one?', options: ['Red', 'Blue'], state: 'pending' })
+    o.answer(inbox.load(o.workspace.store)[0]!.id, 'Blue')
+    await eventually(() => says(o, id)).toEqual(['you said Blue'])
+    await resting(o, id)
+  })
+
+  it('stops its turn, and what waits for it waits for the user', async () => {
+    const { o, id } = await start(agent, 'wait')
+    await eventually(() => runOf(o, id).proc.link?.inTurn).toBe(true)
+    o.sendFromChat(id, 'next', false)
+    expect(o.chat(id)!.queued).toEqual(['next'])
+    await o.interrupt(id)
+    await resting(o, id)
+    expect(o.chat(id)).toMatchObject({ queued: ['next'], queue_paused: true })
+    expect(says(o, id)).toEqual([])
+    o.resumeQueue(id)
+    await eventually(() => says(o, id)).toEqual(['heard next'])
+  })
+
+  it('stops while it waits for an answer: the question is gone', async () => {
+    const { o, id } = await start(agent, 'run rm x')
+    await eventually(() => stateOf(o, id)).toBe('waiting')
+    await o.interrupt(id)
+    await resting(o, id)
+    expect(itemsOf(o, id)).toContainEqual(expect.objectContaining({ type: 'permission_request', state: 'expired' }))
+    expect(inbox.load(o.workspace.store).filter((item) => item.state === 'open')).toEqual([])
+  })
+
+  it('says when it is on a usage limit, and when something else went wrong', async () => {
+    const { o, id } = await start(agent, 'limit')
+    await eventually(() => o.run(id)!.limited).toBe(true)
+    const { o: other, id: failing } = await start(agent, 'fail')
+    await eventually(() => texts(other, failing, 'error')).toEqual(['The model is overloaded'])
+    await resting(other, failing)
+  })
+
+  it('that breaks down says why', async () => {
+    const { o, id } = await start(agent, 'die')
+    await eventually(() => stateOf(o, id)).toBe('failed')
+    expect(texts(o, id, 'error').join()).toContain('out of memory')
+  })
+
+  it.each(['signed_out', 'broken'])('goes on in its terminal with the same message when it is %s', async (mood) => {
+    const { o, id } = await start(agent, 'hello there', mood)
+    await eventually(() => o.terminal(id)?.lines().join('') ?? '').toContain('hello there')
+    expect(o.run(id)!.connected).toBe(false)
+    expect(texts(o, id, 'user_message')).toEqual(['hello there'])
+    const why = mood === 'broken' ? 'config.toml is broken' : t('link.sign_in').split('. ')[1]!
+    expect(texts(o, id, 'status').join()).toContain(why)
+  })
+
+  it('goes on in its terminal and back when the user wants to', async () => {
+    const { o, id } = await start(agent, 'hello there')
+    await eventually(() => says(o, id)).toHaveLength(1)
+    await resting(o, id)
+    o.switchWay(id, true)
+    await eventually(() => o.terminal(id)?.lines().join('') ?? '').toContain('IN TERMINAL')
+    expect(o.run(id)).toMatchObject({ connected: false, session: heardSession(o, id) })
+    // Nothing of it is read twice.
+    expect(says(o, id)).toEqual(['heard hello there'])
+    runOf(o, id).proc.in_turn = false
+    await resting(o, id)
+    o.switchWay(id, false)
+    await eventually(() => o.run(id)!.connected && !o.run(id)!.starting).toBe(true)
+    o.sendFromChat(id, 'back again', false)
+    await eventually(() => says(o, id)).toEqual(['heard hello there', 'heard back again'])
+  })
+
+  it('comes back out of a terminal that stands at a question before it begins', async () => {
+    const { o, id } = await start(agent, 'hello there', 'signed_out')
+    await eventually(() => o.terminal(id)?.lines().join('') ?? '').toContain('hello there')
+    expect(o.run(id)!.starting).toBe(true)
+    // Signed in meanwhile.
+    program('speakersigned_out', connectedScript())
+    o.switchWay(id, false)
+    await eventually(() => says(o, id)).toEqual(['heard hello there'])
+    expect(texts(o, id, 'user_message')).toEqual(['hello there'])
+  })
+
+  it('changes its model while it runs', async () => {
+    const { o, id } = await start(agent, 'hello')
+    await resting(o, id)
+    expect(o.canChangeLive(id).model).toBe(true)
+    expect(o.setModel(id, 'small')).toBe('live')
+    o.sendFromChat(id, 'more', false)
+    await eventually(() => says(o, id)).toHaveLength(2)
+    expect(JSON.stringify(heard(o).slice(1))).toContain('"small"')
+  })
+})
+
+const heardSession = (o: Orchestrator, id: string): string => runOf(o, id).info.session!
+
+describe.each(['claude_code', 'codex'] as const)('%s, in the middle of a turn', (agent) => {
+  it('takes a message', async () => {
+    const { o, id } = await start(agent, 'wait')
+    await eventually(() => runOf(o, id).proc.link?.inTurn).toBe(true)
+    await eventually(() => heard(o).length > 2 && o.run(id)!.state === 'working').toBe(true)
+    o.sendFromChat(id, 'use tabs', true)
+    await eventually(() => says(o, id)).toEqual(['also use tabs'])
+    await resting(o, id)
+    expect(texts(o, id, 'user_message')).toEqual(['wait', 'use tabs'])
+  })
+})
+
+describe('Codex, whose terminal asks whether the folder is trusted', () => {
+  it('can be left, and the question goes with it', async () => {
+    const { o, id } = await start('codex', 'hello there', 'trust')
+    await eventually(() => says(o, id)).toHaveLength(1)
+    await resting(o, id)
+    o.switchWay(id, true)
+    await eventually(() => inbox.load(o.workspace.store).filter((item) => item.state === 'open')).toHaveLength(1)
+    expect(stateOf(o, id)).toBe('waiting')
+    o.switchWay(id, false)
+    await eventually(() => o.run(id)!.connected && !o.run(id)!.starting).toBe(true)
+    expect(inbox.load(o.workspace.store).filter((item) => item.state === 'open')).toEqual([])
+    o.sendFromChat(id, 'back again', false)
+    await eventually(() => says(o, id)).toEqual(['heard hello there', 'heard back again'])
+  })
+})
+
+describe('Claude Code, connected', () => {
+  it('goes back to an earlier message, and forks', async () => {
+    const { o, id } = await start('claude_code', 'first')
+    await eventually(() => says(o, id)).toHaveLength(1)
+    await resting(o, id)
+    o.sendFromChat(id, 'second', false)
+    await eventually(() => says(o, id)).toHaveLength(2)
+    await resting(o, id)
+    const fork = await o.fork(id, null)
+    await eventually(() => runOf(o, fork).proc.link?.isOpen).toBe(true)
+    o.sendFromChat(fork, 'aside', false)
+    await eventually(() => says(o, fork)).toEqual(['heard first', 'heard second', 'heard aside'])
+
+    const second = o.chat(id)!.entries.find(({ item }) => item.type === 'user_message' && item.text === 'second')!
+    expect(await o.rewind(id, second.seq, false)).toBe('second')
+    await eventually(() => runOf(o, id).proc.link?.isOpen).toBe(true)
+    o.sendFromChat(id, 'another', false)
+    await eventually(() => says(o, id)).toEqual(['heard first', 'heard another'])
+  })
+})
+
+describe('what a connected agent offers after a `/`', () => {
+  it.each(['claude_code', 'antigravity'] as const)('is what %s says itself', async (agent) => {
+    const { o, id } = await start(agent, 'hello')
+    await eventually(() => says(o, id)).toHaveLength(1)
+    await eventually(() => o.offered(id)?.told?.map(({ insert }) => insert)).toEqual(['/compact', '/tidy'])
+    expect(runOf(o, id).isCommand('/tidy')).toBe(true)
+    expect(runOf(o, id).isCommand('/etc/hosts is wrong')).toBe(false)
+  })
+
+  it('is only what works without a terminal, where it says nothing', async () => {
+    const names = (await slashItems('codex', Places.user(folder('cwd')), { told: null })).map(({ name }) => name)
+    expect(names).toContain('compact')
+    expect(names).not.toContain('approvals')
+  })
+})
+
+describe('an agent that speaks the ACP', () => {
+  it('takes no message in the middle of a turn: it waits for the end', async () => {
+    const { o, id } = await start('antigravity', 'until there')
+    await eventually(() => runOf(o, id).proc.link?.inTurn).toBe(true)
+    expect(o.run(id)!.can.steer).toBe(false)
+    o.sendToSession(id, 'after that')
+    expect(o.chat(id)!.queued).toEqual(['after that'])
+    fs.writeFileSync(path.join(o.workspace.root, 'there'), '')
+    await eventually(() => says(o, id)).toEqual(['it is there', 'heard after that'])
+  })
+})
+
+it('knows for each agent how it is connected', () => {
+  const both = AgentKind.all().filter((kind) => AgentKind.spec(kind).connection)
+  expect(both).toEqual(expect.arrayContaining(['claude_code', 'codex', 'antigravity', 'opencode']))
+  expect(both).not.toContain('ollama')
+})

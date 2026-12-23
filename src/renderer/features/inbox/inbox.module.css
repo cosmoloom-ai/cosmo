@@ -1,0 +1,29 @@
+.inbox { height: min(640px, calc(100vh - 96px)) }
+.frame { display: flex; flex-direction: column; height: 100%; min-height: 0 }
+.frame > header { flex: none; display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 12px 0 20px }
+.frame > header h2 { font-size: var(--heading); font-weight: 600 }
+.search { width: 220px }
+.panes { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line) }
+
+.list { flex: none; width: 340px; padding: 8px; overflow-y: auto; background: var(--sunk) }
+.list h3 { height: 28px; padding: 6px 8px 0; font-size: var(--small); font-weight: 500; color: var(--fg3) }
+.list section + section { margin-top: 8px }
+.list > button { margin-top: 8px }
+.more { padding: 8px; font-size: var(--small); color: var(--fg3) }
+.row { display: flex; align-items: flex-start; gap: 4px; width: 100%; padding: 8px 10px 8px 6px; border-radius: 8px; text-align: left; content-visibility: auto; contain-intrinsic-height: auto 52px }
+.row:hover { background: var(--hover) }
+.row[aria-current] { background: var(--sel) }
+.lead { flex: none; display: flex; align-items: center; justify-content: center; width: 16px; height: 20px }
+.text { flex: 1; display: flex; flex-direction: column; min-width: 0 }
+.text b { font-weight: 400; color: var(--fg2); line-height: 20px }
+.row[data-waits] .text b { font-weight: 500; color: var(--fg) }
+.text small { display: flex; align-items: center; gap: 5px; font-size: var(--small); line-height: 16px; color: var(--fg3) }
+.row time, .letter time { flex: none; font-size: var(--micro); line-height: 20px; color: var(--fg3); font-variant-numeric: tabular-nums }
+
+.letter { flex: 1; display: flex; flex-direction: column; min-width: 0; outline: none }
+.letter > header { flex: none; display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 12px 0 20px; color: var(--fg2) }
+.body { flex: 0 1 auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; padding: 4px 20px 12px; overflow-y: auto; font-size: var(--read); line-height: 22px }
+.body h3 { font-size: var(--heading); font-weight: 600; overflow-wrap: anywhere }
+.reply { display: flex; flex-direction: column; padding: 10px 14px; border-radius: 10px; background: var(--bubble); white-space: pre-wrap; overflow-wrap: anywhere }
+.reply small { font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.letter > footer { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 20px 20px }

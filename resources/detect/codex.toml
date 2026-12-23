@@ -1,0 +1,71 @@
+# Codex CLI.
+agent = "codex"
+revision = "2026.12.11"
+
+[[rule]]
+id = "title-action-required"
+state = "blocked"
+rank = 100
+shows = true
+when = 'title has "action required"'
+
+[[rule]]
+id = "title-spinner"
+state = "working"
+rank = 95
+shows = true
+when = 'title ~ /(^| )[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]( |$)/'
+
+# The transcript overlay (ctrl+t) lists its keys at the bottom.
+[[rule]]
+id = "transcript-overlay"
+state = "hold"
+rank = 90
+in = "after_prompt"
+when = 'has "to scroll" and has "q to quit"'
+
+[[rule]]
+id = "directory-trust"
+state = "blocked"
+rank = 85
+shows = true
+in = "head(20)"
+when = 'has "do you trust the contents of this directory?" or has "trust this folder?"'
+
+[[rule]]
+id = "update-offer"
+state = "blocked"
+rank = 85
+shows = true
+in = "tail(20)"
+when = 'has "update available" and (has "update now" or has "press enter to continue" or has "esc skip")'
+
+[[rule]]
+id = "approval"
+state = "blocked"
+rank = 80
+shows = true
+in = "after_prompt"
+when = 'has "press enter to confirm or esc to cancel" or has "allow command?" or has "enter to submit answer" or has "enter to submit all"'
+
+[[rule]]
+id = "yes-no-question"
+state = "blocked"
+rank = 60
+in = "before_prompt"
+when = 'has "[y/n]" or has "yes (y)"'
+
+# "Working (12s • esc to interrupt)" above the composer.
+[[rule]]
+id = "working-line"
+state = "working"
+rank = 55
+shows = true
+in = "before_prompt"
+when = 'line /(?i)\(\s*(\d+[hm]\s+)*\d+s\s*•\s*esc to interrupt\)/'
+
+[[rule]]
+id = "title-plain"
+state = "idle"
+rank = 10
+when = 'title ~ /\S/ and not title ~ /[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/ and not title has "action required"'

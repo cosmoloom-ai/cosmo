@@ -1,0 +1,13 @@
+.mark { flex: none; display: flex; color: var(--fg3) }
+.mark > :not(svg) { filter: grayscale(1); opacity: 0.8 }
+
+/* A dialog of its own: a header, and what scrolls under it. */
+.frame { display: flex; flex-direction: column; min-height: 0 }
+.frame > header { flex: none; display: flex; align-items: center; gap: 4px; height: 56px; padding: 0 12px 0 20px }
+.frame > header h2 { flex: none; margin-right: 8px; font-size: var(--heading); font-weight: 600 }
+.scroll { flex: 1; min-height: 0; padding: 0 8px 12px; overflow-y: auto }
+
+.group + .group { margin-top: 12px }
+.group > header { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 12px; font-size: var(--small); color: var(--fg3) }
+.group > header h3 { font-size: var(--small); font-weight: 500 }
+.group > ul { margin: 0; padding: 0; list-style: none }

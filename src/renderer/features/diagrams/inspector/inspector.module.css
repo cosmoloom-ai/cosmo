@@ -1,0 +1,46 @@
+.panel { position: absolute; right: 16px; top: 12px; z-index: 3; max-height: calc(100% - 28px); display: flex; flex-direction: column; width: min(var(--width), calc(100% - 88px)); border-radius: 14px; background: var(--raised); box-shadow: var(--shadow-pop); overflow: hidden; animation: global(slide) var(--slow) var(--ease) }
+/* On the other side when the selection would be under it. */
+.panel[data-side='left'] { left: 72px; right: auto; max-height: calc(100% - 84px) }
+.panel[data-side='left'] > [role='separator'] { left: auto; right: 0 }
+.panel > [role='separator'] { position: absolute; left: 0; top: 0; bottom: 0; z-index: 1; background: none }
+.head { flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 8px 0 16px; font-weight: 500 }
+.head > :global(.cut) { flex: 1 }
+.body { flex: 1; min-height: 0; padding: 0 16px 16px; overflow-y: auto }
+.fields { display: flex; flex-direction: column; gap: 12px }
+.fields + .fields, .fields + .more { margin-top: 12px }
+.field { display: flex; flex-direction: column; gap: 5px }
+.field > span:first-child { font-size: var(--small); color: var(--fg3) }
+.code textarea, textarea.code { font-family: var(--mono); font-size: 12px; line-height: 18px; white-space: pre; overflow-x: auto }
+.pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 8px }
+.select { width: 100% }
+.more { display: flex; align-items: center; gap: 4px; width: 100%; height: 30px; margin-top: 12px; font-size: var(--small); color: var(--fg2) }
+.more:hover { color: var(--fg) }
+.ends { display: flex; align-items: center; gap: 6px; font-size: var(--small) }
+.ends button { flex: 0 1 auto; height: 26px; padding: 0 8px; border-radius: 8px; background: var(--hover); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.ends button:hover { background: var(--active) }
+.ends > svg { flex: none; color: var(--fg3) }
+.aligns { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px }
+.aligns button { width: 100% !important; background: var(--hover) }
+.aligns button:hover { background: var(--active) }
+.rows { display: flex; flex-direction: column; margin: 0 -8px }
+.rows h3 { padding: 0 8px 4px; font-size: var(--small); color: var(--fg3) }
+.row { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 6px 8px; border-radius: 8px; font-size: var(--small); line-height: 18px; color: var(--fg2) }
+.row:hover { background: var(--hover); color: var(--fg) }
+.row > svg { flex: none; margin-top: 2px; color: var(--fg3) }
+.row[data-tone='wait'] > svg { color: var(--wait) }
+.row > :global(.grow) { overflow-wrap: anywhere }
+.number { flex: none; width: 18px; height: 18px; border-radius: 9px; background: var(--fg); color: var(--sheet); font-size: var(--micro); font-weight: 600; text-align: center }
+.number[data-sent] { background: var(--active); color: var(--fg3) }
+.logo { display: flex; align-items: center; gap: 8px; width: 100%; height: 30px; padding: 0 10px; border-radius: 8px; background: var(--field); box-shadow: var(--ring) }
+.logo > :global(.cut) { flex: 1 }
+.logo > svg:last-child { color: var(--fg4) }
+.logos:popover-open { display: flex; flex-direction: column }
+.logos { width: 288px; max-height: 420px; padding: 8px; border-radius: 14px }
+.logos > :first-child { flex: none }
+.logoList { margin: 8px -8px -8px; padding: 0 8px 8px; overflow-y: auto }
+.logoList h3 { padding: 10px 6px 4px; font-size: var(--small); color: var(--fg3) }
+.logoList button { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 8px; border-radius: 8px }
+.logoList button:hover, .logoList button:focus-visible { background: var(--hover) }
+.none { padding: 16px 8px; text-align: center; font-size: var(--small); color: var(--fg3) }
+
+@container (max-width: 860px) { .panel { max-height: calc(100% - 84px) } }

@@ -1,0 +1,14 @@
+.body { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; min-height: 380px }
+.list { display: flex; flex-direction: column; gap: 2px }
+.action { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 6px 10px; border-radius: 6px; text-align: left; color: var(--fg2) }
+.action:hover { background: var(--hover) }
+.action[aria-selected='true'] { background: var(--sel); color: var(--fg) }
+.action > span { flex: 1; min-width: 0 }
+.action > svg { flex: none; color: var(--fg3) }
+.scope { align-self: flex-start }
+.form { display: flex; flex-direction: column; gap: 16px; min-width: 0 }
+.who { display: flex; flex-wrap: wrap; gap: 10px }
+.who > * { flex: 1 1 130px; min-width: 0 }
+.names { display: flex; flex-wrap: wrap; align-items: center; gap: 6px }
+.names code { font: 400 var(--micro) var(--mono) }
+.others { display: flex; flex-direction: column; gap: 4px; font-size: var(--small); color: var(--fg3) }

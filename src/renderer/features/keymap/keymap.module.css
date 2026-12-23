@@ -1,0 +1,7 @@
+.body { padding-top: 0 }
+.filter { position: sticky; top: 0; z-index: 1; padding: 16px 0 4px; background: var(--raised) }
+.groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(256px, 1fr)); align-items: start; gap: 32px; padding-top: 16px }
+.group { display: flex; flex-direction: column; gap: 2px }
+.group > :first-child { padding-bottom: 6px }
+.row { display: flex; align-items: center; gap: 12px; height: 30px }
+.row > :first-child { flex: 1 }

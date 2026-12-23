@@ -1,0 +1,31 @@
+.search { width: 220px; margin-right: 4px }
+.none { height: 220px }
+.note { margin: 0 12px 12px }
+.others { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 8px; font-size: var(--small); color: var(--fg3) }
+.others:hover { background: var(--hover); color: var(--fg2) }
+.others > svg { transition: transform var(--quick) }
+.others[aria-expanded='true'] > svg { transform: rotate(90deg) }
+
+/* What listens: its port, what it is and who started it, and what can be done with it. */
+.row { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 8px 6px 12px; border-radius: 8px; outline: none; content-visibility: auto; contain-intrinsic-height: auto 52px }
+.row:hover, .row:focus-within { background: var(--hover) }
+.row:focus-visible { box-shadow: var(--ring-focus) }
+.row[data-busy] { opacity: 0.5 }
+.port { flex: none; min-width: 52px; font-size: var(--read); font-weight: 500; line-height: 20px; text-align: left; font-variant-numeric: tabular-nums; user-select: text; cursor: text }
+.port[data-off] { color: var(--fg3) }
+button.port:hover { text-decoration: underline; text-underline-offset: 3px }
+.what { flex: 1; display: flex; flex-direction: column; min-width: 0 }
+.what > :first-child { line-height: 20px }
+.program { display: flex; align-items: baseline; gap: 6px; min-width: 0 }
+.program > small { flex: none; font-size: var(--small); color: var(--fg3) }
+.what > small { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--small); line-height: 16px; color: var(--fg3) }
+.what > small > svg { flex: none }
+.owner { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg2) }
+button.owner:hover { color: var(--fg); text-decoration: underline; text-underline-offset: 2px }
+.open { flex: none; display: flex; color: var(--fg3) }
+.failed { color: var(--err) }
+.actions { flex: none; display: flex; gap: 2px; opacity: 0 }
+.row:hover .actions, .row:focus-within .actions, .actions:has([aria-expanded='true']) { opacity: 1 }
+
+.trouble { flex: none; display: flex; align-items: center; gap: 5px; height: 28px; padding: 0 7px; border-radius: 8px; font-size: var(--small); color: var(--fg2); font-variant-numeric: tabular-nums }
+.trouble:hover { background: var(--hover) }

@@ -1,0 +1,8 @@
+.box { position: absolute; z-index: 6; left: 50%; bottom: 12px; width: min(560px, 100% - 32px); transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; padding: 8px 12px 10px; border-radius: 12px; background: var(--raised); box-shadow: var(--shadow-pop); animation: global(rise) var(--normal) var(--ease) }
+.box header { display: flex; align-items: center; gap: 6px; font: 400 var(--small) var(--mono); color: var(--fg3) }
+.box header > :nth-child(2) { flex: 1 }
+.box footer { display: flex; align-items: center; gap: 8px; margin-left: -6px }
+.to { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 320px; height: 26px; padding: 0 6px; border-radius: 7px; font-size: var(--small); color: var(--fg2) }
+.to:hover, .to[aria-expanded='true'] { background: var(--hover) }
+.to > svg { flex: none }
+.to > :first-child { filter: grayscale(1); opacity: 0.8 }

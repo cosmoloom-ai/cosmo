@@ -1,0 +1,10 @@
+.grip { position: relative; flex: none; z-index: 2; background: var(--line) }
+.grip::after { content: ''; position: absolute; transition: background var(--quick) }
+.grip:hover::after, .grip:focus-visible::after, .grip[data-dragging]::after { background: var(--accent) }
+.grip:focus-visible { box-shadow: none }
+.grip[aria-orientation='vertical'] { width: 1px; cursor: col-resize }
+.grip[aria-orientation='vertical']::after { inset: 0 -1px }
+.grip[aria-orientation='vertical']::before { content: ''; position: absolute; inset: 0 -4px }
+.grip[aria-orientation='horizontal'] { height: 1px; cursor: row-resize }
+.grip[aria-orientation='horizontal']::after { inset: -1px 0 }
+.grip[aria-orientation='horizontal']::before { content: ''; position: absolute; inset: -4px 0 }

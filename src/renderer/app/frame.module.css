@@ -1,0 +1,60 @@
+.app { display: flex; height: 100%; background: var(--backdrop) }
+:global([data-blur]) .app { background: color-mix(in srgb, var(--backdrop) var(--blur-tint), transparent) }
+
+.side { flex: none; width: var(--side-width); overflow: hidden; transition: width var(--slow) var(--ease), opacity var(--slow) var(--ease) }
+.side[data-hidden] { width: 0; opacity: 0; visibility: hidden }
+.side > aside { display: flex; flex-direction: column; width: var(--side-width); height: 100%; padding: 0 8px }
+.sideTop { flex: none; display: flex; align-items: center; justify-content: flex-end; height: 52px; padding-right: 2px; -webkit-app-region: drag }
+.newTask { flex: none; display: flex; align-items: center; gap: 10px; height: 36px; margin: 8px 0 12px; padding: 0 8px 0 11px; border-radius: 9px; background: var(--card); box-shadow: var(--shadow-card); font-weight: 500 }
+.newTask:hover { background: var(--raised) }
+.newTask kbd { margin-left: auto; background: none; box-shadow: none }
+.places { flex: none; display: flex; flex-direction: column; gap: 1px }
+.place { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 11px; border-radius: 8px; color: var(--fg2) }
+.place svg { color: var(--fg3) }
+.place:hover { background: var(--hover) }
+.place[aria-current] { background: var(--sel); color: var(--fg); font-weight: 500 }
+.place[aria-current] svg { color: var(--fg) }
+.work { flex: 1; min-height: 0; margin: 8px -8px 0; padding: 0 8px 8px; overflow-y: auto }
+.sideFoot { flex: none; display: flex; align-items: center; gap: 2px; height: 48px }
+.update { flex: none; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 11px; border-radius: 8px; background: var(--card); box-shadow: var(--shadow-card); font-weight: 500 }
+button.update:hover { background: var(--raised) }
+.update svg { flex: none; color: var(--fg3) }
+.update progress { flex: none; width: 48px; height: 4px; appearance: none; border: 0; border-radius: 2px; background: var(--active); overflow: hidden }
+.update progress::-webkit-progress-bar { background: none }
+.update progress::-webkit-progress-value { background: var(--fg3) }
+.awake { flex: none; display: flex; align-items: center; height: 28px; padding: 0 7px; border-radius: 8px; color: var(--fg2) }
+.awake:hover { background: var(--hover) }
+/* The line that resizes the sidebar lies in the gap beside the sheet. */
+.edge { flex: none; width: 0; display: flex; opacity: 0 }
+.edge:hover, .edge:focus-within, .edge:has([data-dragging]) { opacity: 1 }
+
+.sheet { container-type: inline-size; position: relative; flex: 1; display: flex; flex-direction: column; margin: 8px 8px 8px 0; border-radius: 12px; background: var(--sheet); box-shadow: var(--shadow-sheet); overflow: hidden }
+.app[data-wide] .sheet { margin-left: 8px }
+/* Another page or view comes in softly; its head stays where it is. */
+:where(.sheet > :not(.head)) { animation: global(appear) var(--normal) var(--ease) }
+
+/* A page's head is the window's title bar: beside it are the buttons the system draws, left on macOS, right elsewhere. */
+.head { flex: none; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px 0 20px; padding-right: max(12px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))); -webkit-app-region: drag }
+.head[data-lead] { padding-left: 12px }
+:global([data-platform='darwin']) .head[data-lead] { padding-left: 76px }
+/* The system's buttons are at the left on macOS. */
+:global([data-platform='darwin']) .head[data-alone] { padding-left: 84px }
+.head h1 { flex: 0 1 auto; font-size: var(--title); font-weight: 600 }
+.head > :global(.grow) { min-width: 8px }
+.head :is(button, a, input), .sideTop button { -webkit-app-region: no-drag }
+.drag { flex: none; height: 52px; -webkit-app-region: drag }
+
+.welcome { display: flex; flex-direction: column; height: 100%; animation: global(appear) var(--normal) var(--ease) }
+/* It hangs from the top: folders that come a moment later move nothing. */
+.greeting { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 24px; min-height: 0; padding: min(16vh, 160px) 16px 16px }
+.greeting button kbd { margin-left: 4px; font: 500 11px var(--ui); opacity: 0.6 }
+.hello { text-align: center }
+.hello h1 { font-size: var(--hero); line-height: 30px; font-weight: 600; letter-spacing: -0.01em }
+.hello p { margin-top: 4px; font-size: var(--read); color: var(--fg3) }
+.folders { display: flex; flex-direction: column; gap: 16px; width: 480px; max-width: 100%; min-height: 0; overflow-y: auto }
+.folders > section { flex: none; display: flex; flex-direction: column; gap: 1px }
+.foldersTitle { padding-left: 10px }
+.folder { display: flex; align-items: center; flex: none; gap: 10px; height: 36px; padding: 0 10px; border-radius: 8px }
+.folder:hover { background: var(--hover) }
+.folder > :nth-child(2) { flex: none; max-width: 200px; font-weight: 500 }
+.folder > :nth-child(3) { flex: 1; font-size: var(--small); color: var(--fg3); text-align: right }

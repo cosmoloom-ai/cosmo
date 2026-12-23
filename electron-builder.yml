@@ -1,0 +1,39 @@
+appId: dev.cosmo.electron
+productName: Cosmo
+# The languages Cosmo speaks: Chromium brings 50 more.
+electronLanguages: [en, tr]
+directories: { output: dist, buildResources: build }
+files:
+  - out/**
+  - package.json
+  - LICENSE
+  # The window shows PDFs with its own canvas.
+  - '!node_modules/@napi-rs/canvas*/**'
+  # Its program is in the window's own code; its character maps and fonts are read from here.
+  - '!node_modules/pdfjs-dist/{build,legacy,web,types,image_decoders}/**'
+  # What it is compiled from, its tests, and the binaries for other systems.
+  - '!node_modules/node-pty/{src,deps,third_party,scripts,typings}/**'
+  - '!node_modules/node-pty/lib/*.{test.js,map}'
+  - '!node_modules/node-pty/prebuilds/**'
+  - node_modules/node-pty/prebuilds/${platform}-${arch}/**
+  - '!**/*.map'
+extraResources:
+  - { from: resources, to: resources }
+  - { from: build/licenses, to: licenses }
+# Native code cannot be loaded from inside the archive.
+asarUnpack: ['node_modules/node-pty/**', 'node_modules/@fugood/**']
+# node-pty is built on N-API: its binaries fit every Electron.
+npmRebuild: false
+beforePack: scripts/check-native.mjs
+# The `.tar.gz` files are what installed copies update themselves from (src/core/update); their names tell the platform.
+artifactName: ${productName}-${version}-${os}-${arch}.${ext}
+mac:
+  target: [dmg, tar.gz]
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  # Without the first, macOS ends an app that asks for the microphone; without the second, a signed one hears nothing.
+  extendInfo: { NSMicrophoneUsageDescription: 'Cosmo turns what you say into text, on this computer.' }
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+linux: { target: [AppImage, deb, tar.gz], category: Development, icon: build/icon.png, maintainer: Cosmo }
+win: { target: [nsis, tar.gz], icon: build/icon.png }

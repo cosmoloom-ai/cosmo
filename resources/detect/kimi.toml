@@ -1,0 +1,46 @@
+# Kimi Code.
+agent = "kimi"
+names = ["kimi-code", "kimi code"]
+revision = "2026.12.11"
+
+[[rule]]
+id = "approval"
+state = "blocked"
+rank = 90
+shows = true
+when = 'has "↵ confirm" and (has "approve" or has "reject") and (has "run this command?" or has "write this file?" or has "apply these edits?" or has "stop this task?" or has "ready to build with this plan?" or line /(?i)^\s*▶?\s*approve .*\?$/)'
+
+[[rule]]
+id = "question"
+state = "blocked"
+rank = 88
+shows = true
+when = 'has "↑↓ select" and has "esc cancel" and (has "↵ choose" or has "↵ toggle" or has "↵ save" or line /^\s*question\s*$/)'
+
+[[rule]]
+id = "approval-older"
+state = "blocked"
+rank = 80
+shows = true
+when = 'has "requesting approval" and (has "approve once" or has "approve for this session")'
+
+[[rule]]
+id = "agents-running"
+state = "working"
+rank = 60
+in = "tail(3)"
+when = 'line /(?i)\bthinking\b.*\[[1-9]\d*\s+agents?\s+running\]/'
+
+# The moon turns while it works; braille spinners on tool lines.
+[[rule]]
+id = "moon"
+state = "working"
+rank = 55
+shows = true
+when = 'line /^\s*(🌑|🌒|🌓|🌔|🌕|🌖|🌗|🌘)\s*$/'
+
+[[rule]]
+id = "spinner"
+state = "working"
+rank = 50
+when = 'line /(?i)^\s*[\x{2800}-\x{28FF}]+\s*(thinking\.\.\.|working\.\.\.|using )/'

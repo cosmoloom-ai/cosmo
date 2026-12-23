@@ -1,0 +1,103 @@
+.view { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0 }
+.scroll { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable both-edges; overflow-anchor: none; outline: 0; font-size: var(--chat-size); line-height: 1.6 }
+/* Only a press puts the keyboard here. */
+.scroll:focus-visible { box-shadow: none }
+/* With the room of the scroll bar at both sides (10px) it stands exactly over the box one writes in. */
+.row { position: absolute; inset-inline: 0; top: 0; padding: 0 14px }
+.fresh { animation: global(rise) var(--slow) var(--ease) }
+/* What scrolls away fades under the head instead of being cut there. */
+.view::before { content: ''; position: absolute; z-index: 1; inset: 0 10px auto; height: 18px; background: linear-gradient(var(--chat-back, var(--sheet)), transparent); pointer-events: none }
+.column { max-width: var(--chat-width); margin: 0 auto }
+.latest { position: absolute; bottom: 8px; left: 50%; margin-left: -16px; border-radius: 16px; background: var(--raised); box-shadow: var(--shadow-pop); animation: global(appear) var(--normal) var(--ease) }
+.latest:hover { background: var(--bubble) }
+
+.mine { position: relative; display: flex; flex-direction: column; align-items: flex-end }
+.bubble { max-width: 88%; padding: 10px 14px; border-radius: 14px 14px 4px 14px; background: var(--bubble); white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text }
+.bubble blockquote { display: -webkit-box; margin: 0 0 8px; padding-left: 10px; border-left: 2px solid var(--line-strong); font-size: var(--base); line-height: 19px; color: var(--fg3); overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3 }
+.bubble > [data-folded] { max-height: 220px; overflow: hidden; mask: linear-gradient(#000 70%, transparent) }
+.more { align-self: flex-start; height: 26px; padding: 0 8px; margin-left: -8px; border-radius: 7px; font-size: var(--small); color: var(--fg3) }
+.mine .more { align-self: flex-end; margin: 0 }
+.more:hover { background: var(--hover) }
+.text { position: relative }
+/* They lie in the gap under the text, so nothing moves. */
+.actions { position: absolute; top: 100%; left: -6px; z-index: 1; display: flex; gap: 2px; opacity: 0; color: var(--fg3) }
+.mine .actions { left: auto; right: -4px }
+:is(.text, .mine):hover > .actions, .actions:focus-within { opacity: 1 }
+.actions button { margin-top: -5px }
+
+.notes { font-size: var(--base); line-height: 20px; color: var(--fg3); overflow-wrap: anywhere }
+.steps { display: flex; flex-direction: column; align-items: flex-start }
+.fold { display: flex; align-items: center; gap: 7px; max-width: 100%; height: 26px; margin-left: -8px; padding: 0 8px; border-radius: 7px; font-size: var(--base); color: var(--fg3) }
+.fold:hover { background: var(--hover) }
+.fold > :global(.cut) :global(.mono) { font-size: 12px }
+.fold > svg:last-child { flex: none; color: var(--fg4); transition: transform var(--quick) var(--ease) }
+.fold[aria-expanded='true'] > svg:last-child { transform: rotate(90deg) }
+.now { color: var(--fg2) }
+.failed { flex: none; font-size: var(--small); color: var(--err) }
+.stepList { display: flex; flex-direction: column; width: 100%; margin: 4px 0 4px -1px; padding-left: 14px; border-left: 1px solid var(--line) }
+.step { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center }
+.step > :not(button) { grid-column: 1 / -1; min-width: 0 }
+.step > button:first-child { grid-column-end: span 1; display: flex; align-items: center; gap: 8px; width: 100%; min-height: 26px; padding: 0 8px; border-radius: 7px; font-size: var(--base); color: var(--fg3); text-align: left }
+.step > button:first-child:last-child { grid-column: 1 / -1 }
+.step > button:enabled:hover { background: var(--hover) }
+.step > button > svg { flex: none }
+.step[data-failed] > button > svg { color: var(--err) }
+.look { height: 24px; margin-left: 4px; padding: 0 10px; border-radius: 7px; font-size: var(--small); font-weight: 500; color: var(--fg2) }
+.verb { flex: none; color: var(--fg2) }
+.detail { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.detail:global(.mono) { font-size: 12px }
+.output { max-height: 320px; margin: 2px 8px 8px 29px; padding: 8px 12px; border-radius: 8px; background: var(--sunk); font: 400 12px / 18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; user-select: text; cursor: text }
+.output b { font-weight: 500; color: var(--fg) }
+.said { margin: 2px 8px 8px 29px; color: var(--fg2) }
+.diff { max-height: 360px; margin: 2px 8px 8px 29px; padding: 6px 0; border-radius: 8px; background: var(--sunk); font: 400 12px / 19px var(--mono); overflow: auto; user-select: text; cursor: text }
+.diff > div { display: flex; width: max-content; min-width: 100% }
+.diff > button { position: sticky; left: 0; height: 26px; padding: 0 12px; font: 500 var(--small) var(--ui); color: var(--fg2) }
+.diff > button:hover { color: var(--fg) }
+.diff s { flex: none; width: 24px; padding-left: 10px; text-decoration: none; color: var(--fg3); user-select: none }
+.diff code { padding-right: 16px; white-space: pre }
+.diff [data-kind='added'] { background: var(--add-bg) }
+.diff [data-kind='added'] s { color: var(--add) }
+.diff [data-kind='removed'] { background: var(--del-bg) }
+.diff [data-kind='removed'] s { color: var(--del) }
+.hunk { padding: 2px 12px; color: var(--fg3) }
+.plan { display: flex; flex-direction: column; gap: 6px; margin: 4px 8px 8px 29px; padding: 0; list-style: none }
+.plan li { display: flex; align-items: flex-start; gap: 8px; font-size: var(--base); line-height: 18px }
+.plan li svg { flex: none; margin-top: 2px; color: var(--fg4) }
+.plan li[data-status='completed'] { color: var(--fg3) }
+.plan li[data-status='completed'] svg { color: var(--done) }
+.plan li[data-status='in_progress'] { font-weight: 500 }
+.plan li[data-status='in_progress'] svg { color: var(--run) }
+
+.counts { flex: none; font: 400 12px var(--mono); font-variant-numeric: tabular-nums }
+.counts ins { color: var(--add); text-decoration: none }
+.counts del { color: var(--del); text-decoration: none }
+.edited { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: 9px; background: var(--active); font-size: var(--base); font-weight: 500 }
+.edited svg { color: var(--fg3) }
+.edited:hover { background: var(--bubble) }
+
+.lost { display: flex; align-items: center; gap: 6px; margin-top: 4px; font-size: var(--small); color: var(--fg3) }
+.lost button { height: 22px; padding: 0 8px; border-radius: 6px; font-weight: 500; color: var(--fg2) }
+.lost button:hover { background: var(--hover) }
+
+.letter { padding: 10px 14px; border-radius: 12px; background: var(--sunk) }
+.letter header { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; font-size: var(--small); font-weight: 500; color: var(--fg3) }
+.letter [data-folded] { max-height: 104px; overflow: hidden }
+.asked { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; border-radius: 12px; background: var(--sunk) }
+.asked p { display: flex; align-items: center; gap: 8px; font-size: var(--base); font-weight: 500 }
+.asked p svg { flex: none; color: var(--done) }
+.asked p[data-state='denied'] svg { color: var(--err) }
+.asked p[data-state='expired'] { font-weight: 400; color: var(--fg3) }
+.asked p[data-state='expired'] svg { color: var(--fg3) }
+.error { display: flex; gap: 10px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--err) 9%, transparent) }
+.error svg { flex: none; margin-top: 3px; color: var(--err) }
+.error pre { font: 400 var(--base) / 20px var(--ui); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; user-select: text; cursor: text }
+.done { display: flex; gap: 8px; font-size: var(--base); color: var(--fg2) }
+.done svg { flex: none; margin-top: 4px; color: var(--done) }
+.done[data-ok='false'] svg { color: var(--err) }
+.working { display: flex; align-items: center; gap: 10px; min-height: 24px; font-size: var(--base); color: var(--fg3) }
+.working small { flex: none; font-size: var(--small); font-variant-numeric: tabular-nums }
+
+.find { position: absolute; top: 6px; right: 20px; z-index: 2; display: flex; align-items: center; gap: 2px; width: 340px; max-width: calc(100% - 40px); padding: 6px; border-radius: 12px; background: var(--raised); box-shadow: var(--shadow-pop); animation: global(drop) var(--normal) var(--ease) }
+.find > :first-child { flex: 1 }
+.find small { flex: none; color: var(--fg3); font-size: var(--micro); font-variant-numeric: tabular-nums }
+::highlight(found) { background: color-mix(in srgb, var(--accent) 35%, transparent) }

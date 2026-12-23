@@ -1,0 +1,5 @@
+id = "cosmo-core"
+name = "Cosmo Core"
+version = "0.1.1"
+description = "Talking to the user and other agents, and shared memory. Always on."
+skills = ["cosmo-protocol", "cosmo-memory"]

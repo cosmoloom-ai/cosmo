@@ -1,0 +1,86 @@
+# Grok CLI.
+agent = "grok"
+names = ["grok-build"]
+revision = "2026.12.11"
+
+[[rule]]
+id = "title-action-required"
+state = "blocked"
+rank = 100
+shows = true
+when = 'title has "action required"'
+
+# Option dialogs: "┃ 1 (●) Allow" rows.
+[[rule]]
+id = "option-dialog"
+state = "blocked"
+rank = 95
+shows = true
+when = 'line /^\s*┃\s+[0-9a-z]+\s+\([●○]\)\s/'
+
+[[rule]]
+id = "permission-keys"
+state = "blocked"
+rank = 94
+shows = true
+in = "tail(2)"
+when = '(has ":select" and has "ctrl+o:yolo") or (has "tab:scrollback" and has "shift+x:dismiss")'
+
+[[rule]]
+id = "scope-choice"
+state = "blocked"
+rank = 93
+shows = true
+when = 'has "yes, proceed" and has "no, reject"'
+
+[[rule]]
+id = "spinner-stop"
+state = "working"
+rank = 90
+shows = true
+when = 'line /^\s*[\x{2801}-\x{28FF}]\s.*\[stop\]\s*$/'
+
+[[rule]]
+id = "busy-progress"
+state = "working"
+rank = 88
+when = 'progress ~ /^4;1;-1$/'
+
+[[rule]]
+id = "cancel-keys"
+state = "working"
+rank = 86
+shows = true
+in = "tail(2)"
+when = 'has "esc:cancel" or (has "ctrl+c:cancel" and has "ctrl+enter:interject")'
+
+[[rule]]
+id = "tool-spinner"
+state = "working"
+rank = 84
+when = 'line /^\s*[\x{2801}-\x{28FF}]\s+(Run|Read|Search|List)\b/'
+
+[[rule]]
+id = "title-at-rest"
+state = "idle"
+rank = 80
+when = 'title ~ /(^| - )grok$/'
+
+[[rule]]
+id = "title-spinner"
+state = "working"
+rank = 70
+when = 'title ~ /(^|\s)[\x{2801}-\x{28FF}](\s|$)/'
+
+[[rule]]
+id = "progress-cleared"
+state = "idle"
+rank = 60
+when = 'progress ~ /^4;0;0$/'
+
+[[rule]]
+id = "prompt-keys"
+state = "idle"
+rank = 10
+in = "tail(2)"
+when = 'has "ctrl+.:shortcuts"'

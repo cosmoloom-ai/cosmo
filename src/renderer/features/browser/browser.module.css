@@ -1,0 +1,108 @@
+.panel { container-type: inline-size; position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0 }
+.bar { flex: none; display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 6px }
+.where { flex: 1; position: relative; margin: 0 4px }
+.hint { position: absolute; inset: 0; display: flex; align-items: center; gap: 6px; padding: 0 10px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 1px var(--run); color: var(--fg); font-size: var(--small) }
+.hint svg { flex: none; color: var(--run) }
+.address { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 8px; background: var(--hover); color: var(--fg3); font-size: var(--small) }
+.address:focus-within { background: var(--field); box-shadow: var(--ring-focus) }
+.address img, .tab img { width: 14px; height: 14px; object-fit: contain }
+.address svg { flex: none }
+.address input { flex: 1; height: 100%; padding: 0; border: 0; background: none; color: var(--fg); text-overflow: ellipsis; user-select: text; cursor: text }
+.address input:focus-visible { box-shadow: none }
+.point, .log { flex: none; display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 28px; height: 28px; padding: 0 7px; border-radius: 8px; color: var(--fg2); font-size: var(--small); font-weight: 500 }
+.point:enabled:hover, .log:hover { background: var(--hover); color: var(--fg) }
+.point[aria-pressed='true'] { background: var(--fg); color: var(--sheet) }
+.log[aria-pressed='true'] { background: var(--active) }
+.log[data-errors] { color: var(--err) }
+.log b { font-weight: 600; font-variant-numeric: tabular-nums }
+
+/* A thin line where the page begins, while it loads: over the page itself nothing of the window can be seen. */
+.progress { flex: none; height: 2px; margin: 0 16px; border-radius: 1px; background: transparent; overflow: hidden }
+.progress[data-on]::before { content: ''; display: block; width: 30%; height: 100%; border-radius: 1px; background: var(--run) }
+:global([data-motion='on']) .progress[data-on]::before { animation: pass 1.2s ease-in-out infinite }
+@keyframes pass { from { transform: translateX(-100%) } to { transform: translateX(334%) } }
+
+/* The corners are those of the page's view (`ROUND` in main/browser/tab.ts). */
+.stage { position: relative; flex: 1; min-height: 0; margin: 2px 8px 8px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 1px var(--line); overflow: hidden }
+.stage[data-device] { background: none; box-shadow: none }
+.stage:focus-visible { box-shadow: var(--ring-focus) }
+.still, .device, .mark { position: absolute; border-radius: 8px }
+/* Late: a page that changes windows is nowhere for a moment. */
+.elsewhere { height: 100%; display: grid; place-content: center; animation: come var(--quick) 200ms both }
+@keyframes come { from { opacity: 0 } }
+.still { object-fit: cover; object-position: top left }
+.still:not([src]) { display: none }
+.device { box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-pop); background: var(--card) }
+.mark { border-radius: 4px; box-shadow: 0 0 0 2px var(--run); background: color-mix(in srgb, var(--run) 14%, transparent); pointer-events: none }
+
+.tabs { flex: none; display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 8px 4px }
+.tab { flex: 0 1 180px; display: flex; align-items: center; height: 28px; padding-right: 4px; border-radius: 7px; color: var(--fg2); font-size: var(--small) }
+.tab:hover { background: var(--hover) }
+.tab[data-active] { background: var(--active); color: var(--fg) }
+.tab [role='tab'] { flex: 1; display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 4px 0 8px; border-radius: inherit }
+.tab > :last-child { opacity: 0 }
+.tab:hover > :last-child, .tab[data-active] > :last-child, .tab > :last-child:focus-visible { opacity: 1 }
+
+.strip { flex: none; display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 0 8px 6px; padding: 4px 6px 4px 12px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 1px var(--line); font-size: var(--small); animation: come var(--normal) }
+.strip b { font-weight: 500 }
+.strip > svg { flex: none; color: var(--fg3) }
+.strip[data-tone='run'] > :first-child { animation: none }
+.strip[data-tone='run'] { box-shadow: inset 2px 0 0 var(--run), 0 0 0 1px var(--line) }
+.strip b.cut, .strip > b { flex: 0 1 auto }
+.question { flex: 1; display: flex; flex-direction: column; line-height: 17px }
+.question small { font-size: var(--micro); color: var(--fg3) }
+.dialog { flex: none; display: flex; flex-direction: column; gap: 6px; margin: 0 8px 6px; padding: 10px 12px; border-radius: 8px; background: var(--card); box-shadow: var(--shadow-card); animation: come var(--normal) }
+.dialog small { font-size: var(--micro); color: var(--fg3) }
+.dialog p { max-height: 160px; overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere }
+.answers { display: flex; justify-content: flex-end; gap: 6px }
+
+.zoom { display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 6px 0 12px }
+.zoom > button:not([aria-label]) { width: 44px; height: 24px; border-radius: 6px; text-align: center; font-size: var(--small); font-variant-numeric: tabular-nums }
+.zoom > button:not([aria-label]):hover { background: var(--hover) }
+
+.empty { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: 0; padding: 16px; overflow-y: auto }
+.servers { display: flex; flex-direction: column; gap: 4px; width: min(340px, 100%); margin-top: 6px }
+.servers small { padding: 0 4px; font-size: var(--micro); color: var(--fg3); text-align: start }
+.servers button { display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-radius: 9px; background: var(--card); box-shadow: var(--shadow-card) }
+.servers button:hover { background: var(--lift, var(--hover)) }
+.servers b { flex: none; font-weight: 500 }
+.servers .cut { flex: 1; text-align: start; font-size: var(--small) }
+.servers svg { flex: none; color: var(--fg3) }
+.others { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px }
+
+.console { flex: none; display: flex; flex-direction: column; height: 34%; min-height: 120px; border-top: 1px solid var(--line); animation: global(appear) var(--normal) var(--ease) }
+.console header { flex: none; display: flex; align-items: center; gap: 8px; height: 36px; padding: 0 8px 0 16px; font-size: var(--small) }
+.console header b { font-weight: 600 }
+.lines { flex: 1; min-height: 0; padding: 0 8px 8px; overflow-y: auto; font: 400 var(--micro) / 17px var(--mono) }
+.line { display: flex; align-items: flex-start; gap: 8px; padding: 3px 8px; border-radius: 6px; color: var(--fg2) }
+.line:hover { background: var(--hover) }
+.line > svg { flex: none; margin-top: 2px; color: var(--fg3) }
+.line[data-level='error'], .line[data-level='request'] { color: var(--fg) }
+.line[data-level='error'] > svg, .line[data-level='request'] > svg { color: var(--err) }
+.line > span { flex: 1; white-space: pre-wrap; overflow-wrap: anywhere }
+.line > b { flex: none; padding: 0 5px; border-radius: 8px; background: var(--active); font-weight: 500 }
+.line > small { flex: 0 0 auto; max-width: 40%; font-size: inherit; color: var(--fg3) }
+/* For those who hear the list: the icon says it to the others. */
+.said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.none { padding: 6px 16px; font-size: var(--small); color: var(--fg3) }
+.none b { font-weight: 500; color: var(--fg2) }
+
+.note { inset: auto; width: 300px; margin: 0; padding: 10px; border: 0; border-radius: 12px; background: var(--raised); color: var(--fg); box-shadow: var(--shadow-pop) }
+.note:popover-open { display: flex; flex-direction: column; gap: 8px }
+.what { display: flex; align-items: center; gap: 6px; padding: 0 2px; font-size: var(--small) }
+.what svg { flex: none; color: var(--run) }
+.what b { flex: 0 1 auto; font-weight: 500 }
+.what small { flex: 1; text-align: end; font: 400 var(--micro) var(--mono); color: var(--fg3) }
+
+.marks { flex: none; display: flex; align-items: flex-end; gap: 8px; margin: 0 8px 8px; padding: 6px; border-radius: 10px; background: var(--card); box-shadow: var(--shadow-card); animation: global(appear) var(--normal) var(--ease) }
+.marks ol { flex: 1; display: flex; flex-direction: column; max-height: 132px; overflow-y: auto }
+.marks li { display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 2px 0 6px; border-radius: 7px; font-size: var(--small) }
+.marks li:hover { background: var(--hover) }
+.marks li > i { flex: none; width: 18px; height: 18px; border-radius: 9px; background: var(--active); font-style: normal; font-size: var(--micro); font-weight: 600; line-height: 18px; text-align: center }
+.marks li > button:first-of-type { flex: 1; display: flex; align-items: center; gap: 8px; height: 100% }
+.marks li span { flex: 0 1 auto }
+.marks li small { flex: 0 0 auto; max-width: 40%; font-size: var(--micro); color: var(--fg3) }
+
+@container (max-width: 520px) {
+  .point span { display: none }
+}

@@ -1,0 +1,14 @@
+.log { flex: 1; min-height: 0; padding-bottom: 32px }
+.log > div > div { padding: 0 max(20px, calc(50% - 460px)) }
+.day { height: 48px; padding: 20px 12px 0; font-size: var(--base); font-weight: 600 }
+.line { display: flex; align-items: center; gap: 12px; width: 100%; height: 36px; padding: 0 12px; border-radius: 8px; text-align: left }
+.line:hover { background: var(--hover) }
+.line > svg { flex: none; color: var(--fg3) }
+.line time { flex: none; width: 40px; font-size: var(--small); color: var(--fg3); font-variant-numeric: tabular-nums }
+.what { flex: 1; display: flex; min-width: 0; color: var(--fg) }
+.who { flex: none; display: flex; align-items: center; gap: 8px; width: 34%; max-width: 280px; min-width: 0; color: var(--fg3); font-size: var(--small) }
+.who > :first-child { filter: grayscale(1); opacity: 0.75 }
+/* The same session or minute as the line above: said once. */
+.line[data-again] .who, .line [data-same] { opacity: 0 }
+.line:is(:hover, :focus-visible) :is(.who, [data-same]) { opacity: 1 }
+.empty { flex: 1; display: flex; align-items: center; justify-content: center }

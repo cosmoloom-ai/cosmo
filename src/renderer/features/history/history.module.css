@@ -1,0 +1,21 @@
+.scroll { flex: 1; min-height: 0; overflow-y: auto }
+.page { width: 100%; max-width: 920px; margin: 0 auto; padding: 20px 32px 48px }
+.hint { min-height: 20px; margin: 8px 0 12px; font-size: var(--small); color: var(--fg3) }
+.none { padding-top: 64px }
+
+.session { margin: 0 -12px; border-radius: 10px }
+.session[data-open] { margin-block: 4px; background: var(--card); box-shadow: var(--shadow-card) }
+.row { display: flex; align-items: center; gap: 12px; width: 100%; height: 52px; padding: 0 12px; border-radius: 10px; text-align: left }
+.session:not([data-open]) .row:hover { background: var(--hover) }
+.row > :first-child { flex: none; filter: grayscale(1); opacity: 0.75 }
+.text { flex: 1; display: flex; flex-direction: column; min-width: 0 }
+.text b { font-weight: 500; line-height: 20px }
+.text small { font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.row time { flex: none; font-size: var(--small); color: var(--fg3); font-variant-numeric: tabular-nums }
+
+.more { display: flex; flex-direction: column; gap: 14px; padding: 4px 12px 12px 42px }
+.more dl { display: flex; flex-direction: column; gap: 10px; margin: 0 }
+.more dt { font-size: var(--small); color: var(--fg3) }
+.more dd { max-height: 160px; margin: 0; line-height: 20px; color: var(--fg2); white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto }
+.more footer { display: flex; align-items: center; gap: 8px }
+.more footer > span { font-size: var(--small); color: var(--fg3) }

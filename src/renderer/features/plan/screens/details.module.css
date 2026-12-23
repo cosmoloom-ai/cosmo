@@ -1,0 +1,26 @@
+.details { flex: none; display: flex; flex-direction: column; gap: 18px; width: 304px; min-height: 0; margin: 0 8px 8px 0; padding: 8px 14px 16px; border-radius: 10px; background: var(--sunk); overflow-y: auto; animation: global(slide) var(--slow) var(--ease) }
+.details > header { display: flex; align-items: center; gap: 6px; margin: 0 -6px -8px 0 }
+.title { flex: 1 }
+.title input { font-size: var(--title); font-weight: 600 }
+.details h3 { height: 24px; color: var(--fg3); font-size: var(--small); font-weight: 500 }
+.details section > p { color: var(--fg2) }
+.use { display: flex; flex-direction: column; align-items: flex-start; gap: 8px }
+.use p { color: var(--fg2) }
+.note { display: flex; align-items: flex-start; gap: 9px; margin: 0 -8px; padding: 6px 8px; border-radius: 8px; cursor: pointer }
+.note:hover { background: var(--hover) }
+.note[data-on] { background: var(--active) }
+.note > div { flex: 1; display: flex; flex-direction: column }
+.note small, .new small { color: var(--fg3); font-size: var(--micro); line-height: 16px }
+.note textarea { width: 100% }
+.note[data-sent] textarea { color: var(--fg3) }
+.note > button { opacity: 0 }
+.note:hover > button, .note > button:focus-visible { opacity: 1 }
+.number { flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 10px 10px 10px 3px; background: var(--fg); color: var(--sheet); font-size: var(--micro); font-weight: 600 }
+.note[data-sent] .number { background: var(--fg4) }
+.new { display: flex; flex-direction: column; gap: 4px; margin-top: 6px }
+.designs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px }
+.designs button { display: flex; flex-direction: column; gap: 4px; border-radius: 8px }
+.designs img, .designs span { width: 100%; aspect-ratio: 16 / 10; border-radius: 8px; background: var(--card); object-fit: cover; object-position: top; box-shadow: var(--shadow-card) }
+.designs span { display: grid; place-items: center; color: var(--fg3) }
+.designs [aria-pressed='true'] :is(img, span) { box-shadow: 0 0 0 2px var(--fg) }
+.designs small { color: var(--fg3); font-size: var(--small) }

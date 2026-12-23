@@ -1,0 +1,44 @@
+.view { container-type: inline-size; position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; background: var(--sheet) }
+
+.bar { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 20px; font-size: var(--small) }
+.path { flex: 0 1 auto; display: flex; min-width: 48px; overflow: hidden; white-space: nowrap; font-family: var(--mono) }
+/* A long path gives up its first folders, the name stays. */
+.folder { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; direction: rtl; color: var(--fg3) }
+.name { flex: 0 0 auto; max-width: 100%; overflow: hidden; text-overflow: ellipsis }
+/* Of two files beside each other, the one that is not worked in steps back. */
+.bar[data-idle] .name { color: var(--fg3) }
+.unsaved { flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--fg3) }
+.counts { flex: none; display: flex; gap: 6px; font: 400 var(--small) var(--mono) }
+.counts b { font-weight: 400 }
+.counts [data-tone='add'] { color: var(--add) }
+.counts [data-tone='del'] { color: var(--del) }
+
+.banner { flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 0 12px 8px; padding: 6px 6px 6px 12px; border-radius: 10px; background: var(--sunk); font-size: var(--small); animation: global(drop) var(--normal) var(--ease) }
+.banner > svg { color: var(--fg3) }
+.banner p { flex: 1 1 140px; margin: 3px 4px; line-height: 18px; color: var(--fg2) }
+.banner > div { display: flex; gap: 6px }
+.banner[data-tone='wait'] { background: color-mix(in srgb, var(--t-orange) 11%, transparent) }
+.banner[data-tone='wait'] > svg { color: var(--t-orange) }
+.banner[data-tone='err'] { background: var(--err-soft) }
+.banner[data-tone='err'] > svg { color: var(--err) }
+
+/* Beside something else or in a small window the tools give up their words before the name of the file. */
+@container (max-width: 700px) {
+  .bar { gap: 6px; padding-left: 16px }
+  .bar [data-wide] { display: none }
+}
+
+.statusLine { flex: none; display: flex; align-items: center; gap: 2px; height: 28px; padding: 0 8px 0 14px; font-size: var(--small); color: var(--fg3) }
+.status { flex: none; height: 22px; padding: 0 6px; border-radius: 6px; font-variant-numeric: tabular-nums }
+.status:hover:enabled, .status[aria-expanded='true'] { background: var(--hover); color: var(--fg) }
+.status[aria-pressed='true'] { color: var(--fg2) }
+.paused { color: var(--t-orange) }
+.blame { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; padding: 0 6px; border-radius: 6px }
+.blame svg { flex: none }
+.blame:hover { background: var(--hover); color: var(--fg2) }
+.send { display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 6px; background: var(--active); color: var(--fg) }
+.send:hover { background: color-mix(in srgb, var(--fg) 14%, transparent) }
+.send kbd { font: 500 11px var(--ui); opacity: 0.6 }
+.goTo { width: 220px; padding: 2px 8px }
+
+.head { flex: 1 }

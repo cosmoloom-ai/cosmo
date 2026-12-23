@@ -1,0 +1,12 @@
+.terminal { width: fit-content; max-width: 100%; padding: 10px 12px; border-radius: 10px; background: var(--term-bg); overflow: hidden }
+.terminal:focus-within { box-shadow: inset 0 0 0 1px var(--line-strong) }
+.terminal :global(.xterm-viewport) { background: none !important }
+.body { display: flex; flex-direction: column; gap: 12px }
+.hint { line-height: 20px; color: var(--fg2); text-wrap: pretty }
+.steps { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.code { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 6px 0 14px; border-radius: 10px; background: var(--sunk); font: 600 var(--large) / 24px var(--mono); letter-spacing: 1px; user-select: text; cursor: text }
+.command { display: flex; align-items: flex-start; gap: 8px; padding: 10px 8px 10px 14px; border-radius: 10px; background: var(--sunk); font: 400 var(--body) / 20px var(--mono); overflow-wrap: anywhere; user-select: text; cursor: text }
+.command > :first-child { flex: 1; padding: 4px 0 }
+.state { display: flex; align-items: center; gap: 8px; color: var(--fg2) }
+.ok > svg { color: var(--done) }
+.failed { color: var(--err) }

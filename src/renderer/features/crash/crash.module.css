@@ -1,0 +1,3 @@
+.body { display: flex; flex-direction: column; gap: 12px }
+.body p { color: var(--fg2) }
+.body pre { max-height: 88px; padding: 10px 12px; overflow: auto; border-radius: 10px; background: var(--sunk); font: 400 12px / 17px var(--mono); color: var(--fg2); white-space: pre-wrap; overflow-wrap: anywhere }

@@ -1,0 +1,20 @@
+{
+  "order": 5,
+  "size": "L",
+  "kind": "a feature with parts that can be done side by side",
+  "title": "Shell completion for bash, zsh, fish and PowerShell",
+  "project": "commander",
+  "repo": "https://github.com/tj/commander.js",
+  "licence": "MIT",
+  "start": "6d7d1143f1a681dae2116f216cf255212a6208f8",
+  "solution": "own",
+  "date": "2026-12-14",
+  "install": ["npm ci --ignore-scripts"],
+  "tests": ["tests", "typings/index.test-d.ts"],
+  "restore": ["tsconfig.json", "tsconfig.ts.json", "tsconfig.js.json"],
+  "test": [
+    "node --test --test-timeout=60000 --test-reporter=junit --test-reporter-destination={report}",
+    "npm run check:type:ts"
+  ],
+  "checks": { "1": "typings" }
+}

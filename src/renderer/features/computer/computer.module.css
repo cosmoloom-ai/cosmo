@@ -1,0 +1,21 @@
+.panel { width: 340px; padding: 0 }
+.details { display: flex; flex-direction: column; gap: 12px; padding: 14px 16px 16px }
+.head { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.head b { font-weight: 600 }
+.details ul { display: flex; flex-direction: column; gap: 8px; color: var(--fg2) }
+.details li { display: flex; gap: 10px; line-height: 18px }
+.details li > svg { flex: none; margin-top: 2px; color: var(--fg3) }
+.access { display: flex; flex-direction: column; gap: 10px; padding-top: 12px; border-top: 1px solid var(--line) }
+.access small { color: var(--fg3) }
+.access > div { display: flex; align-items: center; justify-content: space-between; gap: 12px }
+.access > div > span:first-child { display: flex; flex-direction: column }
+.access > div > button { flex: none }
+.access b { font-weight: 500 }
+.given { flex: none; display: flex; align-items: center; gap: 6px; color: var(--done) }
+
+/* A window of its own that is nothing but this strip. */
+:global([data-view='sign']), :global([data-view='sign'] body) { background: transparent }
+.sign { display: flex; align-items: center; gap: 10px; height: 40px; margin: 4px; padding: 0 6px 0 14px; border-radius: 12px; background: var(--raised); box-shadow: 0 0 0 1px var(--line-strong); -webkit-app-region: drag }
+.sign > svg { flex: none; color: var(--err) }
+.sign > span { flex: 1; font-weight: 500 }
+.sign > button { flex: none; -webkit-app-region: no-drag }

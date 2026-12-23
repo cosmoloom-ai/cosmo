@@ -1,0 +1,231 @@
+import fs from 'node:fs'
+import path from 'node:path'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { Draft, McpStore, type Pair } from '../../src/core/mcp'
+import { Access } from '../../src/core/mcp/access'
+import { type Delivery, forLaunch, type Launch } from '../../src/core/mcp/launch'
+import { AgentKind } from '../../src/core/providers'
+import { MachineStore, standInBase } from '../../src/core/remote'
+import * as keychain from '../../src/core/util/keychain'
+import { useTemp } from './util/temp'
+
+const { at, read, write } = useTemp()
+const CLI = '/usr/local/bin/cosmo'
+const PASSWORD = 's3cret-env'
+const TOKEN = 'Bearer s3cret-header'
+
+let store: McpStore
+beforeEach(() => {
+  vi.stubEnv('OPENCODE_CONFIG_CONTENT', undefined)
+  store = McpStore.user()
+  return () => vi.unstubAllEnvs()
+})
+
+const http = (name: string, headers: Pair[] = []): Draft => ({ name, kind: { kind: 'http', url: `https://${name}.example/mcp`, headers } })
+const run = (name: string, line: string[], env: Pair[] = []): Draft => ({ name, kind: { kind: 'command', command: line[0]!, args: line.slice(1), env } })
+
+/** A plain command, one with a saved variable, a URL with a saved header, and one where the user signs in. */
+async function addFour(): Promise<{ db: string; tracker: string }> {
+  await store.add(run('files', ['npx', '-y', 'server-files', 'D:\\src']))
+  const db = await store.add(run('db', ['db-mcp'], [['DB_PASSWORD', PASSWORD]]))
+  const tracker = await store.add(http('tracker', [['Authorization', TOKEN]]))
+  await store.add(http('docs'))
+  return { db: db.id, tracker: tracker.id }
+}
+
+const launch = (agent: string, more: Partial<Launch> = {}): Promise<Delivery> =>
+  forLaunch({
+    ...{ agent: AgentKind.fromId(agent)!, permission: 'auto', opencodeV2: false, acp: false, cosmoServer: false, root: at('project') },
+    ...{ filesDir: at('runs'), runId: 'run7', cli: CLI, env: [], ...more },
+  })
+
+const jsonOf = (file: string) => JSON.parse(read(file)) as Record<string, unknown>
+const runFile = (agent: string) => at('runs', `run7.mcp-${agent}.json`)
+const serversOf = (file: string) => jsonOf(file).mcpServers as Record<string, Record<string, unknown>>
+const inline = (delivery: Delivery) => JSON.parse(delivery.env.findLast(([name]) => name === 'OPENCODE_CONFIG_CONTENT')![1]) as Record<string, any>
+
+/** The variable that holds the tracker's token; the token is nowhere else. */
+function tokenVariable(delivery: Delivery): string {
+  const texts = [...delivery.args, ...delivery.files.map(read), ...delivery.env.filter(([, value]) => value !== TOKEN).map(([, value]) => value)]
+  expect(texts.join('\n')).not.toContain('s3cret')
+  const [name] = delivery.env.find(([, value]) => value === TOKEN)!
+  // Codex keeps variables of this ending from the commands it runs.
+  expect(name).toMatch(/^COSMO_MCP_[0-9A-F]{8}_HEADER_1_TOKEN$/)
+  return name
+}
+
+describe('each agent gets the servers in its own way, and no saved value in words or files', () => {
+  it.each(['claude_code', 'claude_agent_teams'])('%s: one file', async (agent) => {
+    const { db } = await addFour()
+    const delivery = await launch(agent)
+    expect(delivery).toMatchObject({ args: [`--mcp-config=${runFile('claude')}`], files: [runFile('claude')], skipped: [] })
+    const variable = tokenVariable(delivery)
+    expect(jsonOf(runFile('claude'))).toEqual({
+      mcpServers: {
+        files: { type: 'stdio', command: 'npx', args: ['-y', 'server-files', 'D:\\src'] },
+        db: { type: 'stdio', command: CLI, args: ['mcp', 'run', db] },
+        tracker: { type: 'http', url: 'https://tracker.example/mcp', headers: { Authorization: `\${${variable}}` } },
+        docs: { type: 'http', url: 'https://docs.example/mcp' },
+      },
+    })
+  })
+
+  it('Codex: options that add to its own servers', async () => {
+    const { db } = await addFour()
+    const delivery = await launch('codex')
+    const options = [
+      "files.command='npx'",
+      "files.args=['-y','server-files','D:\\src']",
+      `db.command='${CLI}'`,
+      `db.args=['mcp','run','${db}']`,
+      "tracker.url='https://tracker.example/mcp'",
+      `tracker.env_http_headers={Authorization='${tokenVariable(delivery)}'}`,
+      "docs.url='https://docs.example/mcp'",
+    ]
+    expect(delivery.args).toEqual(options.flatMap((option) => ['-c', `mcp_servers.${option}`]))
+    expect(delivery.files).toEqual([])
+  })
+
+  it('Codex: what a plain TOML string cannot hold is escaped', async () => {
+    await store.add(run('odd', ["it's", 'a"b\n\u0001']))
+    expect((await launch('codex')).args).toEqual(['-c', `mcp_servers.odd.command="it's"`, '-c', String.raw`mcp_servers.odd.args=["a\"b\n\u0001"]`])
+  })
+
+  it('OpenCode: merged into the configuration the user gave, whose own server stays', async () => {
+    const { db } = await addFour()
+    const mine = { model: 'm', mcp: { files: { type: 'local', command: ['my-files'] } } }
+    const delivery = await launch('opencode', { env: [['OPENCODE_CONFIG_CONTENT', JSON.stringify(mine)]] })
+    expect(delivery).toMatchObject({ args: [], files: [] })
+    expect(inline(delivery)).toEqual({
+      model: 'm',
+      mcp: {
+        files: mine.mcp.files,
+        db: { type: 'local', command: [CLI, 'mcp', 'run', db], enabled: true },
+        tracker: { type: 'remote', url: 'https://tracker.example/mcp', headers: { Authorization: `{env:${tokenVariable(delivery)}}` }, enabled: true },
+        docs: { type: 'remote', url: 'https://docs.example/mcp', enabled: true },
+      },
+    })
+  })
+
+  it('OpenCode 2: one level deeper, beside what else is there', async () => {
+    await store.add(http('docs'))
+    const mine = { mcp: { timeout: 5, servers: { mine: { type: 'remote', url: 'https://m' } } } }
+    const delivery = await launch('opencode2', { opencodeV2: true, env: [['OPENCODE_CONFIG_CONTENT', JSON.stringify(mine)]] })
+    expect(inline(delivery)).toEqual({ mcp: { timeout: 5, servers: { ...mine.mcp.servers, docs: { type: 'remote', url: 'https://docs.example/mcp' } } } })
+  })
+
+  it('OpenCode: a configuration with comments is not written over, and the user is told', async () => {
+    await addFour()
+    const delivery = await launch('opencode', { env: [['OPENCODE_CONFIG_CONTENT', '{ /* mine */ }']] })
+    expect(delivery).toEqual({ args: [], env: [], files: [], servers: [], skipped: [expect.stringContaining('not plain JSON')] })
+  })
+
+  it('over the ACP: in the opening of the session, without saved headers', async () => {
+    const { db } = await addFour()
+    const delivery = await launch('opencode', { acp: true })
+    expect(delivery).toMatchObject({ args: [], env: [], files: [] })
+    expect(delivery.skipped).toEqual([expect.stringContaining('tracker is left out')])
+    expect(delivery.servers.map((server) => ('url' in server ? server : { ...server, command: path.basename(server.command) }))).toEqual([
+      { name: 'files', command: 'npx', args: ['-y', 'server-files', 'D:\\src'], env: [] },
+      { name: 'db', command: path.basename(CLI), args: ['mcp', 'run', db], env: [] },
+      { type: 'http', name: 'docs', url: 'https://docs.example/mcp', headers: [] },
+    ])
+  })
+
+  it('over the ACP: Cosmo’s own server to an agent that is not in the list of servers, and nothing in its terminal', async () => {
+    await addFour()
+    const connected = await launch('antigravity', { acp: true, cosmoServer: true })
+    expect(connected.servers).toEqual([{ name: 'cosmo', command: expect.stringContaining(path.basename(CLI)) as string, args: expect.arrayContaining(['mcp', 'serve']) as string[], env: [] }])
+    expect(connected.skipped).toEqual([])
+    expect((await launch('antigravity', { acp: true, cosmoServer: false })).servers).toEqual([])
+    expect(await launch('antigravity', { acp: false, cosmoServer: true })).toEqual({ args: [], env: [], files: [], servers: [], skipped: [] })
+  })
+
+  it('Copilot and Amp: a file; a server with saved headers is left out, with the reason', async () => {
+    const { db } = await addFour()
+    const copilot = await launch('copilot')
+    expect(copilot).toMatchObject({ args: ['--additional-mcp-config', `@${runFile('copilot')}`], env: [], skipped: [expect.stringContaining('tracker is left out')] })
+    expect(serversOf(runFile('copilot'))).toEqual({
+      files: { type: 'local', command: 'npx', args: ['-y', 'server-files', 'D:\\src'], tools: ['*'] },
+      db: { type: 'local', command: CLI, args: ['mcp', 'run', db], tools: ['*'] },
+      docs: { type: 'http', url: 'https://docs.example/mcp', tools: ['*'] },
+    })
+    const amp = await launch('amp')
+    expect(amp).toMatchObject({ args: ['--mcp-config', runFile('amp')], env: [], skipped: [expect.stringContaining('tracker')] })
+    expect(jsonOf(runFile('amp'))).toMatchObject({ files: { command: 'npx' }, docs: { url: 'https://docs.example/mcp' } })
+    expect([runFile('copilot'), runFile('amp')].map(read).join()).not.toContain('s3cret')
+  })
+
+  it('nothing to hand over writes nothing', async () => {
+    const empty = { args: [], env: [], files: [], servers: [], skipped: [] }
+    expect(await launch('claude_code')).toEqual(empty)
+    await addFour()
+    expect(await launch('antigravity', { cosmoServer: true })).toEqual(empty)
+    expect(fs.existsSync(at('runs'))).toBe(false)
+  })
+})
+
+describe('Cosmo’s own server', () => {
+  const own = async (more: Partial<Launch> = {}) => {
+    await launch('claude_code', { cosmoServer: true, ...more })
+    return serversOf(runFile('claude')).cosmo
+  }
+
+  it('goes first, with its workspace, run and role as arguments', async () => {
+    await store.add(http('docs'))
+    expect(await own({ env: [['COSMO_ROLE', 'lead']] })).toEqual({ type: 'stdio', command: CLI, args: ['mcp', 'serve', '--workspace', at('project'), '--run', 'run7', '--role', 'lead'] })
+    expect(Object.keys(serversOf(runFile('claude')))).toEqual(['cosmo', 'docs'])
+  })
+
+  it('in Plan mode only reads, asks and tells', async () => {
+    expect((await own({ permission: 'plan' }))?.args).toEqual(['mcp', 'serve', '--workspace', at('project'), '--run', 'run7', '--access', 'plan'])
+    expect((await own())?.args).not.toContain('--access')
+    expect(['plan', ' Read-Only', 'Full', 'root'].map(Access.parse)).toEqual(['plan', 'plan', 'full', null])
+  })
+
+  it('gives way to one of the user’s with its name', async () => {
+    await store.add(run('Cosmo', ['mine']))
+    expect(await own()).toBeUndefined()
+    expect(serversOf(runFile('claude')).Cosmo).toMatchObject({ command: 'mine' })
+  })
+
+  it('is not handed out for a folder of another machine, where its path means nothing', async () => {
+    const { id } = MachineStore.user().addSsh('dev@box', null, [])
+    const root = path.join(standInBase(), id, 'app')
+    write(path.join(root, '.cosmo', 'remote.json'), JSON.stringify({ machine: id, folder: '/srv/app' }))
+    await store.add(http('docs'))
+    expect(await own({ root })).toBeUndefined()
+  })
+})
+
+describe('saved headers', () => {
+  it('are named by the server’s id: `my-db` and `my_db` never share a variable', async () => {
+    await store.add(http('my-db', [['Authorization', 'one']]))
+    await store.add(http('my_db', [['Authorization', 'two']]))
+    const { env } = await launch('claude_code')
+    expect(env.map(([, value]) => value)).toEqual(['one', 'two'])
+    expect(new Set(env.map(([name]) => name)).size).toBe(2)
+  })
+
+  it('that cannot be read now leave the server out with the reason, this time only', async () => {
+    await addFour()
+    const locked = vi.spyOn(keychain, 'get').mockRejectedValueOnce(new Error('locked'))
+    const delivery = await launch('claude_code')
+    locked.mockRestore()
+    expect(delivery.skipped).toEqual([expect.stringMatching(/tracker is left out, as the keychain cannot be read: locked/)])
+    expect(Object.keys(serversOf(runFile('claude')))).toEqual(['files', 'db', 'docs'])
+    expect((await launch('claude_code')).skipped).toEqual([])
+  })
+
+  it('that are gone from the keychain are never sent empty', async () => {
+    const { tracker } = await addFour()
+    await keychain.delete_(`mcp-server:${tracker}`)
+    expect((await launch('codex')).skipped).toEqual([expect.stringContaining('no longer in the keychain')])
+  })
+})
+
+it('files that cannot be written are said, and the agent still starts', async () => {
+  await store.add(http('docs'))
+  write(at('runs'), 'in the way')
+  expect(await launch('claude_code')).toMatchObject({ args: [], files: [], skipped: [expect.stringContaining("starts without Cosmo's servers")] })
+})

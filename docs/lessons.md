@@ -1,0 +1,204 @@
+# What went wrong in the Rust app
+
+Every mistake its history (302 commits without merges, read on 2026-12-22) says was made and corrected, as rules for this app. None may come back.
+Each rule names its commit: `git -C ../cosmo show <hash>` has the cause and the correction. The Rust code as it is now has most corrections in it; a rewrite loses them easily, because the reason is only in the history.
+
+**How to use it.** Take the sections of your part. For every rule: your code follows it and a test fails without it, or it cannot happen here and you can say why. Report the ids in three lists: *tested* (id → test name), *by design* (id → why it cannot happen), *open*.
+Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges -p -- <file>`, for what is too small to stand here. Report what you find that this list lacks.
+
+## F · Files and state
+
+- **F1** Never write without the lock: no lock, no write, an error the user sees; the value stays in memory and goes out with the next save. (24bc057, 52f11e7, b7ef785)
+- **F2** One function replaces files: write beside, fsync, rename; keep symlinks, hard links and permissions; refuse when the file changed since it was read; leave no temporary file. (52f11e7, 038e538, ff55bb1)
+- **F3** A value a newer Cosmo wrote (state, kind, effort, tab kind…) falls back to the default for that field; it never makes the file unreadable, and the rest is kept. What an agent sends over MCP is still checked strictly. (24bc057, 48453b8, 52f11e7)
+- **F4** Write only fields that changed. (038e538)
+- **F5** A lock is the operating system's or proves its owner: a reused pid after a restart is not "locked"; a dead process's lock is taken at once; nobody deletes a lock that someone else took over. (023cb67, 038e538, 24bc057)
+- **F6** A cache by modification time also looks at the size: two writes in one clock step have one time. (c4a2d12)
+- **F7** The home folder is read in one place (`home.ts`), and tests move it. No `os.homedir()`, `USERPROFILE`, `APPDATA` elsewhere. (fd31c05)
+- **F8** CLAUDE.md / AGENTS.md blocks: a file that cannot be read or is not UTF-8 is not empty and is never overwritten; keep CRLF and symlinks. (24bc057)
+- **F9** What belongs to a run (bus, cursors, decisions, MCP files, answers nobody waits for) goes when the run is deleted. (24bc057, ff55bb1, 023cb67)
+- **F10** Everything kept in memory by a key has a bound or is dropped with its owner. (038e538, a675e83, da2ab99, d1951fd)
+
+## G · Git, worktrees, trust
+
+- **G1** In a folder the user has not trusted, Cosmo starts no git, gh or glab by itself: one gate in the process layer, which knows sub-folders, linked worktrees and task folders. Names of worktrees and branches come from the `.git` files. What the user asks for by hand runs. (d92bedc)
+- **G2** A `.git` file cannot borrow another repository's trust: check the back pointer of its gitdir. `include` paths cannot leave with `../..`. Tab commands from an untrusted repository do not run. (8aafd6d, 023cb67)
+- **G3** Automatic reads never run a repository's programs: no fsmonitor, external diff or textconv, blame included. (906a3c5, 373289e, 023cb67)
+- **G4** Every git call has prompts off and a time limit; fetch, push and gh can be cancelled. A limit ends by waiting on the process, not by polling. (8aafd6d, 906a3c5, 373289e)
+- **G5** Deleting: "git could not tell" is not "nothing to lose". Refuse without force and ask. In a folder of several repositories check every member before touching the first. (023cb67, af57de8)
+- **G6** Two branches whose folder names collide get two worktrees; an existing folder is used again only for the same branch; cancelling deletes only what this job made. (8aafd6d, 023cb67, 24bc057)
+- **G7** Discard never deletes a nested repository. (8aafd6d)
+- **G8** Rewind with files: only the session's folder; refuse, with names, while another session works there; keep the present files under a ref first and say how to get them back; "partly" when one file fails; a second click does nothing. (24bc057, 52f11e7, 31bca2c)
+- **G9** Accepting a conflict writes only if the file is still the one shown. Two clicks start one job. (24bc057)
+- **G10** Counts are read again only for worktrees that changed, have a live agent or terminal, or are 60 s old; at most every 3 s; an untracked folder counts as one; ahead/behind only when a ref moved. (906a3c5, 373289e, 023cb67)
+- **G11** The watcher reports within 1 s even under constant change, skips ignored folders at every depth, spares inotify, and does not tell about files Cosmo itself draws (thumbnails). (023cb67)
+- **G12** A list is cut at 500 rows per group with the rest a click away; counting lines of untracked files is bounded. (386de20)
+- **G13** The trust question names the folder: two projects can share a name. (2be9dc3)
+- **G14** A PR's branch is moved forward to its present head. (8aafd6d)
+- **G15** Searching refs starts no git per key; cancelling a search stops ripgrep. (13070d2)
+- **G16** Conflict radar: compare hunks against one merge-base as git would, in the background; say a new conflict once. (8f3759d)
+
+## T · Terminals and the background core
+
+- **T1** Opening, splitting, restoring and restarting never wait: the pane shows "starting", keys and pasted text typed meanwhile arrive, and closing it meanwhile ends its shell. A starting shell counts as live. (b7ef785)
+- **T2** A lost connection to the core loses nothing: reconnect, attach again, sync with a fresh screen. A client that lags is not dropped. A run whose core died is "interrupted", not "failed". (d1d2e41, 24bc057, b7ef785)
+- **T3** Closing: SIGHUP, then SIGKILL to the whole process tree. (d1d2e41)
+- **T4** A restored screen is given to the core too, or it is gone at the next restart. (29ec4ca)
+- **T5** Several terminals attach with one listing; shells of workspaces in the background start when first shown; a project's environment is worked out once per workspace. (b7ef785, dae18a1)
+- **T6** Synchronised output (DEC 2026) shows no half frame. Sixel decoding has a budget. (d1d2e41)
+- **T7** Silence costs nothing: no polling of quiet terminals, no redraw of a page for terminal output, scrollback of idle terminals kept small. (d1d2e41, c752db7)
+- **T8** A theme change opens no new connection and never waits for a core that does not answer; every live session still gets it. (29ec4ca)
+- **T9** "Quit completely" waits at most 1 s for the core, then asks. (b7ef785)
+- **T10** A new terminal starts at 60 × 12 or more. (7c8a450)
+- **T11** Tab and Shift+Tab reach the program. Plain Ctrl+letter belongs to the program on Windows and Linux, so every app command also has a key that works there (Ctrl+Shift+P, Ctrl+Shift+W/O/E). (1a95a7f, d483638, e8773be)
+- **T12** Option as Alt sends the ESC prefix on macOS where it types no character. (daecbad)
+- **T13** Nerd Font icons show on every system. The font is picked from the installed monospace families. (b3594f7)
+- **T14** The frame of the focused pane follows the focus at once. (7ea0b96)
+- **T15** Find: the box fits a narrow pane and never covers the match; "1 match". (7c8a450, b055d4b)
+- **T16** The core's socket path fits macOS's 104 bytes; the handshake has a time and a size limit. (daecbad, d1d2e41)
+- **T17** On Windows the core runs from its own copy, so updates and installers do not touch it. (5a95c67)
+- **T18** A hidden floating terminal says so in the status bar and opens from there. (ed525e8)
+- **T19** Commands bound to keys can be run in a terminal again and again. (b7ef785)
+
+## A · Agents, sessions, chat
+
+- **A1** A Codex session file is looked for in the two newest folders by name, not by the folders' dates. History, statistics and quota do not skip by folder date either. (ba419de)
+- **A2** An agent is ready when its input box is on screen; no fixed 20 s wait. (ba419de)
+- **A3** A record over 8 MB without a line end is skipped; reading goes on. Records are keyed by file and byte, so reading again gives no doubles. The last position is kept at quit. (7893326)
+- **A4** Long chats are trimmed in one go (5500 → 5000), and indexes are not rebuilt per message. (7893326)
+- **A5** Queued messages have ids. Delete, move, steer and edit go by id; an edit of a message that has just been sent comes back to the box. (bff49ba)
+- **A6** One press of Enter does one thing. Ctrl+Enter with text does not also send the first queued message. (e5b421a)
+- **A7** A message that ends in `\` gets a space after it when it is typed into an agent. (90c3ef6)
+- **A8** Every session has its own draft. When sending fails the text comes back. (386de20)
+- **A9** The Working line is what the agent says: no input box, rules, key hints or "esc to interrupt". (88ed586)
+- **A10** Changing the account or rewinding: the old reader never overwrites the new one's position. (24bc057)
+- **A11** Models and efforts come from each agent's own CLI, asked in the background after every start, one at a time, saved only when changed. No list in the code where the CLI has one. A notice ("No models available") is not a model. The CLI also says which model is its default, in what order the levels go and what they are called: a level Cosmo has no word for is shown by its own name. Asked again when a picker opens and the answer is over an hour old, after a sign-in and when the account changes. (d4451ca, 9931458, 650478e, and the user on 2026-12-22)
+- **A12** Only efforts the model takes are offered. Claude `/effort`; Codex steps with Alt+, and Alt+. reading the footer, and says so when it has to wait for the next resume; its default model is read from the footer; OpenCode `provider/model#variant`. (7004ec2, d2975a1, c04cf8a)
+- **A13** A usage limit is recognised for Claude, Codex and Antigravity; one unreadable limit file does not hide the others. (2654ad3, dceb063, 7893326)
+- **A14** Deleting an account removes its links first and never the shared chats. (2654ad3)
+- **A15** A scheduled automation does not start while its last run goes on, and says so. (8aafd6d, c77bbe9)
+- **A16** `ask_user`: the waiting tool takes only its own answer, and a cancelled one swallows none. (52f11e7, ff55bb1)
+- **A17** An agent working for 5 s without output is not at once idle; the state and the reply can come in either order. (f54d641, 4515dea)
+- **A18** Stopping all agents: written in words, red, beside the ones that run, only when some run, asks first with their number. (939518e, 0b2c5db)
+- **A19** A session started from a page stays on that page when the page asks for it. (9506c2d)
+- **A20** Old results never replace those of a newer choice (session, file, account, search). (386de20)
+
+## R · Driving agents
+
+The rules are those of `docs/harness.md`. These were broken in this app's first version (found by review, on 2026-12-22); each line names the test in `tests/core/orchestrator` that holds it now.
+
+- **R1** A message the agent never showed is "unconfirmed", not sent; it goes again only by `sendAgain`. (delivery: "that the agent never shows is not confirmed…")
+- **R2** A card says allowed or denied when the agent took the answer; one its hook did not wait for goes to the prompt, and nowhere when there is none. Requests are matched by tool and input. (permissions: "that its hook let go" (3), "that another tool’s end does not concern stays open")
+- **R3** An agent that left a program running does not sleep, and says which. (background: "says what still runs, and does not sleep before that is over", "is looked at once more right before it sleeps")
+- **R4** Only waiting for the model can be a stall; the record tells, not the spinner. (time_rules: "that waits for the model for long is stuck, though its spinner turns…")
+- **R5** What an agent can do is asked of `session/abilities.ts`, never of its name. (turn_cut: "is in its session; the rest is refused with the reason")
+- **R6** On a usage limit nothing is typed, however the turn ended, and the limit is saved with the session. (limits: "holds what waits for the agent…", "is remembered by the next Cosmo…"; accounts: "opens a queue that a usage limit holds…")
+- **R7** A command is a prompt of its own, in its place, and never goes into a running turn; a path is text. (commands: all)
+- **R8** An agent cut off in a turn is told to look first, three times in ten minutes at most, and only when the caller wants it. (turn_cut: "is told to look before it repeats…", "is told three times in ten minutes at most…")
+- **R9** A hand-over names the changed files, how much it left out and where the whole is. (lifecycle: "that take over know the plan, the changed files…")
+- **R10** After a limit one session of an account goes first; the next follows when its turn went well. (limits: "wakes the sessions of an account one after the other")
+- **R12** `ended` says whether the agent reported. (reports: "that comes without a report is no word that the work is done…")
+
+## P · Processes, control socket, MCP, plugins, skills
+
+- **P1** Every program Cosmo starts has a time limit, bounded output and no window on Windows, and is collected when it ends (no zombies). (ff55bb1, 8aafd6d, d1951fd)
+- **P2** Control socket: a request line of 8 MiB at most, 64 connections, read and write limits; what a gone client asked for or subscribed to is dropped; every wait ends within an hour. It wakes the app at once. (023cb67, 038e538)
+- **P3** A command on another machine reads the same in every shell there; ControlPath fits macOS's limit; forwards do not hang on the main connection. (8aafd6d, 023cb67)
+- **P4** A skill's name is checked as a path: empty or `../..` can never delete a folder. (ff55bb1)
+- **P5** Syncing never rewrites the user's own skills or MCP servers; "Move to Cosmo" keeps links and permissions. Links in a project are relative. Front matter is valid YAML. (ff55bb1)
+- **P6** Header secrets are named by the server's id. A failing keychain is not "no token" for ever. (ff55bb1, 8aafd6d)
+- **P7** On Windows the PATH entry keeps `%VARIABLES%` and REG_EXPAND_SZ, and reading it starts no PowerShell. (d1951fd, e50cafb)
+- **P8** A `.cmd` on Windows sees at most 8191 characters of PATH. (2ef9bbc) `pathForCmd`
+- **P9** Ports are matched on whole path parts: another project's server is never stopped. (d1951fd)
+- **P10** Linux memory: threads are not processes. (2be9dc3)
+- **P11** Keep-awake ends with Cosmo, and a failed start is not tried again each tick. (d1951fd, c77bbe9)
+- **P12** The CLI works without the app where files are enough, and says when it needs the app. (89a190f)
+- **P13** The folder on the command line may be relative or start with `~`; one that is no folder is reported. (ddf6630)
+
+## U · Updates, start, quit, packages
+
+- **U1** Installing is only renaming, all or nothing, with the old version back when a step fails, and the reason shown at the next start. No installer is run. (3845edf, 91a56ad)
+- **U2** The new version waits for the old one to end. Quitting during a download applies nothing. (3845edf, 8aafd6d)
+- **U3** The manifest's signature is checked with the built-in keys; on macOS the package must carry the same team id. (61bc826, 8aafd6d)
+- **U4** A failed check is tried again after 1, 2, 4 … 30 minutes. A new download clears the old failure note. (56d0d23, f113435)
+- **U5** Closing the main window quits, once, and unsaved text is written first. Quit in a pop-out asks like the main window. (038e538, dae18a1)
+- **U6** At start nothing waits for git, and only the 200 newest session records are read, plus those that ran at the last quit. (3d5bbe3, b7ef785)
+- **U7** In the background (window not in front) no scans of ports, PRs, resources and counts. An idle window draws nothing. (038e538, 3611267, 9cb34d8)
+- **U8** A macOS package is signed, notarised and stapled; codesign is tried again when Apple gives no timestamp; never name a variable `SIGN` in the Linux build. (f597352, 3b64eef, 2ca56d0)
+- **U9** On Linux one set of window buttons: the system's or ours. (ddf6630)
+
+## E · Editor, files, notes, notebooks
+
+- **E1** Unsaved text survives closing the view, the app and a change of file or note; where it cannot be saved it goes to `.cosmo/runs/recovered/` and the user is told. Deleting a note uses the trash. (dae18a1, 13070d2)
+- **E2** Saves of one file go one after another; the disk is read just before; a file that was changed, deleted or became binary is a conflict. (dae18a1)
+- **E3** A formatter runs on manual save only, can be undone, and never empties a file (empty output, or it rewrote the file itself). (dae18a1, 13070d2)
+- **E4** A file that is not UTF-8 opens read only. (dae18a1)
+- **E5** Importing never copies a folder into itself, through links or letter case either. (dae18a1)
+- **E6** Parsing CSV, Markdown, PDF, diffs and highlighting big files happens off the window's thread; a PDF stream is bounded at 256 MiB. (dae18a1, 13070d2)
+  Here PDFs are read by pdf.js in two workers of their own, in parts; it offers no bound for one stream.
+- **E7** Images in Markdown: relative to the file, `/` from the worktree, `data:`, `%20`. (2be9dc3)
+- **E8** Quick Open fills when the files arrive, also when it was opened first. (5ae8a5e)
+- **E9** The diff draws only visible lines, colours the whole width, and marks notes only when they change; a card in the chat shows 60 lines and then "more". (386de20, 96f2c19)
+- **E10** Restarting a notebook's kernel does not add a polling loop. (13070d2)
+
+## D · Diagrams, screens, plan
+
+- **D1** Replies of agents are read leniently: flags, numbers, lists and `{table, column}` where text was expected; one bad field never loses the diagram. (aecb598)
+- **D2** Finding JSON or HTML in a reply survives closing marks before opening ones; new ids never collide; control characters do not reach SVG. (ab3c225, 7893326)
+- **D3** Labels never lie on boxes, boxes never on arrows, arrow heads end on the drawn edge. Labels stay readable zoomed out (11 px, drawn from 3 px). (28cc0d3, 5b03af3)
+- **D4** Wheel zooms at the pointer one step (× 1.2) a notch; a trackpad pans; Ctrl/Cmd + wheel and pinch zoom; middle button and Space pan, also when released outside. (28cc0d3, b675ecc)
+- **D5** Adding a shape or opening the inspector keeps the view. The canvas stops fitting itself once the user touched it. (2be9dc3, 7c8a450, fc5e8a5)
+- **D6** PNG export is bounded at 64 megapixels. A thumbnail browser has 30 s and one instance per picture; cleaning `home` leaves `home-page`. (f650df2)
+- **D7** Pages read again only when their own folder changed, off the window's thread, and never over what was opened meanwhile. (d94bc14, 13070d2)
+- **D8** Only the app's own pages talk to the app; an embedded site cannot. Links in a screen open in the system browser, and only after a click; never `file:`, `data:`, `javascript:`. (c1642d8, fac5e5d, fc5e8a5)
+- **D9** Shortcuts work while a page inside the window has the keyboard, and the keyboard always comes back. (b9a3622, cebb1d5, c23c988, f4535e8)
+- **D10** Prompts follow the manifest's platform. A new screen never overwrites one. Turkish letters in names become ASCII. (de5283e, 6c942af)
+- **D11** Mermaid with non-ASCII text, and an unfinished block while it streams, break nothing. (d1951fd, 386de20)
+- **D12** YAML contracts with the usual mistakes are repaired, and the page says which lines. (2f5cfc4)
+- **D13** Enter twice adds one requirement. (c77bbe9)
+
+## K · Keys, focus, hover labels
+
+- **K1** Holding a toggle's key runs it once; a quick second press runs it again. In the window `event.repeat` says so. (85d6191, c487dae, 7c9305b)
+- **K2** Whatever closes gives the keyboard back to who had it; the focus is never nowhere. (7df5986, 0846939, b62891f)
+- **K3** Escape closes the topmost thing only: menu, then dialog; in a field it empties or cancels first; it never stops the agent while something is open. (a702f9c, 96f2c19, cbf546d)
+- **K4** While onboarding or a question is open, shortcuts open nothing under it. (4388fd1)
+- **K5** Hover labels: gone at a press, never over a menu or dialog that has just opened, never over an open menu's rows. (56ce1a5, 4ca76be, 207b748, 2c86e66)
+- **K6** Recording a shortcut does not run it. (a0ee4ad)
+- **K7** The new-terminal key inside Tabs opens a tab. (875bc87)
+- **K8** The palette ranks: the name itself, starts with it, a word starts with it, contains it, letters in order, then details. (76f04f0)
+
+## L · Layout and looks
+
+- **L1** Every page works at 1000 × 680 with the sidebar open, in Turkish: nothing is cut at an edge, overlaps or leaves the window; toolbars wrap or shrink; the main button always shows. (51cd6bf, 661eb2d, 9f78ac5, f9acfdc)
+- **L2** Paths shorten in the folders first; the file's name stays. Text that is cut shows whole on hover. (093fd21, f3996e9, 839deb6)
+- **L3** Selected rows, tabs and sections are scrolled into view, by keyboard too. (4a649ab, a224af6, be9c8db)
+- **L4** A menu without room below opens above; it never covers its button. Long lists scroll inside their dialog. (93c52e3, 468af38)
+- **L5** Toasts do not cover what the user is about to press, do not pass clicks through, and go when answered. (621cdef, 6930021)
+- **L6** Tips and the pet wait while anything is over the page, and never cover where one types. (a132a4b, 074f4aa, ad78634)
+- **L7** Hiding the sidebar neither rebuilds it nor moves the title; the logo keeps clear of the macOS buttons. (ce8781f, aaed7d0)
+- **L8** Singular and plural, in both languages; no English in Turkish ("5 dk", not "5m"); a language change reaches texts already on screen. (648e4e2, b055d4b, f861a7e, 6ff4cf0)
+- **L9** A title stands once on a page. Buttons do not jump between steps. (e4c01ed, 4388fd1)
+- **L10** Animations can be turned off, come to an end by themselves unless an agent works, stop out of sight, and never move the whole window at the screen's rate. (dceb063, c77bbe9; they were off by default until the user asked for them on 2026-12-23)
+- **L11** Italics slant on Linux: ship the italic face. (3e37707)
+- **L12** An empty state offers what to do and no useless controls. (7c4d254)
+
+## S · Speed
+
+- **S1** Nothing on the window's thread, nor on the main process's, reads files or waits for processes while something is drawn or typed. (8a12608, 386de20, 3d5bbe3)
+- **S2** A change reaches only the views that show it. Saving a file does not reload every page. (038e538, 6fc0143, d94bc14)
+- **S3** What is off screen neither reads nor draws. (386de20, 13070d2)
+- **S4** Opening and closing dialogs a thousand times leaves the memory as it was. (98f08b0, 20f3fe2, da2ab99)
+- **S5** Measured, not guessed: 50 sessions in the sidebar, 2000 chat entries, 10 000 files, 1000 openings. (09c32c6)
+
+## V · Voice
+
+- **V1** A blocked microphone gives silence, not an error: half a second of zeros says where to allow it. (392e9d2)
+- **V2** Models are checked against a pinned SHA-256. Nothing but the download leaves the computer. (97b8066)
+
+## X · Tests and builds
+
+- **X1** Tests never read the user's home, accounts or agents, and leave no folders behind. (fd31c05, 46e4dc3)
+- **X2** A test waits for what it needs, not for a time; the fake agent's turn lasts while the test holds it. (5ca67b4, 4515dea)
+- **X3** A test that could not run is not a pass. (408bbad)
+- **X4** The CLI is built and tested by itself too. (27ae36b)

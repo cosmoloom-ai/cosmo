@@ -1,0 +1,24 @@
+.note { flex: none; padding: 0 20px 8px; font-size: var(--small); color: var(--fg3) }
+.grid { flex: 1; min-height: 0; overflow: auto; border-top: 1px solid var(--line); outline: none }
+.grid:focus-visible { box-shadow: none }
+.all { position: relative }
+.headRow { position: sticky; z-index: 2; top: 0; background: var(--sheet) }
+.corner, .number { position: sticky; z-index: 1; left: 0; height: 100%; background: var(--sheet) }
+.corner { border-bottom: 1px solid var(--line) }
+.row { position: absolute; top: 0; left: 0; width: 100% }
+.row:hover .cell, .row:hover .number { background: color-mix(in srgb, var(--fg) 3%, var(--sheet)) }
+.number { padding-right: 12px; text-align: right; font: 400 var(--micro) / 30px var(--mono); color: var(--fg4) }
+.row[data-at] .number { color: var(--fg2) }
+.head, .cell { position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--line) }
+.head { background: var(--sheet); font-weight: 600 }
+.cell { color: var(--fg2) }
+.head > span, .cell > span { flex: 1 }
+.cell[data-numeric] > span { text-align: right; font-variant-numeric: tabular-nums }
+.head[data-numeric] { flex-direction: row-reverse }
+.head[data-numeric] > span { text-align: right }
+.grid:focus-within :is(.head, .cell)[aria-selected='true'] { z-index: 1; box-shadow: inset 0 0 0 1.5px var(--fg2) }
+.grid:not(:focus-within) :is(.head, .cell)[aria-selected='true'] { box-shadow: inset 0 0 0 1px var(--line-strong) }
+.head input, .cell input { position: absolute; inset: 0; width: 100%; padding: 0 12px; border: 0; background: var(--field); box-shadow: inset 0 0 0 1.5px var(--accent) }
+.sort { flex: none; display: flex; align-items: center; justify-content: center; width: 18px; height: 18px; border-radius: 5px; color: var(--fg3); opacity: 0 }
+.sort:hover { background: var(--active); color: var(--fg) }
+.head:hover .sort, .sort[data-on] { opacity: 1 }

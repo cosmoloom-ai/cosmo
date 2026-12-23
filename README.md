@@ -1,0 +1,105 @@
+# Cosmo
+
+**One desktop app for all your coding agents.** Cosmo runs Claude Code, Codex, OpenCode and 40+ other command-line agents side by side, each in its own worktree, and brings what they do together: it splits work, runs the checks, sends failures back, asks you when only you can decide, and merges.
+
+For macOS, Linux and Windows, from one code base in TypeScript and Electron. Licensed under Apache 2.0.
+
+![A mission: one step asks for permission, the result of another waits to be taken](docs/pictures/mission.png)
+
+## What it does
+
+**Tasks.** Describe what you want; an agent works on it in its own copy of the project. Talk to it in a chat, queue messages, attach files and pictures, dictate, rewind, fork, hand over to another agent, change model and effort. Models and efforts come from the agents' own programs.
+
+**Missions.** Work that is too large for one session becomes a plan of steps. Cosmo starts the agents that can work side by side, runs the checks itself, has the result reviewed, sends back what fails with its output, and merges step by step into one branch. You start it, decide where a decision is needed, and get one diff and one report. `cosmo mission run` does the same without a window, on another computer too.
+
+**Races and crews.** Two agents do the same and you pick; or a leader works with members of your choice.
+
+**Review.** Changes of every task beside its chat: line notes that go to the agent, stage, commit, push, pull requests with checks and reviews, a three-way conflict editor, issues and CI logs with *Fix with agent*.
+
+![The changes of a task beside its chat](docs/pictures/review.png)
+
+**Browser in the task.** The project's dev server beside the chat. Click an element, say what should change, and the agent gets the element, its styles, its place in the source and a picture. Agents look at their own work in the same browser.
+
+![A note on a button of the page, for the agent](docs/pictures/browser.png)
+
+**One place to look.** What waits for you, what runs, what finished, over all projects; notifications, an inbox for questions and permissions, automations on a schedule, usage and limits of every account.
+
+**Code, plan, terminals.** An editor with quick open and search, viewers for Markdown, notebooks, tables, PDF and pictures; requirements, tasks, 19 kinds of diagrams and runnable screens; split terminals that go on when the window is closed.
+
+**Also here:** a memory all agents share, project rules, skills and plugins (Cosmo's own in `resources/plugins`), MCP servers in one place, several accounts, SSH and WSL machines, port forwarding, an Android emulator view, computer use (Windows), English and Turkish, dark and light.
+
+## Run it
+
+You need Node 24 or newer and git. On Linux also `python3`, `make` and `g++`: `npm install` compiles the terminal library there.
+
+```sh
+npm install
+npm run dev          # with live reload
+npm run dist         # the package for this system, in dist/
+```
+
+| System | Package |
+| --- | --- |
+| macOS | `.dmg` |
+| Linux | `.AppImage`, `.deb` |
+| Windows | setup `.exe` |
+
+Each system packs for itself. `.github/workflows/ci.yml` tests and packs on all of them, so nobody needs a computer of each kind. Every run also makes the `.tar.gz` files that installed copies update themselves from. Packages are not signed.
+
+Agents are not included: Cosmo finds the ones you have installed and shows how to install the others. They use your own sign-in.
+
+## The `cosmo` command
+
+It comes with the app. Agents use it to talk to you and to each other; you can use it in scripts.
+
+```sh
+cosmo ask --wait "One cache for each user, or one for all?"
+cosmo spawn codex "Write tests for src/cache.ts"
+cosmo done "Cache added, tests pass"
+
+cosmo mission run <id> --detach
+cosmo agent start fixer --kind claude --prompt "Fix the flaky test"
+cosmo agent wait fixer --until done
+```
+
+`cosmo help` lists everything; most commands answer in JSON with `--json`.
+
+## How it is built
+
+| Folder | |
+| --- | --- |
+| `src/core` | What Cosmo knows and does, without Electron: agents and their records, missions, git, terminals, memory, plugins |
+| `src/cmd` | The `cosmo` command |
+| `src/main` | The app's main process: windows, services, and what the window may call (`features/`) |
+| `src/renderer` | The window, in React: `kit/` has the pieces, `features/` the pages |
+| `src/shared` | Types and rules both sides use |
+| `resources` | Texts, plugins and skills, fonts, sounds |
+
+* Agents run as their own programs, with your own sign-in. Cosmo is connected to them directly: over the Agent Client Protocol where they speak it, over their own language with Claude Code and Codex. All others, and any agent you prefer to see there, run in real terminals, where Cosmo reads their records and hooks. Programs live in a small process of their own, so agents go on when the window or the app is closed.
+* The window has no Node and reaches only the functions in `src/main/features`.
+* Cosmo sends nothing about you anywhere. It goes online for its own updates and for services you sign in to.
+
+| Read | about |
+| --- | --- |
+| `docs/orchestration.md` | how work gets from a goal to a merged branch |
+| `docs/harness.md` | how Cosmo drives agents, and what it only believes |
+| `docs/code.md` | how the code is written |
+| `docs/window.md`, `docs/design.md` | how the window is written, and how it should look |
+| `docs/lessons.md` | mistakes that must not come back |
+| `docs/benchmark.md` | how Cosmo is measured against Claude Code alone |
+| `docs/known_gaps.md` | what is missing, and what was never tried |
+
+## Tests
+
+```sh
+npm run typecheck
+npm test                                            # everything
+npx vitest run --project code                       # without the app
+npx vitest run --project app tests/app/chat.test.ts # one part, in the real app
+```
+
+Tests never use your settings, your home folder or a real agent. With `COSMO_SHOTS=<folder>` the app tests leave pictures there.
+
+## Licence
+
+[Apache License 2.0](LICENSE). What others wrote is listed with its licences in `build/licenses/THIRD_PARTY_NOTICES.md`.

@@ -1,0 +1,78 @@
+.nav { flex: none; display: flex; flex-direction: column; gap: 2px; width: 280px; min-height: 0; padding: 0 0 12px 12px }
+.nav > :global(button) { margin-right: 8px }
+.nav > span { margin: 0 8px 4px 0 }
+.entries { flex: 1; min-height: 0 }
+.entries :global(.mono) { font-size: 12px }
+.entries button { width: calc(100% - 8px); min-height: 30px; height: 30px }
+.entries [data-deprecated] { text-decoration: line-through; color: var(--fg3) }
+.group { display: flex; align-items: flex-end; height: 34px; padding: 0 10px 5px; color: var(--fg3); font-size: var(--small); font-weight: 500 }
+
+.method { flex: none; width: 38px; color: var(--fg3); font: 500 10.5px var(--mono) }
+.method[data-does='read'] { color: var(--t-green) }
+.method[data-does='write'] { color: var(--t-blue) }
+.method[data-does='remove'] { color: var(--t-red, var(--err)) }
+.method[data-whole] { width: auto; padding: 3px 8px; border-radius: 6px; background: var(--active); font-size: 11.5px; line-height: 16px }
+
+.page { flex: 1; min-width: 0; overflow-y: auto; container-type: inline-size }
+.column { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 768px; margin: 0 auto; padding: 12px 24px 64px }
+.name { font-size: var(--hero); line-height: 30px; font-weight: 600; letter-spacing: -0.015em }
+.path { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.path code { font-size: 17px; line-height: 24px; font-weight: 500; overflow-wrap: anywhere }
+.summary { font-size: var(--read); line-height: 22px; user-select: text; cursor: text }
+.facts { color: var(--fg3); font-size: var(--small) }
+.links { display: flex; flex-wrap: wrap; gap: 6px }
+.links button { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 7px; background: var(--active); color: var(--fg2); font-size: var(--small) }
+.links button:hover { color: var(--fg) }
+
+.wrong { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 10px; border-radius: 7px; color: var(--fg2); font-size: var(--small) }
+.wrong:hover { background: var(--hover) }
+.ops { display: flex; flex-direction: column; margin: 0 -10px }
+.ops button { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 10px; border-radius: 8px; content-visibility: auto; contain-intrinsic-height: 34px }
+.ops button:hover { background: var(--hover) }
+.ops code { flex: 0 1 auto; min-width: 40%; font-size: 12.5px }
+.ops [data-deprecated] { text-decoration: line-through; color: var(--fg3) }
+.ops button > span:last-child { flex: 1 1 0; color: var(--fg3) }
+
+.part { display: flex; flex-direction: column; gap: 4px; margin-top: 12px }
+.part > h2, .big { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; font-size: var(--title); font-weight: 600 }
+.big { margin-top: 14px }
+.part > h2 small { color: var(--fg3); font: 400 12px var(--mono) }
+.fields { display: flex; flex-direction: column; user-select: text; cursor: text }
+.field { display: grid; grid-template-columns: minmax(120px, 30%) minmax(80px, 22%) 1fr auto; gap: 12px; padding: 5px 0; border-top: 1px solid var(--line) }
+.field:first-child { border-top: 0 }
+.key { overflow-wrap: anywhere; font-size: 12px }
+.key b { margin-left: 2px; color: var(--accent-text); font-weight: 500 }
+.type { color: var(--fg3); font-size: 12px; overflow-wrap: anywhere }
+.note { color: var(--fg2); overflow-wrap: anywhere }
+.field small { color: var(--fg3); font-size: var(--small) }
+.nothing { padding: 4px 0; color: var(--fg3) }
+
+.response { border-radius: 10px; background: var(--sunk) }
+.response summary { display: flex; align-items: center; gap: 10px; height: 38px; padding: 0 12px; border-radius: 10px; list-style: none }
+.response summary > :global(.cut) { flex: 1; color: var(--fg2) }
+.response summary > svg { color: var(--fg3); transition: transform var(--quick) }
+.response[open] summary > svg { transform: rotate(90deg) }
+.response > div, .response > p { padding: 0 14px 10px }
+.response h3 { color: var(--fg3); font: 400 12px var(--mono) }
+.status { flex: none; font: 500 12px var(--mono) }
+.status[data-does='read'] { color: var(--t-green) }
+.status[data-does='remove'] { color: var(--err) }
+
+.source { flex: 0 0 44%; display: flex; flex-direction: column; min-height: 0; margin: 0 8px 8px 0; border-radius: 10px; background: var(--sunk); overflow: hidden; animation: global(slide) var(--slow) var(--ease) }
+.source > header { flex: none; display: flex; align-items: center; height: 36px; padding: 0 6px 0 14px; color: var(--fg3); font-size: 12px }
+.source > :last-child { flex: 1; min-height: 0 }
+
+@container (max-width: 1000px) {
+  [data-source] > .page { display: none }
+  .source { flex: 1 }
+}
+@container (max-width: 760px) {
+  .nav { width: 224px }
+}
+/* The page itself is narrow, by the window or by the source beside it. */
+@container (max-width: 560px) {
+  .field { grid-template-columns: minmax(100px, 38%) 1fr auto }
+  .note { grid-column: 1 / -1 }
+  .note:empty { display: none }
+  .field small { grid-area: 1 / 3 }
+}

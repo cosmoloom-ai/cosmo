@@ -1,0 +1,8 @@
+.figure { display: flex; justify-content: center; padding: 12px; border-radius: 10px; background: var(--sunk) }
+.figure > div { width: min(100%, var(--width)) }
+.drawn { user-select: text; cursor: text }
+.drawn > svg { width: 100%; height: auto }
+.waiting { height: 120px }
+.source { display: flex; flex-direction: column; gap: 6px }
+.source p { font-size: var(--small); color: var(--fg3) }
+.unknown { flex: 1; overflow: auto; padding: 8px 24px 24px }

@@ -1,0 +1,515 @@
+diff --git a/docs/Reference/Server.md b/docs/Reference/Server.md
+index 2d7f0f1..ce9aa7a 100644
+--- a/docs/Reference/Server.md
++++ b/docs/Reference/Server.md
+@@ -446,12 +446,19 @@ The error-related methods share a unified signature:
+ `(error, request, reply, metadata)`, where `metadata` carries any extra
+ per-method data (for example, the `statusCode` passed to `serializerError`).
+ `incomingRequest` and `routeNotFound` omit the `error` argument, since they fire
+-at lifecycle points where no error exists. `serviceUnavailable` is a further
+-exception, since no route — and therefore no `request`/`reply` — is formed.
++at lifecycle points where no error exists. Server-scoped methods
++(`serviceUnavailable`, `onListenHookError`, `clientError` and
++`serverListening`) receive `(logger, server, ...)` instead, since no route —
++and therefore no `request`/`reply` — is formed.
++
++The request-lifecycle methods (`incomingRequest` through `serializerError`)
++are gated by `disableRequestLogging`. All other methods are always emitted by
++default, because they report misuse, failed hooks or possible Fastify bugs
++rather than routine request traffic.
+ 
+ | Method | Signature | Description |
+ |--------|-----------|-------------|
+-| `isLogDisabled` | `(request)` | Checks whether request logging is disabled for the given request. It impacts all other log methods. |
++| `isLogDisabled` | `(request)` | Checks whether request logging is disabled for the given request. Used by the request-lifecycle methods below. |
+ | `incomingRequest` | `(request, reply, metadata)` | Logs an incoming request at `info` level. |
+ | `requestCompleted` | `(error, request, reply, metadata)` | Logs the outcome of a completed request. Uses `error` level when an error is present, `info` otherwise. |
+ | `defaultErrorLog` | `(error, request, reply, metadata)` | Logs an error handled by the default error handler. Uses `error` for 5xx, `info` for 4xx. |
+@@ -460,6 +467,20 @@ exception, since no route — and therefore no `request`/`reply` — is formed.
+ | `writeHeadError` | `(error, request, reply, metadata)` | Logs a warning when `writeHead` fails during error handling. |
+ | `serializerError` | `(error, request, reply, metadata)` | Logs an error when the serializer for a given status code fails. The triggering status code is available as `metadata.statusCode`. |
+ | `serviceUnavailable` | `(logger, server)` | Logs a 503 when the server is closing. Always emitted, not gated by `disableRequestLogging`. |
++| `onRequestAbortError` | `(error, request, reply, metadata)` | Logs at `error` level an error thrown by an `onRequestAbort` hook. Always emitted. |
++| `replyAlreadySent` | `(error, request, reply, metadata)` | Logs at `warn` level a `FST_ERR_REP_ALREADY_SENT` error when `reply.send()` is called twice. Always emitted. |
++| `headersAlreadySent` | `(error, request, reply, metadata)` | Logs at `warn` level a "did you forget to `return reply`" hint when `writeHead` throws `ERR_HTTP_HEADERS_SENT`. Always emitted. |
++| `replyThenRejection` | `(error, request, reply, metadata)` | Logs at `warn` level a response error awaited through `reply.then()` without a reject callback. Always emitted. |
++| `streamHeadersAlreadySent` | `(request, reply, metadata)` | Logs at `warn` level when a stream is sent after `res.writeHead()` was called. Always emitted. |
++| `streamPayloadNotClosable` | `(request, reply, metadata)` | Logs at `warn` level when a stream payload has no `destroy`, `close` or `abort` method. Always emitted. |
++| `trailerError` | `(error, request, reply, metadata)` | Logs at `debug` level an error returned by a trailer function. The trailer name is available as `metadata.trailerName`. Always emitted. |
++| `notFoundInNotFoundHandler` | `(request, reply, metadata)` | Logs at `warn` level when `reply.callNotFound()` is called inside a 404 handler. Always emitted. |
++| `fourOhFourFallback` | `(request, reply, metadata)` | Logs two `warn` lines when the 404 router fallback is reached (a likely Fastify bug): a bug report request and `metadata.router.prettyPrint()`. Always emitted. |
++| `promiseRejectedAfterSent` | `(error, request, reply, metadata)` | Logs at `error` level when an async handler rejects after the reply was sent. Always emitted. |
++| `headStreamError` | `(error, request, reply, metadata)` | Logs at `error` level a stream error in an automatically created `HEAD` route. Always emitted. |
++| `onListenHookError` | `(logger, server, error)` | Logs at `error` level an error thrown by an `onListen` hook. `server` is the instance that registered the hook. |
++| `clientError` | `(logger, server, error, label)` | Logs at `trace` level a client error handled by the default `clientErrorHandler`. `label` is `timeout`, `header_overflow` or `error`. Not called when a custom `clientErrorHandler` is set. |
++| `serverListening` | `(logger, server, address, listenTextResolver)` | Logs at `info` level `listenTextResolver(address)` once per listening address. |
+ 
+ **Note:** When you override a method, you take full control of it — the
+ default `disableRequestLogging` check is **not** automatically applied.
+diff --git a/fastify.js b/fastify.js
+index bce70fb..2e8f8bc 100644
+--- a/fastify.js
++++ b/fastify.js
+@@ -1006,7 +1006,7 @@ function defaultClientErrorHandler (err, socket) {
+   // Most devs do not know what to do with this error.
+   // In the vast majority of cases, it's a network error and/or some
+   // config issue on the load balancer side.
+-  this.log.trace({ err }, `client ${errorLabel}`)
++  this[kLogController].clientError(this.log, this, err, errorLabel)
+   // Copying standard node behavior
+   // https://github.com/nodejs/node/blob/6ca23d7846cb47e84fd344543e394e50938540be/lib/_http_server.js#L666
+ 
+diff --git a/lib/four-oh-four.js b/lib/four-oh-four.js
+index d994fd4..292e716 100644
+--- a/lib/four-oh-four.js
++++ b/lib/four-oh-four.js
+@@ -171,9 +171,8 @@ function fourOhFour (options) {
+ 
+     fourOhFourContext.server[kLogController].incomingRequest(request, reply)
+ 
+-    // Since this could be a bug, we log it without checking if the logging is disabled
+-    request.log.warn('the default handler for 404 did not catch this, this is likely a fastify bug, please report it')
+-    request.log.warn(router.prettyPrint())
++    // Since this could be a bug, the default controller logs it without checking if the logging is disabled
++    fourOhFourContext.server[kLogController].fourOhFourFallback(request, reply, { router })
+     reply.code(404).send(new FST_ERR_NOT_FOUND())
+   }
+ }
+diff --git a/lib/head-route.js b/lib/head-route.js
+index 63f3519..e477ba0 100644
+--- a/lib/head-route.js
++++ b/lib/head-route.js
+@@ -1,4 +1,7 @@
+ 'use strict'
++
++const { kLogController } = require('./symbols')
++
+ function headRouteOnSendHandler (req, reply, payload, done) {
+   // If payload is undefined
+   if (payload === undefined) {
+@@ -10,7 +13,7 @@ function headRouteOnSendHandler (req, reply, payload, done) {
+   // node:stream
+   if (typeof payload.resume === 'function') {
+     payload.on('error', (err) => {
+-      reply.log.error({ err }, 'Error on Stream found for HEAD route')
++      reply.server[kLogController].headStreamError(err, req, reply)
+     })
+     payload.resume()
+     done(null, null)
+@@ -20,7 +23,7 @@ function headRouteOnSendHandler (req, reply, payload, done) {
+   // node:stream/web
+   if (typeof payload.getReader === 'function') {
+     payload.cancel('Stream cancelled by HEAD route').catch((err) => {
+-      reply.log.error({ err }, 'Error on Stream found for HEAD route')
++      reply.server[kLogController].headStreamError(err, req, reply)
+     })
+     done(null, null)
+     return
+diff --git a/lib/hooks.js b/lib/hooks.js
+index 3895ac4..fa74fb5 100644
+--- a/lib/hooks.js
++++ b/lib/hooks.js
+@@ -34,7 +34,8 @@ const {
+ const {
+   kChildren,
+   kHooks,
+-  kRequestPayloadStream
++  kRequestPayloadStream,
++  kLogController
+ } = require('./symbols')
+ 
+ function Hooks () {
+@@ -190,7 +191,7 @@ function onListenHookRunner (server) {
+   next()
+ 
+   function next (err) {
+-    err && server.log.error(err)
++    err && server[kLogController].onListenHookError(server.log, server, err)
+ 
+     if (
+       i === hooksLen
+diff --git a/lib/log-controller.js b/lib/log-controller.js
+index 9492c0e..7d40305 100644
+--- a/lib/log-controller.js
++++ b/lib/log-controller.js
+@@ -162,6 +162,197 @@ class LogController {
+   serviceUnavailable (logger, server) {
+     logger.info({ res: { statusCode: 503 } }, 'request aborted - refusing to accept new requests as server is closing')
+   }
++
++  /**
++   * Logs an error thrown by an `onRequestAbort` hook.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {Error} error         The error thrown by the hook.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  onRequestAbortError (error, request, reply, metadata) {
++    reply.log.error({ err: error }, 'onRequestAborted hook failed')
++  }
++
++  /**
++   * Logs a warning when `reply.send()` is called on a reply already sent.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {Error} error         A `FST_ERR_REP_ALREADY_SENT` error.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  replyAlreadySent (error, request, reply, metadata) {
++    reply.log.warn({ err: error })
++  }
++
++  /**
++   * Logs a warning when `writeHead` fails because headers were already sent,
++   * usually caused by a missing `return reply` in an async handler.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {Error} error         The `ERR_HTTP_HEADERS_SENT` error thrown by writeHead.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  // eslint-disable-next-line n/handle-callback-err -- the default line does not include the error
++  headersAlreadySent (error, request, reply, metadata) {
++    reply.log.warn(`Reply was already sent, did you forget to "return reply" in the "${request.raw.url}" (${request.raw.method}) route?`)
++  }
++
++  /**
++   * Logs a warning when the response stream errors while awaiting `reply.then()`
++   * and no rejection callback was provided.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {Error} error         The response stream error.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  // eslint-disable-next-line n/handle-callback-err -- the default line does not include the error
++  replyThenRejection (error, request, reply, metadata) {
++    reply.log.warn('unhandled rejection on reply.then')
++  }
++
++  /**
++   * Logs a warning when a stream payload is sent after `res.writeHead()`
++   * was already called, so Fastify can no longer set the reply headers.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  streamHeadersAlreadySent (request, reply, metadata) {
++    reply.log.warn('response will send, but you shouldn\'t use res.writeHead in stream mode')
++  }
++
++  /**
++   * Logs a warning when a stream payload has no `destroy`, `close` or `abort`
++   * method, so Fastify cannot release it after the response terminates.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  streamPayloadNotClosable (request, reply, metadata) {
++    reply.log.warn('stream payload does not end properly')
++  }
++
++  /**
++   * Logs at `debug` level an error returned by a trailer function.
++   * The trailer is skipped; the response is not affected.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {Error} error         The error passed to the trailer callback.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} metadata     Extra contextual data.
++   * @param {string} metadata.trailerName The name of the failed trailer.
++   */
++  trailerError (error, request, reply, metadata) {
++    reply.log.debug(error)
++  }
++
++  /**
++   * Logs a warning when `reply.callNotFound()` is called inside a 404 handler.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  notFoundInNotFoundHandler (request, reply, metadata) {
++    reply.log.warn('Trying to send a NotFound error inside a 404 handler. Sending basic 404 response.')
++  }
++
++  /**
++   * Logs two warnings when the router fallback 404 handler is reached:
++   * a bug report request and the router tree.
++   * Always emitted (not gated by `disableRequestLogging`): this points to a
++   * Fastify bug and must stay visible.
++   *
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} metadata     Extra contextual data.
++   * @param {object} metadata.router The find-my-way router; `prettyPrint()` is called only when logged.
++   */
++  fourOhFourFallback (request, reply, metadata) {
++    request.log.warn('the default handler for 404 did not catch this, this is likely a fastify bug, please report it')
++    request.log.warn(metadata.router.prettyPrint())
++  }
++
++  /**
++   * Logs an error when an async handler rejects after the reply was already sent.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {Error} error         The rejection reason.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  promiseRejectedAfterSent (error, request, reply, metadata) {
++    reply.log.error({ err: error }, 'Promise errored, but reply.sent = true was set')
++  }
++
++  /**
++   * Logs an error emitted by a stream payload discarded by a HEAD route.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {Error} error         The stream error.
++   * @param {object} request      Fastify request object.
++   * @param {object} reply        Fastify reply object.
++   * @param {object} [metadata]   Extra contextual data (unused).
++   */
++  headStreamError (error, request, reply, metadata) {
++    reply.log.error({ err: error }, 'Error on Stream found for HEAD route')
++  }
++
++  /**
++   * Logs an error thrown by an `onListen` hook.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {import('../fastify').FastifyBaseLogger} logger
++   * @param {import('../fastify').FastifyInstance} server  The instance whose hook failed.
++   * @param {Error} error         The error thrown by the hook.
++   */
++  onListenHookError (logger, server, error) {
++    logger.error(error)
++  }
++
++  /**
++   * Logs at `trace` level a client error handled by the default `clientErrorHandler`.
++   * Not called when a custom `clientErrorHandler` is set.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {import('../fastify').FastifyBaseLogger} logger
++   * @param {import('../fastify').FastifyInstance} server
++   * @param {Error} error         The `clientError` event error.
++   * @param {string} label        One of `timeout`, `header_overflow` or `error`.
++   */
++  clientError (logger, server, error, label) {
++    logger.trace({ err: error }, `client ${label}`)
++  }
++
++  /**
++   * Logs at `info` level one address the server is listening on.
++   * Called once per address.
++   * Always emitted (not gated by `disableRequestLogging`).
++   *
++   * @param {import('../fastify').FastifyBaseLogger} logger
++   * @param {import('../fastify').FastifyInstance} server
++   * @param {string} address      The listening address (URL or unix socket path).
++   * @param {(address: string) => string} listenTextResolver The resolver from the `listen` options.
++   */
++  serverListening (logger, server, address, listenTextResolver) {
++    logger.info(listenTextResolver(address))
++  }
+ }
+ 
+ module.exports = { LogController }
+diff --git a/lib/reply.js b/lib/reply.js
+index 151bcd8..2b583d7 100644
+--- a/lib/reply.js
++++ b/lib/reply.js
+@@ -159,7 +159,8 @@ Reply.prototype.send = function (payload) {
+   }
+ 
+   if (this.sent === true) {
+-    this.log.warn({ err: new FST_ERR_REP_ALREADY_SENT(this.request.url, this.request.method) })
++    const err = new FST_ERR_REP_ALREADY_SENT(this.request.url, this.request.method)
++    this.server[kLogController].replyAlreadySent(err, this.request, this)
+     return this
+   }
+ 
+@@ -500,7 +501,7 @@ Reply.prototype.then = function (fulfilled, rejected) {
+       if (rejected) {
+         rejected(err)
+       } else {
+-        this.log && this.log.warn('unhandled rejection on reply.then')
++        this.log && this.server[kLogController].replyThenRejection(err, this.request, this)
+       }
+     } else {
+       fulfilled()
+@@ -590,7 +591,7 @@ function safeWriteHead (reply, statusCode) {
+     res.writeHead(statusCode, reply[kReplyHeaders])
+   } catch (err) {
+     if (err.code === 'ERR_HTTP_HEADERS_SENT') {
+-      reply.log.warn(`Reply was already sent, did you forget to "return reply" in the "${reply.request.raw.url}" (${reply.request.raw.method}) route?`)
++      reply.server[kLogController].headersAlreadySent(err, reply.request, reply)
+     }
+     throw err
+   }
+@@ -791,7 +792,7 @@ function sendWebStream (payload, res, reply) {
+       res.setHeader(key, reply[kReplyHeaders][key])
+     }
+   } else {
+-    reply.log.warn('response will send, but you shouldn\'t use res.writeHead in stream mode')
++    reply.server[kLogController].streamHeadersAlreadySent(reply.request, reply)
+   }
+ 
+   function onRead (result) {
+@@ -876,7 +877,7 @@ function sendStream (payload, res, reply) {
+       } else if (typeof payload.abort === 'function') {
+         payload.abort()
+       } else {
+-        reply.log.warn('stream payload does not end properly')
++        reply.server[kLogController].streamPayloadNotClosable(reply.request, reply)
+       }
+     }
+   })
+@@ -890,7 +891,7 @@ function sendStream (payload, res, reply) {
+       res.setHeader(key, reply[kReplyHeaders][key])
+     }
+   } else {
+-    reply.log.warn('response will send, but you shouldn\'t use res.writeHead in stream mode')
++    reply.server[kLogController].streamHeadersAlreadySent(reply.request, reply)
+   }
+   // trailers set: the eos listener above ends the response, not pipe
+   if (reply[kReplyTrailers] !== null) {
+@@ -937,7 +938,7 @@ function sendTrailer (payload, res, reply) {
+       // we can safely ignore error for trailer
+       // since it does affect the client
+       // we log in here only for debug usage
+-      if (err) reply.log.debug(err)
++      if (err) reply.server[kLogController].trailerError(err, reply.request, reply, { trailerName })
+       else trailers[trailerName] = value
+ 
+       // we push the check to the end of event
+@@ -1052,7 +1053,7 @@ function buildReply (R) {
+ 
+ function notFound (reply) {
+   if (reply[kRouteContext][kFourOhFourContext] === null) {
+-    reply.log.warn('Trying to send a NotFound error inside a 404 handler. Sending basic 404 response.')
++    reply.server[kLogController].notFoundInNotFoundHandler(reply.request, reply)
+     reply.code(404).send('404 Not Found')
+     return
+   }
+diff --git a/lib/route.js b/lib/route.js
+index edb8499..ff3c2f6 100644
+--- a/lib/route.js
++++ b/lib/route.js
+@@ -620,7 +620,7 @@ function buildRouting (options) {
+ 
+ function handleOnRequestAbortHooksErrors (reply, err) {
+   if (err) {
+-    reply.log.error({ err }, 'onRequestAborted hook failed')
++    reply.server[kLogController].onRequestAbortError(err, reply.request, reply)
+   }
+ }
+ 
+diff --git a/lib/server.js b/lib/server.js
+index 9e89b24..3c4d2b8 100644
+--- a/lib/server.js
++++ b/lib/server.js
+@@ -6,7 +6,7 @@ const http2 = require('node:http2')
+ const dns = require('node:dns')
+ const os = require('node:os')
+ 
+-const { kState, kOptions, kServerBindings, kHttp2ServerSessions } = require('./symbols')
++const { kState, kOptions, kServerBindings, kHttp2ServerSessions, kLogController } = require('./symbols')
+ const { FSTWRN003 } = require('./warnings')
+ const { onListenHookRunner } = require('./hooks')
+ const {
+@@ -390,7 +390,7 @@ function logServerAddress (server, listenTextResolver) {
+   }
+ 
+   for (const address of addresses) {
+-    this.log.info(listenTextResolver(address))
++    this[kLogController].serverListening(this.log, this, address, listenTextResolver)
+   }
+   return addresses[0]
+ }
+diff --git a/lib/wrap-thenable.js b/lib/wrap-thenable.js
+index 6ff5091..df7dc4e 100644
+--- a/lib/wrap-thenable.js
++++ b/lib/wrap-thenable.js
+@@ -2,7 +2,8 @@
+ 
+ const {
+   kReplyIsError,
+-  kReplyHijacked
++  kReplyHijacked,
++  kLogController
+ } = require('./symbols')
+ const { setErrorStatusCode } = require('./error-status')
+ 
+@@ -61,7 +62,7 @@ function wrapThenable (thenable, reply, store) {
+ 
+     try {
+       if (reply.sent === true) {
+-        reply.log.error({ err }, 'Promise errored, but reply.sent = true was set')
++        reply.server[kLogController].promiseRejectedAfterSent(err, reply.request, reply)
+         return
+       }
+ 
+diff --git a/types/logger.d.ts b/types/logger.d.ts
+index 2027f73..61d6389 100644
+--- a/types/logger.d.ts
++++ b/types/logger.d.ts
+@@ -100,6 +100,8 @@ export interface LogControllerOptions {
+   requestIdLogLabel?: string
+ }
+ 
++type LogMetadata = Record<string, unknown>
++
+ export declare class LogController {
+   disableRequestLogging: boolean | ((req: FastifyRequest) => boolean)
+   requestIdLogLabel: string
+@@ -120,6 +122,34 @@ export declare class LogController {
+   writeHeadError (error: Error, request: FastifyRequest, reply: FastifyReply, metadata?: Record<string, unknown>): void
+   serializerError (error: Error, request: FastifyRequest, reply: FastifyReply, metadata: { statusCode: number }): void
+   serviceUnavailable (logger: FastifyBaseLogger, server: FastifyInstance): void
++  onRequestAbortError (error: Error, request: FastifyRequest, reply: FastifyReply, metadata?: LogMetadata): void
++  replyAlreadySent (error: Error, request: FastifyRequest, reply: FastifyReply, metadata?: LogMetadata): void
++  headersAlreadySent (error: Error, request: FastifyRequest, reply: FastifyReply, metadata?: LogMetadata): void
++  replyThenRejection (error: Error, request: FastifyRequest, reply: FastifyReply, metadata?: LogMetadata): void
++  streamHeadersAlreadySent (request: FastifyRequest, reply: FastifyReply, metadata?: LogMetadata): void
++  streamPayloadNotClosable (request: FastifyRequest, reply: FastifyReply, metadata?: LogMetadata): void
++  trailerError (error: Error, request: FastifyRequest, reply: FastifyReply, metadata: { trailerName: string }): void
++  notFoundInNotFoundHandler (request: FastifyRequest, reply: FastifyReply, metadata?: LogMetadata): void
++  fourOhFourFallback (
++    request: FastifyRequest,
++    reply: FastifyReply,
++    metadata: { router: { prettyPrint (): string } }
++  ): void
++  promiseRejectedAfterSent (error: Error, request: FastifyRequest, reply: FastifyReply, metadata?: LogMetadata): void
++  headStreamError (error: Error, request: FastifyRequest, reply: FastifyReply, metadata?: LogMetadata): void
++  onListenHookError (logger: FastifyBaseLogger, server: FastifyInstance, error: Error): void
++  clientError (
++    logger: FastifyBaseLogger,
++    server: FastifyInstance,
++    error: Error,
++    label: 'timeout' | 'header_overflow' | 'error'
++  ): void
++  serverListening (
++    logger: FastifyBaseLogger,
++    server: FastifyInstance,
++    address: string,
++    listenTextResolver: (address: string) => string
++  ): void
+ }
+ 
+ export interface FastifyChildLoggerFactory<

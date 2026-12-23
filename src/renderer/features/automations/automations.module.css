@@ -1,0 +1,63 @@
+.scroll { flex: 1; min-height: 0; overflow-y: auto }
+.page { width: 100%; max-width: 920px; margin: 0 auto; padding: 20px 32px 48px }
+.page h1 { font-size: 22px; line-height: 30px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere }
+.hint { margin-top: 4px; font-size: var(--read); color: var(--fg3); font-variant-numeric: tabular-nums }
+
+.row { display: flex; align-items: center; gap: 16px; height: 60px; margin: 0 -12px; padding: 0 12px; border-radius: 10px; cursor: pointer }
+.row:hover { background: var(--hover) }
+.name { flex: 1; display: flex; flex-direction: column; min-width: 0; text-align: left }
+.name b { font-weight: 500; line-height: 20px }
+.name small, .last { font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.row[data-off] .name b { color: var(--fg3) }
+.last { flex: none; display: flex; align-items: center; gap: 6px }
+.when { flex: none; min-width: 120px; text-align: right; font-size: var(--small); color: var(--fg2); font-variant-numeric: tabular-nums }
+.row[data-off] .when { color: var(--fg3) }
+.switch { flex: none; display: flex }
+
+.templates { display: grid; grid-template-columns: repeat(2, 1fr); gap: 12px; margin: 24px 0 }
+.templates button { display: flex; flex-direction: column; gap: 4px; padding: 16px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow-card); text-align: left }
+.templates button:hover { background: var(--raised) }
+.templates b { font-weight: 600 }
+.templates span { color: var(--fg3); line-height: 20px }
+
+.back { display: flex; align-items: center; gap: 2px; height: 24px; margin: 0 0 8px -6px; padding: 0 8px 0 4px; border-radius: 6px; font-size: var(--small); color: var(--fg3) }
+.back:hover { background: var(--hover); color: var(--fg) }
+.head { display: flex; align-items: center; gap: 8px }
+.head h1 { flex: 1; min-width: 0 }
+.head > [role='switch'] { margin-right: 8px }
+.prompt { max-height: 200px; margin-top: 16px; padding: 14px 16px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow-card); font-size: var(--read); line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto }
+.facts { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 16px 0 0 }
+.facts > div { max-width: 100%; min-width: 0 }
+.facts dt { font-size: var(--small); color: var(--fg3) }
+.facts dd { margin: 0; color: var(--fg2) }
+
+.runs { margin-top: 28px }
+.runs h2 { font-size: var(--base); font-weight: 500; color: var(--fg3); height: 28px }
+.run { display: flex; flex-wrap: wrap; align-items: center; margin: 0 -12px; padding-right: 8px; border-radius: 10px }
+.run:hover, .run[data-open] { background: var(--hover) }
+.runLine { flex: 1; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 48px; padding: 6px 12px; text-align: left; color: var(--fg) }
+.runAt { flex: none; width: 116px; font-size: var(--small); color: var(--fg3); font-variant-numeric: tabular-nums }
+.runText { flex: 1; display: flex; flex-direction: column; min-width: 0 }
+.runText small { font-size: var(--small); color: var(--fg3) }
+.runLine > svg { flex: none; color: var(--fg3) }
+.runActions { flex: none; display: flex; align-items: center; gap: 4px }
+.result { flex-basis: 100%; min-width: 0; max-height: 420px; margin: 0 4px 8px 32px; padding: 14px 16px; border-radius: 10px; background: var(--card); overflow: auto }
+.result pre { font: 400 12px / 18px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere }
+
+.form { display: flex; flex-direction: column; gap: 16px }
+.field { display: flex; flex-direction: column; gap: 6px; min-width: 0 }
+.field > span { font-size: var(--small); font-weight: 500; color: var(--fg2) }
+.field > small { min-height: 18px; font-size: var(--small); line-height: 18px; color: var(--fg3); font-variant-numeric: tabular-nums }
+.when_ { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+.short { width: 104px }
+.pairs { display: grid; grid-template-columns: 1fr 1fr; gap: 16px }
+.pairs[data-three] { grid-template-columns: 1fr 1fr 1.25fr; gap: 12px }
+.more, .inside { display: flex; flex-direction: column; gap: 14px }
+.more > button { display: flex; align-items: center; gap: 6px; align-self: flex-start; height: 24px; margin-left: -4px; padding: 0 8px 0 4px; border-radius: 6px; font-size: var(--small); color: var(--fg3) }
+.more > button:hover { background: var(--hover); color: var(--fg) }
+.toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px }
+.toggle span { display: flex; flex-direction: column }
+.toggle small { font-size: var(--small); color: var(--fg3) }
+small.error, .error { color: var(--err) }
+
+.find { width: 200px }

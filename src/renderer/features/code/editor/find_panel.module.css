@@ -1,0 +1,7 @@
+.panel { display: flex; align-items: flex-start; gap: 2px; width: min(480px, 100cqi - 40px); padding: 6px; border-radius: 10px; background: var(--raised); box-shadow: var(--shadow-pop); font: 400 var(--base) / 20px var(--ui); animation: global(drop) var(--normal) var(--ease) }
+.panel > button { margin-top: 2px }
+.rows { flex: 1; display: flex; flex-direction: column; gap: 6px }
+.row { display: flex; align-items: center; gap: 2px }
+.row > :first-child { flex: 1; padding-right: 4px }
+.count { flex: none; min-width: 52px; padding: 0 6px; text-align: center; font-size: var(--small); font-variant-numeric: tabular-nums; color: var(--fg3); white-space: nowrap }
+.count[data-none] { color: var(--err) }

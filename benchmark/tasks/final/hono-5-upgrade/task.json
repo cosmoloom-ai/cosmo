@@ -1,0 +1,26 @@
+{
+  "order": 6,
+  "size": "L",
+  "kind": "an upgrade that breaks things in several places",
+  "title": "Move the middleware monorepo to Hono 5",
+  "project": "hono-middleware",
+  "repo": "https://github.com/honojs/middleware",
+  "licence": "MIT",
+  "start": "38b5fd37d1cd6396a89a92093ff3f2081237242d",
+  "solution": "own",
+  "date": "2026-12-22",
+  "install": [
+    "pnpm install --frozen-lockfile --ignore-scripts || pnpm install --no-frozen-lockfile --ignore-scripts --prefer-offline --config.minimumReleaseAge=0"
+  ],
+  "tests": [],
+  "testFiles": "\\.test(-d)?\\.tsx?$",
+  "restore": ["vitest.config.ts"],
+  "ignore": ["packages/firebase-auth/src/index.test.ts > verifyFirebaseAuth middleware > module worker syntax > specified keyStore is used"],
+  "test": [
+    "npx vitest --run --reporter=junit --outputFile={report}",
+    "command grep -q '\"version\": \"5' node_modules/hono/package.json && npx tsc --build",
+    "npm install --prefix .hono-4 --no-package-lock --prefer-offline hono@4.12.28 && npx vitest --run --config hono-4.vitest.config.ts --reporter=junit --outputFile={report}"
+  ],
+  "names": { "2": "Hono 4: " },
+  "checks": { "1": "types with Hono 5" }
+}

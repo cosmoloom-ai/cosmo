@@ -1,0 +1,16 @@
+{
+  "order": 2,
+  "size": "S",
+  "kind": "add a small option with its documentation",
+  "title": "before_swap= for table.transform()",
+  "project": "sqlite-utils",
+  "repo": "https://github.com/simonw/sqlite-utils",
+  "licence": "Apache-2.0",
+  "start": "024097b465128c28b87a114fff6aee88ffecb116",
+  "solution": "2bac6c7f851a4d4fb99819faf5c2c6b47d45be88",
+  "date": "2026-12-14",
+  "install": ["uv venv -q .venv", "VIRTUAL_ENV=.venv uv pip install -q -e . --group dev"],
+  "tests": ["tests"],
+  "restore": ["pyproject.toml"],
+  "test": [".venv/bin/python -m pytest -q -p no:cacheprovider --junitxml={report} tests"]
+}

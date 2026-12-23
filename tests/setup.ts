@@ -1,0 +1,13 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import { afterAll } from 'vitest'
+
+// No test may ever reach the user's own settings or home folder, also one that forgets to say where its are.
+const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-t-')))
+process.env.COSMO_CONFIG_DIR = path.join(dir, 'config')
+process.env.COSMO_HOME_DIR = path.join(dir, 'home')
+process.env.COSMO_ELECTRON_DATA_DIR = path.join(dir, 'electron')
+process.env.COSMO_TEST = '1'
+fs.mkdirSync(process.env.COSMO_HOME_DIR)
+afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))

@@ -1,0 +1,27 @@
+.scroll { flex: 1; min-height: 0; overflow-y: auto }
+.home { width: 100%; max-width: 920px; margin: 0 auto; padding: 32px 32px 48px; position: relative }
+.home > h1 { font-size: 26px; line-height: 34px; font-weight: 600; letter-spacing: -0.02em }
+.home > p { min-height: 20px; margin-top: 4px; font-size: var(--read); color: var(--fg3) }
+.start { margin-top: 20px }
+
+.receivers { display: flex; flex-direction: column; max-height: 30vh; overflow-y: auto; margin: 0 -4px }
+.receivers li { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 4px }
+.receivers li > :global(.cut) { flex: 1; min-width: 0 }
+.receivers small { flex: none; color: var(--fg3); font-size: var(--micro) }
+
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; margin: 24px 0 20px }
+.card { display: flex; flex-direction: column; gap: 8px; min-width: 0; min-height: 160px; padding: 16px; border-radius: 14px; background: var(--card); box-shadow: var(--shadow-card) }
+.card > header { display: flex; align-items: center; gap: 8px }
+.card > header b { flex: 1; font-weight: 600 }
+.card small, .line small { flex: none; color: var(--fg3); font-size: var(--micro); font-variant-numeric: tabular-nums }
+.card > footer { display: flex; align-items: flex-end; gap: 6px; margin-top: auto }
+
+.group { display: flex; flex-direction: column; gap: 1px; margin: 8px -12px 0 }
+.group > h2 { height: 32px; padding: 6px 12px 0; font-size: var(--base); font-weight: 500; color: var(--fg3) }
+.line { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 12px; border-radius: 10px; text-align: left }
+.line:hover { background: var(--hover) }
+.line > b { flex: 1; font-weight: 500 }
+.line > b span { margin-left: 8px; font-weight: 400; font-size: var(--small); color: var(--fg3) }
+.now { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--fg3) }
+.now > :first-child { filter: grayscale(1); opacity: 0.75 }
+.line small { width: 32px; text-align: right }

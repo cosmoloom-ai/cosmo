@@ -1,0 +1,16 @@
+{
+  "order": 3,
+  "size": "M",
+  "kind": "a feature through storage, API and interface",
+  "title": "Save the label column of a table, with permission and API",
+  "project": "datasette",
+  "repo": "https://github.com/simonw/datasette",
+  "licence": "Apache-2.0",
+  "start": "ee8fe39710e6231beb40a7a4c1ac50a1ee50f22b",
+  "solution": "3f38a141d9e752c152d4677eccba1aa3d140774a",
+  "date": "2026-12-01",
+  "install": ["uv venv -q .venv", "VIRTUAL_ENV=.venv uv pip install -q -e . --group dev"],
+  "tests": ["tests"],
+  "restore": ["pytest.ini"],
+  "test": [".venv/bin/python -m pytest -q -p no:cacheprovider -n 4 --junitxml={report} tests"]
+}

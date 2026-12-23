@@ -1,0 +1,22 @@
+/* One terminal: its screen fills the box; what belongs to it lies over it. */
+.terminal { container-type: inline-size; position: relative; flex: 1; display: flex; min-height: 0; background: var(--ground, var(--term-bg)) }
+.screen { flex: 1; min-height: 0; margin: 8px 2px 6px 12px; overflow: hidden }
+.screen :global(.xterm) { height: 100%; cursor: text }
+.screen :global(.xterm-viewport) { background: transparent !important }
+/* Slim, as everywhere in the app. */
+.screen :global(.scrollbar.vertical > .slider) { border: solid transparent; border-width: 2px 3px 2px 5px; border-radius: 8px; background-clip: padding-box !important }
+
+.wait { position: absolute; left: 12px; top: 10px; color: var(--fg3); font-size: var(--small); animation: global(appear) var(--slow) 200ms both }
+
+.find { position: absolute; z-index: 5; top: 8px; right: 20px; display: flex; align-items: center; gap: 2px; width: 320px; max-width: calc(100% - 28px); height: 34px; padding: 0 5px 0 10px; border-radius: 9px; background: var(--raised); box-shadow: var(--shadow-pop); animation: global(drop) var(--normal) var(--ease) }
+.find[data-low] { top: auto; bottom: 8px }
+.find small { flex: none; margin: 0 4px; font-size: var(--small); color: var(--fg3); font-variant-numeric: tabular-nums }
+.find > span:first-child { flex: 1 }
+@container (max-width: 260px) { .find small { display: none } }
+
+.hint { position: absolute; z-index: 5; left: 50%; bottom: 10px; max-width: calc(100% - 20px); padding: 5px 11px; border-radius: 8px; transform: translateX(-50%); background: var(--raised); box-shadow: var(--shadow-pop); font-size: var(--small); color: var(--fg2); pointer-events: none; animation: global(appear) var(--normal) var(--ease) }
+.copied { right: 20px; left: auto; bottom: 10px; transform: none; animation: global(appear) var(--normal) }
+
+.drop { position: absolute; z-index: 6; inset: 4px; display: flex; align-items: center; justify-content: center; border-radius: 8px; border: 1.5px dashed var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); color: var(--fg); font-weight: 500; pointer-events: none; animation: global(appear) var(--normal) var(--ease) }
+
+.lines { max-height: 260px; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--sunk); font-size: 12px; line-height: 18px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text }

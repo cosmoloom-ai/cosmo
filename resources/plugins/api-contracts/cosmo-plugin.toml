@@ -1,0 +1,5 @@
+id = "api-contracts"
+name = "API Contracts"
+version = "0.1.0"
+description = "OpenAPI and AsyncAPI contracts."
+skills = ["cosmo-api"]

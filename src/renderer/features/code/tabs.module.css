@@ -1,0 +1,18 @@
+.tabs { flex: 0 1 auto; display: flex; align-items: center; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-app-region: no-drag; position: relative }
+.tab { position: relative; flex: 0 0 auto; display: flex; align-items: center; gap: 7px; max-width: 220px; height: 30px; padding: 0 4px 0 10px; border-radius: 8px; color: var(--fg3); -webkit-app-region: no-drag }
+.tab > svg { color: var(--fg3) }
+.tab:hover { background: var(--hover); color: var(--fg2) }
+.tab[aria-selected='true'] { background: var(--sel); color: var(--fg); font-weight: 500 }
+/* The file beside the one that is worked in. */
+.tab[data-beside] { background: var(--hover); color: var(--fg2) }
+.tab[data-loose] > span { font-style: italic }
+.tab small { margin-left: 6px; font-size: var(--small); font-weight: 400; color: var(--fg3) }
+.tab[data-before]::before, .end { content: ''; position: absolute; left: -2px; top: 5px; bottom: 5px; width: 2px; border-radius: 1px; background: var(--fg3) }
+.end { position: static; flex: none; height: 20px }
+.close { position: relative; flex: none; display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; color: var(--fg3) }
+.close > svg { opacity: 0 }
+.close:hover { background: var(--active); color: var(--fg) }
+.tab:hover .close > svg, .tab[aria-selected='true'] .close > svg { opacity: 1 }
+.dot { position: absolute; width: 7px; height: 7px; border-radius: 4px; background: var(--fg3) }
+.tab .close:has(.dot):not(:hover) > svg { opacity: 0 }
+.close:hover .dot { display: none }

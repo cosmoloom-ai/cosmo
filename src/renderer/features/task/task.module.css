@@ -1,0 +1,26 @@
+.page { container-type: inline-size; flex: 1; display: flex; flex-direction: column; min-height: 0 }
+.state { flex: none; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--active); color: var(--fg2); font-size: var(--small); line-height: 22px; font-weight: 500 }
+.state[data-group='turn'] { background: var(--wait-soft); color: var(--wait-text) }
+.branch { flex: 0 100 auto; display: flex; align-items: center; gap: 5px; overflow: hidden; white-space: nowrap; font: 400 12px var(--mono); color: var(--fg3) }
+.branch svg { flex: none }
+.member { flex: 0 10 auto; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 8px; border-radius: 8px; font-size: var(--small); color: var(--fg2) }
+.member:hover { background: var(--hover) }
+.member > :first-child { flex: none; filter: grayscale(1); opacity: 0.8 }
+.toggle { height: 30px; padding: 0 12px; border-radius: 8px; font-weight: 500 }
+.toggle:hover { background: var(--hover) }
+.toggle[aria-pressed='true'] { background: var(--active) }
+
+.split { flex: 1; display: flex; min-height: 0 }
+.talk { position: relative; container-type: inline-size; flex: 1; display: flex; flex-direction: column; min-width: 0 }
+.changes { flex: none; display: flex; flex-direction: column; width: var(--changes); margin: 0 8px 8px 0; border-radius: 10px; background: var(--sunk); overflow: hidden; animation: global(appear) var(--normal) var(--ease) }
+/* Not the browser: its page is laid over the window where its place is, and would not come along. */
+.changes[data-of='changes'] { animation-name: global(slide) }
+/* The changes are a surface of their own: no line beside it until it is taken hold of. */
+.split > [role='separator'] { background: none }
+
+/* In a narrow window the changes take the place of the talk instead of squeezing it. */
+@container (max-width: 860px) {
+  .split:has(> .changes:not([data-leaving])) > .talk, .split:has(> .changes:not([data-leaving])) > :not(.talk, .changes) { display: none }
+  .changes { width: auto; flex: 1; margin-left: 8px }
+  .branch { display: none }
+}

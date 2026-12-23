@@ -1,0 +1,12 @@
+.field { flex: none; padding: 14px 18px; font-size: var(--title); border-bottom: 1px solid var(--line) }
+.list { padding: 6px 0 }
+.row { display: flex; align-items: center; gap: 10px; width: calc(100% - 12px); height: 34px; margin: 0 6px; padding: 0 12px; border-radius: 8px }
+.row > svg { color: var(--fg3) }
+.row[aria-selected='true'] { background: var(--sel) }
+.row[data-ignored] .name { color: var(--fg3) }
+.name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.folder { flex: 1 1 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left; font-size: var(--small); color: var(--fg3) }
+.beside { flex: none; display: flex; align-items: center; gap: 6px; font-size: var(--small); color: var(--fg3) }
+.beside kbd { font: 500 11px var(--ui); color: var(--fg2) }
+.title { padding: 10px 18px 2px }
+.none { padding: 18px }

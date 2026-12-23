@@ -1,0 +1,27 @@
+/* Over the field that is spoken into, also over a dialog: the browser's own popover, held to the field by an anchor. */
+.pill {
+  position: fixed; position-anchor: --dictation; position-area: top; position-try-fallbacks: flip-block; margin: 0 0 8px; inset: auto;
+  display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 6px 0 14px; border: 0; border-radius: 20px;
+  background: var(--raised); color: var(--fg); box-shadow: var(--shadow-pop); font-size: var(--small); white-space: nowrap;
+  animation: global(rise) var(--normal) var(--ease);
+}
+.pill:not(:popover-open) { display: none }
+.pill time { min-width: 28px; color: var(--fg2); font-variant-numeric: tabular-nums }
+.pill time[data-late] { color: var(--err) }
+.pill small { color: var(--fg3); font-size: var(--small) }
+.wave { display: flex; align-items: center; gap: 2px; height: 20px }
+.wave i { width: 2px; height: 100%; border-radius: 1px; background: var(--fg); transform: scaleY(0.12); transition: transform 60ms linear }
+
+.meter { display: inline-flex; align-items: center; justify-content: center; gap: 1.5px; width: 14px; height: 14px }
+.meter i { width: 2px; height: 100%; border-radius: 1px; background: currentColor; transform: scaleY(0.2); transition: transform 60ms linear }
+:global([data-motion='on']) .busy { animation: turn 900ms linear infinite }
+@keyframes turn { to { transform: rotate(1turn) } }
+
+.model { display: flex; align-items: center; gap: 8px }
+.model progress { appearance: none; width: 120px; height: 4px; border-radius: 2px; overflow: hidden; background: var(--active) }
+.model progress::-webkit-progress-bar { background: transparent }
+.model progress::-webkit-progress-value { border-radius: 2px; background: var(--fg); transition: width var(--normal) linear }
+.model output { min-width: 32px; color: var(--fg2); font-size: var(--small); font-variant-numeric: tabular-nums; text-align: end }
+.try { position: relative }
+.try textarea { width: 100%; padding-right: 44px }
+.try button { position: absolute; right: 8px; bottom: 8px }

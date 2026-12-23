@@ -1,0 +1,23 @@
+.line { display: flex; align-items: center; gap: 8px; min-width: 0; height: 26px; padding: 0 8px; border-radius: 7px; font-size: var(--small); color: var(--fg3); font-variant-numeric: tabular-nums }
+.line:hover, .line[aria-expanded='true'] { background: var(--hover); color: var(--fg2) }
+.line i { flex: none; width: 28px; height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--fg3) var(--used), var(--active) 0) }
+.line[data-close] { color: var(--fg) }
+.line[data-close] i { background: linear-gradient(to right, var(--err) var(--used), var(--active) 0) }
+.line[data-hit] { color: var(--err) }
+
+.panel { width: 300px; padding: 14px }
+.panel:popover-open { display: flex; flex-direction: column; gap: 14px }
+.panel section { display: flex; flex-direction: column; gap: 8px }
+.panel h3 { display: flex; align-items: center; gap: 8px; font-size: var(--base); font-weight: 600 }
+.panel h3 small { margin-left: auto; font-weight: 400 }
+.panel small, .panel > p { font-size: var(--small); color: var(--fg3) }
+.panel > button { align-self: flex-start; margin: -4px 0 -4px -8px }
+.window { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; font-size: var(--small); color: var(--fg2) }
+.window b, .tokens b { font-weight: 500; color: var(--fg); font-variant-numeric: tabular-nums }
+.window > :nth-child(n + 3) { grid-column: 1 / -1 }
+.window [role='meter'] { height: 4px; border-radius: 2px; background: var(--active); overflow: hidden }
+.window [role='meter'] i { display: block; height: 100%; border-radius: 2px; background: var(--fg3) }
+.window[data-close] [role='meter'] i { background: var(--err) }
+.tokens { display: flex; align-items: center; gap: 8px; font-size: var(--small); color: var(--fg2) }
+.tokens b { margin-left: auto }
+.hit { display: flex; align-items: center; gap: 6px; font-size: var(--small); color: var(--err) }

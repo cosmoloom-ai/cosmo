@@ -1,0 +1,18 @@
+.box { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 8px; border-radius: 6px; background: var(--field); box-shadow: var(--ring); transition: box-shadow var(--quick) }
+.box:focus-within { box-shadow: var(--ring-focus) }
+.box > svg { color: var(--fg3) }
+.box:focus-within > svg { color: var(--fg2) }
+.box[data-invalid] { box-shadow: 0 0 0 1px var(--err) }
+.small { height: 28px }
+.bare { height: auto; padding: 0; background: none; box-shadow: none }
+.bare:focus-within { box-shadow: none }
+.input { flex: 1; width: 100%; padding: 0; border: 0; background: none }
+.input:focus-visible { box-shadow: none }
+/* Grows with its text between `rows` and `maxRows`. */
+.area { display: block; width: 100%; field-sizing: content; min-height: calc(var(--rows) * 20px + 12px); max-height: calc(var(--max-rows) * 20px + 12px); padding: 6px 8px; border: 0; border-radius: 6px; resize: none; line-height: 20px; background: var(--field); box-shadow: var(--ring) }
+.area:focus-visible { box-shadow: var(--ring-focus) }
+.area.bare, .area.bare:focus-visible { padding: 0; min-height: calc(var(--rows) * 20px); max-height: calc(var(--max-rows) * 20px); background: none; box-shadow: none }
+.labelled { display: flex; flex-direction: column; gap: 6px }
+.label { font-size: var(--body); font-weight: 500; color: var(--fg2) }
+.hint { font-size: var(--small); line-height: 16px; color: var(--fg3) }
+.error { font-size: var(--small); line-height: 16px; color: var(--err) }

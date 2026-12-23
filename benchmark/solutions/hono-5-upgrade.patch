@@ -1,0 +1,1446 @@
+diff --git a/.changeset/hono-5.md b/.changeset/hono-5.md
+new file mode 100644
+index 0000000..128fba6
+--- /dev/null
++++ b/.changeset/hono-5.md
+@@ -0,0 +1,7 @@
++---
++'@hono/otel': patch
++'@hono/prometheus': patch
++'@hono/bun-compress': patch
++---
++
++Work with Hono 5 as with Hono 4
+diff --git a/package.json b/package.json
+index 27169f9..acdf10c 100644
+--- a/package.json
++++ b/package.json
+@@ -41,7 +41,7 @@
+     "@typia/unplugin": "^12.1.1",
+     "@vitest/coverage-istanbul": "^4.1.8",
+     "eslint": "^10.10.0",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "pkg-pr-new": "^0.0.78",
+     "prettier": "^3.8.1",
+     "publint": "^0.3.16",
+diff --git a/packages/ajv-validator/package.json b/packages/ajv-validator/package.json
+index 81ce1e9..3ca4415 100644
+--- a/packages/ajv-validator/package.json
++++ b/packages/ajv-validator/package.json
+@@ -45,7 +45,7 @@
+   },
+   "devDependencies": {
+     "ajv": "^8.12.0",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/arktype-validator/package.json b/packages/arktype-validator/package.json
+index f5442b3..6180794 100644
+--- a/packages/arktype-validator/package.json
++++ b/packages/arktype-validator/package.json
+@@ -45,7 +45,7 @@
+   },
+   "devDependencies": {
+     "arktype": "^2.2.9",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/auth-js/package.json b/packages/auth-js/package.json
+index d6d0771..175771c 100644
+--- a/packages/auth-js/package.json
++++ b/packages/auth-js/package.json
+@@ -59,7 +59,7 @@
+   "devDependencies": {
+     "@auth/core": "^0.35.3",
+     "@types/react": "^19",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "react": "^19.3.1",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+diff --git a/packages/bun-compress/package.json b/packages/bun-compress/package.json
+index 3464b08..9d87ac1 100644
+--- a/packages/bun-compress/package.json
++++ b/packages/bun-compress/package.json
+@@ -44,7 +44,7 @@
+   },
+   "devDependencies": {
+     "@types/bun": "^1.4.5",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/bun-compress/src/index.ts b/packages/bun-compress/src/index.ts
+index d23fccd..40ea62b 100644
+--- a/packages/bun-compress/src/index.ts
++++ b/packages/bun-compress/src/index.ts
+@@ -40,7 +40,9 @@ interface CompressionOptions {
+ export const compress = (options?: CompressionOptions): MiddlewareHandler => {
+   // Check CompressionStream support
+   if (typeof CompressionStream !== 'undefined') {
+-    return originalCompress(options)
++    const compress = originalCompress(options)
++    // Hono 5 sends the headers of the compressed response for HEAD requests too.
++    return (ctx, next) => (ctx.req.method === 'HEAD' ? next() : compress(ctx, next))
+   }
+ 
+   const threshold = options?.threshold ?? 1024
+diff --git a/packages/bun-transpiler/README.md b/packages/bun-transpiler/README.md
+index 11c9d96..bbb8e55 100644
+--- a/packages/bun-transpiler/README.md
++++ b/packages/bun-transpiler/README.md
+@@ -18,7 +18,7 @@ npm i @hono/bun-transpiler
+ 
+ ```ts
+ import { Hono } from 'hono'
+-import { serveStatic } from 'hono/bun'
++import { serveStatic } from '@hono/bun'
+ import { bunTranspiler } from '@hono/bun-transpiler'
+ 
+ const app = new Hono()
+diff --git a/packages/bun-transpiler/package.json b/packages/bun-transpiler/package.json
+index 1ca2f31..f9eaf4a 100644
+--- a/packages/bun-transpiler/package.json
++++ b/packages/bun-transpiler/package.json
+@@ -42,8 +42,9 @@
+     "hono": ">=4.0.0"
+   },
+   "devDependencies": {
++    "@hono/bun": "^1.0.3",
+     "@types/bun": "^1.4.5",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/capnweb/README.md b/packages/capnweb/README.md
+index 4038c1a..4d2ef9b 100644
+--- a/packages/capnweb/README.md
++++ b/packages/capnweb/README.md
+@@ -32,7 +32,7 @@ export class MyApiServer extends RpcTarget implements PublicApi {
+ 
+ ```ts
+ import { Hono } from 'hono'
+-import { upgradeWebSocket } from 'hono/cloudflare-workers'
++import { upgradeWebSocket } from '@hono/cloudflare-workers'
+ import { newRpcResponse } from '@hono/capnweb'
+ import { MyApiServer } from './my-api-server'
+ 
+@@ -75,7 +75,7 @@ serve({
+ 
+ ```ts
+ import { Hono } from 'hono'
+-import { upgradeWebSocket } from 'hono/deno'
++import { upgradeWebSocket } from '@hono/deno'
+ import { newRpcResponse } from '@hono/capnweb'
+ import { MyApiServer } from './my-api-server.ts'
+ 
+@@ -94,7 +94,7 @@ export default app
+ 
+ ```ts
+ import { Hono } from 'hono'
+-import { upgradeWebSocket, websocket } from 'hono/bun'
++import { upgradeWebSocket, websocket } from '@hono/bun'
+ import { newRpcResponse } from '@hono/capnweb'
+ import { MyApiServer } from './my-api-server'
+ 
+diff --git a/packages/capnweb/package.json b/packages/capnweb/package.json
+index 464c2f4..67ec79c 100644
+--- a/packages/capnweb/package.json
++++ b/packages/capnweb/package.json
+@@ -48,7 +48,7 @@
+     "@hono/node-server": "^2.1.6",
+     "@types/ws": "^8.5.0",
+     "capnweb": "^0.12.0",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "publint": "^0.3.16",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+diff --git a/packages/casbin/package.json b/packages/casbin/package.json
+index 5a4292e..04d15cf 100644
+--- a/packages/casbin/package.json
++++ b/packages/casbin/package.json
+@@ -51,7 +51,7 @@
+   "devDependencies": {
+     "@types/node": "^26.6.5",
+     "casbin": "^5.48.0",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/class-validator/package.json b/packages/class-validator/package.json
+index 16027ef..088e486 100644
+--- a/packages/class-validator/package.json
++++ b/packages/class-validator/package.json
+@@ -43,7 +43,7 @@
+     "hono": ">=3.9.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/clerk-auth/package.json b/packages/clerk-auth/package.json
+index 8a80bc0..fc80286 100644
+--- a/packages/clerk-auth/package.json
++++ b/packages/clerk-auth/package.json
+@@ -48,7 +48,7 @@
+   },
+   "devDependencies": {
+     "@types/react": "^19",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "react": "^19.3.1",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+diff --git a/packages/cloudflare-access/package.json b/packages/cloudflare-access/package.json
+index 55775cf..82bf482 100644
+--- a/packages/cloudflare-access/package.json
++++ b/packages/cloudflare-access/package.json
+@@ -44,7 +44,7 @@
+   },
+   "devDependencies": {
+     "@types/node": "^26.6.5",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/conform-validator/package.json b/packages/conform-validator/package.json
+index bb73b7b..9965bc2 100644
+--- a/packages/conform-validator/package.json
++++ b/packages/conform-validator/package.json
+@@ -48,7 +48,7 @@
+     "@conform-to/valibot": "^1.21.4",
+     "@conform-to/yup": "^1.21.2",
+     "@conform-to/zod": "^1.21.3",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "valibot": "^1.5.0",
+diff --git a/packages/effect-validator/package.json b/packages/effect-validator/package.json
+index 40028b1..cc9e107 100644
+--- a/packages/effect-validator/package.json
++++ b/packages/effect-validator/package.json
+@@ -45,7 +45,7 @@
+   },
+   "devDependencies": {
+     "effect": "3.22.1",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/esbuild-transpiler/README.md b/packages/esbuild-transpiler/README.md
+index 44de0f3..5e26b09 100644
+--- a/packages/esbuild-transpiler/README.md
++++ b/packages/esbuild-transpiler/README.md
+@@ -24,7 +24,7 @@ npm i hono @hono/esbuild-transpiler esbuild-wasm
+ 
+ ```ts
+ import { Hono } from 'hono'
+-import { serveStatic } from 'hono/cloudflare-workers'
++import { serveStatic } from '@hono/cloudflare-workers'
+ import { esbuildTranspiler } from '@hono/esbuild-transpiler/wasm'
+ // Specify the path of the esbuild wasm file.
+ import wasm from '../node_modules/esbuild-wasm/esbuild.wasm'
+diff --git a/packages/esbuild-transpiler/package.json b/packages/esbuild-transpiler/package.json
+index 551cd73..00f2b86 100644
+--- a/packages/esbuild-transpiler/package.json
++++ b/packages/esbuild-transpiler/package.json
+@@ -65,7 +65,7 @@
+   "devDependencies": {
+     "esbuild": "^0.28.2",
+     "esbuild-wasm": "^0.28.2",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/event-emitter/package.json b/packages/event-emitter/package.json
+index 7ff1e92..85c3005 100644
+--- a/packages/event-emitter/package.json
++++ b/packages/event-emitter/package.json
+@@ -44,7 +44,7 @@
+     "hono": ">=4.0.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/firebase-auth/README.md b/packages/firebase-auth/README.md
+index e9c9fa9..6a66572 100644
+--- a/packages/firebase-auth/README.md
++++ b/packages/firebase-auth/README.md
+@@ -47,6 +47,7 @@ export default app
+ 
+ ```ts
+ import { Hono } from 'hono'
++import { fire } from '@hono/service-worker'
+ import { VerifyFirebaseAuthConfig, verifyFirebaseAuth, getFirebaseToken } from '@hono/firebase-auth'
+ 
+ const config: VerifyFirebaseAuthConfig = {
+@@ -67,7 +68,7 @@ app.get('/hello', (c) => {
+   return c.json(idToken)
+ })
+ 
+-app.fire()
++fire(app)
+ ```
+ 
+ ## Config (`VerifyFirebaseAuthConfig`)
+diff --git a/packages/firebase-auth/package.json b/packages/firebase-auth/package.json
+index b9d2828..04cf442 100644
+--- a/packages/firebase-auth/package.json
++++ b/packages/firebase-auth/package.json
+@@ -50,7 +50,7 @@
+   "devDependencies": {
+     "@cloudflare/vitest-plugin": "^1.5.1",
+     "firebase-tools": "^15.37.0",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/graphql-server/README.md b/packages/graphql-server/README.md
+index a219c6c..faf9d72 100644
+--- a/packages/graphql-server/README.md
++++ b/packages/graphql-server/README.md
+@@ -22,6 +22,7 @@ index.ts:
+ 
+ ```ts
+ import { Hono } from 'hono'
++import { fire } from '@hono/service-worker'
+ import { type RootResolver, graphqlServer } from '@hono/graphql-server'
+ import { buildSchema } from 'graphql'
+ 
+@@ -48,7 +49,7 @@ app.use(
+   })
+ )
+ 
+-app.fire()
++fire(app)
+ ```
+ 
+ ## Author
+diff --git a/packages/graphql-server/package.json b/packages/graphql-server/package.json
+index 961ba68..a4cec86 100644
+--- a/packages/graphql-server/package.json
++++ b/packages/graphql-server/package.json
+@@ -46,7 +46,7 @@
+   },
+   "devDependencies": {
+     "@types/bun": "^1.4.5",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/hello/package.json b/packages/hello/package.json
+index eecfa10..ec09c9c 100644
+--- a/packages/hello/package.json
++++ b/packages/hello/package.json
+@@ -43,7 +43,7 @@
+     "hono": ">=4.0.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/inertia/package.json b/packages/inertia/package.json
+index 746d315..ee5b506 100644
+--- a/packages/inertia/package.json
++++ b/packages/inertia/package.json
+@@ -54,7 +54,7 @@
+     }
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vite": "^8.4.0",
+diff --git a/packages/mcp/package.json b/packages/mcp/package.json
+index 4d5cbb8..c31d529 100644
+--- a/packages/mcp/package.json
++++ b/packages/mcp/package.json
+@@ -56,7 +56,7 @@
+   "devDependencies": {
+     "@modelcontextprotocol/sdk": "^1.32.2",
+     "@types/node": "^26.6.5",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "hono-rate-limiter": "^0.5.4",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+diff --git a/packages/medley-router/package.json b/packages/medley-router/package.json
+index 74d5b30..c7d2197 100644
+--- a/packages/medley-router/package.json
++++ b/packages/medley-router/package.json
+@@ -43,7 +43,7 @@
+     "hono": ">=3.8.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/oauth-providers/package.json b/packages/oauth-providers/package.json
+index 2f68aab..2c72179 100644
+--- a/packages/oauth-providers/package.json
++++ b/packages/oauth-providers/package.json
+@@ -118,7 +118,7 @@
+     "hono": ">=3.0.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "msw": "^2.12.10",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+diff --git a/packages/oidc-auth/package.json b/packages/oidc-auth/package.json
+index ea931bf..9c87cc3 100644
+--- a/packages/oidc-auth/package.json
++++ b/packages/oidc-auth/package.json
+@@ -44,7 +44,7 @@
+   },
+   "devDependencies": {
+     "@types/jsonwebtoken": "^9.0.10",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "jsonwebtoken": "^9.0.3",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+diff --git a/packages/otel/package.json b/packages/otel/package.json
+index de6c282..d08e586 100644
+--- a/packages/otel/package.json
++++ b/packages/otel/package.json
+@@ -51,7 +51,7 @@
+     "@opentelemetry/sdk-metrics": "^3.1.2",
+     "@opentelemetry/sdk-trace-base": "^2.12.0",
+     "@opentelemetry/sdk-trace-node": "^2.12.0",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/otel/src/index.ts b/packages/otel/src/index.ts
+index 51d2bfc..ab04c18 100644
+--- a/packages/otel/src/index.ts
++++ b/packages/otel/src/index.ts
+@@ -22,6 +22,7 @@ import type { MiddlewareHandler, Context } from 'hono'
+ import { createMiddleware } from 'hono/factory'
+ import { routePath } from 'hono/route'
+ import { INSTRUMENTATION_SCOPE } from './consts'
++import { watchRoute } from './route'
+ import { createActiveRequestsTracker, createRequestDurationTracker } from './trackers'
+ import type { HttpInstrumentationConfig, NormalizedHttpInstrumentationConfig } from './types'
+ 
+@@ -92,7 +93,8 @@ export const httpInstrumentationMiddleware = (
+   const config = normalizeConfig(userConfig)
+   const tracer = config.disableTracing ? undefined : resolveTracer(config)
+ 
+-  const spanName = (c: Context) => config.spanNameFactory?.(c) ?? `${c.req.method} ${routePath(c)}`
++  const spanName = (c: Context, route = routePath(c)) =>
++    config.spanNameFactory?.(c) ?? `${c.req.method} ${route}`
+   // Let the user reduce `url.full` before the span starts, since the attribute is
+   // set at span creation and the raw URL may carry query strings or identifiers
+   // that must not reach the tracing backend.
+@@ -126,6 +128,7 @@ export const httpInstrumentationMiddleware = (
+ 
+     activeReqs?.increment(stableAttrs)
+     const monotonicStartTime = performance.now()
++    const answeredRoute = watchRoute(c)
+ 
+     const deferredRequestHeaderAttributes: Record<string, string> = {}
+     const reqHeaders = c.req.header()
+@@ -188,7 +191,8 @@ export const httpInstrumentationMiddleware = (
+         // name that a downstream adapter has set on the context) over the matched
+         // Hono pattern, so adapters can surface the real operation in both the
+         // span attribute and the request duration metric.
+-        let finalRoute = routePath(c)
++        const route = answeredRoute()
++        let finalRoute = route
+         if (config.getRoute) {
+           try {
+             const resolved = config.getRoute(c)
+@@ -202,7 +206,7 @@ export const httpInstrumentationMiddleware = (
+         }
+         span?.setAttribute(ATTR_HTTP_ROUTE, finalRoute)
+ 
+-        span?.updateName(spanName(c))
++        span?.updateName(spanName(c, route))
+         // Convert duration to seconds as the time unit from performance.now() is in milliseconds
+         const duration = (performance.now() - monotonicStartTime) / 1000
+ 
+diff --git a/packages/otel/src/route.ts b/packages/otel/src/route.ts
+new file mode 100644
+index 0000000..d1d07a1
+--- /dev/null
++++ b/packages/otel/src/route.ts
+@@ -0,0 +1,27 @@
++import type { Context } from 'hono'
++import { routePath } from 'hono/route'
++
++/**
++ * Follows the request from the calling middleware on. Returns a function that gives the path of the last route
++ * that was reached, which is the one that answered.
++ *
++ * Hono 4 leaves `routeIndex` at that route. Hono 5 sets it back when `next()` returns, so it has to be watched.
++ */
++export const watchRoute = (c: Context): (() => string) => {
++  const { req } = c
++  const outer = Object.getOwnPropertyDescriptor(req, 'routeIndex')
++  let current = req.routeIndex
++  let reached = current
++  Object.defineProperty(req, 'routeIndex', {
++    configurable: true,
++    enumerable: true,
++    get: () => current,
++    set: (index: number) => {
++      current = index
++      reached = Math.max(reached, index)
++      // Another middleware may be watching as well.
++      outer?.set?.call(req, index)
++    },
++  })
++  return () => routePath(c, reached)
++}
+diff --git a/packages/prometheus/package.json b/packages/prometheus/package.json
+index c2a25f1..ad71e36 100644
+--- a/packages/prometheus/package.json
++++ b/packages/prometheus/package.json
+@@ -44,7 +44,7 @@
+     "prom-client": "^15.0.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "prom-client": "^15.0.0",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+diff --git a/packages/prometheus/src/index.ts b/packages/prometheus/src/index.ts
+index c694134..2c2f0b2 100644
+--- a/packages/prometheus/src/index.ts
++++ b/packages/prometheus/src/index.ts
+@@ -3,6 +3,7 @@ import { createMiddleware } from 'hono/factory'
+ import type { ContentfulStatusCode } from 'hono/utils/http-status'
+ import type { DefaultMetricsCollectorConfiguration, RegistryContentType } from 'prom-client'
+ import { Registry, collectDefaultMetrics as promCollectDefaultMetrics } from 'prom-client'
++import { watchRoute } from './route'
+ import { createStandardMetrics } from './standardMetrics'
+ import type { MetricOptions, CustomMetricsOptions } from './standardMetrics'
+ 
+@@ -56,13 +57,14 @@ export const prometheus = (
+     printMetrics: async (c: Context) => c.text(await registry.metrics()),
+     registerMetrics: createMiddleware(async (c, next) => {
+       const timer = metrics.requestDuration?.startTimer()
++      const route = watchRoute(c)
+ 
+       try {
+         await next()
+       } finally {
+         const commonLabels = {
+           method: c.req.method,
+-          route: c.req.routePath,
++          route: route(),
+           status: c.res.status.toString(),
+           ok: String(c.res.ok),
+         }
+diff --git a/packages/prometheus/src/route.ts b/packages/prometheus/src/route.ts
+new file mode 100644
+index 0000000..d1d07a1
+--- /dev/null
++++ b/packages/prometheus/src/route.ts
+@@ -0,0 +1,27 @@
++import type { Context } from 'hono'
++import { routePath } from 'hono/route'
++
++/**
++ * Follows the request from the calling middleware on. Returns a function that gives the path of the last route
++ * that was reached, which is the one that answered.
++ *
++ * Hono 4 leaves `routeIndex` at that route. Hono 5 sets it back when `next()` returns, so it has to be watched.
++ */
++export const watchRoute = (c: Context): (() => string) => {
++  const { req } = c
++  const outer = Object.getOwnPropertyDescriptor(req, 'routeIndex')
++  let current = req.routeIndex
++  let reached = current
++  Object.defineProperty(req, 'routeIndex', {
++    configurable: true,
++    enumerable: true,
++    get: () => current,
++    set: (index: number) => {
++      current = index
++      reached = Math.max(reached, index)
++      // Another middleware may be watching as well.
++      outer?.set?.call(req, index)
++    },
++  })
++  return () => routePath(c, reached)
++}
+diff --git a/packages/react-compat/package.json b/packages/react-compat/package.json
+index ca7a7d3..b0e0864 100644
+--- a/packages/react-compat/package.json
++++ b/packages/react-compat/package.json
+@@ -60,7 +60,7 @@
+     "hono": ">=4.5.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2"
+   }
+diff --git a/packages/react-renderer/package.json b/packages/react-renderer/package.json
+index a4c476f..26f8591 100644
+--- a/packages/react-renderer/package.json
++++ b/packages/react-renderer/package.json
+@@ -48,7 +48,7 @@
+     "@cloudflare/vitest-plugin": "^1.5.1",
+     "@types/react": "^19.3.0",
+     "@types/react-dom": "^19.3.0",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "react": "^19.3.1",
+     "react-dom": "^19.3.1",
+     "tsdown": "^0.22.3",
+diff --git a/packages/sentry/package.json b/packages/sentry/package.json
+index 6c7e85e..aa3c356 100644
+--- a/packages/sentry/package.json
++++ b/packages/sentry/package.json
+@@ -47,7 +47,7 @@
+     "toucan-js": "^4.0.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/session/examples/cloudflare-kv.ts b/packages/session/examples/cloudflare-kv.ts
+index 7901bee..1f1c774 100644
+--- a/packages/session/examples/cloudflare-kv.ts
++++ b/packages/session/examples/cloudflare-kv.ts
+@@ -39,7 +39,7 @@ app.get('/session', async (c) => {
+ })
+ 
+ app.put('/session', async (c) => {
+-  const data = await c.req.json()
++  const data = await c.req.json<Record<string, unknown>>()
+   await c.var.session.update(data)
+   return c.json(c.var.session.data)
+ })
+diff --git a/packages/session/examples/unstorage.ts b/packages/session/examples/unstorage.ts
+index 3ccbf5a..5280f8f 100644
+--- a/packages/session/examples/unstorage.ts
++++ b/packages/session/examples/unstorage.ts
+@@ -38,7 +38,7 @@ app.get('/session', async (c) => {
+ })
+ 
+ app.put('/session', async (c) => {
+-  const data = await c.req.json()
++  const data = await c.req.json<Record<string, unknown>>()
+   await c.var.session.update(data)
+   return c.json(c.var.session.data)
+ })
+diff --git a/packages/session/package.json b/packages/session/package.json
+index 665cd5e..6bf3c73 100644
+--- a/packages/session/package.json
++++ b/packages/session/package.json
+@@ -56,7 +56,7 @@
+   },
+   "devDependencies": {
+     "@cloudflare/vitest-plugin": "^1.5.1",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "unstorage": "^1.17.4",
+diff --git a/packages/ssg-plugins-essential/package.json b/packages/ssg-plugins-essential/package.json
+index 686bd52..778b8f2 100644
+--- a/packages/ssg-plugins-essential/package.json
++++ b/packages/ssg-plugins-essential/package.json
+@@ -50,6 +50,7 @@
+   },
+   "devDependencies": {
+     "@types/node": "^26.6.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/standard-validator/package.json b/packages/standard-validator/package.json
+index 2c7f06b..63f3b7c 100644
+--- a/packages/standard-validator/package.json
++++ b/packages/standard-validator/package.json
+@@ -46,7 +46,7 @@
+   "devDependencies": {
+     "@standard-schema/spec": "1.1.0",
+     "arktype": "^2.2.9",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "valibot": "^1.5.0",
+diff --git a/packages/structured-logger/package.json b/packages/structured-logger/package.json
+index 02832ca..ac71c88 100644
+--- a/packages/structured-logger/package.json
++++ b/packages/structured-logger/package.json
+@@ -43,7 +43,7 @@
+     "hono": ">=4.0.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "pino": "^10.4.0",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+diff --git a/packages/stytch-auth/package.json b/packages/stytch-auth/package.json
+index cc4a044..19dc481 100644
+--- a/packages/stytch-auth/package.json
++++ b/packages/stytch-auth/package.json
+@@ -43,7 +43,7 @@
+     "stytch": "^14.3.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "stytch": "^14.3.0",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+diff --git a/packages/swagger-editor/package.json b/packages/swagger-editor/package.json
+index b488789..3e46cb1 100644
+--- a/packages/swagger-editor/package.json
++++ b/packages/swagger-editor/package.json
+@@ -43,7 +43,7 @@
+     "hono": ">=4.0.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/swagger-ui/package.json b/packages/swagger-ui/package.json
+index 2d72390..037ba8c 100644
+--- a/packages/swagger-ui/package.json
++++ b/packages/swagger-ui/package.json
+@@ -44,7 +44,7 @@
+   },
+   "devDependencies": {
+     "@types/swagger-ui-dist": "^3.30.6",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/trpc-server/package.json b/packages/trpc-server/package.json
+index b9e2898..1de470b 100644
+--- a/packages/trpc-server/package.json
++++ b/packages/trpc-server/package.json
+@@ -45,7 +45,7 @@
+   },
+   "devDependencies": {
+     "@trpc/server": "^11.19.0",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7",
+diff --git a/packages/tsyringe/package.json b/packages/tsyringe/package.json
+index b3a5602..d22f895 100644
+--- a/packages/tsyringe/package.json
++++ b/packages/tsyringe/package.json
+@@ -44,7 +44,7 @@
+     "tsyringe": ">=4.0.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "reflect-metadata": "^0.2.2",
+     "tsdown": "^0.22.3",
+     "tsyringe": "^4.10.0",
+diff --git a/packages/typebox-validator/package.json b/packages/typebox-validator/package.json
+index b30b11a..4f3be21 100644
+--- a/packages/typebox-validator/package.json
++++ b/packages/typebox-validator/package.json
+@@ -44,7 +44,7 @@
+     "typebox": "^1.3.15"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typebox": "^1.3.15",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+diff --git a/packages/typedriver-validator/package.json b/packages/typedriver-validator/package.json
+index d9da1f1..9e83355 100644
+--- a/packages/typedriver-validator/package.json
++++ b/packages/typedriver-validator/package.json
+@@ -45,7 +45,7 @@
+   },
+   "devDependencies": {
+     "arktype": "^2.2.9",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typebox": "^1.3.15",
+     "typedriver": "^0.8.6",
+diff --git a/packages/typia-validator/package.json b/packages/typia-validator/package.json
+index f87fc6a..f4c7f05 100644
+--- a/packages/typia-validator/package.json
++++ b/packages/typia-validator/package.json
+@@ -50,7 +50,7 @@
+   },
+   "devDependencies": {
+     "@typia/unplugin": "^12.1.1",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "typia": "^12.1.1",
+diff --git a/packages/ua-blocker/package.json b/packages/ua-blocker/package.json
+index 88d2661..bb07837 100644
+--- a/packages/ua-blocker/package.json
++++ b/packages/ua-blocker/package.json
+@@ -50,7 +50,7 @@
+   },
+   "devDependencies": {
+     "@types/node": "^26.6.5",
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7"
+diff --git a/packages/valibot-validator/package.json b/packages/valibot-validator/package.json
+index 483d968..9f32828 100644
+--- a/packages/valibot-validator/package.json
++++ b/packages/valibot-validator/package.json
+@@ -44,7 +44,7 @@
+     "valibot": "^1.0.0 || ^1.0.0-beta.4 || ^1.0.0-rc"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "valibot": "^1.5.0",
+diff --git a/packages/zod-openapi/package.json b/packages/zod-openapi/package.json
+index 131b8cb..225239f 100644
+--- a/packages/zod-openapi/package.json
++++ b/packages/zod-openapi/package.json
+@@ -44,7 +44,7 @@
+     "zod": "^4.0.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7",
+diff --git a/packages/zod-validator/package.json b/packages/zod-validator/package.json
+index 7fb8721..988d7f9 100644
+--- a/packages/zod-validator/package.json
++++ b/packages/zod-validator/package.json
+@@ -44,7 +44,7 @@
+     "zod": "^3.25.0 || ^4.0.0"
+   },
+   "devDependencies": {
+-    "hono": "^4.11.5",
++    "hono": "^5.0.5",
+     "tsdown": "^0.22.3",
+     "typescript": "npm:@typescript/typescript6@^6.0.2",
+     "vitest": "^4.1.7",
+diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml
+index 9b951d1..5721d78 100644
+--- a/pnpm-lock.yaml
++++ b/pnpm-lock.yaml
+@@ -45,8 +45,8 @@ importers:
+         specifier: ^10.10.0
+         version: 10.10.0
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       pkg-pr-new:
+         specifier: ^0.0.78
+         version: 0.0.78
+@@ -87,8 +87,8 @@ importers:
+         specifier: ^8.12.0
+         version: 8.20.0
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -105,8 +105,8 @@ importers:
+         specifier: ^2.2.9
+         version: 2.2.9
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -126,8 +126,8 @@ importers:
+         specifier: ^19
+         version: 19.3.0
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       react:
+         specifier: ^19.3.1
+         version: 19.3.1
+@@ -147,8 +147,8 @@ importers:
+         specifier: ^1.4.5
+         version: 1.4.5
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -161,12 +161,15 @@ importers:
+ 
+   packages/bun-transpiler:
+     devDependencies:
++      '@hono/bun':
++        specifier: ^1.0.3
++        version: 1.0.3(hono@5.0.5)
+       '@types/bun':
+         specifier: ^1.4.5
+         version: 1.4.5
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -181,7 +184,7 @@ importers:
+     devDependencies:
+       '@hono/node-server':
+         specifier: ^2.1.6
+-        version: 2.1.6(hono@4.12.28)
++        version: 2.1.6(hono@5.0.5)
+       '@types/ws':
+         specifier: ^8.5.0
+         version: 8.18.1
+@@ -189,8 +192,8 @@ importers:
+         specifier: ^0.12.0
+         version: 0.12.0
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       publint:
+         specifier: ^0.3.16
+         version: 0.3.21
+@@ -216,8 +219,8 @@ importers:
+         specifier: ^5.48.0
+         version: 5.51.1
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -241,8 +244,8 @@ importers:
+         version: 0.2.2
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -266,8 +269,8 @@ importers:
+         specifier: ^19
+         version: 19.3.0
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       react:
+         specifier: ^19.3.1
+         version: 19.3.1
+@@ -287,8 +290,8 @@ importers:
+         specifier: ^26.6.5
+         version: 26.6.5
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -314,8 +317,8 @@ importers:
+         specifier: ^1.21.3
+         version: 1.21.3(zod@4.4.3)
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -341,8 +344,8 @@ importers:
+         specifier: 3.22.1
+         version: 3.22.1
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -362,8 +365,8 @@ importers:
+         specifier: ^0.28.2
+         version: 0.28.2
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -404,8 +407,8 @@ importers:
+   packages/event-emitter:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -429,8 +432,8 @@ importers:
+         specifier: ^15.37.0
+         version: 15.37.0(@types/node@26.6.11)(bare-buffer@3.7.3)
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -451,8 +454,8 @@ importers:
+         specifier: ^1.4.5
+         version: 1.4.5
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -466,8 +469,8 @@ importers:
+   packages/hello:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -481,8 +484,8 @@ importers:
+   packages/inertia:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -509,11 +512,11 @@ importers:
+         specifier: ^26.6.5
+         version: 26.6.5
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       hono-rate-limiter:
+         specifier: ^0.5.4
+-        version: 0.5.4(hono@4.12.28)(unstorage@1.17.5)
++        version: 0.5.4(hono@5.0.5)(unstorage@1.17.5)
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -534,8 +537,8 @@ importers:
+         version: 0.2.1
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -549,8 +552,8 @@ importers:
+   packages/oauth-providers:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       msw:
+         specifier: ^2.12.10
+         version: 2.15.0(@types/node@26.6.11)(@typescript/typescript6@6.0.2)
+@@ -574,8 +577,8 @@ importers:
+         specifier: ^9.0.10
+         version: 9.0.10
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       jsonwebtoken:
+         specifier: ^9.0.3
+         version: 9.0.3
+@@ -611,8 +614,8 @@ importers:
+         specifier: ^2.12.0
+         version: 2.12.0(@opentelemetry/api@1.9.1)
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -626,8 +629,8 @@ importers:
+   packages/prometheus:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       prom-client:
+         specifier: ^15.0.0
+         version: 15.1.3
+@@ -644,8 +647,8 @@ importers:
+   packages/react-compat:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -665,8 +668,8 @@ importers:
+         specifier: ^19.3.0
+         version: 19.3.0(@types/react@19.3.0)
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       react:
+         specifier: ^19.3.1
+         version: 19.3.1
+@@ -690,8 +693,8 @@ importers:
+         version: 4.1.1
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -712,8 +715,8 @@ importers:
+         specifier: ^1.5.1
+         version: 1.5.1(@cloudflare/workers-types@4.20260702.1)(@types/node@26.6.11)(vitest@4.1.10)
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -728,14 +731,13 @@ importers:
+         version: 4.1.10(@opentelemetry/api@1.9.1)(@types/node@26.6.5)(@vitest/coverage-istanbul@4.1.10)(msw@2.15.0(@types/node@26.6.11)(@typescript/typescript6@6.0.2))(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1))
+ 
+   packages/ssg-plugins-essential:
+-    dependencies:
+-      hono:
+-        specifier: '>=4.8.0'
+-        version: 4.12.28
+     devDependencies:
+       '@types/node':
+         specifier: ^26.6.5
+         version: 26.6.5
++      hono:
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -755,8 +757,8 @@ importers:
+         specifier: ^2.2.9
+         version: 2.2.9
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -776,8 +778,8 @@ importers:
+   packages/structured-logger:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       pino:
+         specifier: ^10.4.0
+         version: 10.4.0
+@@ -797,8 +799,8 @@ importers:
+   packages/stytch-auth:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       stytch:
+         specifier: ^14.3.0
+         version: 14.3.0
+@@ -815,8 +817,8 @@ importers:
+   packages/swagger-editor:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -833,8 +835,8 @@ importers:
+         specifier: ^3.30.6
+         version: 3.30.6
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -851,8 +853,8 @@ importers:
+         specifier: ^11.19.0
+         version: 11.19.0(@typescript/typescript6@6.0.2)
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -869,8 +871,8 @@ importers:
+   packages/tsyringe:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       reflect-metadata:
+         specifier: ^0.2.2
+         version: 0.2.2
+@@ -890,8 +892,8 @@ importers:
+   packages/typebox-validator:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -911,8 +913,8 @@ importers:
+         specifier: ^2.2.9
+         version: 2.2.9
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -941,8 +943,8 @@ importers:
+         specifier: ^12.1.1
+         version: 12.1.1(rollup@4.62.2)(typia@12.1.1(@types/node@26.6.11)(@typescript/typescript6@6.0.2))(vite@8.4.0(@types/node@26.6.11)(esbuild@0.28.2)(yaml@2.9.1))
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -962,8 +964,8 @@ importers:
+         specifier: ^26.6.5
+         version: 26.6.5
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -977,8 +979,8 @@ importers:
+   packages/valibot-validator:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -1005,8 +1007,8 @@ importers:
+         version: 4.6.0
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -1026,8 +1028,8 @@ importers:
+   packages/zod-validator:
+     devDependencies:
+       hono:
+-        specifier: ^4.11.5
+-        version: 4.12.28
++        specifier: ^5.0.5
++        version: 5.0.5
+       tsdown:
+         specifier: ^0.22.3
+         version: 0.22.4(@arethetypeswrong/core@0.18.5)(@typescript/typescript6@6.0.2)(publint@0.3.21)
+@@ -1633,6 +1635,12 @@ packages:
+     engines: {node: '>=6'}
+     hasBin: true
+ 
++  '@hono/bun@1.0.3':
++    resolution: {integrity: sha512-1wbXG+EUJw7q96U/KOLudYF3Qd8FAvmteh/p7oFofEYcpuOD7Y3B0l6alafU4+58ubtEldIW+gMDNGBIQ+VEQQ==}
++    engines: {node: '>=16.9.0'}
++    peerDependencies:
++      hono: '>=4.13.9 || ^5.0.0-0'
++
+   '@hono/node-server@2.1.6':
+     resolution: {integrity: sha512-p/KH9MnfNcsm3sR6x4lNgm5j+QN4Et8srKredl9DZfXiyZ1UQ3aQ2YVpFLbqktYN5JI+DB+VZFKM2PqE5hLKjQ==}
+     engines: {node: '>=20'}
+@@ -4580,6 +4588,10 @@ packages:
+     resolution: {integrity: sha512-YwUvVpSF7m1yOblFPrU3Hbo8XhPheBoiyfGuII6z19LnOr6JpDnyyp7LFNrfV56wS8tpvtBFGRISHN02pDdLOA==}
+     engines: {node: '>=16.9.0'}
+ 
++  hono@5.0.5:
++    resolution: {integrity: sha512-mvf36xYOsOlniL5LK7y1wyFKoF3YjoMDn82/IXNgTsYy9XXkpgr3/sfasrgo+ezNMwFjdS9uTOIjiHvtSztumw==}
++    engines: {node: '>=22.12.0'}
++
+   hookable@6.1.1:
+     resolution: {integrity: sha512-U9LYDy1CwhMCnprUfeAZWZGByVbhd54hwepegYTK7Pi5NvqEj63ifz5z+xukznehT7i6NIZRu89Ay1AZmRsLEQ==}
+ 
+@@ -7409,10 +7421,18 @@ snapshots:
+       protobufjs: 7.6.6
+       yargs: 17.7.3
+ 
++  '@hono/bun@1.0.3(hono@5.0.5)':
++    dependencies:
++      hono: 5.0.5
++
+   '@hono/node-server@2.1.6(hono@4.12.28)':
+     dependencies:
+       hono: 4.12.28
+ 
++  '@hono/node-server@2.1.6(hono@5.0.5)':
++    dependencies:
++      hono: 5.0.5
++
+   '@humanfs/core@0.19.2':
+     dependencies:
+       '@humanfs/types': 0.15.0
+@@ -10314,14 +10334,16 @@ snapshots:
+ 
+   highlight.js@10.7.3: {}
+ 
+-  hono-rate-limiter@0.5.4(hono@4.12.28)(unstorage@1.17.5):
++  hono-rate-limiter@0.5.4(hono@5.0.5)(unstorage@1.17.5):
+     dependencies:
+-      hono: 4.12.28
++      hono: 5.0.5
+     optionalDependencies:
+       unstorage: 1.17.5
+ 
+   hono@4.12.28: {}
+ 
++  hono@5.0.5: {}
++
+   hookable@6.1.1: {}
+ 
+   hookified@1.15.1: {}

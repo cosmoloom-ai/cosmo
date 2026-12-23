@@ -1,0 +1,55 @@
+# Hermes agent: its title starts with ⏳ (working), ⚠ (needs you) or ✓ (done).
+agent = "hermes"
+names = ["hermes-agent"]
+revision = "2026.12.11"
+
+[[rule]]
+id = "title-warning"
+state = "blocked"
+rank = 100
+shows = true
+when = 'title ~ /^⚠[\x{FE0E}\x{FE0F}]?(\s|$)/'
+
+[[rule]]
+id = "title-hourglass"
+state = "working"
+rank = 95
+shows = true
+when = 'title ~ /^⏳[\x{FE0E}\x{FE0F}]?(\s|$)/'
+
+[[rule]]
+id = "interrupt-hint"
+state = "working"
+rank = 80
+shows = true
+in = "tail(5)"
+when = 'has "ctrl+c to interrupt" or has "msg=interrupt"'
+
+[[rule]]
+id = "command-approval"
+state = "blocked"
+rank = 75
+shows = true
+in = "tail(14)"
+when = '(has "allow once" and has "deny") or line /(?i)^\s*[▸>]?\s*1\.\s*allow/'
+
+[[rule]]
+id = "question"
+state = "blocked"
+rank = 75
+shows = true
+in = "tail(14)"
+when = 'has "hermes needs your" or has "type your answer" or has "sudo password" or ((has "enter to confirm" or has "enter confirm") and (has "type 1/2/3" or has "y/n"))'
+
+[[rule]]
+id = "cancel-hint"
+state = "working"
+rank = 50
+in = "tail(5)"
+when = 'has "ctrl+c cancel"'
+
+[[rule]]
+id = "title-done"
+state = "idle"
+rank = 20
+when = 'title ~ /^✓[\x{FE0E}\x{FE0F}]?(\s|$)/'

@@ -1,0 +1,6 @@
+.session { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--term-bg) }
+.ended { flex: none; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 10px 0 14px; border-bottom: 1px solid var(--line); background: var(--sheet); font-size: var(--small); color: var(--fg2) }
+.nothing { margin: auto; color: var(--fg3) }
+.saved { flex: 1; min-height: 0; padding: 10px 14px; overflow: auto; user-select: text; cursor: text; color: var(--t-fg) }
+.saved:focus-visible { box-shadow: none }
+.saved pre { font-size: 12px; line-height: 17px; content-visibility: auto; contain-intrinsic-height: auto 3400px }

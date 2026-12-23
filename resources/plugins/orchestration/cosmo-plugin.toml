@@ -1,0 +1,5 @@
+id = "orchestration"
+name = "Agents & Terminals"
+version = "0.1.0"
+description = "Leading several agents, running programs in Cosmo's terminals, and scheduled runs."
+skills = ["cosmo-lead", "cosmo-mission", "cosmo-terminals", "cosmo-workspace", "cosmo-automations"]

@@ -1,0 +1,34 @@
+# Maki.
+agent = "maki"
+revision = "2026.12.11"
+
+[[rule]]
+id = "permission"
+state = "blocked"
+rank = 95
+shows = true
+when = 'has "permission required" and (has "y allow" or has "confirm allow" or has "enter deny")'
+
+[[rule]]
+id = "plan-complete"
+state = "blocked"
+rank = 94
+shows = true
+when = 'has "plan complete" and has "enter confirm"'
+
+# The status bar's mode tag, with a spinner in front while it works.
+[[rule]]
+id = "status-spinner"
+state = "working"
+rank = 90
+shows = true
+in = "tail(1)"
+when = 'line /^( [\x{2800}-\x{28FF}]){1,2} \[(BUILD|PLAN|BASH)\]/'
+
+[[rule]]
+id = "status-at-rest"
+state = "idle"
+rank = 85
+shows = true
+in = "tail(1)"
+when = 'line /^ \[(BUILD|PLAN|BASH)\]/'

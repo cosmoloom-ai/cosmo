@@ -1,0 +1,38 @@
+.stage { position: relative; flex: 1; display: flex; min-height: 0 }
+.view { position: relative; flex: 1; min-height: 0; overflow: hidden; border-radius: 0 0 12px 12px }
+.canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none }
+.canvas:focus-visible { box-shadow: none }
+
+/* What floats over the drawing. */
+.tools, .pill, .banner { background: var(--raised); box-shadow: var(--shadow-pop) }
+.tools { position: absolute; left: 16px; top: 50%; z-index: 2; display: flex; flex-direction: column; gap: 2px; padding: 4px; border-radius: 12px; transform: translateY(-50%) }
+.tools hr { width: 20px; margin: 4px auto; border: 0; border-top: 1px solid var(--line) }
+.tools button[aria-pressed='true'], .tools button[aria-expanded='true'] { background: var(--active); color: var(--fg) }
+
+.bottom { position: absolute; left: 16px; right: var(--right); bottom: 16px; z-index: 2; display: flex; align-items: flex-end; gap: 12px; pointer-events: none }
+.bottom > * { pointer-events: auto }
+.pill { flex: none; display: flex; align-items: center; height: 40px; padding: 0 4px; border-radius: 12px }
+.zoom { min-width: 46px; height: 30px; border-radius: 8px; font-size: var(--small); font-variant-numeric: tabular-nums; text-align: center; color: var(--fg2) }
+.zoom:hover { background: var(--hover) }
+
+.banners { position: absolute; left: var(--left); right: var(--right); top: 12px; z-index: 2; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none }
+.banner { display: flex; align-items: center; gap: 8px; max-width: 100%; min-height: 36px; padding: 3px 4px 3px 14px; border-radius: 12px; font-size: var(--small); color: var(--fg2); pointer-events: auto; animation: global(drop) var(--normal) var(--ease) }
+.banner > svg { flex: none; color: var(--fg3) }
+.banner[data-tone='err'] > svg { color: var(--err) }
+.banner > span { padding: 4px 6px 4px 0 }
+.banner > span:last-child { padding-right: 10px }
+
+.start { position: absolute; left: 0; right: 0; top: 50%; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0 90px; transform: translateY(-60%); text-align: center; pointer-events: none }
+.start strong { font-weight: 500 }
+.start small { font-size: var(--small); color: var(--fg3) }
+
+.label { position: absolute; z-index: 1; padding: 0 6px; border: 0; border-radius: 7px; background: var(--field); box-shadow: 0 0 0 1.5px var(--fg); font: 600 12px/1.45 var(--ui); text-align: center; resize: none; overflow: hidden; field-sizing: content; transform: translate(-50%, -50%) }
+.label:focus-visible { box-shadow: 0 0 0 1.5px var(--fg) }
+
+/* In a narrow window the row at the bottom keeps its whole width, and the panel ends above it. */
+@container (max-width: 860px) {
+  .bottom { right: 16px }
+}
+@container (max-width: 620px) {
+  .history { display: none }
+}

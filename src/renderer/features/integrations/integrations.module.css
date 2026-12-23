@@ -1,0 +1,15 @@
+.accounts { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none }
+.account { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-height: 32px }
+.account > svg { flex: none; color: var(--done) }
+.account[data-broken] > svg { color: var(--err) }
+.account > small { flex: 1; min-width: 80px; font-size: var(--small); color: var(--fg3) }
+.account[data-broken] > small { color: var(--err) }
+.start { align-self: flex-start }
+.label { display: flex; justify-content: space-between }
+.token { position: relative }
+.link { position: absolute; top: 0; right: 0; font-size: var(--small); line-height: 18px; color: var(--fg2); text-decoration: underline; text-underline-offset: 2px }
+.link:hover { color: var(--fg) }
+.says { display: flex; align-items: center; gap: 6px; min-width: 0; color: var(--fg2) }
+.says > svg { flex: none; color: var(--done) }
+.hint { color: var(--fg2); line-height: 20px; text-wrap: pretty }
+.wait { animation: global(appear) var(--quick) 250ms backwards }

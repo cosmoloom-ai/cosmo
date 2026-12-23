@@ -1,0 +1,19 @@
+{
+  "order": 4,
+  "size": "M",
+  "kind": "a refactoring in many files without a change in behaviour",
+  "title": "Send every internal log line through the LogController",
+  "project": "fastify",
+  "repo": "https://github.com/fastify/fastify",
+  "licence": "MIT",
+  "start": "6de5abedb24424f0e8fa3612035d212d580f8d90",
+  "solution": "eb0875825a3924abc8283cfaaaf8ea7a00cd22a4",
+  "date": "2026-11-23",
+  "install": ["npm install --ignore-scripts --no-package-lock --before=2026-12-22"],
+  "tests": ["test"],
+  "test": [
+    "node --test --test-timeout=30000 --test-reporter=junit --test-reporter-destination={report} 'test/**/*.test.js' 'test/**/*.test.mjs'",
+    "npx tstyche logger"
+  ],
+  "checks": { "1": "types of the logger" }
+}

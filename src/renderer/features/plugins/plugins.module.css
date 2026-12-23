@@ -1,0 +1,26 @@
+.hint { font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.error { color: var(--err); overflow-wrap: anywhere }
+.body { padding: 0 12px }
+.editor { display: flex; flex-direction: column; gap: 16px; padding: 0 12px }
+
+/* Command lines are long: when stands over each. */
+.commands { display: flex; flex-direction: column; gap: 10px; padding: 6px 12px }
+.commands li { display: flex; flex-direction: column; gap: 4px }
+.commands li > span { font-size: var(--small); color: var(--fg3) }
+.commands code { padding: 6px 8px; border-radius: 6px; background: var(--bubble); font: 400 var(--small)/18px var(--mono); color: var(--fg); overflow-wrap: anywhere; white-space: pre-wrap }
+.commands li[data-off] { opacity: 0.55 }
+
+.preview { display: flex; flex-direction: column; gap: 20px }
+.preview section { display: flex; flex-direction: column; gap: 6px }
+.preview h4 { font-weight: 600 }
+.preview .commands { padding: 0 }
+.failure { max-height: 220px; overflow: auto; padding: 10px; border-radius: 8px; background: var(--err-soft); font: 400 var(--small)/18px var(--mono); color: var(--err); white-space: pre-wrap; overflow-wrap: anywhere }
+.skills { display: flex; flex-direction: column; gap: 8px }
+.skills li { display: flex; flex-direction: column }
+.skills strong { font-weight: 500 }
+.skills span { font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.warnings { font-size: var(--small); line-height: 18px; color: var(--fg3) }
+
+.changes { display: flex; flex-direction: column }
+.changes li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 28px }
+.changes small { display: block; font-size: var(--small); line-height: 16px; color: var(--fg3) }

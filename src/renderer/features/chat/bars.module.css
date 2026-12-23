@@ -1,0 +1,6 @@
+.bar { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; min-height: 40px; padding: 6px 6px 6px 14px; border-radius: 12px; background: var(--sunk); font-size: var(--base); color: var(--fg2); animation: global(rise) var(--normal) var(--ease) }
+.bar[data-waits] { background: var(--wait-soft); color: var(--wait-text) }
+.bar > svg { flex: none }
+.bar > p { flex: 1 1 240px; min-width: 0; line-height: 18px }
+/* The words tell that it waits; only the one button that answers has the colour. */
+.acts { color: var(--fg); display: flex; gap: 6px; margin-left: auto }

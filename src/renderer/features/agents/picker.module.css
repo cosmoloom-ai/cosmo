@@ -1,0 +1,34 @@
+.trigger { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 6px; background: var(--field); box-shadow: var(--ring); text-align: start }
+.trigger[aria-expanded='true'] { box-shadow: var(--ring-focus) }
+.trigger > svg:last-child { margin-inline-start: auto; color: var(--fg4) }
+.name { flex: none; max-width: 60% }
+.says { color: var(--fg3) }
+
+.picker.picker { max-width: none; max-height: none; padding: 0; overflow: hidden }
+.none { width: 420px; height: 240px }
+.panel { width: min(640px, 100vw - 32px); height: min(500px, 100vh - 80px); display: flex; flex-direction: column }
+.search { flex: none; display: flex; align-items: center; height: 40px; padding: 0 14px; border-bottom: 1px solid var(--line) }
+.columns { flex: 1; min-height: 0; display: grid; grid-template-columns: 208px 1fr }
+.agents { overflow-y: auto; padding: 6px; background: var(--side) }
+.found { flex: 1; min-height: 0; overflow-y: auto; padding: 6px }
+.details { display: flex; flex-direction: column; overflow-y: auto; padding: 4px 8px 12px }
+
+.row { display: flex; align-items: center; gap: 10px; width: 100%; height: 32px; padding: 0 8px; border-radius: 6px; text-align: start }
+.row > :global(.cut) { flex: 0 1 auto }
+.row > svg:last-child:not(:first-child) { margin-inline-start: auto; color: var(--fg2) }
+.row .says { margin-inline-start: auto; font-size: var(--small); white-space: nowrap }
+.row:hover, .row:focus-visible { background: var(--hover); box-shadow: none }
+.row[aria-checked='true'] { background: var(--sel); font-weight: 500 }
+.more { margin-top: 4px; color: var(--fg2) }
+.missing { color: var(--fg3) }
+.missing > :first-child { opacity: 0.5 }
+.warn { flex: none; width: 6px; height: 6px; margin-inline-start: auto; border-radius: 3px; background: var(--err) }
+
+.head { flex: none; display: flex; align-items: center; justify-content: space-between; height: 32px; padding: 0 4px 0 8px }
+.head h4 { font-size: var(--small); font-weight: 600; color: var(--fg3) }
+.models { flex: 0 1 calc(var(--rows) * 32px); min-height: min(calc(var(--rows) * 32px), 128px) }
+.choice { align-self: flex-start; margin: 0 8px; max-width: calc(100% - 16px) }
+.hint { padding: 6px 8px 2px; font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.notice { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 4px 0; padding: 6px 6px 6px 10px; border-radius: 8px; background: var(--sunk); font-size: var(--small); color: var(--fg2) }
+:global([data-motion='on']) .turning svg { animation: turn 1s linear infinite }
+@keyframes turn { to { transform: rotate(1turn) } }

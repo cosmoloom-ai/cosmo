@@ -1,0 +1,99 @@
+.panel { container-type: inline-size; position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0 }
+.head { flex: none; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 6px 0 16px }
+.head b { flex: none; font-weight: 600 }
+.counts { flex: none; display: flex; gap: 6px; font: 500 var(--small) var(--mono); font-variant-numeric: tabular-nums }
+.counts :first-child { color: var(--add) }
+.counts :last-child { color: var(--del) }
+.against { display: flex; align-items: center; gap: 4px; min-width: 0; height: 22px; padding: 0 4px 0 8px; border-radius: 11px; background: var(--active); font-size: var(--small) }
+
+.body { flex: 1; display: flex; flex-direction: column; min-height: 0 }
+.files { flex: none; display: flex; flex-direction: column; min-height: 0; max-height: 40%; outline: none }
+.view { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; border-top: 1px solid var(--line) }
+.section { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 16px; font-size: var(--small); font-weight: 500; color: var(--fg3) }
+.section svg { transition: transform var(--quick) }
+.section[data-closed] svg { transform: rotate(-90deg) }
+.fold { display: flex; align-items: center; gap: 4px }
+.all { margin-left: auto; height: 22px; padding: 0 6px; border-radius: 6px; opacity: 0 }
+.section:hover .all, .all:focus-visible { opacity: 1 }
+.all:hover { background: var(--hover); color: var(--fg) }
+
+.under { display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 16px; font-size: var(--small); color: var(--fg3) }
+.file { position: relative; display: flex; align-items: center; gap: 8px; height: 30px; margin: 0 8px; padding: 0 8px; border-radius: 7px }
+.file[data-short] { padding-left: 26px }
+.file:hover { background: var(--hover) }
+.file[aria-selected='true'] { background: var(--sel) }
+.file > svg { flex: none; color: var(--fg3) }
+.file[data-kind='conflict'] > svg { color: var(--wait) }
+.file[data-viewed] { color: var(--fg3) }
+/* The folder gives way first; the name stays readable to the last. */
+.name { flex: 1; min-width: 0; display: flex; white-space: nowrap }
+.folder { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; color: var(--fg3) }
+.base { flex: 0 0.001 auto; overflow: hidden; text-overflow: ellipsis }
+.gone { text-decoration: line-through; text-decoration-color: var(--fg4) }
+.by { display: flex; gap: 2px }
+.noted { display: flex; align-items: center; gap: 3px; font-size: var(--micro); color: var(--fg3) }
+.does { position: absolute; right: 6px; display: none; gap: 1px; padding-left: 16px; background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--fg) 7%, var(--sunk)) 14px) }
+.file:hover .does, .file:focus-within .does { display: flex }
+
+.fileHead { flex: none; display: flex; align-items: center; gap: 4px; height: 34px; padding: 0 8px 0 16px; font-size: var(--small); color: var(--fg3) }
+.fileHead > :first-child { flex: 1; min-width: 0 }
+.place { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto }
+
+.foot { flex: none; display: flex; align-items: center; gap: 8px; min-height: 50px; padding: 10px; border-top: 1px solid var(--line) }
+.message { flex: 1; min-width: 0; display: flex; align-items: flex-end; padding: 5px 1px 5px 10px; border-radius: 8px; background: var(--sheet); box-shadow: 0 0 0 1px var(--line) }
+.message:focus-within { box-shadow: 0 0 0 1px var(--line-strong) }
+.message textarea { flex: 1; min-width: 0 }
+.message > button { flex: none; margin: -4px 0 }
+.main { flex: none; align-self: flex-end }
+.says { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; padding-left: 6px; color: var(--fg2) }
+.pull { display: flex; align-items: center; gap: 6px; min-width: 0; height: 26px; padding: 0 8px; margin-left: -8px; border-radius: 7px }
+.pull:hover { background: var(--hover) }
+.pull > b { flex: none; font-weight: 500; font-variant-numeric: tabular-nums }
+.checks { flex: none; display: flex; align-items: center; gap: 4px; font-size: var(--small); color: var(--fg3) }
+.bar { flex: none; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 10px 0 16px; border-top: 1px solid var(--line); font-size: var(--small); color: var(--fg2) }
+.failed { flex: none; display: flex; flex-direction: column; gap: 8px; margin: 0 10px; padding: 10px 12px; border-radius: 8px; background: var(--err-soft) }
+.failed pre { max-height: 160px; overflow: auto; font: 400 var(--micro) / 16px var(--mono); white-space: pre-wrap; user-select: text; cursor: text }
+.failed > div { display: flex; justify-content: flex-end; gap: 6px }
+
+.note { display: flex; flex-direction: column; gap: 6px; max-width: 640px; padding: 8px 6px 8px 12px; border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow-card) }
+.note[data-done] { opacity: 0.6 }
+.note p { white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text }
+.note footer { display: flex; align-items: center; gap: 2px; font-size: var(--micro); color: var(--fg3) }
+.write { display: flex; flex-direction: column; gap: 6px; max-width: 640px; padding: 8px 6px 6px 12px; border-radius: 10px; background: var(--sheet); box-shadow: 0 0 0 1px var(--line-strong) }
+.write footer { display: flex; align-items: center; gap: 6px; margin-left: -8px }
+
+.conflict { flex: 1; overflow: auto; padding: 4px 0 12px; font: 400 12px / 20px var(--mono) }
+.context { padding: 6px 16px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--fg3) }
+.block { margin: 0 10px; border-radius: 8px; background: var(--sheet); box-shadow: var(--shadow-card); overflow: hidden }
+.sideHead { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 6px 0 12px; font: 400 var(--small) var(--ui); color: var(--fg2) }
+.sideText { padding: 2px 12px 8px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; cursor: text }
+.ours { background: color-mix(in srgb, var(--t-blue) 8%, transparent) }
+.before { border-block: 1px solid var(--line); color: var(--fg3) }
+.theirs { background: color-mix(in srgb, var(--t-violet) 8%, transparent) }
+.both { display: flex; justify-content: flex-end; padding: 6px; font-family: var(--ui) }
+.skipped { padding: 8px 16px 0; font: 400 var(--small) var(--ui); color: var(--fg3) }
+
+/* Most are done before anyone could want to stop them. */
+.late { animation: late 0s 1.5s backwards }
+@keyframes late { from { visibility: hidden } }
+
+.form { display: flex; flex-direction: column; gap: 14px }
+.formRow { display: flex; align-items: center; gap: 10px; white-space: nowrap }
+.formRow > code { flex: 0 1 auto; min-width: 0 }
+.formRow > .base { flex: 0 1 200px; min-width: 100px }
+.lost { max-height: 140px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--sunk); font: 400 var(--small) / 18px var(--mono) }
+
+/* With room beside it, the diff stands next to the list. */
+@container (min-width: 900px) {
+  .body { flex-direction: row }
+  /* Its own height is for when it stands above the diff. */
+  .files { width: 320px; height: auto !important; max-height: none; padding-bottom: 8px }
+  .view { border-top: none; border-left: 1px solid var(--line) }
+}
+
+/* The repositories of a folder, to do something in several at once. */
+.repositories { display: flex; flex-direction: column; max-height: 320px; overflow: auto }
+.repositories > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 36px; padding: 4px 0; border-top: 1px solid var(--line); font-size: var(--small) }
+.repositories > div:first-child { border-top: none }
+.repositories label { color: var(--fg) }
+.repositories p { flex-basis: 100%; min-width: 0; color: var(--err); user-select: text; cursor: text }

@@ -1,0 +1,5 @@
+id = "uml-studio"
+name = "Architecture & Diagrams"
+version = "0.1.0"
+description = "Architecture, UML, ER and cloud diagrams."
+skills = ["cosmo-architecture", "cosmo-uml", "cosmo-erd", "cosmo-cloudarch"]

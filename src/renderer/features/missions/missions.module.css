@@ -1,0 +1,106 @@
+.page { container-type: inline-size; flex: 1; display: flex; flex-direction: column; min-height: 0 }
+.state { flex: none; height: 22px; padding: 0 8px; border-radius: 11px; background: var(--active); color: var(--fg2); font-size: var(--small); line-height: 22px; font-weight: 500; font-variant-numeric: tabular-nums }
+.state[data-turn] { background: var(--wait-soft); color: var(--wait-text) }
+.branch { flex: 0 100 auto; display: flex; align-items: center; gap: 5px; overflow: hidden; white-space: nowrap; font: 400 12px var(--mono); color: var(--fg3) }
+.spent { flex: none; font-size: var(--small); color: var(--fg3); font-variant-numeric: tabular-nums }
+.toggle { height: 30px; padding: 0 12px; border-radius: 8px; font-weight: 500 }
+.toggle:hover { background: var(--hover) }
+.toggle[aria-pressed='true'] { background: var(--active) }
+
+.split { flex: 1; display: flex; min-height: 0 }
+.split > [role='separator'] { background: none }
+.scroll { container-type: inline-size; flex: 1; min-height: 0; overflow-y: auto }
+.panel { flex: none; display: flex; flex-direction: column; width: var(--panel); margin: 0 8px 8px 0; border-radius: 10px; background: var(--sunk); overflow: hidden; animation: global(slide) var(--slow) var(--ease) }
+.column { display: flex; flex-direction: column; gap: 16px; width: 100%; max-width: 768px; margin: 0 auto; padding: 20px 24px 64px }
+
+.goal > p { white-space: pre-wrap; font-size: var(--read); line-height: 22px; color: var(--fg2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden }
+.goal > p[data-all] { display: block }
+.goal > button { margin-top: 4px; font-size: var(--small); color: var(--fg3) }
+.goal > button:hover { color: var(--fg) }
+
+.planning { display: flex; align-items: center; gap: 16px; padding: 16px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow-card) }
+.planning > div { flex: 1 }
+.planning p { margin-top: 4px; font-size: var(--small); color: var(--fg3) }
+
+/* What waits for the user. */
+.cards { display: flex; flex-direction: column; gap: 12px }
+.card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow-card) }
+.card > header { display: flex; align-items: center; gap: 8px }
+.card > header b { font-weight: 600; overflow-wrap: anywhere }
+.card > p { color: var(--fg2) }
+.card footer { display: flex; align-items: center; gap: 6px }
+.other { max-width: 300px }
+.why { max-height: 220px; padding: 10px 12px; border-radius: 8px; background: var(--sunk); font-size: var(--small); line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; user-select: text; cursor: text }
+.results { display: grid; gap: 16px }
+.result { display: flex; flex-direction: column; gap: 10px }
+.report { max-height: 260px; overflow-y: auto; user-select: text; cursor: text }
+.by { display: flex; align-items: center; gap: 7px; font-size: var(--small); color: var(--fg2) }
+.by > :first-child { filter: grayscale(1); opacity: 0.8 }
+.by small { margin-left: auto; font-size: var(--micro); color: var(--fg3); font-variant-numeric: tabular-nums }
+.passed { display: flex; align-items: center; gap: 4px; color: var(--done) }
+@container (min-width: 700px) {
+  .results[data-many] { grid-template-columns: repeat(2, 1fr) }
+  .results[data-many] .result { padding: 12px; border-radius: 10px; background: var(--sunk) }
+  .results[data-many] .result > footer { flex-wrap: wrap; margin-top: auto }
+}
+
+/* How the plan is carried out. */
+.options { display: flex; flex-wrap: wrap; gap: 12px }
+.option { display: flex; flex-direction: column; gap: 5px; max-width: 100% }
+.option > span { font-size: var(--small); color: var(--fg3) }
+.adjust { min-height: 30px }
+.add { align-self: flex-start; margin: -8px 0 0 -4px }
+
+/* The steps. */
+.stage { display: flex; flex-direction: column; gap: 1px; margin: 0 -12px }
+.stage > h2 { display: flex; gap: 4px; padding: 0 12px 6px; font-size: var(--small); font-weight: 500; color: var(--fg3) }
+.stage > h2 span { font-weight: 400 }
+.stage > h2 span::before { content: '· ' }
+.step { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 7px 12px; border-radius: 10px }
+.step:hover { background: var(--hover) }
+.step[aria-expanded='true'] { background: var(--active) }
+.step[data-state='dropped'] b { color: var(--fg3); text-decoration: line-through }
+.step small { flex: none; font-size: var(--micro); color: var(--fg3); font-variant-numeric: tabular-nums }
+.step > .open { color: var(--fg4) }
+.step > .blocked { color: var(--err) }
+.step > .more { color: var(--fg4) }
+.what { flex: 1; display: flex; flex-direction: column }
+.what b { font-weight: 500 }
+.now { display: flex; align-items: center; gap: 6px; font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.now > :not(:global(.cut), em) { flex: none; filter: grayscale(1); opacity: 0.75 }
+.now[data-asks] { color: var(--wait-text) }
+.now em { flex: none; font-style: normal }
+.now > em::before { content: '· ' }
+
+/* One step beside the list. */
+.detail { flex: 1; display: flex; flex-direction: column; min-height: 0 }
+.detail > header { flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 8px 0 16px }
+.detail > header b { font-weight: 600 }
+.about { flex: 1; display: flex; flex-direction: column; gap: 18px; min-height: 0; padding: 6px 16px 24px; overflow-y: auto }
+.code { font-family: var(--mono); font-size: var(--small) }
+.needs { display: flex; flex-direction: column; align-items: flex-start; gap: 7px }
+.needs > span { font-size: var(--small); color: var(--fg2) }
+.seats { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--fg2) }
+.seats > span { display: flex; align-items: center; gap: 2px; max-width: 100% }
+.part > h3 { margin-bottom: 4px; font-size: var(--small); font-weight: 500; color: var(--fg3) }
+.part pre { font-size: var(--small); line-height: 19px; white-space: pre-wrap; overflow-wrap: anywhere }
+.attempt { display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 12px; background: var(--card); box-shadow: var(--shadow-card) }
+.attempt > header { display: flex; align-items: center; gap: 7px }
+.attempt > header > :first-child { flex: none; filter: grayscale(1); opacity: 0.8 }
+.attempt b { font-weight: 600 }
+.attempt small { font-size: var(--micro); color: var(--fg3); font-variant-numeric: tabular-nums; white-space: nowrap }
+.attempt[data-phase='lost'] > div, .attempt[data-phase='failed'] > div { opacity: 0.7 }
+.attempt > footer { display: flex; gap: 6px }
+.checks { font-size: var(--small) }
+.checks > summary { display: flex; align-items: center; gap: 6px; color: var(--done) }
+.checks[open] > summary { margin-bottom: 6px }
+.checks > div { padding: 3px 0 3px 19px; color: var(--fg2) }
+.checks > div[data-ok='false'] code { color: var(--err) }
+.checks pre { max-height: 200px; margin-top: 4px; padding: 8px 10px; border-radius: 8px; background: var(--sunk); line-height: 17px; white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto }
+.checks:has([data-ok='false']) > summary { color: var(--err) }
+
+@container (max-width: 860px) {
+  .split:has(> .panel:not([data-leaving])) > .scroll, .split:has(> .panel:not([data-leaving])) > :not(.scroll, .panel) { display: none }
+  .panel { width: auto; flex: 1; margin-left: 8px }
+  .branch { display: none }
+}

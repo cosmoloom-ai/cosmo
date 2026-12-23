@@ -1,0 +1,13 @@
+.head { display: contents }
+.title { flex: 0 1 auto; max-width: 420px; height: 30px; margin-left: -4px; padding: 0 8px; border-radius: 8px; font-size: var(--title); font-weight: 600; cursor: text }
+.title:hover { background: var(--hover) }
+.titleField { flex: 0 1 320px }
+.titleField input { font-size: var(--title); font-weight: 600 }
+.kind { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; color: var(--fg3); font-size: var(--small); white-space: nowrap; overflow: hidden }
+.kind svg { flex: none }
+.problems { flex: none; display: flex; align-items: center; gap: 5px; height: 26px; padding: 0 9px; border-radius: 8px; font-size: var(--small); color: var(--wait-text); background: var(--wait-soft) }
+.problems:hover { filter: brightness(1.05) }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%) }
+.wait { flex: 1; display: flex; align-items: center; justify-content: center; color: var(--fg3); animation: global(appear) var(--slow) 300ms both }
+
+@container (max-width: 760px) { .kind { display: none } }

@@ -1,0 +1,6 @@
+.pick { width: 340px; max-width: 100% }
+.wide { width: 300px; max-width: 100% }
+.all { height: 40px; padding: 0 12px; border-radius: 12px; color: var(--fg2); text-align: start }
+.all:hover { background: var(--hover); color: var(--fg) }
+.port { width: 96px }
+.bad { color: var(--err) }

@@ -1,0 +1,63 @@
+# Tests Cosmo on every system and packs it there, so that nobody needs a computer of each kind.
+# The packages of a run are at the bottom of its page. They are not signed, and nothing is published.
+name: ci
+
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+# A newer push to a pull request ends its older run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults: { run: { shell: bash } }
+
+jobs:
+  cosmo:
+    name: ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: macos-arm64, runner: macos-15 }
+          - { system: windows-x64, runner: windows-2022 }
+          # The oldest Ubuntu still served: what is compiled there runs on newer ones too.
+          - { system: linux-x64, runner: ubuntu-22.04 }
+          - { system: linux-arm64, runner: ubuntu-22.04-arm }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 24, cache: npm }
+      # On Linux this compiles the terminal library; the runner has the tools for it.
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Tests of the code
+        run: npx vitest run --project code
+      # Without the ones that measure speed: a shared runner says nothing about that.
+      - name: Tests in the app
+        run: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }} npx vitest run --project app --exclude '**/*_speed.test.ts'
+        env: { COSMO_SHOTS: '${{ github.workspace }}/shots' }
+      - name: Pictures of what went wrong
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: 'shots-${{ matrix.system }}', path: shots, if-no-files-found: ignore }
+      - name: Pack
+        run: npm run dist
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cosmo-${{ matrix.system }}
+          path: |
+            dist/*.dmg
+            dist/*.exe
+            dist/*.AppImage
+            dist/*.deb
+            dist/*.tar.gz
+          if-no-files-found: error

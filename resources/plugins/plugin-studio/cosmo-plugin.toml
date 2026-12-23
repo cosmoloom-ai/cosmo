@@ -1,0 +1,5 @@
+id = "plugin-studio"
+name = "Skill & Plugin Maker"
+version = "0.1.0"
+description = "Making your own skills and plugins for Cosmo."
+skills = ["cosmo-plugin-maker"]

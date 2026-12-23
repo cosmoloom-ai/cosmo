@@ -1,0 +1,6 @@
+.screen { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 14px; padding: 5px; border-radius: 8px; background: var(--sunk); box-shadow: var(--ring) }
+.screen button { width: 30px; height: 14px; border-radius: 4px; background: var(--line-strong) }
+.screen button:hover:enabled { background: var(--fg4) }
+.screen button[aria-checked='true'] { background: var(--fg) }
+.agents { display: flex; flex-direction: column }
+.agents li { display: flex; align-items: center; gap: 10px; min-height: 32px }

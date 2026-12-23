@@ -1,0 +1,18 @@
+# Kilo CLI (an OpenCode fork: same dialogs).
+agent = "kilo"
+names = ["kilo-code", "kilo code"]
+revision = "2026.12.11"
+
+[[rule]]
+id = "permission"
+state = "blocked"
+rank = 90
+shows = true
+when = 'has "△ permission required" or (has "esc dismiss" and (has "enter confirm" or has "enter submit" or has "↑↓ select"))'
+
+[[rule]]
+id = "interrupt-hint"
+state = "working"
+rank = 50
+shows = true
+when = 'has "esc interrupt" or has "esc to interrupt"'

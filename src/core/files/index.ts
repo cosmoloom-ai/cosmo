@@ -1,0 +1,12 @@
+/** The files of a workspace for the explorer, Quick Open and the editor. */
+export { compare } from './compare'
+export { type Deleted, deleteToTrash } from './deleted'
+export { type Saved, TextDocument } from './document'
+export { type FolderEntry, listFolder } from './folder'
+export { type Entry, list, LIST_LIMIT, listIgnored, type ListOptions } from './list'
+export { merge, type Merged } from './merge'
+export { createDir, createFile, deletePermanently, duplicate, import_, moveInto, rename, resolve, saveFile } from './ops'
+export { parseTarget, QUICK_OPEN_LIMIT, rank, rankWithHistory, type Target } from './quick_open'
+export { contentIn, entryIn, Outside } from './scope'
+export { defaultEol, detectEol, type Eol, type EolPref, naturalCmp, textForSave } from './text'
+export { trash } from './trash'

@@ -1,0 +1,15 @@
+{
+  "order": 3,
+  "size": "M",
+  "kind": "a change through several modules, with types and documentation",
+  "title": "Keep what onError of the validation utilities returns",
+  "project": "h3",
+  "repo": "https://github.com/h3js/h3",
+  "licence": "MIT",
+  "start": "3d0a43c09327ae8bd3f289b8e23d642c411efefc",
+  "solution": "6ba6005f3abd1e9202d11c8e0730e014fe82fb63",
+  "date": "2026-12-19",
+  "install": ["pnpm install --frozen-lockfile --ignore-scripts"],
+  "tests": ["test"],
+  "test": ["pnpm vitest --run --reporter=junit --outputFile={report}"]
+}

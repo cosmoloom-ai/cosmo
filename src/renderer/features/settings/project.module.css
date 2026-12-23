@@ -1,0 +1,15 @@
+.colors { display: flex; gap: 4px }
+.colors button { display: flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 6px; color: #fff }
+.colors button:first-child { background: var(--active); color: var(--fg) }
+
+.pairs { padding: 4px 12px }
+.pairs > div { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 28px; align-items: center; gap: 8px; min-height: 38px }
+.pairs code { overflow-wrap: anywhere }
+.pairs > p { padding: 2px 0 6px; font-size: var(--small); color: var(--err) }
+
+.form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; padding: 12px }
+.form > div { grid-column: 1 / -1; justify-self: start }
+.form > div:last-child { justify-self: end; display: flex; gap: 8px }
+.form label { display: flex; flex-direction: column; gap: 4px; font-size: var(--small); color: var(--fg2) }
+
+.note { margin-top: 4px; font-size: var(--small); color: var(--fg3); overflow-wrap: anywhere }

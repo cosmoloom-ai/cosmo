@@ -1,0 +1,96 @@
+.dialog { border-radius: 16px }
+.body { display: flex; flex-direction: column; min-height: 380px; padding: 0 }
+.whole { display: contents }
+.find { width: 200px }
+.sum { font-size: var(--small); color: var(--fg3) }
+
+.make { flex: none; padding: 16px 20px 12px; border-bottom: 1px solid var(--line) }
+.makeRow { display: flex; align-items: center; gap: 8px }
+.name { flex: 1 }
+.makeHint { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 24px; margin-top: 6px; font-size: var(--small); color: var(--fg3) }
+.makeHint > button { height: 24px; padding: 0 8px; border-radius: 7px; background: var(--active); color: var(--fg2) }
+.makeHint > button:hover { background: var(--line-strong) }
+.makeHint:has(> button) { justify-content: flex-start; gap: 6px }
+.makeHint > :last-child:not(:first-child):not(button) { margin-left: auto }
+.behind { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-top: 8px; padding: 8px 8px 8px 12px; border-radius: 10px; background: var(--sunk); font-size: var(--small); color: var(--fg2) }
+
+.repo { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 10px 20px; border-bottom: 1px solid var(--line); color: var(--fg2); font-size: var(--small) }
+.list { position: relative; flex: 1; padding: 8px 12px 12px; overflow-y: auto }
+.none { padding: 28px 20px; text-align: center; color: var(--fg3) }
+.tree { position: relative; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 6px 6px 6px calc(12px + var(--depth) * 22px); border-radius: 10px }
+.rows[data-nested] .tree { padding-left: calc(24px + var(--depth) * 22px) }
+.tree:hover, .tree:focus-within { background: var(--hover) }
+.go { position: absolute; inset: 0; border-radius: inherit }
+.tree > :not(.go) { position: relative }
+.tree > .about, .tree > .size, .tree > .used { pointer-events: none }
+.tree[data-gone] { opacity: 0.6 }
+.tree[data-picked] { background: var(--active) }
+/* The sign of a row makes room for a box to choose it with. */
+.lead { flex: none; display: flex; align-items: center; justify-content: center; width: 16px; color: var(--fg3) }
+.tree > .lead { pointer-events: none }
+.tree > .lead > :first-child { display: flex }
+.pick { display: none; pointer-events: auto }
+.tree:hover .pick, .tree:focus-within .pick, .rows[data-picking] .pick { display: flex; margin: -8px; padding: 8px }
+.tree:hover .lead > :first-child:not(:last-child), .tree:focus-within .lead > :first-child:not(:last-child), .rows[data-picking] .lead > :first-child:not(:last-child) { display: none }
+.tree > .fold { position: absolute; left: calc(4px + var(--depth) * 22px); display: flex; align-items: center; justify-content: center; width: 18px; height: 28px; border-radius: 5px; color: var(--fg3) }
+.fold:hover { background: var(--active); color: var(--fg) }
+.about { flex: 1; display: flex; flex-direction: column; gap: 1px }
+.head { display: flex; align-items: center; gap: 8px; line-height: 20px }
+.head b { flex: 0 1 auto; font-weight: 500 }
+.head > svg { flex: none; color: var(--fg4) }
+.head > small { flex: none; color: var(--fg3); font-size: var(--small) }
+.branch { flex: 0 10 auto; font: 400 11.5px var(--mono); color: var(--fg3) }
+.now { display: flex; align-items: center; gap: 8px; font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.saying { flex: 0 1 auto; color: var(--fg2) }
+.facts { flex: 0 0 auto }
+.saying + .facts:not(:empty) { margin-left: -4px }
+.saying + .facts:not(:empty)::before { content: '· '; color: var(--fg4) }
+.clash { flex: 0 2 auto; color: var(--err) }
+.port { flex: none; display: flex; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 6px; background: var(--active); font: 400 11.5px var(--mono); color: var(--fg2) }
+.port:hover { background: var(--line-strong); color: var(--fg) }
+.size, .used { flex: none; text-align: right; font-size: var(--small); font-variant-numeric: tabular-nums; color: var(--fg3); white-space: nowrap }
+.size { width: 58px }
+.used { width: 56px }
+
+.job { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 6px; padding: 12px 6px 12px 12px; border-radius: 10px }
+.job > .lead { height: 20px }
+.job[data-failed] { background: var(--sunk) }
+.job[data-failed] > .lead { color: var(--err) }
+.job b { font-weight: 500 }
+.line { display: flex; min-width: 0; font: 400 11.5px / 17px var(--mono); color: var(--fg3) }
+.job pre { max-height: 140px; margin-top: 6px; overflow: auto; font: 400 11.5px / 17px var(--mono); color: var(--fg2); white-space: pre-wrap; overflow-wrap: anywhere }
+
+.loss { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere }
+.loss p { color: var(--fg2) }
+
+.cleanup, .sparse { display: flex; flex-direction: column; gap: 24px; padding: 20px }
+/* Until the branch is known its place is kept. */
+.from:not([data-known]) { visibility: hidden }
+.waiting { padding: 14px 16px }
+.preview { display: flex; align-items: center; gap: 10px; min-height: 36px; padding: 0 16px }
+.preview > svg { flex: none; color: var(--fg4) }
+.preview[data-goes] > svg { color: var(--err) }
+.preview > :nth-child(2) { flex: 1 }
+.preview > :nth-child(3) { flex: none; font-size: var(--small); color: var(--fg3) }
+.preview[data-goes] > :nth-child(3) { color: var(--fg2) }
+.preview small { flex: none; width: 60px; text-align: right; color: var(--fg3); font-variant-numeric: tabular-nums }
+.previewBox { max-height: 240px; margin: 0 -16px; overflow-y: auto }
+.told { display: flex; flex-direction: column; gap: 2px; font-size: var(--small); color: var(--fg3); overflow-wrap: anywhere }
+.told b { font-weight: 500; color: var(--fg2) }
+
+.sparse { gap: 16px }
+.sparse > p { color: var(--fg2) }
+.presets { display: flex; flex-wrap: wrap; gap: 6px }
+.presets > span { display: flex; align-items: center; height: 28px; padding: 0 3px 0 0; border-radius: 8px; background: var(--active) }
+.presets > span > button:first-child { height: 28px; padding: 0 4px 0 10px; border-radius: 8px; font-size: var(--small) }
+.sparseFoot { display: flex; align-items: center; gap: 8px }
+.presetName { width: 180px }
+
+.card { flex: none; display: flex; align-items: center; gap: 4px; padding: 0 7px; border-radius: 5px; background: var(--active); font-size: var(--micro); line-height: 17px; color: var(--fg2) }
+.links { display: flex; flex-direction: column; gap: 12px }
+.links > div { display: flex; align-items: center; gap: 4px }
+.links > div > button:first-child { flex: 1; display: flex; align-items: center; gap: 8px; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px; text-align: left }
+.links > div > button:first-child:hover { background: var(--hover) }
+.links svg { flex: none; color: var(--fg3) }
+.links b { flex: none; font-weight: 500 }
+.links p { color: var(--fg3) }

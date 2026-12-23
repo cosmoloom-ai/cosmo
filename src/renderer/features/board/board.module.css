@@ -1,0 +1,68 @@
+.main { position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0 }
+.filters { flex: none; display: flex; align-items: center; gap: 12px; height: 36px; padding: 0 20px 4px 18px; color: var(--fg3); font-size: var(--small) }
+.filters > :first-child { flex: 0 1 260px }
+.failed { overflow: hidden; color: var(--err); text-overflow: ellipsis; white-space: nowrap }
+
+/* The lanes stand side by side as long as they fit. */
+.board { flex: 1; display: grid; grid-auto-columns: minmax(200px, 1fr); grid-auto-flow: column; gap: 8px; min-height: 0; padding: 0 12px 12px; overflow-x: auto }
+.lane { display: flex; flex-direction: column; min-height: 0; border-radius: 12px; background: var(--sunk) }
+/* Where a dragged card would go. */
+.lane[data-over] { background: var(--hover); box-shadow: inset 0 0 0 1px var(--line-strong) }
+.lane > header { flex: none; display: flex; align-items: center; gap: 8px; height: 38px; padding: 0 8px 0 14px }
+.lane h2 { font-weight: 500 }
+.lane > header > span { flex: 1; color: var(--fg3); font-size: var(--small); font-variant-numeric: tabular-nums }
+.lane > header button { opacity: 0 }
+.lane:hover > header button, .lane > header button:focus-visible, .lane > header button[aria-expanded='true'] { opacity: 1 }
+.cards { flex: 1; min-height: 0; padding: 2px 8px 24px; overflow-y: auto }
+
+.card { position: relative; cursor: pointer; display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; padding: 10px 12px; border-radius: 10px; background: var(--card); box-shadow: var(--shadow-card); content-visibility: auto; contain-intrinsic-size: auto 84px }
+.card:hover { background: color-mix(in srgb, var(--fg) 3%, var(--card)) }
+.card:focus-visible { box-shadow: var(--ring-focus) }
+.card > header { display: flex; align-items: center; gap: 6px }
+.card b { overflow: hidden; font-weight: 500; text-overflow: ellipsis; white-space: nowrap }
+.card > header svg { flex: none; color: var(--fg4) }
+.card small { flex: none; margin-left: auto; color: var(--fg3); font-size: var(--small) }
+.card > header small { max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.card p { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--fg2); font-size: var(--small); line-height: 17px }
+.part { display: flex; align-items: center; gap: 4px; margin-top: -4px; color: var(--fg3); font-size: var(--small) }
+.live { display: flex; align-items: center; gap: 7px; min-height: 20px; color: var(--fg2); font-size: var(--small) }
+.live > :global(.cut) { flex: 1 }
+.live[data-status='waiting'] { color: var(--wait-text) }
+.live > :nth-child(2) { filter: grayscale(1) }
+.answers { flex: none; display: flex; gap: 2px; margin: -2px -4px -2px 0 }
+.card footer { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; color: var(--fg3); font-size: var(--small) }
+.branch { max-width: 100%; overflow: hidden; font: 400 11px var(--mono); text-overflow: ellipsis; white-space: nowrap }
+.facts:empty { display: none }
+.clash { display: flex; color: var(--err) }
+.links { display: flex; gap: 4px; margin-left: auto }
+.link { display: flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 6px; background: var(--active); color: var(--fg2); font: 400 11px var(--mono) }
+.link:hover { background: var(--line-strong); color: var(--fg) }
+.link[data-tone='ok'] { color: var(--done) }
+.link[data-tone='err'] { color: var(--err) }
+.more { height: 28px; padding: 0 10px; border-radius: 8px; color: var(--fg3); font-size: var(--small) }
+.more:hover { background: var(--hover); color: var(--fg) }
+
+.board[data-dragging], .board[data-dragging] * { cursor: grabbing }
+.board [data-dragged] { opacity: 0.35 }
+.board > [data-ghost] { position: fixed; z-index: 20; margin: 0; pointer-events: none; box-shadow: var(--shadow-pop) }
+
+.empty { flex: 1; display: flex; align-items: center; justify-content: center; padding-bottom: 64px }
+.start { display: flex; gap: 8px }
+.nothing { position: absolute; inset: 120px 0 auto; pointer-events: none }
+.nothing button { pointer-events: auto }
+
+.statuses { display: flex; flex-direction: column; gap: 6px }
+.statuses > p { margin-bottom: 6px }
+.statuses > [role='group'] { display: flex; align-items: center; gap: 4px }
+.statuses > [role='group'] > :nth-child(2) { flex: 1; margin-right: 4px }
+.statuses small { flex: none; width: 28px; color: var(--fg3); font-size: var(--small); font-variant-numeric: tabular-nums; text-align: right }
+.add { display: flex; gap: 8px; margin-top: 6px; padding-left: 36px }
+.add > :first-child { flex: 1 }
+.look { flex: none; display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px }
+.look:hover { background: var(--hover) }
+.looks { width: 288px }
+.looks > [role='radiogroup'] { display: grid; grid-template-columns: repeat(8, 1fr); justify-items: center; gap: 2px; padding: 0 6px 8px }
+.looks [role='radio'] { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; border-radius: 8px }
+.looks [role='radio']:hover { background: var(--hover) }
+.looks [aria-checked='true'] { background: var(--active); box-shadow: inset 0 0 0 1px var(--line-strong) }
+.looks i { width: 16px; height: 16px; border-radius: 50% }

@@ -1,0 +1,19 @@
+{
+  "order": 1,
+  "size": "S",
+  "kind": "fix a bug from its description",
+  "title": "Options named like Object.prototype members in implies and conflicts",
+  "project": "yargs",
+  "repo": "https://github.com/yargs/yargs",
+  "licence": "MIT",
+  "start": "aa68075f00fc97711b2086151298c911f4bdd203",
+  "solution": "1341519c0a3755072325e1b70f8fbaedd54c4d5b",
+  "date": "2026-12-12",
+  "install": ["npm ci --ignore-scripts"],
+  "tests": ["test"],
+  "restore": ["tsconfig.test.json"],
+  "test": [
+    "npx rimraf build && npx tsc -p tsconfig.test.json",
+    "npx mocha --no-config --no-package --enable-source-maps ./test/*.mjs --require ./test/before.mjs --timeout=24000 --check-leaks --reporter xunit --reporter-options output={report}"
+  ]
+}

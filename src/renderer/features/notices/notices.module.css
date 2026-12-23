@@ -1,0 +1,27 @@
+.bell { display: flex; align-items: center; gap: 5px; height: 28px; min-width: 28px; padding: 0 7px; border-radius: 7px; color: var(--fg3) }
+.bell:hover, .bell:has(+ :popover-open) { background: var(--hover); color: var(--fg) }
+.bell b { font-size: var(--small); font-weight: 600; color: var(--fg); font-variant-numeric: tabular-nums }
+
+.panel { position: fixed; inset: auto auto 56px 8px; width: 400px; max-width: calc(100% - 16px); max-height: min(640px, calc(100% - 112px)); margin: 0; padding: 0; border: 0; border-radius: 12px; background: var(--raised); color: var(--fg); box-shadow: var(--shadow-pop); outline: none; overflow: hidden }
+.panel:popover-open { display: flex; flex-direction: column; animation: global(rise) var(--normal) var(--ease) }
+.panel > header { flex: none; display: flex; align-items: center; gap: 2px; height: 48px; padding: 0 10px 0 16px }
+.panel > header h2 { flex: 1; font-size: var(--title); font-weight: 600 }
+.panel > ul { flex: 1; min-height: 0; margin: 0; padding: 0 6px 6px; list-style: none; overflow-y: auto }
+
+.row { position: relative; display: flex; gap: 10px; padding: 10px; border-radius: 9px; cursor: pointer; content-visibility: auto; contain-intrinsic-height: auto 56px }
+.row:hover { background: var(--hover) }
+.row:focus-visible { outline: 2px solid var(--ring-focus); outline-offset: -2px }
+.row > div { flex: 1; display: flex; flex-direction: column; gap: 2px; min-width: 0 }
+.row > .lead { flex: none; display: flex; width: 18px; padding-top: 1px; color: var(--fg3) }
+.row[data-kind='failed'] > .lead > svg { color: var(--err) }
+.row[data-kind='needs_you'] > .lead > svg { color: var(--wait) }
+.title { display: flex; align-items: center; gap: 8px }
+.title b { flex: 1; font-weight: 400; color: var(--fg2) }
+.title small { flex: none; font-size: var(--micro); color: var(--fg3); font-variant-numeric: tabular-nums }
+.row[data-unread] .title b { font-weight: 600; color: var(--fg) }
+.row[data-unread] .title small::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 3px; background: var(--fg2); vertical-align: 1px }
+.row[data-unread][data-kind='needs_you'] .title small::after { background: var(--accent) }
+.text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-size: var(--small); line-height: 18px; color: var(--fg3); overflow-wrap: anywhere }
+
+.asked { display: flex; flex-direction: column; gap: 8px; min-width: 0; cursor: default }
+.answers { display: flex; align-items: center; gap: 6px }

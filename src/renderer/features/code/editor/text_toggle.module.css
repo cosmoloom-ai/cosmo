@@ -1,0 +1,4 @@
+.toggle { flex: none; min-width: 22px; height: 20px; padding: 0 4px; border-radius: 5px; text-align: center; font: 500 var(--micro) / 20px var(--mono); color: var(--fg3) }
+.toggle:hover { background: var(--hover); color: var(--fg) }
+.toggle[aria-pressed='true'] { background: var(--active); color: var(--fg) }
+.toggle[data-underlined] { text-decoration: underline; text-underline-offset: 2px }

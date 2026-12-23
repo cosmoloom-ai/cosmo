@@ -1,0 +1,16 @@
+{
+  "order": 1,
+  "size": "S",
+  "kind": "fix a bug from its description",
+  "title": "Option names that are the same after token_normalize_func",
+  "project": "click",
+  "repo": "https://github.com/pallets/click",
+  "licence": "BSD-3-Clause",
+  "start": "6ca1f700e9d8c79517b04f6b004d92f6271c9183",
+  "solution": "7e2545f4d99bf0233020e6e1c04d2f4e2f46b259",
+  "date": "2026-11-18",
+  "install": ["uv venv -q .venv", "VIRTUAL_ENV=.venv uv pip install -q -e . --group tests"],
+  "tests": ["tests"],
+  "restore": ["pyproject.toml"],
+  "test": [".venv/bin/python -m pytest -q -p no:cacheprovider --junitxml={report}"]
+}

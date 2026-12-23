@@ -1,0 +1,21 @@
+.section { font-size: var(--small); line-height: 16px; font-weight: 600; color: var(--fg3) }
+.muted { font-size: var(--body); line-height: 18px; color: var(--fg3) }
+.code { display: inline-flex; align-items: center; flex: none; height: 20px; padding: 0 6px; border-radius: 4px; background: var(--bubble); font: 400 var(--small) var(--mono); color: var(--fg2); white-space: nowrap }
+.kbd { display: inline-flex; align-items: center; flex: none; height: 18px; padding: 0 5px; border-radius: 4px; background: var(--field); box-shadow: inset 0 0 0 1px var(--line-strong); font: 500 var(--small) / 16px var(--ui); color: var(--fg3); white-space: nowrap }
+.tag { display: inline-flex; align-items: center; flex: none; gap: 4px; height: 20px; padding: 0 6px; border-radius: 4px; font-size: var(--small); font-weight: 600; white-space: nowrap; color: var(--fg2); background: var(--sunk) }
+.tag[data-tone='accent'] { color: var(--accent-text); background: var(--accent-soft) }
+.tag[data-tone='ok'] { color: var(--done); background: color-mix(in srgb, var(--done) 12%, transparent) }
+.tag[data-tone='err'] { color: var(--err); background: var(--err-soft) }
+.tag[data-tone='info'] { color: var(--t-blue); background: color-mix(in srgb, var(--t-blue) 12%, transparent) }
+.tag[data-tone='wait'] { color: var(--wait-text); background: var(--wait-soft) }
+.chip { display: inline-flex; align-items: center; flex: none; gap: 6px; height: 24px; max-width: 100%; padding: 0 8px; border-radius: 6px; font-size: var(--body); font-weight: 500; color: var(--fg2); white-space: nowrap }
+.chip:hover:enabled, .chip[aria-expanded='true'] { background: var(--hover) }
+.outline { box-shadow: inset 0 0 0 1px var(--line) }
+.empty { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; height: 100%; padding: 32px; text-align: center }
+.empty svg { color: var(--fg4) }
+.empty strong { font-weight: 500; color: var(--fg2) }
+.note { padding: 10px; border-radius: 8px; font-size: var(--body); line-height: 18px; color: var(--fg2); background: var(--sunk) }
+.note[data-tone='err'] { color: var(--err); background: var(--err-soft) }
+.note[data-tone='wait'] { color: var(--wait-text); background: var(--wait-soft) }
+.note[data-tone='accent'] { color: var(--accent-text); background: var(--accent-soft) }
+.count { display: flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--count-bg); color: var(--count-fg); font-size: var(--micro); line-height: 15px; font-weight: 600 }

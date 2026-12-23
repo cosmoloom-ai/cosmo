@@ -1,0 +1,35 @@
+# What is known to be missing or untried
+
+Take a line out when it is no longer true.
+
+## Never tried
+
+* **Linux and Windows.** The code for both is written and its rules are tested, but the app has never run there. That includes the background core, `.cmd` programs, process trees, file locks, the key stores, PowerShell scripts and computer use.
+* **Real services**: `gh`, GitLab, Azure, Linear, Jira, a real ssh server, 1Password, AWS, the models' own interfaces. Tests use stand-ins that answer like them.
+* **Agents over the ACP other than Antigravity and OpenCode**: Copilot, Cursor, Grok, Kimi, Qwen, Kiro, Goose, Cline, Auggie, Devin, Vibe, Qoder, Autohand, MiniMax and Muse. Their commands are from their documentation or the protocol's registry. One that does not work falls back to its terminal.
+* **Long work of real agents.** Claude Code, Codex, Antigravity and OpenCode were tried on 2026-12-23, connected, with short messages: an answer, a permission, a stop, going on after an end, a change of effort, a small task with its report, and the way to the terminal and back. A real answer *in* its terminal was tried with OpenCode only. Whole missions, usage limits and helpers were tried with stand-ins only.
+* Phones and simulators, a real microphone, the global key for dictation.
+* A signed and notarised package, an update from one release to the next, and the workflow in `.github`.
+
+## Before a release
+
+* A key for signed updates: `node scripts/release-manifest.mjs keygen <file>`.
+* The repository that releases come from, and the one for the plugins.
+* Certificates for macOS and Windows.
+
+## Missing
+
+* Computer use works on Windows only. The iPhone simulator can be looked at, not touched.
+* The MCP servers of the user's list go to Claude Code, Codex, OpenCode, Copilot and Amp only. Every other agent that is connected over the ACP gets Cosmo's own server; one in its terminal gets none.
+* Agents over the ACP are a list in the code (`src/core/providers/catalog.ts`): there is no way yet to add one by its command, nor to take them from the protocol's registry.
+* Automations run while Cosmo runs, and not after it was quit.
+* The browser cannot read frames of other sites, its phone size has neither touch nor the phone's name, and what a site was allowed to do holds until Cosmo is quit.
+* Mermaid: flow and sequence diagrams only.
+* PDF files have no search and no links. Files over 5 MB can be read, not edited. The editor has no small map.
+* About 140 reasons of errors are English only: codes, and what agents read.
+
+## Known and left so
+
+* Two Azure organisations on dev.azure.com share one saved sign-in. `me@host` and `host` count as two machines.
+* The prices of OpenAI's models were not checked against today's; Claude's were, on 2026-12-23.
+* A plugin whose source is of a kind only a newer Cosmo knows is taken for a linked folder.

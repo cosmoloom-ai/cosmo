@@ -1,0 +1,6 @@
+.checks { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 }
+.checks li { display: flex; gap: 8px; overflow-wrap: anywhere }
+.checks svg { margin-top: 3px; color: var(--done) }
+.checks li[data-level='warn'] svg { color: var(--fg3) }
+.checks li[data-level='fail'] svg { color: var(--err) }
+.checks p { font-size: var(--small); line-height: 18px; color: var(--fg3) }

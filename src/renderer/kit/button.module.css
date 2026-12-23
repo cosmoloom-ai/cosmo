@@ -1,0 +1,24 @@
+.button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none;
+  height: 30px; padding: 0 12px; border-radius: 8px; font-size: var(--base); font-weight: 500; white-space: nowrap;
+  transition: background var(--quick), color var(--quick), transform var(--quick) var(--ease);
+}
+:global([data-motion='on']) .button:active:enabled { transform: scale(0.97) }
+.small { height: 26px; padding: 0 10px; gap: 6px; border-radius: 7px; font-size: var(--small) }
+.primary { background: var(--fg); color: var(--sheet) }
+.primary:hover:enabled { background: color-mix(in srgb, var(--fg) 86%, var(--sheet)) }
+/* Answers an agent: the one button in the accent colour. */
+.answer { background: var(--accent); color: var(--accent-fg); font-weight: 600 }
+.answer:hover:enabled { background: var(--accent-hover) }
+.secondary { background: var(--active) }
+.secondary:hover:enabled { background: color-mix(in srgb, var(--fg) 14%, transparent) }
+.ghost { color: var(--fg2) }
+.ghost:hover:enabled { background: var(--hover); color: var(--fg) }
+.danger { color: var(--err) }
+.danger:hover:enabled { background: var(--err-soft) }
+
+.icon { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 8px; color: var(--fg3) }
+.icon:hover:enabled, .icon[aria-pressed='true'], .icon[aria-expanded='true'] { background: var(--hover); color: var(--fg) }
+.icon[aria-pressed='true'] { background: var(--active) }
+/* The key that does the same. */
+.button kbd { font: 500 11px var(--ui); opacity: 0.6 }

@@ -1,0 +1,598 @@
+diff --git a/datasette/app.py b/datasette/app.py
+index 4413f21..003be25 100644
+--- a/datasette/app.py
++++ b/datasette/app.py
+@@ -48,6 +48,7 @@ from .context_debug import build_context_debug, context_as_json
+ from .csrf import CrossOriginProtectionMiddleware
+ from .database import Database, QueryInterrupted, _schema_checks
+ from .events import Event
++from .labels import LabelTemplateError, resolve_label
+ from .plugins import DEFAULT_PLUGINS, get_plugins, pm
+ from .renderer import json_renderer
+ from .resources import DatabaseResource, TableResource
+@@ -166,6 +167,7 @@ from .views.table import (
+     TableFragmentView,
+     TableInsertView,
+     TableSetColumnTypeView,
++    TableSetLabelColumnView,
+     TableUpsertView,
+     table_view,
+ )
+@@ -525,6 +527,9 @@ class Datasette:
+         self.databases = collections.OrderedDict()
+         self.actions = {}  # .invoke_startup() will populate this
+         self._column_types = {}  # .invoke_startup() will populate this
++        # {(database, table): label_column} saved with set_label_column(),
++        # read from the internal database the first time it is needed
++        self._saved_label_columns = None
+         self._setup_db_done = False
+         self._suppress_background_tasks = False
+         try:
+@@ -1540,6 +1545,60 @@ class Datasette:
+             [database, resource, column],
+         )
+ 
++    async def _label_columns(self) -> dict:
++        if self._saved_label_columns is None:
++            rows = await self.get_internal_database().execute(
++                "SELECT database_name, resource_name, label_column FROM label_columns"
++            )
++            self._saved_label_columns = {
++                (database, table): label_column
++                for database, table, label_column in rows.rows
++            }
++        return self._saved_label_columns
++
++    async def get_label_column(self, database: str, table: str) -> str | None:
++        """
++        The label column or label template saved for a table with
++        ``set_label_column()``, or None. See ``Database.table_label()`` for
++        the label a table actually uses.
++        """
++        if not self.internal_db_created:
++            return None
++        return (await self._label_columns()).get((database, table))
++
++    async def set_label_column(
++        self, database: str, table: str, label_column: str | list | None
++    ) -> None:
++        """
++        Save the label for a table: a column name, a label template such as
++        ``"{app_label}: {model}"`` or a list of column names. This takes
++        priority over the ``label_column`` table configuration. Pass None to
++        remove it. Raises ``LabelTemplateError`` if it cannot be used for
++        the table.
++        """
++        if not self.internal_db_created:
++            await self.refresh_schemas(force=True)
++        internal_db = self.get_internal_database()
++        if label_column is None:
++            await internal_db.execute_write(
++                "DELETE FROM label_columns "
++                "WHERE database_name = ? AND resource_name = ?",
++                [database, table],
++            )
++            (await self._label_columns()).pop((database, table), None)
++            return
++        db = self.get_database(database)
++        names = (await db.table_column_details(table)).names
++        if not names:
++            raise LabelTemplateError(f"Table not found: {table}")
++        spec = resolve_label(label_column, names, "saved").spec
++        await internal_db.execute_write(
++            "INSERT OR REPLACE INTO label_columns "
++            "(database_name, resource_name, label_column) VALUES (?, ?, ?)",
++            [database, table, spec],
++        )
++        (await self._label_columns())[(database, table)] = spec
++
+     def capped_time_limit_ms(self, time_limit_ms):
+         """
+         Cap a time limit at the sql_time_limit_ms setting.
+@@ -3228,6 +3287,10 @@ ORDER BY allowed.parent, allowed.child
+             TableSetColumnTypeView.as_view(self),
+             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/set-column-type$",
+         )
++        add_route(
++            TableSetLabelColumnView.as_view(self),
++            r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/set-label-column$",
++        )
+         add_route(
+             TableCountView.as_view(self),
+             r"/(?P<database>[^\/\.]+)/(?P<table>[^\/\.]+)/-/count$",
+diff --git a/datasette/database.py b/datasette/database.py
+index dc35362..dc4afdc 100644
+--- a/datasette/database.py
++++ b/datasette/database.py
+@@ -1154,17 +1154,27 @@ class Database:
+ 
+         return await self._cached_schema_lookup(("fts_table", table), _fts_table, table)
+ 
+-    async def table_label(self, table) -> TableLabel | None:
++    async def table_label(self, table, ignore_saved=False) -> TableLabel | None:
+         """
+         How the rows of ``table`` are labelled, as a ``TableLabel``, or None
+         if they have no label. That is the first of:
+ 
++        - a label saved with the set label column API, see
++          ``Datasette.set_label_column()``
+         - the ``label_column`` table configuration
+         - the label column that ``detected_label_column()`` finds
+ 
+-        A configured label that names a column the table does not have is
+-        ignored, with a warning in the log.
++        A saved or configured label that names a column the table does not
++        have is ignored, with a warning in the log. ``ignore_saved`` skips the
++        saved label, for the label the table uses without one.
+         """
++        saved = (
++            None if ignore_saved else await self.ds.get_label_column(self.name, table)
++        )
++        if saved is not None:
++            label = await self._label_from_spec(table, saved, "saved")
++            if label:
++                return label
+         configured = (await self.ds.table_config(self.name, table)).get("label_column")
+         if configured:
+             label = await self._label_from_spec(table, configured, "configured")
+diff --git a/datasette/default_actions.py b/datasette/default_actions.py
+index ee165ae..4725b03 100644
+--- a/datasette/default_actions.py
++++ b/datasette/default_actions.py
+@@ -111,6 +111,12 @@ def register_actions():
+             description="Set column type",
+             resource_class=TableResource,
+         ),
++        Action(
++            name="set-label-column",
++            abbr="slc",
++            description="Set the label column of a table",
++            resource_class=TableResource,
++        ),
+         Action(
+             name="drop-table",
+             abbr="dt",
+diff --git a/datasette/utils/internal_db.py b/datasette/utils/internal_db.py
+index 7339d62..33595c5 100644
+--- a/datasette/utils/internal_db.py
++++ b/datasette/utils/internal_db.py
+@@ -180,6 +180,21 @@ def catalog_tables_hidden(db):
+         db["catalog_tables"].add_column("hidden", int, not_null_default=0)
+ 
+ 
++@internal_migrations(name="0003_label_columns")
++def label_columns(db):
++    # Labels saved with the set label column API, see
++    # Datasette.set_label_column(). label_column is a column name or a
++    # label template such as "{app_label}: {model}"
++    db.executescript(textwrap.dedent("""
++        CREATE TABLE IF NOT EXISTS label_columns (
++            database_name TEXT NOT NULL,
++            resource_name TEXT NOT NULL,
++            label_column TEXT NOT NULL,
++            PRIMARY KEY (database_name, resource_name)
++        );
++    """))
++
++
+ async def init_internal_db(db):
+     def apply_migrations(conn):
+         internal_migrations.apply(SQLiteUtilsDatabase(conn, execute_plugins=False))
+diff --git a/datasette/views/table.py b/datasette/views/table.py
+index 2a99f65..b276ffb 100644
+--- a/datasette/views/table.py
++++ b/datasette/views/table.py
+@@ -21,6 +21,7 @@ from datasette.events import (
+ )
+ from datasette.extras import ExtraScope, extra_names_from_request
+ from datasette.filters import Filters, column_type_has_no_affinity
++from datasette.labels import LabelTemplateError, label_info
+ from datasette.m2m import M2M_PREFIX, through_redirect_query_string
+ from datasette.plugins import pm
+ from datasette.renderer import apply_column_type_transforms, row_as_dict
+@@ -1665,6 +1666,71 @@ class TableSetColumnTypeView(BaseView):
+         )
+ 
+ 
++class TableSetLabelColumnView(BaseView):
++    name = "table-set-label-column"
++
++    def __init__(self, datasette):
++        self.ds = datasette
++
++    async def post(self, request):
++        try:
++            resolved = await self.ds.resolve_table(request)
++        except NotFound as e:
++            return Response.error([e.args[0]], 404)
++
++        database_name = resolved.db.name
++        table_name = resolved.table
++
++        if not await self.ds.allowed(
++            action="set-label-column",
++            resource=TableResource(database=database_name, table=table_name),
++            actor=request.actor,
++        ):
++            return Response.error(["Permission denied"], 403)
++
++        if resolved.is_view:
++            return Response.error(["A label column can only be set for a table"], 400)
++
++        try:
++            data = await request.json()
++        except json.JSONDecodeError as e:
++            return Response.error([f"Invalid JSON: {e}"], 400)
++        except PayloadTooLarge as e:
++            return Response.error([str(e)], 413)
++
++        if not isinstance(data, dict):
++            return Response.error(["JSON must be a dictionary"], 400)
++
++        invalid_keys = set(data.keys()) - {"label_column"}
++        if invalid_keys:
++            return Response.error(
++                ['Invalid parameter: "{}"'.format('", "'.join(sorted(invalid_keys)))],
++                400,
++            )
++        if "label_column" not in data:
++            return Response.error(['"label_column" is required'], 400)
++
++        try:
++            await self.ds.set_label_column(
++                database_name, table_name, data["label_column"]
++            )
++        except LabelTemplateError as e:
++            return Response.error([str(e)], 400)
++
++        return Response.json(
++            {
++                "ok": True,
++                "database": database_name,
++                "table": table_name,
++                "label_column": await self.ds.get_label_column(
++                    database_name, table_name
++                ),
++                "label": label_info(await resolved.db.table_label(table_name)),
++            },
++            status=200,
++        )
++
++
+ class TableDropView(BaseView):
+     name = "table-drop"
+ 
+diff --git a/datasette/views/table_extras.py b/datasette/views/table_extras.py
+index 3d6c6e5..476f91b 100644
+--- a/datasette/views/table_extras.py
++++ b/datasette/views/table_extras.py
+@@ -6,6 +6,7 @@ from datasette.column_types import SQLiteType
+ from datasette.database import QueryInterrupted
+ from datasette.extras import Extra, ExtraExample, ExtraRegistry, ExtraScope, Provider
+ from datasette.facets import M2MFacet, start_suggest_deadline
++from datasette.labels import label_info
+ from datasette.m2m import (
+     M2M_PREFIX,
+     M2M_ROW_DEFAULT_SIZE,
+@@ -927,6 +928,75 @@ class SetColumnTypeUiExtra(Extra):
+         }
+ 
+ 
++class SetLabelColumnUiExtra(Extra):
++    description = "Information needed to build an interface for setting the table's :ref:`label column <table_configuration_label_column>`, or ``None`` if unavailable."
++    docs_note = (
++        "``null`` unless the current actor is allowed to use the :ref:`set "
++        "label column API <TableSetLabelColumnView>` for this table."
++    )
++    example = ExtraExample(
++        value={
++            "path": "/fixtures/facetable/-/set-label-column",
++            "saved": None,
++            "configured": None,
++            "detected": "state",
++            "default": {
++                "label_column": "state",
++                "label_template": None,
++                "columns": ["state"],
++                "source": "detected",
++            },
++            "current": {
++                "label_column": "state",
++                "label_template": None,
++                "columns": ["state"],
++                "source": "detected",
++            },
++            "columns": ["pk", "created", "planet_int", "on_earth", "state"],
++        },
++        note=(
++            "Shape abbreviated to five columns, as seen by an actor with "
++            "``set-label-column`` permission. ``saved`` is the label column "
++            "or template saved with the API, ``configured`` is the "
++            "``label_column`` table configuration, ``detected`` is the label "
++            "column Datasette detects. ``default`` is the label the table "
++            "uses without a saved one, from its configuration if that can be "
++            "used, otherwise the detected label column. ``current`` is the "
++            "label in use."
++        ),
++    )
++    scopes: ClassVar[set[ExtraScope]] = {ExtraScope.TABLE}
++
++    async def resolve(self, context):
++        if context.is_view:
++            return None
++        datasette = context.datasette
++        if not await datasette.allowed(
++            action="set-label-column",
++            resource=TableResource(
++                database=context.database_name, table=context.table_name
++            ),
++            actor=context.request.actor,
++        ):
++            return None
++        db = datasette.get_database(context.database_name)
++        table = context.table_name
++        configured = (await datasette.table_config(db.name, table)).get("label_column")
++        return {
++            "path": f"{datasette.urls.table(db.name, table)}/-/set-label-column",
++            "saved": await datasette.get_label_column(db.name, table),
++            "configured": configured or None,
++            "detected": await db.detected_label_column(table),
++            "default": label_info(await db.table_label(table, ignore_saved=True)),
++            "current": label_info(await db.table_label(table)),
++            "columns": [
++                column.name
++                for column in await db.table_column_details(table)
++                if not column.hidden
++            ],
++        }
++
++
+ class MetadataExtra(Extra):
+     description = "Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration."
+     docs_note = "See :ref:`metadata` for how to attach metadata to tables."
+@@ -1771,6 +1841,7 @@ TABLE_EXTRA_CLASSES = [
+     QueryExtra,
+     ColumnTypesExtra,
+     SetColumnTypeUiExtra,
++    SetLabelColumnUiExtra,
+     MetadataExtra,
+     ExtrasExtra,
+     DatabaseExtra,
+diff --git a/docs/authentication.rst b/docs/authentication.rst
+index 4b78660..3d97873 100644
+--- a/docs/authentication.rst
++++ b/docs/authentication.rst
+@@ -50,7 +50,7 @@ The one exception is the "root" account, which you can sign into while using Dat
+ The ``--root`` flag is designed for local development and testing. When you start Datasette with ``--root``, the root user automatically receives every permission, including:
+ 
+ * All view permissions (``view-instance``, ``view-database``, ``view-table``, etc.)
+-* All write permissions (``insert-row``, ``update-row``, ``delete-row``, ``create-table``, ``create-view``, ``alter-table``, ``set-column-type``, ``drop-table``, ``drop-view``)
++* All write permissions (``insert-row``, ``update-row``, ``delete-row``, ``create-table``, ``create-view``, ``alter-table``, ``set-column-type``, ``set-label-column``, ``drop-table``, ``drop-view``)
+ * Debug permissions (``permissions-debug``, ``debug-menu``)
+ * Any custom permissions defined by plugins
+ 
+@@ -970,7 +970,7 @@ To grant ``create-table`` to the user with ``id`` of ``editor`` for the ``docs``
+         }
+ .. [[[end]]]
+ 
+-Other table-scoped write permissions, including ``set-column-type``, can be configured in the same place.
++Other table-scoped write permissions, including ``set-column-type`` and ``set-label-column``, can be configured in the same place.
+ 
+ And for ``insert-row`` against the ``reports`` table in that ``docs`` database:
+ 
+@@ -1514,6 +1514,18 @@ set-column-type
+ 
+ Actor is allowed to set assigned :ref:`column types <table_configuration_column_types>` for columns in a table.
+ 
++``resource`` - ``datasette.resources.TableResource(database, table)``
++    ``database`` is the name of the database (string)
++
++    ``table`` is the name of the table (string)
++
++.. _actions_set_label_column:
++
++set-label-column
++----------------
++
++Actor is allowed to set the :ref:`label column <table_configuration_label_column>` of a table, using the :ref:`set label column API <TableSetLabelColumnView>`.
++
+ ``resource`` - ``datasette.resources.TableResource(database, table)``
+     ``database`` is the name of the database (string)
+ 
+diff --git a/docs/internals.rst b/docs/internals.rst
+index b59845d..7823e8c 100644
+--- a/docs/internals.rst
++++ b/docs/internals.rst
+@@ -1358,6 +1358,38 @@ Removes the column type assignment for the specified column.
+         "mydb", "mytable", "location"
+     )
+ 
++.. _datasette_get_label_column:
++
++await .get_label_column(database, table)
++~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
++
++``database`` - string
++    The name of the database.
++``table`` - string
++    The name of the table.
++
++Returns the label column or :ref:`label template <table_configuration_label_template>` saved for the table with ``set_label_column()``, or ``None``. Use :ref:`db.table_label(table) <database_table_label>` for the label the table actually uses.
++
++.. _datasette_set_label_column:
++
++await .set_label_column(database, table, label_column)
++~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
++
++``database`` - string
++    The name of the database.
++``table`` - string
++    The name of the table.
++``label_column`` - string, list or None
++    A column name, a :ref:`label template <table_configuration_label_template>` such as ``"{app_label}: {model}"``, a list of column names, or ``None`` to remove the saved label.
++
++Saves the :ref:`label column <table_configuration_label_column>` for a table in the internal database, where it takes priority over the ``label_column`` table configuration. This is what the :ref:`set label column API <TableSetLabelColumnView>` uses. Raises ``datasette.labels.LabelTemplateError``, a subclass of ``ValueError``, if the table does not exist, the template cannot be parsed, or it names a column the table does not have.
++
++.. code-block:: python
++
++    await datasette.set_label_column(
++        "mydb", "django_content_type", "{app_label}: {model}"
++    )
++
+ .. _datasette_add_database:
+ 
+ .add_database(db, name=None, \*, route=None)
+@@ -2659,12 +2691,12 @@ The ``Database`` class also provides properties and methods for introspecting th
+     The name of the FTS table associated with this table, if one exists.
+ 
+ ``await db.label_column_for_table(table)`` - string or None
+-    The label column that is associated with this table - either set using the ``"label_column"`` key in configuration or automatically detected, see :ref:`table_configuration_label_column`. ``None`` if the table has no label column, or if its label is a :ref:`label template <table_configuration_label_template>` that combines several columns - use ``table_label()`` for those.
++    The label column that is associated with this table - either saved using :ref:`datasette_set_label_column`, set using the ``"label_column"`` key in configuration or automatically detected, see :ref:`table_configuration_label_column`. ``None`` if the table has no label column, or if its label is a :ref:`label template <table_configuration_label_template>` that combines several columns - use ``table_label()`` for those.
+ 
+ .. _database_table_label:
+ 
+-``await db.table_label(table)`` - ``TableLabel`` or None
+-    How the rows of this table are labelled, or ``None`` if they have no label. A ``datasette.labels.TableLabel`` has these properties and methods:
++``await db.table_label(table, ignore_saved=False)`` - ``TableLabel`` or None
++    How the rows of this table are labelled, or ``None`` if they have no label. ``ignore_saved=True`` returns the label the table would use without a label saved using :ref:`datasette_set_label_column`. A ``datasette.labels.TableLabel`` has these properties and methods:
+ 
+     ``.column`` - string or None
+         The label column, or ``None`` if the label is a template.
+@@ -2673,7 +2705,7 @@ The ``Database`` class also provides properties and methods for introspecting th
+     ``.columns`` - list of strings
+         The columns the label uses.
+     ``.source`` - string
+-        ``"configured"`` or ``"detected"``.
++        ``"saved"``, ``"configured"`` or ``"detected"``.
+     ``.sql(alias=None)`` - string
+         A SQL expression for the label, which can be used in a ``select`` against the table. ``alias`` is the table alias to qualify its columns with.
+     ``.render(row)`` - string or None
+@@ -2695,7 +2727,7 @@ The ``Database`` class also provides properties and methods for introspecting th
+             )
+ 
+ ``await db.detected_label_column(table)`` - string or None
+-    The label column that Datasette detects for this table, ignoring any configured label column.
++    The label column that Datasette detects for this table, ignoring any saved or configured label column.
+ 
+ ``await db.foreign_keys_for_table(table)`` - list of dictionaries
+     Details of columns in this table which are foreign keys to other tables. A list of dictionaries where each dictionary is shaped like this: ``{"column": string, "other_table": string, "other_column": string}``.
+@@ -3212,6 +3244,12 @@ The internal database schema is as follows:
+     );
+     CREATE INDEX queries_owner_idx
+         ON queries(owner_id);
++    CREATE TABLE label_columns (
++        database_name TEXT NOT NULL,
++        resource_name TEXT NOT NULL,
++        label_column TEXT NOT NULL,
++        PRIMARY KEY (database_name, resource_name)
++    );
+ 
+ .. [[[end]]]
+ 
+diff --git a/docs/json_api.rst b/docs/json_api.rst
+index cec1c8b..0859965 100644
+--- a/docs/json_api.rst
++++ b/docs/json_api.rst
+@@ -727,6 +727,43 @@ The available table extras are listed below.
+           }
+         }
+ 
++``set_label_column_ui``
++    Information needed to build an interface for setting the table's :ref:`label column <table_configuration_label_column>`, or ``None`` if unavailable. (``null`` unless the current actor is allowed to use the :ref:`set label column API <TableSetLabelColumnView>` for this table.)
++
++    Shape abbreviated to five columns, as seen by an actor with ``set-label-column`` permission. ``saved`` is the label column or template saved with the API, ``configured`` is the ``label_column`` table configuration, ``detected`` is the label column Datasette detects. ``default`` is the label the table uses without a saved one, from its configuration if that can be used, otherwise the detected label column. ``current`` is the label in use.
++
++    .. code-block:: json
++
++        {
++          "path": "/fixtures/facetable/-/set-label-column",
++          "saved": null,
++          "configured": null,
++          "detected": "state",
++          "default": {
++            "label_column": "state",
++            "label_template": null,
++            "columns": [
++              "state"
++            ],
++            "source": "detected"
++          },
++          "current": {
++            "label_column": "state",
++            "label_template": null,
++            "columns": [
++              "state"
++            ],
++            "source": "detected"
++          },
++          "columns": [
++            "pk",
++            "created",
++            "planet_int",
++            "on_earth",
++            "state"
++          ]
++        }
++
+ ``metadata``
+     Metadata dictionary for the table, database or stored query. Table and row metadata include a ``columns`` dictionary mapping column names to descriptions; stored query metadata returns the stored query configuration. (See :ref:`metadata` for how to attach metadata to tables.)
+ 
+@@ -3799,6 +3836,58 @@ This API stores the assignment in Datasette's internal database, so it can be us
+ 
+ Any errors will use the :ref:`standard error format <json_api_errors>`, with a ``400`` status code for a bad input or a ``403`` status code for an authentication or permission error.
+ 
++.. _TableSetLabelColumnView:
++
++Setting the label column
++~~~~~~~~~~~~~~~~~~~~~~~~
++
++To set the :ref:`label column <table_configuration_label_column>` of a table, make a ``POST`` to ``/<database>/<table>/-/set-label-column``. This requires the :ref:`actions_set_label_column` permission.
++
++::
++
++    POST /<database>/<table>/-/set-label-column
++    Content-Type: application/json
++    Authorization: Bearer dstok_<rest-of-token>
++
++``label_column`` can be a column name, a :ref:`label template <table_configuration_label_template>` or a list of column names:
++
++.. code-block:: json
++
++    {
++        "label_column": "{app_label}: {model}"
++    }
++
++This will return a ``200`` response like this:
++
++.. code-block:: json
++
++    {
++        "ok": true,
++        "database": "data",
++        "table": "django_content_type",
++        "label_column": "{app_label}: {model}",
++        "label": {
++            "label_column": null,
++            "label_template": "{app_label}: {model}",
++            "columns": ["app_label", "model"],
++            "source": "saved"
++        }
++    }
++
++``label_column`` is the label that was saved, with column names spelled as they are in the table, and a list of column names turned into a template. ``label`` is the label the table now uses: ``label_column`` for a single column or ``label_template`` for a template, the ``columns`` it uses, and its ``source``, which is ``"saved"``, ``"configured"`` or ``"detected"``. ``label`` is ``null`` if the table has no label.
++
++A saved label takes priority over the ``label_column`` table configuration. To remove it, so that the table uses its configured or detected label column again, set ``label_column`` to ``null``:
++
++.. code-block:: json
++
++    {
++        "label_column": null
++    }
++
++This API stores the label in Datasette's internal database, so it can be used with immutable databases as well as mutable ones. It lasts across restarts only if the internal database is a file, see :ref:`internals_internal`. If a column the saved label uses is later removed from the table, the label is ignored.
++
++Any errors will use the :ref:`standard error format <json_api_errors>`, with a ``400`` status code for a label column that is not a column of the table, a template that cannot be parsed or a view, a ``403`` status code for an authentication or permission error, or a ``404`` if the table does not exist.
++
+ .. _TableDropView:
+ 
+ Dropping tables

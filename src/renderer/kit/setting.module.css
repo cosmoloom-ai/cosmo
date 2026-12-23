@@ -1,0 +1,33 @@
+.group { display: flex; flex-direction: column; gap: 6px }
+.head { display: flex; align-items: center; gap: 12px; min-height: 26px; padding: 0 12px }
+.head > div:first-child { flex: 1 }
+.head h3 { font-weight: 600 }
+.head p { font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.rows { display: flex; flex-direction: column; padding: 4px 0; border-radius: 12px; background: var(--rows) }
+.rows:empty { display: none }
+:global([data-mode='light']) .rows { --rows: var(--sunk) }
+:global([data-mode='dark']) .rows { --rows: color-mix(in srgb, var(--sheet) 60%, var(--raised)) }
+
+/* The control goes under its label when both do not fit beside each other. */
+.row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 24px; min-height: 48px; padding: 8px 12px; text-align: start }
+.row[data-found], .group[data-found] > .rows { background: var(--sel) }
+.row[data-found] { border-radius: 8px }
+.label { flex: 1 1 220px; display: flex; align-items: center; gap: 10px }
+.words { flex: 1; overflow-wrap: anywhere }
+.hint { margin-top: 1px; font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.control { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100% }
+.below { flex: 1 0 100%; padding-bottom: 4px }
+.open { width: 100%; border-radius: 12px }
+.open:hover { background: var(--hover) }
+/* The label opens, the switch turns. */
+.apart { flex-wrap: nowrap; gap: 0; padding: 0 12px 0 0 }
+.apart > .open { flex: 1; width: auto; min-height: 48px; margin-right: 12px; padding: 8px 12px; text-align: start }
+.open .control > svg:last-child { color: var(--fg4) }
+
+.stepper { display: flex; align-items: center; border-radius: 8px; background: var(--field); box-shadow: var(--ring) }
+.stepper:focus-visible { box-shadow: var(--ring-focus) }
+.stepper > output { min-width: 52px; padding: 0 2px; text-align: center; font-variant-numeric: tabular-nums; white-space: nowrap }
+
+.slider { display: flex; align-items: center; gap: 10px }
+.slider input { width: 160px; height: 18px; accent-color: var(--fg) }
+.slider output { min-width: 36px; text-align: end; font-size: var(--small); color: var(--fg2); font-variant-numeric: tabular-nums }

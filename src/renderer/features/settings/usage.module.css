@@ -1,0 +1,51 @@
+/* Told apart by colour-blind readers too, on both grounds; the names stand beside the colours everywhere. */
+:global([data-mode='light']) .totals { --claude: #257de0; --codex: #00b894 }
+:global([data-mode='dark']) .totals { --claude: #338ced; --codex: #00a888 }
+.totals [data-agent='claude'] { background: var(--claude) }
+.totals [data-agent='codex'] { background: var(--codex) }
+
+.totals { display: flex; flex-direction: column; gap: 16px; padding: 0 12px }
+.totals dl { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 32px; margin: 0 }
+.totals dt { font-size: var(--small); color: var(--fg3) }
+.totals dd { margin: 0; font-size: 22px; line-height: 28px; font-weight: 600 }
+.totals ul { flex: 1; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 16px; font-size: var(--small); color: var(--fg2) }
+.totals li { display: flex; align-items: center; gap: 6px }
+.totals li > span { color: var(--fg); font-variant-numeric: tabular-nums }
+.totals li > i, .chart figcaption i { width: 8px; height: 8px; border-radius: 2px }
+.totals > p { margin-top: -10px; font-size: var(--small); color: var(--fg3) }
+
+.chart { margin: 0 }
+.chart figcaption { display: flex; align-items: center; gap: 12px; height: 20px; margin-bottom: 14px; font-size: var(--small); color: var(--fg3); white-space: nowrap; overflow: hidden }
+.chart figcaption b { font-weight: 600; color: var(--fg) }
+.chart figcaption span { display: flex; align-items: center; gap: 6px }
+.plot { position: relative; display: flex; height: 148px; margin-right: 40px; border-bottom: 1px solid var(--line-strong) }
+.plot:focus-visible { border-radius: 4px; box-shadow: var(--ring-focus) }
+.line { position: absolute; left: 0; right: 0; height: 0; border-top: 1px solid var(--line); pointer-events: none }
+.line span { position: absolute; left: 100%; width: 40px; font-size: 11px; line-height: 14px; text-align: end; color: var(--fg3); transform: translateY(-50%) }
+.day { position: relative; flex: 1; display: flex; align-items: flex-end; justify-content: center; padding: 0 min(3px, 12%) }
+.day[data-on] { background: var(--hover) }
+.column { width: 100%; max-width: 24px; display: flex; flex-direction: column-reverse; gap: 2px; border-radius: 4px 4px 0 0; overflow: hidden }
+/* A day with little use is still a day with some. */
+.column:not(:empty) { min-height: 2px }
+.column i { flex-basis: 0; min-height: 1px }
+.dates { position: relative; height: 20px; margin: 6px 40px 0 0; font-size: 11px; line-height: 14px; color: var(--fg3) }
+.dates span { position: absolute; transform: translateX(-50%); white-space: nowrap }
+.dates span:first-child { left: 0; transform: none }
+.dates span:last-child { right: 0; transform: none }
+
+.models { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums }
+.models th { padding: 6px 12px; font-size: var(--small); font-weight: 400; color: var(--fg3) }
+.models td { height: 34px; padding: 0 12px; white-space: nowrap }
+.models :is(th, td):not(:first-child) { text-align: end }
+.models th:first-child { text-align: start }
+.models td:first-child { width: 100%; white-space: normal; overflow-wrap: anywhere }
+.models td:first-child > span { display: flex; align-items: center; gap: 10px }
+
+.windows { display: flex; flex-direction: column; gap: 6px; padding-left: 30px }
+.windows li { display: grid; grid-template-columns: 88px 1fr 40px 116px; align-items: center; gap: 12px; font-size: var(--small) }
+.windows [role='meter'] { height: 6px; border-radius: 3px; background: var(--active); overflow: hidden }
+.windows [role='meter'] i { display: block; height: 100%; border-radius: 3px; background: var(--fg2) }
+.windows b { font-weight: 500; text-align: end; font-variant-numeric: tabular-nums }
+.windows [data-high] [role='meter'] i { background: var(--err) }
+.windows [data-high] b { color: var(--err) }
+.hit { display: flex; align-items: center; gap: 6px; font-size: var(--small); color: var(--err) }

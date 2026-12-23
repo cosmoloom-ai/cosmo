@@ -1,0 +1,25 @@
+# Factory Droid.
+agent = "droid"
+revision = "2026.12.11"
+
+[[rule]]
+id = "selection"
+state = "blocked"
+rank = 90
+shows = true
+in = "tail(8)"
+when = '(has "enter to select" and has "esc to cancel") or (has "enter select" and has "esc cancel")'
+
+[[rule]]
+id = "allow-or-cancel"
+state = "blocked"
+rank = 85
+shows = true
+when = 'has "yes, allow" and has "no, cancel" and line /^\s*>\s*(Yes|No)\b/'
+
+[[rule]]
+id = "stop-hint"
+state = "working"
+rank = 50
+shows = true
+when = 'has "esc to stop"'

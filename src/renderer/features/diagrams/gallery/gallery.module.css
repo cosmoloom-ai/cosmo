@@ -1,0 +1,25 @@
+.page { container-type: inline-size; flex: 1; min-height: 0; padding: 4px 24px 40px; overflow-y: auto }
+.top { position: sticky; top: -4px; z-index: 1; display: flex; padding: 4px 0 12px; background: var(--sheet) }
+.top > * { width: 280px }
+.group h2 { padding: 12px 0 10px; font-size: var(--small); font-weight: 500; color: var(--fg3) }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 20px 16px; padding-bottom: 12px }
+
+.card { position: relative; border-radius: 12px }
+.open { display: block; width: 100%; border-radius: 12px }
+.picture { position: relative; aspect-ratio: 16 / 9; border-radius: 12px; background: var(--sheet); box-shadow: inset 0 0 0 1px var(--line); overflow: hidden }
+.picture canvas { display: block; width: 100%; height: 100%; animation: global(appear) var(--slow) var(--ease) }
+.picture > svg { position: absolute; inset: 0; margin: auto; color: var(--fg4) }
+.open:hover .picture, .open:focus-visible .picture, .card:has([aria-expanded='true']) .picture { box-shadow: inset 0 0 0 1px var(--line-strong), 0 6px 20px -10px rgb(0 0 0 / 0.35) }
+.name { display: flex; align-items: center; gap: 6px; height: 22px; margin-top: 8px; padding: 0 2px; font-weight: 500 }
+.name svg { flex: none; color: var(--wait) }
+.about { display: flex; align-items: center; gap: 6px; height: 18px; padding: 0 2px; font-size: var(--small); color: var(--fg3) }
+.about svg { flex: none }
+.about[data-tone='err'] { color: var(--err) }
+.more { position: absolute; top: 8px; right: 8px; opacity: 0; background: var(--raised); box-shadow: var(--shadow-lift) }
+.card:hover .more, .card:focus-within .more, .more[aria-expanded='true'] { opacity: 1 }
+.rename { margin-top: 6px }
+
+.job { display: flex; flex-direction: column; justify-content: center; gap: 8px; aspect-ratio: 16 / 9; padding: 16px; border-radius: 12px; background: var(--sunk) }
+.job p { display: -webkit-box; overflow: hidden; font-size: var(--small); color: var(--fg3); -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere }
+.job[data-tone='err'] p { color: var(--err) }
+.empty { height: 85% }

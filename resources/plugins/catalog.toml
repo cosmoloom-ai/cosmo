@@ -1,0 +1,8 @@
+# The Cosmo plugins catalog. Cosmo ships the catalog it was built with and
+# updates it from https://github.com/cosmoloom-ai/cosmo-plugins: raise
+# `version` for a change to reach users.
+version = "0.4.0"
+# The oldest Cosmo that can use this catalog.
+min_cosmo_version = "0.1.0"
+# The plugins, in the order Settings › Plugins lists them.
+plugins = ["cosmo-core", "orchestration", "design-flow", "uml-studio", "ui-design", "api-contracts", "standards-guard", "git-flow", "linear", "devices", "plugin-studio"]

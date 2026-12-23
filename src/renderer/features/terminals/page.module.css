@@ -1,0 +1,87 @@
+.page { flex: 1; display: flex; flex-direction: column; min-height: 0 }
+
+/* The tabs are in the title bar: between them the window can be dragged. */
+.strip { flex: 0 1 auto; display: flex; align-items: center; gap: 3px; margin-left: -8px; padding: 4px 2px; overflow: auto hidden; scrollbar-width: none; position: relative }
+.strip[data-before] { box-shadow: inset -2px 0 var(--accent) }
+.tab { position: relative; flex: 0 1 auto; display: flex; align-items: center; gap: 7px; min-width: 116px; max-width: 220px; height: 30px; padding: 0 12px 0 10px; border-radius: 8px; color: var(--fg2); -webkit-app-region: no-drag; --tint: var(--fg) }
+.tab > :global(.cut) { flex: 1 }
+.tab:hover { background: var(--hover) }
+.tab[aria-selected='true'] { background: var(--sel); color: var(--fg); font-weight: 500 }
+.tab small { flex: none; padding: 0 5px; border-radius: 5px; background: var(--active); font: 500 10px/15px var(--ui); color: var(--fg2) }
+.tab > svg, .glyph { color: var(--fg3) }
+.tab:has(> button)[aria-selected='true'] { padding-right: 28px }
+/* The cross takes no room of the others: it comes over the end of the tab. */
+.tab > button { position: absolute; right: 6px; visibility: hidden }
+.tab:hover > button, .tab[aria-selected='true'] > button { visibility: visible }
+.tab:has(> button):not([aria-selected='true']):hover > :global(.cut) { mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent calc(100% - 10px)) }
+.tab:has(> button):not([aria-selected='true']):hover > :is(small, .bell) { visibility: hidden }
+.tab[data-before]::before { content: ''; position: absolute; left: -3px; top: 3px; bottom: 3px; width: 2px; border-radius: 1px; background: var(--accent) }
+.tab[data-dragged] { opacity: 0.45 }
+[data-color='red'] { --tint: var(--t-red) } [data-color='orange'] { --tint: var(--t-orange) } [data-color='green'] { --tint: var(--t-green) }
+[data-color='teal'] { --tint: var(--t-teal) } [data-color='blue'] { --tint: var(--t-blue) } [data-color='violet'] { --tint: var(--t-violet) }
+.tab[data-color] { background: color-mix(in srgb, var(--tint) 9%, transparent) }
+.tab[data-color]:hover { background: color-mix(in srgb, var(--tint) 14%, transparent) }
+.tab[data-color][aria-selected='true'] { background: color-mix(in srgb, var(--tint) 22%, transparent) }
+.tab[data-color] > svg:first-child { color: var(--tint) }
+.bell { flex: none; width: 6px; height: 6px; border-radius: 3px; background: var(--accent) }
+.progress { position: absolute; left: 8px; right: 8px; bottom: 2px; height: 2px; border-radius: 1px; background: linear-gradient(to right, var(--run) var(--part), var(--line) var(--part)) }
+.progress[data-state='error'] { background: var(--err) }
+.progress[data-state='paused'] { --run: var(--wait) }
+.progress[data-state='busy'] { opacity: 0.6 }
+.project { flex: 0 1 auto; display: flex; max-width: 180px; margin-right: 12px; font-weight: 600 }
+.new { flex: none; display: flex; align-items: center }
+
+.name { flex: 1; width: 100%; height: 20px; padding: 0 4px; border: 0; border-radius: 4px; background: var(--field); box-shadow: 0 0 0 1px var(--accent); font: inherit; user-select: text; cursor: text }
+.name:focus-visible { box-shadow: 0 0 0 1px var(--accent) }
+
+.area { position: relative; flex: 1; min-height: 0; border-top: 1px solid var(--line); background: var(--term-bg) }
+.pane { position: absolute; display: flex; flex-direction: column; overflow: hidden }
+.divider { position: absolute; z-index: 4; display: flex }
+.divider > div { flex: 1 }
+.divider[data-axis='row'] { flex-direction: row }
+.divider[data-axis='column'] { flex-direction: column }
+.divider[data-axis='row'] > div { flex: none }
+.divider[data-axis='column'] > div { flex: none }
+.paneHead { flex: none; display: flex; align-items: center; gap: 7px; height: 28px; padding: 0 5px 0 12px; border-bottom: 1px solid var(--line); background: var(--sheet); font-size: var(--small); color: var(--fg3); cursor: grab }
+.paneHead[data-active] { color: var(--fg) }
+.paneHead > :global(.cut) { flex: 0 1 auto }
+.detail { color: var(--fg3) }
+.paneHead > button { color: var(--fg3) }
+.glyph { position: relative; flex: none; display: flex; margin-right: 2px }
+.glyph > :last-child { position: absolute; right: -4px; bottom: -3px }
+.pictures { display: flex; align-items: center; gap: 4px; height: 20px; padding: 0 6px; border-radius: 5px; font-size: var(--micro); color: var(--fg2) }
+.pictures:hover { background: var(--hover) }
+/* The pane with the keyboard has a line at its top; the others step back. */
+.frame { position: absolute; z-index: 5; inset: 0 0 auto; height: 2px; background: var(--accent); pointer-events: none }
+.veil { position: absolute; z-index: 2; inset: 28px 0 0; background: var(--term-bg); opacity: 0.34; pointer-events: none }
+.target { position: absolute; z-index: 6; padding: 4px; pointer-events: none; transition: all var(--quick) var(--ease) }
+.target::before { content: ''; display: block; height: 100%; border-radius: 8px; border: 1.5px solid var(--accent); background: color-mix(in srgb, var(--accent) 16%, transparent) }
+.ghost { position: fixed; z-index: 20; max-width: 220px; padding: 4px 10px; border-radius: 8px; background: var(--raised); box-shadow: var(--shadow-pop); font-size: var(--small); pointer-events: none }
+
+.failed { margin: auto; display: flex; flex-direction: column; align-items: center; gap: 8px; max-width: 420px; padding: 16px; text-align: center }
+.failed p { color: var(--fg2); font-size: var(--small); overflow-wrap: anywhere; user-select: text; cursor: text }
+.failed > div { margin-top: 6px }
+
+.colors { display: flex; align-items: center; justify-content: space-between; padding: 5px 10px }
+.colors button { width: 18px; height: 18px; border-radius: 9px }
+.colors button::before { content: ''; display: block; width: 12px; height: 12px; margin: 3px; border-radius: 6px; background: var(--tint) }
+.colors button:not([data-color])::before { background: none; box-shadow: inset 0 0 0 1.5px var(--fg4) }
+.colors button:is(:hover, [aria-checked='true']) { box-shadow: 0 0 0 1.5px var(--fg3) }
+
+.switcher { position: absolute; z-index: 10; left: 50%; top: 18%; display: flex; flex-direction: column; gap: 1px; width: 440px; max-width: calc(100% - 32px); max-height: 60%; padding: 6px; border-radius: 12px; transform: translateX(-50%); background: var(--raised); box-shadow: var(--shadow-modal); overflow-y: auto; animation: global(appear) var(--normal) var(--ease) }
+.switcher button, .results button { flex: none; display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 10px; border-radius: 8px }
+.switcher button > :global(.cut):nth-child(2), .results button > :global(.cut):nth-child(2) { flex: 1 1 auto }
+.switcher small, .results small { flex: 0 1 auto; max-width: 45%; font-size: var(--small); color: var(--fg3) }
+.switcher [aria-selected='true'] { background: var(--sel) }
+
+.landing { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 28px; padding: 9vh 20px 20px; overflow-y: auto }
+.landing:focus-visible { box-shadow: none }
+.welcome { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center }
+.welcome h2 { font-size: var(--hero); line-height: 30px; font-weight: 600; letter-spacing: -0.01em }
+.welcome p { color: var(--fg3); font-size: var(--read) }
+.welcome > div { margin-top: 14px; flex-wrap: wrap; justify-content: center }
+.welcome button kbd { margin-left: 2px; padding: 0; background: none; box-shadow: none; color: inherit }
+.search { display: flex; flex-direction: column; gap: 6px; width: 480px; max-width: 100% }
+.results { display: flex; flex-direction: column; gap: 1px }
+.results button:hover { background: var(--hover) }
+.results p { padding: 6px 10px }

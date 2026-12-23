@@ -1,0 +1,6 @@
+.diagram { margin: 12px 0; padding: 0; border-radius: 12px; background: var(--sunk); overflow: hidden }
+.diagram figcaption { display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 6px 0 14px; font-size: var(--small); color: var(--fg3) }
+.paper { padding: 4px 16px 16px; overflow-x: auto }
+.paper > div { max-width: var(--width); margin: 0 auto }
+.large svg { display: block; width: 100%; height: auto; max-height: 74vh }
+.paper svg { display: block; width: 100%; height: auto }

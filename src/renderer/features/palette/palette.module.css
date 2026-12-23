@@ -1,0 +1,22 @@
+.dialog { border-radius: 16px }
+.search { flex: none; height: 54px; padding: 0 20px; border-radius: 0; border-bottom: 1px solid var(--line); font-size: var(--large) }
+.search input { font-size: var(--large) }
+.only { flex: none; display: flex; align-items: center; gap: 6px; max-width: 200px; height: 26px; padding: 0 8px 0 10px; border-radius: 7px; background: var(--active); font-size: var(--small); color: var(--fg) }
+.only:hover { color: var(--fg2) }
+.list { flex: 0 1 auto; margin: 6px 0 }
+.title { display: flex; align-items: flex-end; height: 100%; padding: 0 20px 6px; font-size: var(--small); font-weight: 500; line-height: 16px; color: var(--fg3) }
+.row { display: flex; align-items: center; gap: 12px; width: calc(100% - 16px); height: 36px; margin: 0 8px; padding: 0 12px; border-radius: 9px; text-align: left }
+.row[aria-selected='true'] { background: var(--active) }
+.lead { flex: none; display: flex; align-items: center; justify-content: center; width: 16px; color: var(--fg3) }
+.row[aria-selected='true'] .lead { color: var(--fg) }
+.name { flex: 0 1 auto }
+.detail { flex: 1 1 0; font-size: var(--small); color: var(--fg3) }
+.lead kbd { font: 500 13px var(--mono) }
+.row > kbd { flex: none; margin-left: auto }
+.none { padding: 28px 20px 34px; text-align: center; color: var(--fg3) }
+.foot { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 12px; border-top: 1px solid var(--line) }
+.foot button { display: flex; align-items: center; gap: 7px; height: 26px; padding: 0 9px; border-radius: 7px; font-size: var(--small); color: var(--fg3) }
+.foot button:hover { background: var(--hover); color: var(--fg2) }
+.foot button[aria-pressed='true'] { background: var(--active); color: var(--fg) }
+.foot kbd { font: 500 12px var(--mono); color: var(--fg2) }
+.foot .narrow { margin-left: auto }

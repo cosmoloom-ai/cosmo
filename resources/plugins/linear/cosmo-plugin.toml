@@ -1,0 +1,5 @@
+id = "linear"
+name = "Linear"
+version = "0.1.0"
+description = "Working from Linear issues: reading, updating and creating them."
+skills = ["cosmo-linear"]

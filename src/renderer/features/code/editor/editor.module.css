@@ -1,0 +1,5 @@
+.editor { container-type: inline-size; position: relative; flex: 1; min-height: 0; overflow: hidden }
+.editor > :global(.cm-editor) { height: 100% }
+.editor :global(.cm-fold) { display: block; width: 7px; height: 7px; border: solid var(--fg4); border-width: 0 1.5px 1.5px 0; transform: translateY(-2px) rotate(45deg) scale(0.8); opacity: 0; cursor: pointer }
+.editor :global(.cm-fold[data-folded]) { transform: translateX(-1px) rotate(-45deg) scale(0.8); opacity: 1 }
+.editor :global(.cm-gutters:hover .cm-fold) { opacity: 1 }

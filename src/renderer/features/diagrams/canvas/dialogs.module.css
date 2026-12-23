@@ -1,0 +1,11 @@
+.source { font-family: var(--mono); font-size: 12px; line-height: 18px; white-space: pre; overflow: auto }
+.error { margin-right: auto; font-size: var(--small); color: var(--err); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.keys { columns: 2; column-gap: 32px }
+.keys section { break-inside: avoid; margin-bottom: 20px }
+.keys h3 { padding-bottom: 4px; font-size: var(--small); color: var(--fg3) }
+.keys section > div { display: flex; align-items: center; gap: 4px; min-height: 30px }
+.keys section > div > :first-child { flex: 1 }
+.vendors { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px }
+.vendors button { height: 40px; border-radius: 10px; background: var(--hover); text-align: center; font-weight: 500 }
+.vendors button:hover { background: var(--active) }
+@container (max-width: 560px) { .keys { columns: 1 } }
