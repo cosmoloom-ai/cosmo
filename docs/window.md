@@ -40,6 +40,8 @@ What must not go wrong again is in `docs/lessons.md`; its sections K, L and S ar
 * Hover labels: `data-tip="…"`, or `tip` on the kit's buttons; `Cut` for text that may not fit. Never `title`.
 * Everything that opens and closes does it with an animation, and all of them are off when the user turned them off or the system asks for less motion: `var(--quick)`, `var(--normal)`, `var(--slow)` are 0 then, and `isMoving()` (`kit/leave.tsx`) says so to code.
   * Opening is CSS: `animation: global(appear | rise | drop | slide) var(--normal) var(--ease)`.
+  * A page's tabs are `Segments` with a `label`, first in its `PageHead`. Each view may draw them itself: the mark slides on from where it was, and the view comes from the side of its tab (`arrive`).
+  * A view that is loaded when it is first shown is made with `laterView` (`app/page_head.tsx`), anything else with `later`. Not with React's `lazy`: it keeps a view back for 0.3 s, and nothing moves meanwhile.
   * Closing is `useLeave()` on the element's `ref`, or `<Leaving>` for one that is drawn only sometimes (a hook cannot be called there). The element is gone at once, so no key, click or test waits; what the user still sees is its look, playing the opening backwards. Dialogs, menus, messages and hover labels do it by themselves.
   * What unfolds under a line is a `<Fold open>`; `<details>` does it by itself. A list whose rows change place uses `useGlide` (`kit/glide.ts`), a `VirtualList` with rows that fold has `folds`.
   * A movement says something (this is new, this moved, this waits for you) and comes to an end; only work that goes on may move without end, with `[data-motion='on']` in its rule.

@@ -152,6 +152,40 @@ it('what folds grows and shrinks, and turns round on its way', async () => {
   expect(t.errors).toEqual([])
 }, 60_000)
 
+/** Chooses a tab in the head of the page, and says what moves with the next picture: the mark of the tabs, and the page from its side. */
+const choose = ({ page }: TestApp, name: string) => page.evaluate(async (name) => {
+  const tab = [...document.querySelectorAll<HTMLElement>('main > header [role=radio]')].find((one) => one.firstChild!.textContent === name)!
+  tab.focus()
+  tab.click()
+  await new Promise(requestAnimationFrame)
+  const main = document.querySelector('main')!
+  const on = main.querySelector<HTMLElement>(':scope > header [role=radio][aria-checked=true]')!
+  const moving = document.getAnimations().map(({ effect }) => effect as KeyframeEffect)
+  return {
+    name: on.firstChild!.textContent, mark: moving.some(({ target, pseudoElement }) => target === on && pseudoElement === '::before'), way: Number(main.style.getPropertyValue('--way')),
+    // Who goes through the tabs by keyboard stays on them, except where the page has a search of its own.
+    keeps: main.contains(document.activeElement)
+  }
+}, name)
+
+it('the tabs of a page slide to the one chosen, and what it shows comes from there', async () => {
+  await using t = await start()
+  const { page } = t
+  const pages = { Home: ['Now', 'Board', 'Activity', 'History', 'Automations'], Plan: ['Overview', 'Tasks', 'Diagrams', 'Contracts', 'Screens', 'Manifest', 'Memory', 'Notes'], Git: ['Changes', 'History', 'Pull requests', 'Issues'] }
+  for (const [place, names] of Object.entries(pages)) {
+    await page.getByRole('navigation', { name: 'Pages' }).getByRole('button', { name: place, exact: true }).click()
+    await page.locator('main > header [role=radio][aria-checked=true]').filter({ hasText: names[0] }).waitFor()
+    // There at once, also while the code of a view is still on its way, and slowly back.
+    for (const name of names.slice(1)) expect(await choose(t, name), `${place}: ${name}`).toEqual({ name, mark: true, way: 1, keeps: true })
+    for (const name of names.slice(0, -1).toReversed()) {
+      await page.waitForTimeout(250)
+      expect(await choose(t, name), `${place}: back to ${name}`).toEqual({ name, mark: true, way: -1, keeps: true })
+    }
+    await soon(() => page.locator('main > :not(header)').first().evaluate((shown) => getComputedStyle(shown).animationName)).toBe('arrive')
+  }
+  expect(t.errors).toEqual([])
+}, 60_000)
+
 it('nothing moves once the user has turned animations off, from the moment they do', async () => {
   await using t = await start()
   const { page } = t
@@ -166,6 +200,8 @@ it('nothing moves once the user has turned animations off, from the moment they 
 
   await page.keyboard.press('Escape')
   await show(t, 'klinik', { place: 'plan', view: 'tasks' })
+  expect(await choose(t, 'Diagrams')).toMatchObject({ name: 'Diagrams', mark: false })
+  expect(await choose(t, 'Tasks')).toMatchObject({ name: 'Tasks', mark: false })
   const card = page.locator('[data-task]').first()
   await card.click({ button: 'right' })
   await page.getByRole('menu').waitFor()

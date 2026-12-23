@@ -1,6 +1,6 @@
-import { lazy, type ReactNode, Suspense } from 'react'
+import type { ReactNode } from 'react'
 import type { PageProps } from '../../app/pages'
-import { PageHead } from '../../app/page_head'
+import { laterView } from '../../app/page_head'
 import { Segments } from '../../kit/choice'
 import { Icon } from '../../kit/icon'
 import { Menu, MenuItem } from '../../kit/menu'
@@ -10,13 +10,6 @@ import { Overview } from './overview/overview'
 import styles from './plan.module.css'
 import { VIEWS } from './views'
 
-const Tasks = lazy(() => import('./tasks/tasks').then(({ Tasks: View }) => ({ default: View })))
-const Diagrams = lazy(() => import('../diagrams/diagrams').then(({ Diagrams: View }) => ({ default: View })))
-const Contracts = lazy(() => import('./contracts/contracts').then(({ Contracts: View }) => ({ default: View })))
-const Screens = lazy(() => import('./screens/screens').then(({ Screens: View }) => ({ default: View })))
-const Manifest = lazy(() => import('./manifest/manifest').then(({ Manifest: View }) => ({ default: View })))
-const Notes = lazy(() => import('./notes/notes').then(({ Notes: View }) => ({ default: View })))
-
 /** What every view of Plan gets. `head`: the switch between the views, first in its `PageHead`. */
 export interface ViewProps {
   root: string
@@ -24,12 +17,19 @@ export interface ViewProps {
   head: ReactNode
 }
 
+const Tasks = laterView(async () => ({ default: (await import('./tasks/tasks')).Tasks }))
+const Diagrams = laterView(async () => ({ default: (await import('../diagrams/diagrams')).Diagrams }))
+const Contracts = laterView(async () => ({ default: (await import('./contracts/contracts')).Contracts }))
+const Screens = laterView(async () => ({ default: (await import('./screens/screens')).Screens }))
+const Manifest = laterView(async () => ({ default: (await import('./manifest/manifest')).Manifest }))
+const Notes = laterView(async () => ({ default: (await import('./notes/notes')).Notes }))
+
 /** Plan: the way from an idea to running agents, and what the agents know of the project. */
 export function PlanPage({ workspace: { root }, page: { view, item } }: PageProps<'plan'>) {
   const head = <ViewSwitch view={view} />
   const props: ViewProps = { root, item, head }
   return (
-    <Suspense fallback={<PageHead>{head}</PageHead>}>
+    <>
       {view === 'overview' && <Overview {...props} />}
       {view === 'tasks' && <Tasks {...props} />}
       {view === 'diagrams' && <Diagrams {...props} />}
@@ -37,7 +37,7 @@ export function PlanPage({ workspace: { root }, page: { view, item } }: PageProp
       {view === 'screens' && <Screens {...props} />}
       {view === 'manifest' && <Manifest {...props} />}
       {(view === 'memory' || view === 'notes') && <Notes key={view} {...props} of={view} />}
-    </Suspense>
+    </>
   )
 }
 

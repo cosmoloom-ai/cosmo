@@ -113,6 +113,8 @@ details[open]::details-content { height: auto }
 @keyframes rise { from { opacity: 0; translate: 0 8px } }
 @keyframes drop { from { opacity: 0; translate: 0 -4px } }
 @keyframes slide { from { opacity: 0; translate: 24px 0 } }
+/* What a switch in the head of a page shows comes from the side of its name (`kit/choice.tsx`), anything else just appears. */
+@keyframes arrive { from { opacity: 0; translate: calc(var(--way, 0) * 32px) 0 } }
 
 .tok-keyword { color: var(--t-violet) }
 .tok-function { color: var(--t-blue) }

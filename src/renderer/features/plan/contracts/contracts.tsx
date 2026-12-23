@@ -1,4 +1,4 @@
-import { lazy, Suspense, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
+import { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
 import type { ContractFile, ContractInfo, Doc } from '../../../../shared/contracts'
 import { PageHead } from '../../../app/page_head'
 import { Button, IconButton } from '../../../kit/button'
@@ -13,6 +13,7 @@ import { Empty, Note } from '../../../kit/text'
 import { useCommand } from '../../../lib/commands'
 import { t } from '../../../lib/i18n'
 import { live, useLive, useLiveState } from '../../../lib/ipc'
+import { later } from '../../../lib/later'
 import { goTo } from '../../../lib/nav'
 import { askAgent, planStep } from '../ask'
 import { counted } from '../overview/names'
@@ -23,7 +24,7 @@ import styles from './contracts.module.css'
 import { entriesOf, type Entry, entryKey, lineOf } from './find'
 import { Fields, Method, Operation } from './operation'
 
-const CodeField = lazy(() => import('../../code/editor/code_field').then(({ CodeField: View }) => ({ default: View })))
+const CodeField = later(async () => ({ default: (await import('../../code/editor/code_field')).CodeField }))
 const ROW = 30
 
 /** The API contracts of the project: what can be called, with what, and what comes back. */
@@ -124,9 +125,7 @@ function Contract({ files, broken, file, contract: { text, doc, error, line: wro
       {isOpen && text && (
         <Leaving as="aside" className={styles.source} aria-label={t('contracts.source')}>
           <header><code className="cut">{file.rel}</code><span className="grow" />{!error && <IconButton icon="x" size={24} tip={t('common.close')} onClick={() => onSource(false)} />}</header>
-          <Suspense>
-            <CodeField value={text} language={file.name.endsWith('.json') ? 'json' : 'yaml'} lineNumbers {...(line && { line })} marks={error && wrongLine ? [{ line: wrongLine, tone: 'err', text: error }] : (doc?.repaired ?? []).map((n) => ({ line: n, tone: 'wait' as const, text: t('contracts.repaired_line') }))} />
-          </Suspense>
+          <CodeField value={text} language={file.name.endsWith('.json') ? 'json' : 'yaml'} lineNumbers {...(line && { line })} marks={error && wrongLine ? [{ line: wrongLine, tone: 'err', text: error }] : (doc?.repaired ?? []).map((n) => ({ line: n, tone: 'wait' as const, text: t('contracts.repaired_line') }))} />
         </Leaving>
       )}
     </div>

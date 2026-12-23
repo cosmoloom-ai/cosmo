@@ -258,6 +258,8 @@ it('zooms at the pointer with a wheel and pans with a trackpad, the middle butto
   await using t = await start()
   const { page } = t
   await open(t)
+  // The page has come in: until then the canvas is on its way.
+  await until(async () => expect(await page.evaluate(() => document.getAnimations().filter((one) => (one as CSSAnimation).animationName === 'arrive').length)).toBe(0))
   const first = await viewOf(t)
   const area = (await canvas(t).boundingBox())!
   const p = { x: area.x + 300, y: area.y + 200 }

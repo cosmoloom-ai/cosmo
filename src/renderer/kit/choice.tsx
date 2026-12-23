@@ -16,7 +16,7 @@ export interface Segment<T extends string> {
 
 /** One of a few choices, all in view. */
 export function Segments<T extends string>({ label, value, items, onChange, className }: { label?: string; value: T; items: readonly Segment<T>[]; onChange: (value: T) => void; className?: string }) {
-  const box = useSliding(value)
+  const box = useSliding(value, label)
   return (
     <div ref={box} role="radiogroup" aria-label={label} className={cx(styles.segments, className)}>
       {items.map((item) => (
@@ -29,17 +29,64 @@ export function Segments<T extends string>({ label, value, items, onChange, clas
   )
 }
 
-/** The mark of the choice slides from the last one to the new one. */
-function useSliding(value: string) {
+/** Where the mark of a choice stands, or how far it has come. */
+interface Mark { at: number; top: number; left: number; width: number; slide?: Animation }
+
+/** Each view of a page draws its own head, and with it the switch between the views: the next one goes on where the last one was. By their labels. */
+const left = new Map<string, { mark: Mark; hadFocus: boolean }>()
+
+/** A mark that is asked while it slides is somewhere on its way. */
+function placeOf({ slide, ...mark }: Mark): Mark {
+  const effect = slide?.effect as KeyframeEffect | null | undefined
+  const rest = 1 - (effect?.getComputedTiming().progress ?? 1)
+  if (!effect || !rest) return mark
+  const [x, scale] = String(effect.getKeyframes()[0]!.transform).match(/-?[\d.]+/g)!.map(Number) as [number, number]
+  return { ...mark, left: mark.left + x * rest, width: mark.width * (1 + (scale - 1) * rest) }
+}
+
+/** What the page shows next comes from the left (-1) or the right (1); all that is opened after that just appears. */
+function comeFrom(page: HTMLElement | null | undefined, way: number): void {
+  if (!page) return
+  page.style.setProperty('--way', String(way))
+  const ended = ({ animationName }: AnimationEvent): void => {
+    if (animationName !== 'arrive') return
+    page.style.removeProperty('--way')
+    page.removeEventListener('animationend', ended)
+  }
+  page.addEventListener('animationend', ended)
+}
+
+/** The mark of the choice slides from the last one to the new one. In the head of a page, what was chosen comes from the same side. */
+function useSliding(value: string, label?: string) {
   const box = useRef<HTMLDivElement>(null)
-  const last = useRef<{ left: number; top: number; width: number } | null>(null)
+  const mark = useRef<Mark | null>(null)
   useLayoutEffect(() => {
-    const on = box.current!.querySelector<HTMLElement>("[aria-checked='true']")
-    const was = last.current
-    last.current = on && { left: on.offsetLeft, top: on.offsetTop, width: on.offsetWidth }
-    if (!on || !was || was.top !== on.offsetTop || was.left === on.offsetLeft || !isMoving()) return
-    on.animate([{ transform: `translateX(${was.left - on.offsetLeft}px) scaleX(${was.width / on.offsetWidth})` }, { transform: 'none' }], { duration: 180, easing: 'cubic-bezier(0.215, 0.61, 0.355, 1)', pseudoElement: '::before' })
-  }, [value])
+    const items = [...box.current!.children] as HTMLElement[]
+    const at = items.findIndex((item) => item.ariaChecked === 'true')
+    const on = items[at]
+    const before = mark.current || !label ? undefined : left.get(label)
+    const was = mark.current ? placeOf(mark.current) : before?.mark
+    mark.current = on ? { at, top: on.offsetTop, left: on.offsetLeft, width: on.offsetWidth } : null
+    if (!on || !was) return
+    if (before?.hadFocus) on.focus({ preventScroll: true })
+    if (was.at !== at) comeFrom(box.current!.closest('main > header')?.parentElement, Math.sign(at - was.at))
+    // In a narrow window a menu stands for it, and it has no place.
+    if (was.top !== on.offsetTop || was.left === on.offsetLeft || !on.offsetWidth || !isMoving()) return
+    mark.current!.slide = on.animate(
+      [{ transform: `translateX(${(was.left - on.offsetLeft).toFixed(2)}px) scaleX(${(was.width / on.offsetWidth).toFixed(4)})` }, { transform: 'translateX(0px) scaleX(1)' }],
+      { duration: 200, easing: 'cubic-bezier(0.215, 0.61, 0.355, 1)', pseudoElement: '::before' }
+    )
+  }, [value, label])
+  useLayoutEffect(() => {
+    const element = box.current!
+    return () => {
+      if (!label || !mark.current) return
+      const mine = { mark: placeOf(mark.current), hadFocus: element.contains(document.activeElement) }
+      left.set(label, mine)
+      // Only for what comes with the same change.
+      queueMicrotask(() => { if (left.get(label) === mine) left.delete(label) })
+    }
+  }, [label])
   return box
 }
 

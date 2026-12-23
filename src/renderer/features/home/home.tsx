@@ -1,8 +1,8 @@
-import { lazy, type ReactNode, Suspense } from 'react'
+import type { ReactNode } from 'react'
 import type { Ask, Work, WorkGroup } from '../../../shared/work'
 import { flat, whoWaits } from '../../../shared/work'
 import type { PageProps } from '../../app/pages'
-import { PageHead } from '../../app/page_head'
+import { laterView, PageHead } from '../../app/page_head'
 import { Segments } from '../../kit/choice'
 import { Button } from '../../kit/button'
 import { useGlide } from '../../kit/glide'
@@ -16,17 +16,19 @@ import { inGroup, isDecision, openWork, saying, speaker, useMinutes, useWork } f
 import { useWorkspaces } from '../workspaces/workspaces'
 import styles from './home.module.css'
 
-const Activity = lazy(() => import('../activity/activity'))
-const Automations = lazy(() => import('../automations/automations'))
-const Board = lazy(() => import('../board/board'))
-const History = lazy(() => import('../history/history'))
+const Activity = laterView(() => import('../activity/activity'))
+const Automations = laterView(() => import('../automations/automations'))
+const Board = laterView(() => import('../board/board'))
+const History = laterView(() => import('../history/history'))
 const VIEWS: readonly HomeView[] = ['now', 'board', 'activity', 'history', 'automations']
 
 /** Home: what matters now, the worktrees by their status, what happened, old conversations, and what happens by itself. */
 export function Home({ workspace: { root }, page: { view } }: PageProps<'home'>) {
   const head = <Segments label={t('place.home')} value={view} onChange={(next) => goTo({ place: 'home', view: next })} items={VIEWS.map((value) => ({ value, label: t(`home.view.${value}`) }))} />
   if (view === 'now') return <Now head={head} />
-  return <Suspense fallback={<PageHead>{head}</PageHead>}>{view === 'board' ? <Board head={head} root={root} /> : view === 'activity' ? <Activity head={head} /> : view === 'history' ? <History head={head} root={root} /> : <Automations head={head} root={root} />}</Suspense>
+  if (view === 'board') return <Board head={head} root={root} />
+  if (view === 'activity') return <Activity head={head} />
+  return view === 'history' ? <History head={head} root={root} /> : <Automations head={head} root={root} />
 }
 
 /** Who waits for the user, what is going on and what came out of it, over all open projects. */

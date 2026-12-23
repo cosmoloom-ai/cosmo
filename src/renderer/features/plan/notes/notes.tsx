@@ -1,4 +1,4 @@
-import { type KeyboardEvent, lazy, Suspense, useDeferredValue, useRef, useState } from 'react'
+import { type KeyboardEvent, useDeferredValue, useRef, useState } from 'react'
 import type { NoteInfo, NotesOf } from '../../../../shared/notes'
 import { flat } from '../../../../shared/work'
 import { PageHead } from '../../../app/page_head'
@@ -14,6 +14,7 @@ import { attempt, toast } from '../../../kit/toasts'
 import { useCommand } from '../../../lib/commands'
 import { ago, t } from '../../../lib/i18n'
 import { api, live, RemoteError, useLive } from '../../../lib/ipc'
+import { later } from '../../../lib/later'
 import { goTo } from '../../../lib/nav'
 import { addToDraft } from '../../chat/drafts'
 import { openWork, useMinutes, useWork } from '../../work/work'
@@ -24,7 +25,7 @@ import type { ViewProps } from '../plan'
 import shared from '../plan.module.css'
 import styles from './notes.module.css'
 
-const FileView = lazy(() => import('../../code/file_view').then(({ FileView: View }) => ({ default: View })))
+const FileView = later(async () => ({ default: (await import('../../code/file_view')).FileView }))
 const ROW = 54
 
 /** The memory the agents share (`memory`), or the user's own notes: a list, and the chosen one in the editor. */
@@ -109,7 +110,7 @@ export function Notes({ root, item, head, of }: ViewProps & { of: NotesOf }) {
               {!shown.length && <p className={shared.hint}>{t('plan.nothing_found')}</p>}
             </div>
           </nav>
-          <div className={styles.editor}><Suspense><FileView key={note.path} root={root} file={note.path} line={writing?.name === note.name ? writing.line : null} again={writing} focus={writing?.name === note.name} /></Suspense></div>
+          <div className={styles.editor}><FileView key={note.path} root={root} file={note.path} line={writing?.name === note.name ? writing.line : null} again={writing} focus={writing?.name === note.name} /></div>
         </div>
       )}
       {asking && (

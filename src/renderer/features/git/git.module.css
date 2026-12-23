@@ -1,5 +1,5 @@
 /* `page` is the whole view, `detail` the pane with what is picked. */
-:where(.page > *) { animation: global(appear) var(--normal) var(--ease) }
+:where(.page > *) { animation: global(arrive) var(--slow) var(--ease) }
 .page { container: page / inline-size; flex: 1; display: flex; flex-direction: column; min-height: 0 }
 /* A list with what is picked in it. Where there is room for one only, the list shows until something is picked. */
 .panes { flex: 1; display: grid; grid-template-columns: minmax(240px, 320px) minmax(0, 1fr); gap: 8px; min-height: 0; padding: 0 8px 8px 12px }
