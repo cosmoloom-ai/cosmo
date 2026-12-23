@@ -64,6 +64,9 @@ async function work(words, me) {
     case 'question':
       me.reply('you said ' + (await me.question('Which one?', ['Red', 'Blue'])))
       return end('done')
+    case 'plan':
+      me.reply(await me.plan())
+      return end('done')
     case 'wait':
       mine.steer = (text) => {
         me.reply('also ' + text)
@@ -105,6 +108,7 @@ function claude() {
   let model = valueOf('--model') ?? 'standard'
   const me = {
     ask: async (command) => (await request('Bash', { command })).behavior === 'allow',
+    plan: async () => { const { behavior, message } = await request('ExitPlanMode', { plan: 'All is well.' }); return behavior + ': ' + message },
     question: async (question, options) => {
       const got = await request('AskUserQuestion', { questions: [{ question, options: options.map((label) => ({ label })) }] })
       return got.updatedInput?.answers?.[question] ?? 'nothing'

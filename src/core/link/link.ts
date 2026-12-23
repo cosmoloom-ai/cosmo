@@ -148,8 +148,9 @@ export class Link extends Emitter<{ change: void; exit: boolean }> {
     this.act((adapter) => adapter.interrupt())
   }
 
-  answer(request: string, allow: boolean): void {
-    this.act((adapter) => adapter.answer(request, allow))
+  /** `why`: what the agent reads with a no, if it takes words. */
+  answer(request: string, allow: boolean, why?: string): void {
+    this.act((adapter) => adapter.answer(request, allow, why))
   }
 
   reply(request: string, text: string | null): void {

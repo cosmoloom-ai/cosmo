@@ -65,7 +65,7 @@ export abstract class Adapter<State extends object = object> {
   /** End the turn. */
   abstract interrupt(): void
   /** Answer a permission request. */
-  abstract answer(request: string, allow: boolean): void
+  abstract answer(request: string, allow: boolean, why?: string): void
   /** Answer a question; null: the user has no answer. */
   reply(_request: string, _text: string | null): void {}
   /** Whether the agent still waits for the answer to `request`. */

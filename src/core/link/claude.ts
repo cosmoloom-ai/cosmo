@@ -84,9 +84,9 @@ export class ClaudeAdapter extends Adapter<ClaudeState> {
     this.request({ subtype: 'interrupt' })
   }
 
-  answer(request: string, allow: boolean): void {
+  answer(request: string, allow: boolean, why = DENIED): void {
     const asked = this.state.asked.find((one) => one.id === request)
-    if (asked) this.respond(asked.id, allow ? { behavior: 'allow', updatedInput: asked.input } : { behavior: 'deny', message: DENIED })
+    if (asked) this.respond(asked.id, allow ? { behavior: 'allow', updatedInput: asked.input } : { behavior: 'deny', message: why })
   }
 
   override reply(request: string, words: string | null): void {

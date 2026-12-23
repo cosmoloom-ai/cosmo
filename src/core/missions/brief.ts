@@ -33,7 +33,7 @@ export function reviewBrief(mission: Mission, step: Step, attempt: Attempt): str
     `## What it had to do\n\n${step.brief.trim()}`,
     `## What it says it did\n\n${attempt.report.trim() || '(nothing)'}`,
     `## Your part\n\nYou are in its worktree. See what it changed with \`git diff ${mission.branch}...HEAD\`. ${step.checks.length > 0 ? 'The checks passed already.' : 'No checks were run.'} Look for what checks do not find: does it do all of what was asked, is it right in the cases nobody tested, does it break something else, is it written like the code around it? Do not change any file.`,
-    '## Your answer\n\n`cosmo done "why it is good"` when it can be merged. `cosmo done --failed "what to fix, with file and line"` when it cannot: only for what is wrong, not for taste.'
+    '## Your answer\n\n`cosmo done "why it is good"` when it can be merged. `cosmo done --failed "what to fix, with file and line"` when it cannot: only for what is wrong, not for taste. It changes nothing in the project: run it in plan mode, too.'
   ].join('\n\n')
 }
 

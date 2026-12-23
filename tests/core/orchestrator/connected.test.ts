@@ -46,6 +46,16 @@ describe.each(AGENTS)('%s, connected', (agent) => {
     expect(inbox.load(o.workspace.store)).toMatchObject([{ state: 'answered' }])
   })
 
+  it.runIf(agent === 'claude_code')('sends a reviewer that wants its plan approved to its answer; of others that is asked of the user', async () => {
+    const mission = { id: 'm-1', attempt: 'a-1', reviews: true }
+    const { o, id } = await start(agent, 'plan', '', { mission })
+    await eventually(() => says(o, id)).toEqual([expect.stringMatching(/^deny: You review [^]*cosmo done --failed/)])
+    await resting(o, id)
+    expect(inbox.load(o.workspace.store)).toEqual([])
+    const other = await start(agent, 'plan', '', { mission: { ...mission, reviews: false } })
+    await eventually(() => stateOf(other.o, other.id)).toBe('waiting')
+  })
+
   it('asks a question with choices, and gets the answer', async () => {
     const { o, id } = await start(agent, 'question')
     await eventually(() => stateOf(o, id)).toBe('waiting')

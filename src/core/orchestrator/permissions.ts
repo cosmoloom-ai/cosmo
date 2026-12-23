@@ -17,6 +17,9 @@ import type { Sessions } from './sessions'
 const PROMPT_COMES_MS = 3000
 const PROMPT_GONE_MS = 1500
 
+/** For a reviewer that wants its plan approved. */
+const NO_PLAN = 'You review the work of another agent: there is no plan to approve. Give your answer now with `cosmo done "why it is good"`, or `cosmo done --failed "what to fix"`. That changes nothing in the project, so you can run it in plan mode.'
+
 /** Replies that mean "allow"; anything else is a no. */
 const ALLOW = /^\s*(?:allow(?:ed)?|approved?|yes|y|ok(?:ay)?|go ahead)(?![\p{L}\p{N}'’-])/iu
 
@@ -38,6 +41,8 @@ export class Permissions {
     const { sessions } = this
     const { proc, info } = run
     if (proc.requests.some((r) => r.request === request)) return
+    // A reviewer is in plan mode so that it writes nothing. That it wants to leave it is no question to the user.
+    if (tool === 'ExitPlanMode' && info.mission?.reviews && proc.link) return proc.link.answer(request, false, NO_PLAN)
     sessions.say(run, permissionItem(request, tool, detail))
     const [first = ''] = detail.split(/\r?\n/)
     const item = sessions.toInbox(run, { ...InboxItem.new_('approval', run.label, `${tool}: ${first}`, detail), permission: request })

@@ -161,7 +161,9 @@ test('putting the skills where agents read them is shown first, and what the use
   await page.getByRole('button', { name: 'Uygula', exact: true }).click()
   await expect.poll(() => read(at(t, 'shop/AGENTS.md'))).toContain('cosmo-uml')
   expect(read(at(t, 'shop/.agents/skills/cosmo-uml/SKILL.md'))).toBe(mine)
-  expect(fs.existsSync(at(t, 'shop/.claude/skills/cosmo-review/SKILL.md')) || fs.readdirSync(at(t, 'shop/.claude/skills')).length > 5).toBe(true)
+  // Another agent's folder is written after that file.
+  const forClaude = at(t, 'shop/.claude/skills')
+  await expect.poll(() => (fs.existsSync(forClaude) ? fs.readdirSync(forClaude).length : 0)).toBeGreaterThan(5)
   expect(t.errors).toEqual([])
 })
 

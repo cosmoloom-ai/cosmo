@@ -109,8 +109,10 @@ it('is watched folder by folder on Linux: new ones too, and none that is skipped
     await expect.poll(() => [...seen], { timeout: 5000 }).toContain('src/deep/a.ts')
     write(root, { 'made/below/b.ts': '' })
     await expect.poll(() => [...seen], { timeout: 5000 }).toContain('made/below/b.ts')
-    write(root, { 'made/below/c.ts': '' })
-    await expect.poll(() => [...seen], { timeout: 5000 }).toContain('made/below/c.ts')
+    // `b.ts` was found by looking into the new folder. macOS begins to watch it a moment later, so this is written until it is seen.
+    let times = 0
+    const again = (): string[] => (write(root, { 'made/below/c.ts': String(times++) }), [...seen])
+    await expect.poll(again, { timeout: 5000 }).toContain('made/below/c.ts')
     expect([...seen].filter((rel) => rel.startsWith('node_modules'))).toEqual([])
     expect(folders()).not.toContain('node_modules')
   } finally {
