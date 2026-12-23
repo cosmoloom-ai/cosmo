@@ -51,6 +51,7 @@ const ENTRIES: Entry[] = [
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages',
       '--permission-prompt-tool', 'stdio'
     ], { same_sessions: true }),
+    without: { skills: ['--disable-slash-commands'], servers: ['--strict-mcp-config'] },
     key: ['ANTHROPIC_API_KEY', 'anthropic'], api: 'anthropic',
     install: 'curl -fsSL https://claude.ai/install.sh | bash', install_windows: 'https://claude.ai/install.ps1'
   },
@@ -354,6 +355,7 @@ const complete = ({ key, permissions, ...entry }: Entry): AgentSpec => ({
   unix_only: false,
   list_models: null,
   connection: null,
+  without: { skills: null, servers: null },
   trust: null,
   ...entry
 })

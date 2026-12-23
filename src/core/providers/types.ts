@@ -125,5 +125,7 @@ export interface AgentSpec {
   list_models: ModelListing | null
   /** `null`: it can only be run in its terminal. */
   connection: Connection | null
+  /** Leaves out what the user gave the agent itself: its skills, commands and plugins, and its MCP servers. `null`: it has no such flag. */
+  without: { skills: string[] | null; servers: string[] | null }
   trust: TrustPreset | null
 }

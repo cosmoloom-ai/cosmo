@@ -1,7 +1,7 @@
 ---
 name: cosmo-cloudarch
 description: "Design or document the cloud architecture of a workspace for AWS, Azure, Google Cloud, OCI, Huawei Cloud, Alibaba Cloud, multi-cloud or hybrid, or extract it from infrastructure as code: a cloud diagram per provider and docs/cloud-architecture.md. Use when the user asks for a cloud design, landing zone, VPC layout, cloud migration or a cloud diagram."
-references: diagram-format, cloud-services
+references: diagram-format, diagram-architecture, cloud-services
 metadata:
   short-description: draw a cloud architecture
 ---
@@ -9,14 +9,14 @@ metadata:
 # cosmo-cloudarch
 
 Outputs:
-- `diagrams/cloud-<provider>.cosmo.json` (kind `high-level`, `references/diagram-format.md`
-  rule 21), one per provider and, when environments really differ, per environment
+- `diagrams/cloud-<provider>.cosmo.json` (kind `high-level`, rule 21 in
+  `references/diagram-architecture.md`), one per provider and, when environments really differ, per environment
   (`cloud-aws-staging.cosmo.json`); a multi-cloud or hybrid overview is `cloud-multi.cosmo.json`;
 - `docs/cloud-architecture.md` (structure below);
 - decisions (ADRs) appended to `docs/architecture.md`, continuing its numbering.
 
-Read `references/diagram-format.md` (rules 14, 15, 19, 21, 22) and `references/cloud-services.md`
-before writing.
+Read `references/diagram-format.md`, rules 19, 21 and 22 in `references/diagram-architecture.md`,
+and `references/cloud-services.md` before writing.
 
 **This skill designs and documents.** It does not create cloud resources, run `terraform apply`,
 `cdk deploy`, `az deployment`, `pulumi up` or any cloud command that changes or bills something,

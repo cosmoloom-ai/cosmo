@@ -10,8 +10,8 @@ metadata:
 
 Outputs:
 - `docs/security.md` — findings, threat model and OWASP mapping (ids `SEC-n`);
-- `data.security` entries on the nodes of existing diagrams (`references/diagram-format.md`
-  rule 14);
+- `data.security` entries on the nodes of existing diagrams (rule 14 in
+  `references/diagram-format.md`; read it only when there are diagrams);
 - fix tasks in `.cosmo/tasks.json` for the findings that matter.
 
 This skill analyses and proposes. It does not upgrade, install or remove dependencies, edit

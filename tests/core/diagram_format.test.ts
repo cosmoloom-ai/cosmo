@@ -9,9 +9,10 @@ import { problems } from '../../src/core/diagrams/rules'
 import { build, categoryIcon, roleIcon } from '../../src/core/diagrams/scene'
 
 // Agents draw diagrams by these texts: what they say has to be what the app reads and draws.
-const FILES = ['diagram-format.md', 'hardware-diagrams.md', 'cloud-services.md', 'model-architecture.md']
+const FILES = ['diagram-format.md', 'diagram-uml.md', 'diagram-architecture.md', 'hardware-diagrams.md', 'cloud-services.md', 'model-architecture.md']
 const text = (file: string): string => fs.readFileSync(path.join(import.meta.dirname, '../../resources/plugins/references', file), 'utf8')
 const format = text('diagram-format.md')
+const hardware = text('hardware-diagrams.md')
 
 /** The words in backticks of the passage between two phrases. */
 function named(source: string, from: string, to: string): string[] {
@@ -34,6 +35,13 @@ it('every JSON example is a diagram without a problem, and nothing in it is lost
     expect(Diagram.toJson(d), file).toEqual(raw)
     expect(build(arrangeAll(d), { t: (key) => key }).boxes.size, file).toBe(d.nodes.length)
   }
+})
+
+it('every rule is in one part, and each part is named where the rules begin', () => {
+  const numbers = FILES.map((file) => ({ file, rules: [...text(file).matchAll(/^(\d+)\. /gm)].map(([, n]) => Number(n)) })).filter(({ rules }) => rules.length > 0)
+  const all = numbers.flatMap(({ rules }) => rules)
+  expect(all.toSorted((a, b) => a - b)).toEqual(Array.from({ length: 25 }, (_, i) => i + 1))
+  for (const { file } of numbers.slice(1)) expect(format).toContain(`| \`${file}\` |`)
 })
 
 describe('the table of kinds', () => {
@@ -72,24 +80,24 @@ it('the diagrams to choose from for a project all exist', () => {
 
 describe('the words for parts of hardware', () => {
   it('are the ones the inspector offers', () => {
-    expect(named(format, '`data.part` is its kind —', '(Cosmo draws')).toEqual(PART_KINDS)
-    expect(named(format, '(the net\'s name: `"+3V3"`, `"I2C1"`, `"RADIO_IRQ"`), `data.bus` (', ')')).toEqual(BUSES)
-    expect(named(format, '`data.ipType` —', '; `data.vendorIp`')).toEqual(IP_TYPES)
-    const ifaces = [...named(format, 'is **one** port (`"S_AXI_LITE"`, `"m_axis"`) with `iface`', ', where'), ...named(format, 'clock and reset inputs / outputs have `iface`', '. `width`')]
+    expect(named(hardware, '`data.part` is its kind —', '(Cosmo draws')).toEqual(PART_KINDS)
+    expect(named(hardware, '(the net\'s name: `"+3V3"`, `"I2C1"`, `"RADIO_IRQ"`), `data.bus` (', ')')).toEqual(BUSES)
+    expect(named(hardware, '`data.ipType` —', '; `data.vendorIp`')).toEqual(IP_TYPES)
+    const ifaces = [...named(hardware, 'is **one** port (`"S_AXI_LITE"`, `"m_axis"`) with `iface`', ', where'), ...named(hardware, 'clock and reset inputs / outputs have `iface`', '. `width`')]
     expect(ifaces).toEqual(IFACES)
   })
 
   it('say the directions pins and ports have', () => {
     const dirs = (words: string[]): string[] => words.filter((w) => w !== 'dir')
-    for (const dir of dirs(named(format, 'with `dir`', '. Cosmo draws them as stubs'))) expect(linesToPins(`x ${dir}`)).toEqual([{ name: 'x', dir }])
-    for (const dir of dirs(named(format, '"reset"? }` —', '; an interface'))) expect(linesToPorts(`x ${dir}`)).toEqual([{ name: 'x', dir }])
+    for (const dir of dirs(named(hardware, 'with `dir`', '. Cosmo draws them as stubs'))) expect(linesToPins(`x ${dir}`)).toEqual([{ name: 'x', dir }])
+    for (const dir of dirs(named(hardware, '"reset"? }` —', '; an interface'))) expect(linesToPorts(`x ${dir}`)).toEqual([{ name: 'x', dir }])
   })
 })
 
 it('every scope of a hardware frame has a look of its own', () => {
   const scopes = {
-    'hw-schematic': named(format, '- Frames: `zone`s with `data.scope`', '. A rail').filter((w) => !w.startsWith('data.')),
-    'fpga-block': named(format, 'Frames: `zone`s with `data.scope` `clock-domain`', '. A block').filter((w) => !w.startsWith('data.')).concat('clock-domain'),
+    'hw-schematic': named(hardware, '- Frames: `zone`s with `data.scope`', '. A rail').filter((w) => !w.startsWith('data.')),
+    'fpga-block': named(hardware, 'Frames: `zone`s with `data.scope` `clock-domain`', '. A block').filter((w) => !w.startsWith('data.')).concat('clock-domain'),
   }
   expect(scopes).toEqual({ 'hw-schematic': ['board', 'power-domain', 'shield', 'subsystem'], 'fpga-block': ['subsystem', 'clock-domain'] })
   for (const [kind, list] of Object.entries(scopes)) {
@@ -102,7 +110,7 @@ it('every scope of a hardware frame has a look of its own', () => {
 })
 
 it('every role and category has an icon', () => {
-  const roles = named(format, 'each building block `data.mlRole` —', '— and,')
+  const roles = named(text('diagram-architecture.md'), 'each building block `data.mlRole` —', '— and,')
   expect(roles).toHaveLength(16)
   for (const role of roles) if (role !== 'model') expect(roleIcon(role), role).not.toBe(roleIcon('?'))
   const categories = new Set([...text('cloud-services.md').matchAll(/^\| [^|]*\(`([a-z-]+)`\)/gm)].map((m) => m[1]!))

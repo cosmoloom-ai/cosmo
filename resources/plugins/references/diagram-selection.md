@@ -73,13 +73,13 @@ Notes per type:
 - **data-pipeline:** DFD level 0 (context) and level 1 (main stages); activity diagram for the
   orchestration DAG; deployment for schedulers, clusters and storage.
 - **embedded-iot:** the board's system-level schematic (`hw-schematic`,
-  `diagrams/hw-<board>.cosmo.json`, diagram-format rule 24: MCU / SoC, sensors, actuators, power
+  `diagrams/hw-<board>.cosmo.json`, rule 24 in `hardware-diagrams.md`: MCU / SoC, sensors, actuators, power
   tree, buses with addresses, debug header; not a replacement for the EDA schematic), state machine
   of the device firmware, the firmware modules as a component diagram, deployment of device →
   gateway → cloud, DFD with the trust boundaries between device, network and cloud. A device with
   an FPGA on it adds its `fpga-block`.
-- **fpga:** the block diagram (`fpga-block`, `diagrams/fpga-<design>.cosmo.json`, diagram-format
-  rule 25: modules, IP cores, HLS kernels, processor system, AXI / AXI-Stream / Avalon links with
+- **fpga:** the block diagram (`fpga-block`, `diagrams/fpga-<design>.cosmo.json`, rule 25 in
+  `hardware-diagrams.md`: modules, IP cores, HLS kernels, processor system, AXI / AXI-Stream / Avalon links with
   widths, clock and reset nets, clock domains as frames, clock-domain crossings with their
   synchronisers), a state machine per control FSM, sequence diagrams of bus handshakes and DMA
   transfers, a DFD of the data path; the board around the FPGA as a `hw-schematic` when the
@@ -88,11 +88,11 @@ Notes per type:
 - **ml-model:** DFD of data → features → training → model registry → serving, an activity
   diagram of the training pipeline, deployment of training and inference (GPU nodes, model
   store, serving endpoint); the containers when the model is served behind an API. Every
-  building block carries `data.mlRole` and, when chosen, `data.tech` (diagram-format rule 22).
+  building block carries `data.mlRole` and, when chosen, `data.tech` (rule 22 in `diagram-architecture.md`).
   The inside of each trained model is a model architecture diagram (`nn-architecture`,
   `diagrams/model-<name>.cosmo.json`): layers, repeated blocks, residual links, shapes and
   parameter counts for neural networks, the steps of the `Pipeline` / `ColumnTransformer` for
-  classic ML (diagram-format rule 23, `model-architecture.md`). `data-pipeline`, `embedded-iot`
+  classic ML (rule 23 in `model-architecture.md`). `data-pipeline`, `embedded-iot`
   (on-device inference) and `game` projects add it when they train or ship their own model.
 - **game:** state machine for game/scene flow, class or component diagram for the
   entity/system model, deployment only for online/multiplayer.

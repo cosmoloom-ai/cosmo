@@ -201,6 +201,14 @@ describe('OpenCode', () => {
   })
 })
 
+it('what the user gave Claude Code itself can be left out of its sessions', async () => {
+  const args = async (more: object): Promise<string[]> => (await start(settings('claude_code', more), 'default', 'default', 'cli', '')).args
+  expect(await args({})).toEqual([])
+  expect(await args({ own_skills: false })).toEqual(['--disable-slash-commands'])
+  expect(await args({ own_servers: false })).toEqual(['--strict-mcp-config'])
+  expect((await start(settings('codex', { own_skills: false, own_servers: false }), 'default', 'default', 'cli', '')).args, 'no flag for it').toEqual([])
+})
+
 describe('a one-shot answer', () => {
   /** An agent that writes down how it was run and answers. */
   const echo = (name: string, more = '') => program(name, `const input = fs.readFileSync(0, 'utf8')\n${more}\nconsole.log(JSON.stringify({ args, input, cwd: process.cwd(), mine: process.env.MINE }))`)
@@ -209,7 +217,7 @@ describe('a one-shot answer', () => {
     const cwd = folder('work')
     const env = new Map([['MINE', 'x']])
     const ask = async (kind: AgentKind, model: string) => JSON.parse(await complete(settings(kind, { command: echo(`echo-${kind}`), env, extra_args: ['--extra'] }), model, 'What?', cwd))
-    expect(await ask('claude_code', 'opus')).toEqual({ args: ['-p', '--output-format', 'text', '--model', 'opus', '--permission-mode', 'plan', '--extra'], input: 'What?', cwd, mine: 'x' })
+    expect(await ask('claude_code', 'opus')).toEqual({ args: ['-p', '--output-format', 'text', '--model', 'opus', '--permission-mode', 'plan', '--disable-slash-commands', '--strict-mcp-config', '--extra'], input: 'What?', cwd, mine: 'x' })
     expect((await ask('codex', 'default')).args).toEqual(['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--extra', '-'])
     expect((await ask('opencode', 'a/b')).args).toEqual(['run', '--agent', 'plan', '--archived', '--model', 'a/b', '--extra'])
     expect(await ask('antigravity', 'gemini-3-pro')).toMatchObject({ args: ['--mode', 'plan', '--model', 'gemini-3-pro', '--extra', '--print=What?'], input: '' })

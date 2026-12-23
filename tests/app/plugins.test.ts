@@ -49,9 +49,12 @@ test('a plugin of the project is turned on only after its commands were seen, an
   await question.getByRole('button', { name: 'Turn on' }).click()
   await expect.poll(state).toEqual({ 'example.notify': true })
 
+  // In the list: for every project.
+  const offEverywhere = () => JSON.parse(read(at(t, 'config/plugins/off.json')) || '{}')
   await page.getByRole('switch', { name: 'Linear' }).click()
-  await expect.poll(() => state().linear).toBe(false)
+  await expect.poll(offEverywhere).toEqual({ plugins: ['linear'], skills: [] })
   await expect.poll(() => fs.existsSync(at(t, 'shop/.cosmo/skills/cosmo-linear'))).toBe(false)
+  expect(state()).toEqual({ 'example.notify': true })
   // A switch never puts files into a project that has none of Cosmo's.
   expect(fs.existsSync(at(t, 'shop/CLAUDE.md'))).toBe(false)
 
@@ -71,6 +74,45 @@ test('a plugin of the project is turned on only after its commands were seen, an
   await page.getByText('Commands it runs').waitFor()
   await page.keyboard.press('Escape')
   await page.getByRole('switch', { name: 'Linear' }).waitFor()
+  expect(t.errors).toEqual([])
+})
+
+test('a single skill, a plugin in one project, and what an agent brings itself can be switched off', async () => {
+  await using t = await launch({ projects: { shop: {} }, config: { trust_workspaces: false }, programs })
+  const { page } = t
+  await openSkills(t)
+  const json = (file: string) => JSON.parse(read(at(t, file)) || '{}')
+  const cost = async (): Promise<number> => Number(/about ([\d,]+) tokens to every new session/.exec(await page.locator('main').last().innerText())?.[1]!.replace(',', ''))
+  const before = await cost()
+
+  await page.getByRole('button', { name: /^Architecture & Diagrams/ }).click()
+  await page.getByRole('switch', { name: 'cosmo-uml' }).click()
+  await expect.poll(() => json('config/plugins/off.json').skills).toEqual(['cosmo-uml'])
+  await page.getByRole('button', { name: /^cosmo-erd/ }).click()
+  await page.getByRole('switch', { name: 'In this project' }).click()
+  await expect.poll(() => json('shop/.cosmo/plugins.json').skills).toEqual({ 'cosmo-erd': false })
+  await t.shot('skill-switches')
+  await page.keyboard.press('Escape')
+  await page.getByText('Off in this project').waitFor()
+  await t.shot('plugin-switches')
+  await page.keyboard.press('Escape')
+  await page.getByText('2 of 4 skills on').waitFor()
+  expect(await cost()).toBeLessThan(before)
+  for (const name of ['cosmo-uml', 'cosmo-erd']) await expect.poll(() => fs.existsSync(at(t, 'shop/.cosmo/skills', name))).toBe(false)
+
+  await page.getByRole('switch', { name: /its MCP servers and connectors/ }).click()
+  await expect.poll(() => json('config/config.json').providers.find(({ kind }: { kind: string }) => kind === 'claude_code').own_servers).toBe(false)
+  await t.shot('skills-own-things')
+
+  const more = page.getByRole('button', { name: /^Cosmo's plugins, version/ })
+  await more.click()
+  await t.shot('skills-all-menu')
+  await page.getByRole('menuitem', { name: /^Turn all off/ }).click()
+  await page.getByText('All of it is off, so it costs nothing.').waitFor()
+  await more.click()
+  await page.getByRole('menuitem', { name: /^Turn all on/ }).click()
+  await page.getByText('3 of 4 skills on').waitFor()
+  expect(json('config/plugins/off.json')).toEqual({ plugins: [], skills: [] })
   expect(t.errors).toEqual([])
 })
 

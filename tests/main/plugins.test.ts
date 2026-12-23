@@ -30,6 +30,35 @@ test('a switch rewrites only files that have Cosmo’s part, and never the words
   expect(read(path.join(shop, 'CLAUDE.md'))).toMatch(/^# Mine\n\nUse tabs\.\n[^]*cosmo-linear/)
 })
 
+test('says where something is off and what it costs, and switches all of it at once', async () => {
+  const uml = (from: string | null = shop) => {
+    const { plugins: all, tokens } = plugins.list(from)
+    const plugin = all.find(({ id }) => id === 'uml-studio')!
+    const skill = plugin.skills.find(({ name }) => name === 'cosmo-uml')!
+    return { plugin: [plugin.on, plugin.off_here], skill: [skill.on, skill.off_here], tokens }
+  }
+  const before = uml()
+  expect(before).toMatchObject({ plugin: [true, false], skill: [true, false] })
+  expect(before.tokens).toBeGreaterThan(200)
+  await plugins.setSkillOn(shop, 'cosmo-uml', false)
+  await plugins.setOn(shop, { id: 'uml-studio', from: 'cosmo' }, false)
+  expect([uml(), uml(null)]).toMatchObject([{ plugin: [true, true], skill: [true, true] }, { plugin: [true, false], skill: [true, false] }])
+  expect(uml().tokens).toBeLessThan(before.tokens)
+  await plugins.setSkillOn(null, 'cosmo-uml', false)
+  expect(uml(null).skill).toEqual([false, false])
+  await plugins.setAllOn(false)
+  expect(uml(null)).toEqual({ plugin: [false, false], skill: [false, false], tokens: 0 })
+  await plugins.setAllOn(true)
+  expect(uml(null)).toEqual({ ...before })
+})
+
+test('a skill of the project is switched there', async () => {
+  const name = await plugins.saveSkill(shop, 'mine', 'When.', 'Do.')
+  expect(plugins.list(shop).skills).toMatchObject([{ name, on: true, off_here: false, tokens: { text: 1 } }])
+  await plugins.setSkillOn(shop, name, false)
+  expect(plugins.list(shop).skills).toMatchObject([{ name, on: false, off_here: false }])
+})
+
 test('only the plan the user looked at last is carried out', async () => {
   const old = await plugins.plan(shop)
   const { id } = await plugins.plan(shop)

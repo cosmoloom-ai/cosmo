@@ -50,7 +50,8 @@ const ARGUMENT_LIMIT = process.platform === 'win32' ? 30_000 : 120_000
 
 /** The agents' headless, read-only runs. */
 const HEADLESS: Partial<Record<AgentKind, Headless>> = {
-  claude_code: (model, extra, prompt) => ({ args: ['-p', '--output-format', 'text', ...model, '--permission-mode', 'plan', ...extra], input: prompt }),
+  // One answer to one question of Cosmo's: the user's skills and servers would only be read and paid for.
+  claude_code: (model, extra, prompt) => ({ args: ['-p', '--output-format', 'text', ...model, '--permission-mode', 'plan', '--disable-slash-commands', '--strict-mcp-config', ...extra], input: prompt }),
   codex: (model, extra, prompt) => ({ args: ['exec', ...model, '--sandbox', 'read-only', '--skip-git-repo-check', ...extra, '-'], input: prompt }),
   // Archived sessions stay out of OpenCode's list.
   opencode: (model, extra, prompt) => ({ args: ['run', '--agent', 'plan', '--archived', ...model, ...extra], input: prompt }),

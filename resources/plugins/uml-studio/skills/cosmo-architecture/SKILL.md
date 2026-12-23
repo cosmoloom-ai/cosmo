@@ -1,7 +1,7 @@
 ---
 name: cosmo-architecture
 description: "Design a software architecture in a Cosmo workspace: classify the project, choose the diagrams it needs, draw them as Cosmo diagrams (high-level, C4, microservices, data flow, deployment) and write a short architecture description with decisions. Use when the user asks for system architecture, which diagrams a project needs, C4, service boundaries, technology choices or architecture decisions."
-references: workspace, diagram-format, diagram-selection, principles, hardware-diagrams, model-architecture
+references: workspace, diagram-format, diagram-architecture, diagram-uml, diagram-selection, principles, principles-special, hardware-diagrams, model-architecture
 metadata:
   short-description: design or draw the architecture (C4, services)
 ---
@@ -20,9 +20,17 @@ Outputs (only what the user asked for; every diagram is optional):
   `diagrams/fpga-<design>.cosmo.json` (`fpga-block`);
 - `docs/architecture.md`: a short ISO/IEC/IEEE 42010 architecture description with decisions.
 
-Read `references/workspace.md`, `references/diagram-format.md`, `references/diagram-selection.md`
-and `references/principles.md` (for model diagrams also `references/model-architecture.md`, for
-hardware `references/hardware-diagrams.md`) before writing.
+Before writing read `references/workspace.md` and `references/diagram-format.md`. Read the others
+only when the work needs them:
+
+| for | read |
+|---|---|
+| microservice, data flow, high-level, AI / ML | `references/diagram-architecture.md` |
+| deployment | rule 6 in `references/diagram-uml.md` |
+| choosing the diagrams yourself | `references/diagram-selection.md` |
+| decisions and `docs/architecture.md` | `references/principles.md` (firmware, FPGA, ML also `references/principles-special.md`) |
+| the inside of a model | `references/model-architecture.md` |
+| hardware | `references/hardware-diagrams.md` |
 
 ## Steps
 
@@ -77,7 +85,7 @@ systems also `llm`, `prompt`, `embedding`, `vector-db`, `agent`) → monitoring,
 back to data or training. Set `data.mlRole` on every node and `data.tech` when a product is chosen
 ("PyTorch", "MLflow", "Qdrant"). Put personal or licensed training data behind a trust boundary.
 
-The inside of a model is an `nn-architecture` diagram (diagram-format rule 23,
+The inside of a model is an `nn-architecture` diagram (rule 23 in
 `model-architecture.md`): layers with type, key parameters, output shape and parameter count;
 repeated stages as blocks with `repeat`; `forward`, `skip` and `attention` edges. **Read, never
 run** the code, and never guess a shape or a count: write `null`.

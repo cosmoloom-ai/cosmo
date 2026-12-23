@@ -1,7 +1,7 @@
 ---
 name: cosmo-cicd
 description: "Create or update the project's CI/CD pipeline for its forge (GitHub Actions, GitLab CI, Azure Pipelines) matched to its real languages: install, lint, test, build, audit, deploy per environment, plus docs/cicd.md and a deployment diagram. Use when the user asks for CI, CD, a pipeline or deployment environments."
-references: diagram-format
+references: diagram-format, diagram-uml
 metadata:
   short-description: set up or fix build, test and deploy pipelines
 ---
@@ -12,7 +12,8 @@ Outputs:
 - the pipeline file for the project's forge (below);
 - `docs/cicd.md` — stages, environments, secrets (names only), how to release and roll back;
 - `diagrams/deployment.cosmo.json` (kind `uml-deployment`) — where each artifact runs
-  (`references/diagram-format.md` rules 5, 6 and 14).
+  (`references/diagram-format.md`, and rule 6 in `references/diagram-uml.md`; read them only when
+  you draw it).
 
 ## Steps
 

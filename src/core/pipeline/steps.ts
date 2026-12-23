@@ -5,11 +5,11 @@ import { t } from '../i18n'
 import type { Preset } from '../manifest/catalog'
 
 const STEPS = {
-  architecture: { key: 'step.architecture', skills: ['cosmo-architecture', 'cosmo-uml', 'cosmo-erd', 'cosmo-cloudarch'] },
-  database: { key: 'step.database', skills: ['cosmo-erd'] },
-  api: { key: 'step.api', skills: ['cosmo-api'] },
-  ui_design: { key: 'step.ui', skills: ['cosmo-ux'] },
-  documents: { key: 'step.docs', skills: ['cosmo-standards', 'cosmo-security', 'cosmo-design-review'] },
+  architecture: { key: 'step.architecture' },
+  database: { key: 'step.database' },
+  api: { key: 'step.api' },
+  ui_design: { key: 'step.ui' },
+  documents: { key: 'step.docs' },
 } as const
 
 export type Step = keyof typeof STEPS
@@ -19,7 +19,6 @@ const ALL_STEPS = Object.keys(STEPS) as Step[]
 export const Step = {
   all: (): readonly Step[] => ALL_STEPS,
   key: (step: Step): string => STEPS[step].key,
-  skills: (step: Step): readonly string[] => STEPS[step].skills,
 }
 
 /** What a project is, for picking diagrams, with the key of its name. The order is that of the columns below. */

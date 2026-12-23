@@ -20,9 +20,9 @@ export function agentList(config: Readonly<AppConfig>): AgentList {
 }
 
 function agentInfo(settings: ProviderSettings): AgentInfo {
-  const { kind, default_model: model, default_effort: effort, default_permission: permission } = settings
+  const { kind, default_model: model, default_effort: effort, default_permission: permission, own_skills, own_servers } = settings
   const spec = Kind.spec(kind)
-  const { name, homepage, model_flag, permissions: can } = spec
+  const { name, homepage, model_flag, permissions: can, without } = spec
   const has = { plan: can.plan ?? can.ask, auto: can.accept_edits ?? can.auto, full: can.full ?? can.full_env }
   return {
     id: kind,
@@ -37,6 +37,7 @@ function agentInfo(settings: ProviderSettings): AgentInfo {
     takes_model: model_flag !== null,
     efforts: models.effortChoices(settings, 'default'),
     permissions: ['cli', ...(['plan', 'auto', 'full'] as const).filter((mode) => has[mode])],
+    own: { skills: without.skills && own_skills, servers: without.servers && own_servers },
     defaults: { model, effort, permission },
     listing: models.running(kind),
     accounts: accountsOf(kind)

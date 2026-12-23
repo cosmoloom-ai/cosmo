@@ -1,12 +1,58 @@
 # Model architecture diagrams from code
 
-How to draw the inside of a model (`nn-architecture`, diagram-format rule 23) by **reading** the
+How to draw the inside of a model (`nn-architecture`) by **reading** the
 code. Never run, import, train or install anything to find a shape or a count: no `python`, no
 `torchinfo`, no notebook execution. What the code does not tell stays `null` ("unknown").
 
 File: `diagrams/model-<name>.cosmo.json`, one file per model (`model-encoder`, `model-churn`).
 Set `meta.sources` to the files you read and `data.code` on the main layers and blocks to the
 file that defines them, so Cosmo flags the diagram when that code changes.
+
+## The format
+
+23. **Model architecture (`nn-architecture`, file `diagrams/model-<name>.cosmo.json`, owner
+    cosmo-architecture):** the inside of one
+    trained model, drawn top to bottom from the input to the output.
+    - `layer`: one layer, operation or pipeline step. `data.layer` is its type as the framework
+      names it (`"Conv2d"`, `"Dense"`, `"MultiheadAttention"`, `"Add"`, `"StandardScaler"`; a
+      custom module keeps its class name), `label` its name in the code (`"conv1"`,
+      `"encoder.layers.0.self_attn"`). `data.params` holds the key hyper-parameters as written
+      (`{"out_channels": 64, "kernel_size": 3, "stride": 2}`), scalars only — write a tuple as a
+      string (`"(3, 3)"`). `data.outShape` is the output shape with the batch as `B` (PyTorch) or
+      `None` (Keras): `"[B, 64, 56, 56]"`, `"(None, 128)"`. `data.paramCount` is the number of
+      parameters of that layer. Start with an `Input` layer and end with the layer that produces
+      the model's output.
+    - `block`: a group of layers stacked `data.repeat` times (a ResNet stage, a Transformer
+      encoder layer ×12). As a frame it lists its layers in `data.contains` and they are drawn
+      once; `data.paramCount` is then the count of **one** repetition. A `block` without
+      `data.contains` is drawn collapsed, as one box (use it for big models: a 24-layer
+      Transformer is one `TransformerEncoderLayer` block with `"repeat": 24`). `data.repeat` is a
+      whole number, or the configuration's name (`"num_layers"`, `"N"`) when the code reads it
+      from configuration.
+    - Edges: `forward` is the main path of the tensor (the order `forward()` / the functional API
+      calls the layers); `skip` is a residual / skip connection, from the layer whose output is
+      added (for a repeated block: the layer just before the block) to the `Add` / `Concat`
+      layer that merges it; `attention` is a link that feeds keys / values from elsewhere (the
+      encoder output into a decoder's cross-attention). An edge `label` may name the tensor or
+      its shape. Edges connect layers, never a `block` frame.
+    - The top-level `model` object summarises the model: `tech` (framework: `"PyTorch"`,
+      `"Keras"`, `"TensorFlow"`, `"JAX"`, `"Flax"`, `"scikit-learn"`; Cosmo shows its logo),
+      `task`, `inputShape`, `outputShape`, `totalParams`, `trainableParams`, `flops` and `source`
+      (`code`: read from the code; `summary`: from a pasted torchinfo / `model.summary()` text;
+      `design`: planned, not coded yet).
+    - **Never guess.** Write a shape or a count only when it follows from the code (the
+      constructor arguments and the input shape the code states) or from a summary the user gave.
+      Otherwise write `null`, which Cosmo shows as "unknown" — a wrong number is worse than an
+      unknown one. Leave out what does not apply (`paramCount` of a scikit-learn step).
+    - **Classic ML pipelines** use the same kind: every step of a scikit-learn `Pipeline` is a
+      `layer` (`data.layer` = estimator / transformer class, `data.params` = its key
+      hyper-parameters, `label` = the step name); a `ColumnTransformer` or `FeatureUnion` is a
+      `block` frame whose branches run in parallel (each branch a `layer`, or a nested `block`
+      with `data.layer` `"Pipeline"`, with its columns in `data.params.columns`); `forward` edges
+      fan out from the input to the branches and join at the next step.
+    - Positions: omit them (rule 2); Cosmo lays the layers out top to bottom with residual links
+      curving beside them. At most ~40 boxes: collapse repeated blocks rather than drawing every
+      repetition.
 
 ## 1. Find the model
 

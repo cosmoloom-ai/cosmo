@@ -39,7 +39,7 @@ README); these plugins carry skills only.
 
 | Plugin | Skills |
 |---|---|
-| `cosmo-core` Cosmo Core (always on) | cosmo-protocol, cosmo-memory |
+| `cosmo-core` Cosmo Core | cosmo-protocol, cosmo-memory |
 | `orchestration` Agents & Terminals | cosmo-lead, cosmo-mission, cosmo-terminals, cosmo-workspace, cosmo-automations |
 | `design-flow` Design Flow | cosmo-analyze, cosmo-requirements, cosmo-tasks |
 | `uml-studio` Architecture & Diagrams | cosmo-architecture, cosmo-uml, cosmo-erd, cosmo-cloudarch |

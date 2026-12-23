@@ -15,6 +15,73 @@ Vitis HLS, `dtc`, simulators, synthesis or the build; do not regenerate IP. A va
 not state — a part number, a rail voltage, a clock frequency, a bus width, a pin number — is `null`
 (the editor shows "?"). A wrong value is worse than an unknown one.
 
+## The format
+
+Read the rule of the kind you draw.
+
+24. **Embedded schematic (`hw-schematic`, file `diagrams/hw-<board>.cosmo.json`, owner
+    cosmo-architecture):**
+    the system-level schematic of one board, for design and review. It is **not a replacement for the
+    EDA schematic**: no passives (R, C, L, ferrites, test points) unless they matter to the design
+    (then a `part` with `data.part` `passive` standing for the group), no footprints, no layout.
+    - `part`: one component. `data.part` is its kind — `mcu`, `soc`, `fpga`, `sensor`, `actuator`,
+      `regulator`, `pmic`, `battery`, `connector`, `crystal`, `memory`, `transceiver`, `protection`,
+      `passive`, `debug`, `display`, `other` (Cosmo draws a neutral icon per kind; no vendor logos).
+      `data.partNumber` (`"STM32L432KC"`) and `data.package` (`"UFQFPN-32"`) as written in the BOM or
+      schematic; `data.voltage` on a regulator (its output). `label` says what the part does
+      ("Controller", "3.3 V LDO"); a reference designator may lead it ("U3 Environment sensor").
+    - `data.pins`: `{ "name", "number"?, "dir", "net"? }` with `dir` `in`, `out`, `io`, `power`
+      (a supply input), `gnd`, `analog`. Cosmo draws them as stubs: power on top, ground below,
+      inputs and analog pins left, outputs right, io balanced. A regulator's or charger's output
+      pin is `out`, so the rail leaves to the right. One pin may stand for a peripheral bus
+      (`"I2C1"`, `"SPI1"`, `"SWD"`) — a block-level drawing does not need SDA and SCL separately.
+    - Edges are `net`s: `data.net` (the net's name: `"+3V3"`, `"I2C1"`, `"RADIO_IRQ"`), `data.bus`
+      (`I2C`, `SPI`, `UART`, `CAN`, `USB`, `I2S`, `SDIO`, `Ethernet`, `GPIO`, `ADC`, `PWM`,
+      `SWD/JTAG`, `clock`, `RF`, `power`, `other`), `data.address` (I2C address `"0x76"`, chip select
+      `"CS: PA4"`), `data.voltage` on power nets, and `data.sourcePin` / `data.targetPin` naming the
+      pins the net joins (they must be in the parts' `data.pins`; without them the edge ends on the
+      box). Direction: power from the source (connector, battery, regulator) to the load; signals
+      from the controller to the peripheral, an interrupt or a sensor output from the peripheral to
+      the controller. Ground nets are pins only, never edges. The edge label is built from net, bus,
+      address and voltage ("I2C1 SDA/SCL @0x76"); write `label` only to override it.
+    - Frames: `zone`s with `data.scope` `board`, `power-domain` (with `data.voltage`), `shield`
+      (RF can, isolated area) or `subsystem` (a hierarchical sheet). A rail may end at a
+      power-domain frame (`bus` `power`): it supplies everything inside — the power tree then reads
+      source → regulator → domain. Other nets connect parts.
+    - **Never guess:** a part number, package, voltage or pin number the documents and files do
+      not state is `null` (shown as "?"). Positions: omit them; Cosmo lays the board out left to
+      right with the power sources first.
+25. **FPGA block diagram (`fpga-block`, file `diagrams/fpga-<design>.cosmo.json`, owner
+    cosmo-architecture):**
+    the blocks of one FPGA design and how they connect, signals flowing left to right.
+    - `ip`: a module, IP core, HLS kernel, processor system, memory, clocking block or I/O block.
+      `data.ipType` — `module` (own RTL), `ip` (vendor or third-party core), `hls`, `processor`
+      (Zynq PS, MicroBlaze, Nios V, a RISC-V core), `memory` (BRAM, FIFO, DDR controller),
+      `clocking` (PLL, MMCM, clock wizard), `io`, `interconnect`, `dma`, `other`;
+      `data.vendorIp` (`"axi_dma"`, `"clk_wiz"`, `"xilinx.com:ip:axi_dma:7.1"`), `data.params` (key
+      generics / parameters as written), `data.clockDomain` (the clock it runs on). `label` is the
+      instance's role or name ("AXI DMA", `"u_dma"`); `description` may name the module.
+    - `data.ports`: `{ "name", "dir", "width"?, "iface"?, "clock"?, "reset"? }` — `dir` `in`,
+      `out`, `inout`; an interface is **one** port (`"S_AXI_LITE"`, `"m_axis"`) with `iface`
+      `AXI4`, `AXI4-Lite`, `AXI4-Stream`, `Avalon-MM`, `Avalon-ST`, `Wishbone`, `APB` or `native`,
+      where `out` is the master and `in` the slave; clock and reset inputs / outputs have `iface`
+      `clock` / `reset`. `width` in bits, a parameter name (`"DATA_W"`), or `null`. Cosmo draws
+      inputs, slaves, clocks and resets on the left and outputs and masters on the right.
+    - Edges: `signal` (data path or control: `data.iface`, `data.width`, `data.net`,
+      `data.address` for a memory-mapped base address), `clock` (`data.clockDomain`,
+      `data.frequency` `"100 MHz"`; drawn dashed in the domain's colour) and `reset` (dotted).
+      `data.sourcePin` / `data.targetPin` name the ports. A `clock` or `reset` edge may end at a
+      clock-domain frame: it drives every block inside.
+    - Frames: `zone`s with `data.scope` `clock-domain` (`data.clockDomain`, `data.frequency`) or
+      `subsystem` (hierarchy: top → subsystems). A block's clock domain is its own
+      `data.clockDomain` or that of the frame around it.
+    - **Clock-domain crossings (P-FPGA-CDC):** a `signal` between two blocks of different clock
+      domains is a crossing. Write the synchroniser in `data.cdc` (`"async FIFO"`, `"2FF"`,
+      `"handshake"`, `"SmartConnect clock converter"`); Cosmo draws synchronised crossings green and
+      crossings without `data.cdc` red, and they belong in the design review.
+    - **Never guess:** a frequency, width or IP version the sources do not state is `null`.
+      Positions: omit them; Cosmo lays the design out left to right with clocking first.
+
 ## 1. Embedded schematic (`hw-schematic`)
 
 ### What goes in

@@ -92,7 +92,7 @@ This workspace is orchestrated by Cosmo.
 - Shared memory: read \`.cosmo/memory/\` before you start; record what you learn there.
 - Manifest: when \`.cosmo/manifest.md\` exists, follow the rules for the part of the code you change.
 - Intent: \`.cosmo/intent.md\`; requirements: \`.cosmo/requirements.json\`; tasks: \`.cosmo/tasks.json\`.
-- Talk to the user or other agents with the \`cosmo\` command (see the \`cosmo-protocol\` skill).
+- Talk to the user or other agents with the \`cosmo\` command (see ${skills.some(({ name }) => name === 'cosmo-protocol') ? 'the \`cosmo-protocol\` skill' : '\`cosmo help\`'}).
 - Write tests only for critical parts: business rules, data integrity, security and money paths, public APIs, complex algorithms, and one regression test per fixed bug.
 ${skills.length === 0 ? '' : `
 ### Skills

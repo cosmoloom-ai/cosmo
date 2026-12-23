@@ -71,11 +71,14 @@ export async function launchWith(
   const program = resolveCommand(settings)
   return {
     program,
-    args: [...(v2 ? await ownServer(program) : []), ...start, ...allowed.args, ...picked.args, ...settings.extra_args, ...extra, ...prompt],
+    args: [...(v2 ? await ownServer(program) : []), ...start, ...allowed.args, ...picked.args, ...leftOut(spec, settings), ...settings.extra_args, ...extra, ...prompt],
     env,
     typed: spec.prompt.kind === 'type' && promptLine ? promptLine : null
   }
 }
+
+/** What the user gave the agent itself and does not want in Cosmo's sessions: all of it is read, and paid for, in each of them. */
+const leftOut = ({ without }: AgentSpec, { own_skills, own_servers }: ProviderSettings): string[] => [...((!own_skills && without.skills) || []), ...((!own_servers && without.servers) || [])]
 
 /** The flags of a permission choice; one the CLI has no flag for adds nothing. */
 function permissionPart({ permissions: flags }: AgentSpec, permission: Permission): Part {

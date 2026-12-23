@@ -11,7 +11,7 @@ import * as pipeline from '../../src/core/pipeline'
 import { Interview, type Job, PipelineState, Priority, type ProjectScope, ProjectType, ReqKind, Requirement, Step } from '../../src/core/pipeline'
 import { mergeRequirements } from '../../src/core/pipeline/requirements'
 import { digest } from '../../src/core/pipeline/state'
-import { resourceText, resourcesDir } from '../../src/core/resources_dir'
+import { resourceText } from '../../src/core/resources_dir'
 import * as screens from '../../src/core/screens'
 import { Store } from '../../src/core/store'
 import * as tasks from '../../src/core/tasks'
@@ -214,14 +214,11 @@ describe('the steps', () => {
     expect(here).toEqual(there)
   })
 
-  it('have a text for everything, and their skills are there', () => {
+  it('have a text for everything', () => {
     const keys = [...Step.all().map(Step.key), ...ProjectType.all().map(ProjectType.key), ...ReqKind.all().map(ReqKind.key), ...Priority.all().map(Priority.key)]
     for (const key of keys) expect(i18n.t(key)).not.toBe(key)
     const options = new Set(Step.all().flatMap((step) => pipeline.stepOptions(step, 'web_app').map((o) => o.id)))
     for (const id of options) for (const text of [pipeline.optionLabel(id), pipeline.optionDesc(id)]) expect(text).not.toMatch(/^(dkind|stepitem)\./)
-    const plugins = path.join(resourcesDir(), 'plugins')
-    const skills = fs.readdirSync(plugins).flatMap((p) => (fs.existsSync(path.join(plugins, p, 'skills')) ? fs.readdirSync(path.join(plugins, p, 'skills')) : []))
-    expect(skills).toEqual(expect.arrayContaining(Step.all().flatMap(Step.skills)))
   })
 
   it('keep their state on disk', () => {

@@ -67,10 +67,11 @@ Look at it dark and light, at 1440 × 900 and 1000 × 680, in English and Turkis
 
 ## Skills and plugins
 
-Cosmo's own set (`resources/plugins`, 11 plugins with 24 skills) is there from the first start; nobody has to look for it.
+Cosmo's own set (`resources/plugins`, 11 plugins with 27 skills) is there from the first start; nobody has to look for it.
 
-* **Settings › Skills & plugins** is one page with two groups: *From Cosmo* and *Added by you*. A row is the name, one line of what it does and a switch; opening it shows its skills, and for a plugin that runs commands every command, before it is turned on.
-* `cosmo-core` has no switch: without it agents cannot reach the user.
+* **Settings › Skills & plugins** is one page: *Added by you*, *From Cosmo*, and *What your agents bring themselves*. A row is the name, one line of what it does, what it costs in tokens, and a switch; opening it shows its skills, and for a plugin that runs commands every command, before it is turned on.
+* **Everything has a switch**, each plugin and each single skill, Cosmo's core too: what an agent has to know to ask the user and to report is in its brief. The switch in the list counts in every project; on the page behind it a second one leaves something out in this project only. Off in either is off.
+* **The cost stands where the switch is**: the line that goes along with every session, and the text an agent reads when it opens the skill.
 * **Where the work is** the skills show up by themselves: `/` in the composer lists them with their descriptions, and the Plan, the diagrams and the review start an agent with the right skill from their own buttons ("Plan the tasks", "Review this change"). The user never needs to know a skill's name.
 * A chat shows which skill an agent opened as one quiet step line.
 * *Make your own* starts an agent with `cosmo-plugin-maker` and what the user wrote; the result opens in the editor.

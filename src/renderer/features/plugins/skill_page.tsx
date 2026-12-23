@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import type { SkillText } from '../../../shared/plugins'
+import type { PluginInfo, SkillText } from '../../../shared/plugins'
 import { Button, IconButton } from '../../kit/button'
 import { Confirm } from '../../kit/dialog'
 import { Field, Labelled, TextArea } from '../../kit/field'
@@ -10,7 +10,8 @@ import { t } from '../../lib/i18n'
 import { api } from '../../lib/ipc'
 import { goTo } from '../../lib/nav'
 import { SettingsPage } from '../settings/page'
-import { type PluginRef, skillAbout, type SkillDraft, useDraft } from './plugins'
+import { SkillSwitch } from './commands'
+import { costWhenOpened, type PluginRef, skillAbout, skillCost, type SkillDraft, useDraft } from './plugins'
 import styles from './plugins.module.css'
 
 /** A skill as it is on disk; null while it is read, and when it is gone. */
@@ -27,17 +28,25 @@ function useSkill(root: string | null, plugin: PluginRef | null, name: string | 
   return skill
 }
 
-/** A skill of a plugin, to read. */
-export function SkillPage({ root, plugin, name, onBack }: { root: string | null; plugin: PluginRef; name: string; onBack: () => void }) {
+/** A skill of a plugin, to read and to switch. */
+export function SkillPage({ root, plugin, name, onBack }: { root: string | null; plugin: PluginInfo; name: string; onBack: () => void }) {
   const skill = useSkill(root, plugin, name)
   const [open, setOpen] = useState<string | null>(null)
+  const row = plugin.skills.find((one) => one.name === name)
+  const { from, on } = plugin
   return (
     <SettingsPage title={name} onBack={onBack} intro={skill && skillAbout(skill)}>
+      {row && (
+        <SettingGroup>
+          <SkillSwitch root={root} plugin={plugin} skill={row} label={t(from === 'project' ? 'plugins.turned_on' : 'plugins.in_every_project')} hint={on ? skillCost(row) : t('skills.plugin_off')} />
+          {from !== 'project' && on && row.on && root && <SkillSwitch here root={root} plugin={plugin} skill={row} label={t('plugins.in_this_project')} hint={t('plugins.here_hint')} />}
+        </SettingGroup>
+      )}
       {skill && <Markdown className={styles.body} text={skill.body} />}
       {skill && skill.references.length > 0 && (
         <SettingGroup title={t('skills.references')} hint={t('skills.references_hint')}>
           {skill.references.map((reference) => (
-            <Setting key={reference.name} label={reference.name} below={open === reference.name && <Markdown text={reference.text} />}>
+            <Setting key={reference.name} label={reference.name} hint={costWhenOpened(reference.tokens)} below={open === reference.name && <Markdown text={reference.text} />}>
               <Button small kind="ghost" aria-expanded={open === reference.name} onClick={() => setOpen(open === reference.name ? null : reference.name)}>{t(open === reference.name ? 'skills.hide' : 'skills.show')}</Button>
             </Setting>
           ))}

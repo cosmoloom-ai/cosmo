@@ -45,7 +45,7 @@ describe('the catalog that ships with the app', () => {
     expect(catalog.plugins.map((p) => p.id)).toEqual(['cosmo-core', 'orchestration', 'design-flow', 'uml-studio', 'ui-design', 'api-contracts', 'standards-guard', 'git-flow', 'linear', 'devices', 'plugin-studio'])
     expect(catalog.skills).toHaveLength(27)
     const uml = catalog.skills.find((s) => s.name === 'cosmo-uml')!
-    expect(uml).toMatchObject({ references: ['diagram-format', 'diagram-selection'], description: expect.stringMatching(/^Create and update UML diagrams/), body: expect.stringMatching(/^# cosmo-uml/) })
+    expect(uml).toMatchObject({ references: ['diagram-format', 'diagram-uml', 'diagram-selection'], description: expect.stringMatching(/^Create and update UML diagrams/), body: expect.stringMatching(/^# cosmo-uml/) })
     expect(catalog.references.get('diagram-format')).toBeTruthy()
     expect([isBuiltInId('uml-studio'), isBuiltInId('other')]).toEqual([true, false])
   })

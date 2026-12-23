@@ -1,8 +1,8 @@
 import { useState } from 'react'
-import type { PluginInfo, PluginList, SkillInfo } from '../../../shared/plugins'
+import type { PluginInfo, PluginList, SkillRow as Skill } from '../../../shared/plugins'
 import { Button, IconButton } from '../../kit/button'
-import { Menu, MenuItem } from '../../kit/menu'
-import { Setting, SettingGroup } from '../../kit/setting'
+import { Menu, MenuItem, MenuLine } from '../../kit/menu'
+import { Setting, SettingGroup, SwitchSetting } from '../../kit/setting'
 import { Tag } from '../../kit/text'
 import { attempt, toast } from '../../kit/toasts'
 import { t } from '../../lib/i18n'
@@ -10,7 +10,9 @@ import { api, live, useLive } from '../../lib/ipc'
 import { openOverlay } from '../../lib/nav'
 import { PluginSwitch } from './commands'
 import { AddPlugin, NewPlugin } from './install'
-import { aboutOf, nameOf, type PluginRef, skillAbout, useDraft, usePlugins } from './plugins'
+import { OwnThings } from './own_things'
+import { aboutOf, costOf, isOn, nameOf, type PluginRef, skillAbout, skillCost, tokens, useDraft, usePlugins } from './plugins'
+import styles from './plugins.module.css'
 import { ReviewPlaces } from './review'
 
 interface ListProps {
@@ -26,22 +28,25 @@ export function PluginsPage({ root, onPlugin, onSkill }: ListProps) {
   if (!list) return null
   const own = list.plugins.filter(({ from }) => from === 'cosmo')
   const added = list.plugins.filter(({ from }) => from !== 'cosmo')
+  // The skill that writes others; without it an agent would not know how.
+  const canMake = own.some((plugin) => isOn(plugin) && plugin.skills.some((skill) => skill.name === 'cosmo-plugin-maker' && isOn(skill)))
   return (
     <>
-      <Added root={root} added={added} skills={list.skills} onPlugin={onPlugin} onSkill={onSkill} />
-      <SettingGroup title={t('plugins.from_cosmo')} hint={t(root ? 'plugins.from_cosmo_hint' : 'plugins.from_cosmo_no_project')} action={<CatalogMenu {...list.catalog} />}>
+      <Added root={root} added={added} skills={list.skills} canMake={canMake} onPlugin={onPlugin} onSkill={onSkill} />
+      <SettingGroup name="plugins.from_cosmo" hint={list.tokens > 0 ? t('plugins.from_cosmo_hint', { n: tokens(list.tokens) }) : t('plugins.from_cosmo_off')} action={<CatalogMenu {...list.catalog} own={own} />}>
         {own.map((plugin) => <PluginRow key={plugin.id} root={root} plugin={plugin} onOpen={() => onPlugin(plugin)} />)}
       </SettingGroup>
+      <OwnThings />
       <Places root={root} />
     </>
   )
 }
 
 const PluginRow = ({ root, plugin, onOpen }: { root: string | null; plugin: PluginInfo; onOpen: () => void }) => (
-  <PluginSwitch root={root} plugin={plugin} label={nameOf(plugin)} hint={plugin.problem ? t('plugins.broken') : aboutOf(plugin)} onOpen={onOpen} />
+  <PluginSwitch root={root} plugin={plugin} label={nameOf(plugin)} hint={plugin.problem ? t('plugins.broken') : <>{aboutOf(plugin)}<span className={styles.cost}>{costOf(plugin)}</span></>} onOpen={onOpen} />
 )
 
-function CatalogMenu({ version, updated }: PluginList['catalog']) {
+function CatalogMenu({ version, updated, own }: PluginList['catalog'] & { own: readonly PluginInfo[] }) {
   const [checking, setChecking] = useState(false)
   const check = async (): Promise<void> => {
     setChecking(true)
@@ -50,8 +55,13 @@ function CatalogMenu({ version, updated }: PluginList['catalog']) {
     if (found) toast({ title: t(found.updated ? 'plugins.catalog_updated_to' : 'plugins.catalog_up_to_date', { version: found.version }), tone: 'ok' })
   }
   const reset = (): Promise<unknown> => attempt(async () => toast({ title: t('plugins.catalog_reset_done', { version: await api.plugins.resetCatalog() }), tone: 'ok' }))
+  const all = (on: boolean): void => void attempt(() => api.plugins.setAllOn(on))
+  const isAllOn = own.every(({ on, skills }) => on && skills.every((skill) => skill.on))
   return (
     <Menu align="end" trigger={<IconButton icon="ellipsis" disabled={checking} tip={t(checking ? 'plugins.catalog_checking' : 'plugins.catalog_more', { version })} />}>
+      {!isAllOn && <MenuItem icon="circle-check" hint={t('plugins.all_on_hint')} onClick={() => all(true)}>{t('plugins.all_on')}</MenuItem>}
+      {own.some(({ on }) => on) && <MenuItem icon="ban" hint={t('plugins.all_off_hint')} onClick={() => all(false)}>{t('plugins.all_off')}</MenuItem>}
+      <MenuLine />
       <MenuItem icon="refresh-cw" hint={t('plugins.catalog_version', { version })} onClick={check}>{t('plugins.catalog_check')}</MenuItem>
       {updated && <MenuItem icon="undo-2" onClick={reset}>{t('plugins.catalog_reset')}</MenuItem>}
     </Menu>
@@ -59,7 +69,7 @@ function CatalogMenu({ version, updated }: PluginList['catalog']) {
 }
 
 /** Plugins that were installed or came with the project, and the skills written in it. */
-function Added({ root, added, skills, onPlugin, onSkill }: ListProps & { added: PluginInfo[]; skills: SkillInfo[] }) {
+function Added({ root, added, skills, canMake, onPlugin, onSkill }: ListProps & { added: PluginInfo[]; skills: Skill[]; canMake: boolean }) {
   const [adding, setAdding] = useState<'there' | 'new' | null>(null)
   const make = (): void => openOverlay('launcher', { prefill: t('skills.make_prompt'), session: true })
   const menu = (
@@ -67,7 +77,7 @@ function Added({ root, added, skills, onPlugin, onSkill }: ListProps & { added: 
       <MenuItem icon="puzzle" hint={t('plugins.add_menu_hint')} onClick={() => setAdding('there')}>{t('plugins.add_menu')}</MenuItem>
       {root && <MenuItem icon="folder-plus" hint={t('plugins.new_menu_hint')} onClick={() => setAdding('new')}>{t('plugins.new')}</MenuItem>}
       {root && <MenuItem icon="square-pen" hint={t('skills.write_hint')} onClick={() => onSkill(null)}>{t('skills.write')}</MenuItem>}
-      {root && <MenuItem icon="wand-sparkles" hint={t('skills.make_hint')} onClick={make}>{t('skills.make')}</MenuItem>}
+      {root && canMake && <MenuItem icon="wand-sparkles" hint={t('skills.make_hint')} onClick={make}>{t('skills.make')}</MenuItem>}
     </Menu>
   )
   return (
@@ -82,9 +92,11 @@ function Added({ root, added, skills, onPlugin, onSkill }: ListProps & { added: 
   )
 }
 
-function SkillRow({ root, skill, onOpen }: { root: string; skill: SkillInfo; onOpen: () => void }) {
+/** One written in the project: it is switched there. */
+function SkillRow({ root, skill, onOpen }: { root: string; skill: Skill; onOpen: () => void }) {
   const [draft] = useDraft(root, skill.name)
-  return <Setting label={skill.name} hint={skillAbout(skill)} onOpen={onOpen}><Tag tone={draft ? 'wait' : 'neutral'}>{t(draft ? 'skills.not_saved' : 'skills.one')}</Tag></Setting>
+  const hint = <>{skillAbout(skill)}<span className={styles.cost}>{[t('skills.one'), draft && t('skills.not_saved'), skillCost(skill)].filter(Boolean).join(' · ')}</span></>
+  return <SwitchSetting label={skill.name} hint={hint} on={skill.on} onChange={(on) => void attempt(() => api.plugins.setSkillOn(root, skill.name, on))} onOpen={onOpen} />
 }
 
 /** A new skill somebody began and did not save. */

@@ -147,6 +147,15 @@ export const BASICS: Section = {
           run: async (c, a) => (await skills()).get(c, a)
         }),
         command({
+          name: 'off|disable',
+          usage: '<name>… [--here]',
+          about: 'agents hear no more of these skills, in every project or only in this one: each that is on costs a few tokens in every session',
+          takes: [1, MANY],
+          flags: { here: 'switch' },
+          run: async (c, a) => (await skills()).setOn(c, a, false)
+        }),
+        command({ name: 'on|enable', usage: '<name>… [--here]', takes: [1, MANY], flags: { here: 'switch' }, run: async (c, a) => (await skills()).setOn(c, a, true) }),
+        command({
           name: 'install',
           usage: '[--global | --project] [--dry-run] [--force]',
           about:
@@ -201,7 +210,7 @@ export const BASICS: Section = {
           takes: 1,
           run: async (c, a) => (await plugins()).remove(c, a)
         }),
-        command({ name: 'enable', usage: '<id>', takes: 1, run: async (c, a) => (await plugins()).setEnabled(c, a, true) }),
+        command({ name: 'enable', usage: '<id>', about: "an installed plugin or one of Cosmo's own, in every project", takes: 1, run: async (c, a) => (await plugins()).setEnabled(c, a, true) }),
         command({ name: 'disable', usage: '<id>', takes: 1, run: async (c, a) => (await plugins()).setEnabled(c, a, false) }),
         command({ name: 'config-dir', usage: '<id>', about: "print the plugin's config folder", takes: 1, run: async (c, a) => (await plugins()).configDir(c, a) }),
         command({

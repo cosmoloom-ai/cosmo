@@ -1,7 +1,7 @@
 ---
 name: cosmo-uml
 description: Create and update UML diagrams (use case, class, package, component, sequence, state, activity, deployment) as Cosmo diagrams in .cosmo/diagrams, from requirements or from existing code. Use when the user asks for a UML, class, sequence, state, activity, use case or deployment diagram.
-references: diagram-format, diagram-selection
+references: diagram-format, diagram-uml, diagram-selection
 metadata:
   short-description: draw UML diagrams
 ---
@@ -9,7 +9,8 @@ metadata:
 # cosmo-uml
 
 Write UML diagrams the user will keep editing in Cosmo's diagram editor. Read
-`references/diagram-format.md` (rules 5–9, 14–16 and 20 cover these kinds) and, when choosing,
+`references/diagram-format.md`; for deployment, sequence, use case, activity and package diagrams
+also `references/diagram-uml.md`; and only when you choose which to draw
 `references/diagram-selection.md`. Diagrams are optional: draw what the user asked for.
 
 ## Choose the diagram

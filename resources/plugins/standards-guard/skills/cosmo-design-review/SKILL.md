@@ -1,7 +1,7 @@
 ---
 name: cosmo-design-review
 description: Review diagrams and code against the workspace Manifest (.cosmo/manifest.md) and the adopted design principles (SOLID, DRY, KISS, YAGNI, clean architecture, DDD, patterns) with concrete findings and fix tasks. Use when the user asks for a design or code review against principles, technical debt, pattern advice, or which principles to adopt.
-references: principles, workspace
+references: principles, principles-special, workspace
 metadata:
   short-description: check code and diagrams against the manifest and design principles
 ---
@@ -14,7 +14,8 @@ Outputs:
 - fix tasks in `.cosmo/tasks.json` for the findings that matter.
 
 `references/principles.md` is the catalogue: every principle has an id (`P-SRP`, `P-HEX`,
-`P-API-IDEM`…); cite those ids. Read `references/workspace.md` first.
+`P-API-IDEM`…); cite those ids. Firmware, FPGA and ML projects have theirs in
+`references/principles-special.md`. Read `references/workspace.md` first.
 
 Part A (adopted principles) always runs; part B (review) runs when there is something to review:
 diagrams beyond the context level, or code.

@@ -1,7 +1,7 @@
 ---
 name: cosmo-analyze
 description: "Reverse-engineer an existing code base into Cosmo's design flow without changing the source: by default the intent and the requirements the code implements; on request diagrams of the as-is system and recreations of its screens. Use when a folder with existing code is opened or the user asks to analyse, document or map a project."
-references: workspace, diagram-format, diagram-selection, ux-screens, hardware-diagrams, model-architecture
+references: workspace, diagram-format, diagram-uml, diagram-architecture, diagram-selection, ux-screens, hardware-diagrams, model-architecture
 metadata:
   short-description: "document existing code: intent, requirements, diagrams, screens"
 ---
@@ -56,7 +56,9 @@ These need only the inventory: do not draw diagrams or recreate screens for them
 
 ## 4. Diagrams (on request)
 
-Follow `references/diagram-format.md` and `references/diagram-selection.md`. Draw the system **as
+Follow `references/diagram-format.md` and the part it names for the kinds you draw
+(`references/diagram-uml.md`, `references/diagram-architecture.md`); when the request leaves the
+choice to you, `references/diagram-selection.md`. Draw the system **as
 the code is today**, not an ideal design: the high-level view; C4 context and container (component
 for the main container); the class or package diagram of the core domain; the ER diagram from
 migrations and models; one to three sequence diagrams of the most important flows (follow a real

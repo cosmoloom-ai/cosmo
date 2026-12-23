@@ -228,7 +228,7 @@ export class Agents extends Emitter<{ change: void }> {
 const NAME = /^[A-Za-z_]\w*$/
 
 /** The settings a patch means. */
-function read(kind: AgentKind, { off, auth: mode, command, extra_args, extra_models, env, port, in_terminal, defaults = {} }: AgentPatch): Partial<ProviderSettings> {
+function read(kind: AgentKind, { off, auth: mode, command, extra_args, extra_models, env, port, in_terminal, own_skills, own_servers, defaults = {} }: AgentPatch): Partial<ProviderSettings> {
   if (port !== undefined && port !== null && !(Number.isInteger(port) && port > 0 && port < 65_536)) throw new Error(text('settings.ollama_bad_port'))
   return {
     ...(off !== undefined && { disabled: off }),
@@ -238,6 +238,8 @@ function read(kind: AgentKind, { off, auth: mode, command, extra_args, extra_mod
     ...(extra_models !== undefined && { extra_models: [...new Set(extra_models.split(/[\s,]+/).filter(Boolean))] }),
     ...(env !== undefined && { env: readEnv(env) }),
     ...(in_terminal !== undefined && { in_terminal }),
+    ...(own_skills !== undefined && { own_skills }),
+    ...(own_servers !== undefined && { own_servers }),
     ...(port !== undefined && { ollama_port: port === 11434 ? null : port }),
     ...(defaults.model !== undefined && { default_model: defaults.model }),
     ...(defaults.effort && { default_effort: defaults.effort }),

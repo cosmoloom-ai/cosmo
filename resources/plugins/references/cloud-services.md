@@ -2,7 +2,7 @@
 
 Equivalence table used by cosmo-cloudarch (and by any skill that names a managed service). Use the
 **official product name** from this table in `data.service`, the provider id in
-`data.provider`, and the category in `data.category` (diagram-format rule 21).
+`data.provider`, and the category in `data.category` (rule 21 in `diagram-architecture.md`).
 
 | `data.provider` | Provider | Account boundary | Network | Region id example (Frankfurt unless noted) |
 |---|---|---|---|---|

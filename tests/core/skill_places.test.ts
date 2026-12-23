@@ -285,12 +285,17 @@ describe('when something fails', () => {
 describe('this computer', () => {
   it('installs, tells of updates and takes away its own', async () => {
     fs.mkdirSync(temp.home('.claude'))
-    expect([places.globalInstalled(), await places.globalUpdates()]).toEqual([false, 0])
-    await places.apply(await places.planGlobal('install'), new Set())
+    expect([places.globalInstalled(), await places.globalUpdates(builtIn())]).toEqual([false, 0])
+    await places.apply(await places.planGlobal('install', builtIn()), new Set())
     const one = builtIn()[0]!.name
     expect(isLink(temp.home('.claude', 'skills', one))).toBe(true)
     expect(fs.existsSync(at('config', 'skills-placed.json'))).toBe(true)
-    expect([places.globalInstalled(), await places.globalUpdates()]).toEqual([true, 0])
+    expect([places.globalInstalled(), await places.globalUpdates(builtIn())]).toEqual([true, 0])
+    // One that was switched off goes with the next update.
+    const others = builtIn().slice(1)
+    expect(await places.globalUpdates(others)).toBeGreaterThan(0)
+    await places.apply(await places.planGlobal('install', others), new Set())
+    expect(fs.existsSync(temp.home('.claude', 'skills', one))).toBe(false)
     const theirs = write(temp.home('.agents', 'skills', 'theirs', 'SKILL.md'), 'user')
     await places.uninstallGlobal()
     expect(places.globalInstalled()).toBe(false)

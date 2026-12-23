@@ -8,19 +8,30 @@ export interface SkillInfo {
   short: string
 }
 
+/** Whether something is on, and where the user switched it off. */
+export interface Switch {
+  /** What its switch says: of what is there for every project, in all of them; of what is a project's own, there. */
+  on: boolean
+  /** On in all of them, and off in the one that is open. */
+  off_here: boolean
+}
+
+/** A skill with its switch and what it costs. */
+export interface SkillRow extends SkillInfo, Switch {
+  /** About how many tokens: its line, which goes along with every session, and its text, which only an agent that opens it reads. */
+  tokens: { line: number; text: number }
+}
+
 /** `cosmo`: ships with the app. `user`: installed or linked for every project. `project`: came with the project's files. */
 export type PluginFrom = 'cosmo' | 'user' | 'project'
 
-export interface PluginInfo {
+export interface PluginInfo extends Switch {
   id: string
   name: string
   description: string
   version: string
   from: PluginFrom
-  on: boolean
-  /** Agents cannot reach the user without it. */
-  locked: boolean
-  skills: SkillInfo[]
+  skills: SkillRow[]
   /** Everything it can run. */
   commands: PreviewLine[]
   /** `owner/repo@ref`, for one from GitHub: it can be updated. */
@@ -37,13 +48,15 @@ export interface PluginList {
   catalog: { version: string; updated: boolean }
   plugins: PluginInfo[]
   /** Written in the project. */
-  skills: SkillInfo[]
+  skills: SkillRow[]
+  /** About how many tokens all that is on here adds to every session. */
+  tokens: number
 }
 
 export interface SkillText extends SkillInfo {
   body: string
   file: string | null
-  references: { name: string; text: string }[]
+  references: { name: string; text: string; tokens: number }[]
 }
 
 /** What the user looks at when they call a plugin's command. */

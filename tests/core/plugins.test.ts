@@ -155,6 +155,38 @@ describe('the workspace’s plugins', () => {
     expect(active.find((s) => s.name === 'new-one')).toMatchObject({ source: { kind: 'plugin', value: 'extra' } })
   })
 
+  it('every plugin and every skill can be switched off, in all projects or in one; off in either is off', () => {
+    const names = (from: Store | null = store): string[] => plugins.activeSkills(from).map(({ name }) => name)
+    const [all, elsewhere] = [names(), new Store(at('other'))]
+    elsewhere.ensure()
+    expect(all).toEqual(expect.arrayContaining(['cosmo-protocol', 'cosmo-uml', 'cosmo-erd', 'cosmo-linear']))
+
+    plugins.setOn(null, 'skills', ['cosmo-uml'], false)
+    plugins.setOn(store, 'skills', ['cosmo-erd'], false)
+    plugins.setOn(store, 'plugins', ['linear'], false)
+    const without = (...gone: string[]): string[] => all.filter((name) => !gone.includes(name))
+    expect([names(), names(elsewhere), names(null)]).toEqual([without('cosmo-uml', 'cosmo-erd', 'cosmo-linear'), without('cosmo-uml'), without('cosmo-uml')])
+    // A project that came with everything switched on brings back nothing the user does not want.
+    plugins.setOn(store, 'skills', ['cosmo-uml'], true)
+    expect(names()).not.toContain('cosmo-uml')
+
+    // Cosmo's core as well.
+    plugins.setOn(null, 'plugins', plugins.load(null).map(({ manifest }) => manifest.id), false)
+    expect([names(), names(null)]).toEqual([[], []])
+    plugins.setOn(null, 'plugins', plugins.load(null).map(({ manifest }) => manifest.id), true)
+    plugins.setOn(null, 'skills', ['cosmo-uml'], true)
+    expect(names(null)).toEqual(all)
+  })
+
+  it('a skill that is off gives its name to nobody else’s, and what the user wrote about others stays', () => {
+    const dir = plugin('extra', {})
+    write(path.join(dir, 'skills', 'cosmo-protocol', 'SKILL.md'), '---\nname: cosmo-protocol\ndescription: copy\n---\nx')
+    store.updateJson('plugins.json', (raw) => raw as Record<string, unknown>, (file) => void (file.later = { kept: true }))
+    plugins.setOn(store, 'skills', ['cosmo-protocol'], false)
+    expect(plugins.activeSkills(store).some(({ name }) => name === 'cosmo-protocol')).toBe(false)
+    expect(JSON.parse(read(path.join(root(), '.cosmo', 'plugins.json')))).toEqual({ enabled: { extra: true }, skills: { 'cosmo-protocol': false }, later: { kept: true } })
+  })
+
   it('one whose manifest cannot be read does not hide the others', () => {
     write(path.join(store.pluginsDir(), 'broken', 'plugin.json'), '{')
     plugin('good', {})

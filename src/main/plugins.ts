@@ -11,11 +11,13 @@ import { logWarn } from '../core/store'
 import { Home, type Prepared, Source } from '../core/user_plugins'
 import { Emitter } from '../core/util/emitter'
 import { reason } from '../core/util/paths'
-import type { PluginInfo, PluginList, PluginPreview, SkillInfo, SkillPlan, SkillReport, SkillScope, SkillText } from '../shared/plugins'
+import type { PluginFrom, PluginInfo, PluginList, PluginPreview, SkillInfo, SkillPlan, SkillReport, SkillRow, SkillScope, SkillText, Switch } from '../shared/plugins'
 import { text } from './text'
 import type { OpenWorkspace, Workspaces } from './workspaces'
 
 const about = ({ name, description, short }: Skill): SkillInfo => ({ name, description, short })
+/** About as many as an agent counts: enough to see what is large and what is small. */
+const tokensOf = (text: string): number => Math.ceil(text.length / 4)
 
 /** The plugins and skills agents get: Cosmo's own, those the user installed, and those of each project. */
 export class Plugins extends Emitter<{ change: void }> {
@@ -35,20 +37,32 @@ export class Plugins extends Emitter<{ change: void }> {
   /** Without a project only what is there for every one. */
   list(root: string | null): PluginList {
     const store = root ? this.workspaces.get(root).ws.store : null
-    const { version, origin, plugins: own, skills: ownSkills } = catalog.current()
-    const describe = (names: readonly string[], from: readonly Skill[]): SkillInfo[] => from.filter(({ name }) => names.includes(name)).map(about)
-    const here = store ? plugins.load(store) : own.map((manifest) => ({ manifest, built_in: true, enabled: true, dir: null }))
-    const listed = here.map(({ manifest, built_in, enabled, dir }): PluginInfo => ({
-      ...facts(manifest), from: built_in ? 'cosmo' : 'project', on: enabled, locked: manifest.id === 'cosmo-core',
-      skills: dir ? skills.readDirSkills(path.join(dir, 'skills'), { kind: 'plugin', value: manifest.id }).map(about) : describe(manifest.skills, ownSkills),
-      github: null, folder: dir && home.short(dir), file: dir && path.relative(root!, manifestFile(dir)!).replaceAll('\\', '/'), problem: null
+    const switches = new plugins.Switches(store)
+    const { version, origin, skills: ownSkills } = catalog.current()
+    /** The project's own are on or off there; `usual`: when the user said nothing. */
+    const switchOf = (kind: plugins.Switched, id: string, from: PluginFrom): Switch =>
+      from === 'project' ? { on: switches.isOn(kind, id, kind === 'skills'), off_here: false } : { on: !switches.isOffEverywhere(kind, id), off_here: switches.chosenHere(kind, id) === false }
+    const rows = (all: readonly Skill[], from: PluginFrom): SkillRow[] => all.map((skill) => ({
+      ...about(skill), ...switchOf('skills', skill.name, from), tokens: { line: tokensOf(`- ${skill.name}: ${skill.short}\n`), text: tokensOf(skill.body) }
     }))
+    const listed = plugins.load(store).map((plugin): PluginInfo => {
+      const { manifest, built_in, dir } = plugin
+      const from = built_in ? 'cosmo' : 'project'
+      return {
+        ...facts(manifest), from, ...switchOf('plugins', manifest.id, from), ...(!built_in && { on: plugin.enabled }), skills: rows(built_in ? ownSkills.filter(({ name }) => manifest.skills.includes(name)) : plugins.skillsOf(plugin), from),
+        github: null, folder: dir && home.short(dir), file: dir && path.relative(root!, manifestFile(dir)!).replaceAll('\\', '/'), problem: null
+      }
+    })
     const installed = Home.user().list().map(({ entry, manifest, warnings }): PluginInfo => ({
-      ...(manifest ? facts(manifest) : { description: '', commands: [] }), id: entry.id, name: manifest?.name ?? entry.name, version: entry.version, from: 'user', on: entry.enabled, locked: false,
-      skills: manifest ? skills.readDirSkills(path.join(entry.root, 'skills'), { kind: 'plugin', value: entry.id }).map(about) : [],
+      ...(manifest ? facts(manifest) : { description: '', commands: [] }), id: entry.id, name: manifest?.name ?? entry.name, version: entry.version, from: 'user', on: entry.enabled, off_here: false,
+      skills: manifest ? rows(skills.readDirSkills(path.join(entry.root, 'skills'), { kind: 'plugin', value: entry.id }), 'user') : [],
       github: Source.githubLabel(entry.source), folder: entry.source.kind === 'local' ? home.short(entry.root) : null, file: null, problem: manifest ? null : warnings.map(reasonText).join(' ')
     }))
-    return { catalog: { version, updated: origin.kind === 'updated' }, plugins: [...listed, ...installed], skills: store ? skills.workspace(store).map(about) : [] }
+    const active = plugins.activeSkills(store)
+    return {
+      catalog: { version, updated: origin.kind === 'updated' }, plugins: [...listed, ...installed], skills: store ? rows(skills.workspace(store), 'project') : [],
+      tokens: active.length > 0 ? tokensOf(skills.listing(active, (skill) => skills.Skill.pathHint(skill, root ?? ''))) : 0
+    }
   }
 
   /** `plugin`: the one it came with; null for one written in the project. */
@@ -66,21 +80,34 @@ export class Plugins extends Emitter<{ change: void }> {
       ...about(skill), body: skill.body, file: skill.dir && path.join(skill.dir, 'SKILL.md'),
       references: skill.references.flatMap((reference) => {
         const content = skills.reference(reference)
-        return content === null ? [] : [{ name: reference, text: content }]
+        return content === null ? [] : [{ name: reference, text: content, tokens: tokensOf(content) }]
       })
     }
   }
 
   // ---- on and off -----------------------------------------------------------------
 
-  async setOn(root: string | null, { id, from }: { id: string; from: PluginInfo['from'] }, on: boolean): Promise<void> {
-    if (from === 'user') {
-      Home.user().setEnabled(id, on)
-      return this.changedEverywhere()
-    }
-    const open = this.workspaces.get(root!)
-    plugins.setEnabled(open.ws.store, id, on)
-    await this.changedIn(open)
+  /** `here`: only in this project; null: in every one. A plugin that came with a project is switched there. */
+  async setOn(here: string | null, { id, from }: { id: string; from: PluginFrom }, on: boolean): Promise<void> {
+    if (from === 'user') Home.user().setEnabled(id, on)
+    else return this.switch(here, 'plugins', [id], on)
+    await this.changedEverywhere()
+  }
+
+  setSkillOn = (here: string | null, name: string, on: boolean): Promise<void> => this.switch(here, 'skills', [name], on)
+
+  /** All of Cosmo's own at once, in every project. On also brings back single skills. */
+  async setAllOn(on: boolean): Promise<void> {
+    const { plugins: own, skills: ownSkills } = catalog.current()
+    plugins.setOn(null, 'plugins', own.map(({ id }) => id), on)
+    if (on) plugins.setOn(null, 'skills', ownSkills.map(({ name }) => name), true)
+    await this.changedEverywhere()
+  }
+
+  private async switch(here: string | null, kind: plugins.Switched, ids: string[], on: boolean): Promise<void> {
+    const open = here === null ? null : this.workspaces.get(here)
+    plugins.setOn(open && open.ws.store, kind, ids, on)
+    await (open ? this.changedIn(open) : this.changedEverywhere())
   }
 
   private async changedEverywhere(): Promise<void> {
@@ -189,12 +216,12 @@ export class Plugins extends Emitter<{ change: void }> {
   // ---- where agents find them -----------------------------------------------------
 
   async everywhere(): Promise<{ installed: boolean; updates: number }> {
-    return { installed: places.globalInstalled(), updates: await places.globalUpdates() }
+    return { installed: places.globalInstalled(), updates: await places.globalUpdates(plugins.activeSkills(null)) }
   }
 
   /** What putting the skills that are on in place would do; nothing is written before `apply`. */
   async plan(root: string | null): Promise<SkillPlan> {
-    const plan = root ? await places.plan('project', root, plugins.activeSkills(this.workspaces.get(root).ws.store), 'install') : await places.planGlobal('install')
+    const plan = root ? await places.plan('project', root, plugins.activeSkills(this.workspaces.get(root).ws.store), 'install') : await places.planGlobal('install', plugins.activeSkills(null))
     const id = ++this.last
     this.planned = { id, plan, root }
     const scope: SkillScope = root ? 'project' : 'global'

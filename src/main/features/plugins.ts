@@ -23,7 +23,9 @@ export const pluginsFeature = (app: App) => {
         return { root, id }
       },
       skill: (root: string | null, plugin: { id: string; from: PluginFrom } | null, name: string) => plugins.skill(root, plugin, name),
-      setOn: (root: string | null, plugin: { id: string; from: PluginFrom }, on: boolean) => plugins.setOn(root, plugin, on),
+      setOn: (here: string | null, plugin: { id: string; from: PluginFrom }, on: boolean) => plugins.setOn(here, plugin, on),
+      setSkillOn: (here: string | null, name: string, on: boolean) => plugins.setSkillOn(here, name, on),
+      setAllOn: (on: boolean) => plugins.setAllOn(on),
       /** Returns the name it got: it is a folder's name, too. */
       saveSkill: (root: string, name: string, description: string, body: string) => plugins.saveSkill(root, name, description, body),
       deleteSkill: (root: string, name: string) => plugins.deleteSkill(root, name),

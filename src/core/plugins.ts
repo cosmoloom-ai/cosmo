@@ -6,20 +6,21 @@ import { current } from './plugin_catalog'
 import { Context, Worktree } from './plugin_runtime/context'
 import { type Event, type Hook, MANIFEST_JSON, manifestFile, platformSupported, type PluginManifest, readManifest } from './plugins/manifest'
 import { type HookRun, pluginEnv, runLogged } from './plugins/run'
+import { setOn, Switches } from './plugins/switches'
 import * as skills from './skills'
 import { logWarn, type Store, writeJson } from './store'
 import { Home } from './user_plugins'
-import { bool, fields, mapOf } from './util/fields'
 import { reason } from './util/paths'
 
 export { cosmoBinPath, shellCommand } from './plugins/command'
 export * from './plugins/manifest'
 export { appendLog } from './plugins/run'
+export { setOn, type Switched, Switches } from './plugins/switches'
 
 /**
  * Plugins: bundles of skills, and of hooks that run on Cosmo's events. Cosmo's own ship with it; a workspace's live in
  * `.cosmo/plugins/<id>/` with their skills under `skills/`; those installed for every project are in `user_plugins`. Which of the
- * first two are on is in `.cosmo/plugins.json`.
+ * first two are on, and which single skills, is in `plugins/switches`.
  *
  * Workspace plugins come with the repository, so they are off until turned on, and since that file comes with it too, no hook runs in a
  * workspace the user has not trusted.
@@ -32,22 +33,17 @@ export interface Plugin {
   dir: string | null
 }
 
-const STATE = 'plugins.json'
-const State = {
-  from: (raw: unknown) => ({ enabled: mapOf((on) => bool(on))(fields(raw).enabled) }),
-}
-
-/** Cosmo's own and the workspace's plugins. */
-export function load(store: Store): Plugin[] {
-  const { enabled } = store.readJson(STATE, State.from)
-  // Every agent needs the core plugin's skills to talk to Cosmo.
-  const own = current().plugins.map((manifest) => ({ manifest, built_in: true, enabled: manifest.id === 'cosmo-core' || (enabled.get(manifest.id) ?? true), dir: null }))
+/** Cosmo's own and the workspace's plugins; without a workspace Cosmo's own. */
+export function load(store: Store | null): Plugin[] {
+  const switches = new Switches(store)
+  const own = current().plugins.map((manifest) => ({ manifest, built_in: true, enabled: switches.isOn('plugins', manifest.id), dir: null }))
+  if (!store) return own
   const theirs = folders(store.pluginsDir()).flatMap((name) => {
     const dir = path.join(store.pluginsDir(), name)
     const manifest = workspaceManifest(dir)
     if (!manifest) return []
     manifest.id ||= name
-    return [{ manifest, built_in: false, enabled: enabled.get(manifest.id) ?? false, dir }]
+    return [{ manifest, built_in: false, enabled: switches.chosenHere('plugins', manifest.id) ?? false, dir }]
   })
   return [...own, ...theirs]
 }
@@ -74,9 +70,7 @@ function workspaceManifest(dir: string): PluginManifest | null {
 /** The workspace's own plugins that are on. */
 const activeHere = (store: Store): Plugin[] => load(store).filter((plugin) => plugin.enabled && !plugin.built_in)
 
-export function setEnabled(store: Store, id: string, enabled: boolean): void {
-  store.updateJson(STATE, State.from, (state) => void state.enabled.set(id, enabled))
-}
+export const setEnabled = (store: Store, id: string, enabled: boolean): void => setOn(store, 'plugins', [id], enabled)
 
 /** Create a workspace plugin for the user to fill in; it is on. Returns its id. */
 export function scaffold(store: Store, name: string): string {
@@ -92,19 +86,23 @@ export function scaffold(store: Store, name: string): string {
 
 // ---- skills -----------------------------------------------------------------------
 
+/** The skills in the folder of a workspace's plugin; Cosmo's own have none. */
+export const skillsOf = ({ manifest, dir }: Plugin): skills.Skill[] => (dir ? skills.readDirSkills(path.join(dir, 'skills'), { kind: 'plugin', value: manifest.id }) : [])
+
 /**
  * The skills that are on, one per name: Cosmo's own (of the plugins that are on), those of the user's installed plugins, those of the
- * workspace's plugins, and the workspace's. Where two share a name the first in this order counts.
+ * workspace's plugins, and the workspace's. Where two share a name the first in this order counts. Without a workspace, what every one gets.
  */
-export function activeSkills(store: Store): skills.Skill[] {
+export function activeSkills(store: Store | null): skills.Skill[] {
+  const switches = new Switches(store)
   const plugins = load(store).filter((plugin) => plugin.enabled)
   const own = new Set(plugins.filter((plugin) => plugin.built_in).flatMap((plugin) => plugin.manifest.skills))
   const all = [
     ...skills.builtIn().filter((skill) => own.has(skill.name)),
     ...Home.user().skills(),
-    ...plugins.flatMap(({ manifest, dir }) => (dir ? skills.readDirSkills(path.join(dir, 'skills'), { kind: 'plugin', value: manifest.id }) : [])),
-    ...skills.workspace(store),
-  ]
+    ...plugins.flatMap(skillsOf),
+    ...(store ? skills.workspace(store) : []),
+  ].filter(({ name }) => switches.isOn('skills', name))
   const byName = new Map(all.reverse().map((skill) => [skill.name, skill]))
   return [...byName.values()].sort((a, b) => (a.name < b.name ? -1 : 1))
 }

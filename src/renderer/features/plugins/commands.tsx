@@ -1,6 +1,6 @@
-import { useState } from 'react'
+import { type ReactNode, useState } from 'react'
 import type { PreviewLine } from '../../../core/plugins/manifest'
-import type { PluginInfo } from '../../../shared/plugins'
+import type { PluginInfo, SkillRow } from '../../../shared/plugins'
 import { Confirm } from '../../kit/dialog'
 import { Setting, SwitchSetting } from '../../kit/setting'
 import { Tag } from '../../kit/text'
@@ -22,28 +22,41 @@ export const Commands = ({ commands }: { commands: readonly PreviewLine[] }) => 
   </ul>
 )
 
+interface SwitchRow {
+  root: string | null
+  /** The second switch of what is there for every project: only for the one that is open. */
+  here?: boolean
+  label: string
+  hint: ReactNode
+  onOpen?: () => void
+}
+
+/** Where a switch counts: null is every project. What came with a project is switched there. */
+const whereOf = (root: string | null, { from }: PluginInfo, here: boolean): string | null => (from === 'project' || here ? root : null)
+
 /** A row with the switch of a plugin. One that runs commands is turned on only after they were seen. */
-export function PluginSwitch({ root, plugin, ...row }: { root: string | null; plugin: PluginInfo; label: string; hint: string; onOpen?: () => void }) {
+export function PluginSwitch({ root, plugin, here = false, ...row }: SwitchRow & { plugin: PluginInfo }) {
   const [asking, setAsking] = useState(false)
-  const { on, locked, from, problem, commands } = plugin
+  const { on, off_here, problem, commands } = plugin
+  const set = (next: boolean) => api.plugins.setOn(whereOf(root, plugin, here), plugin, next)
   const change = (next: boolean): void => {
     if (next && commands.length > 0) setAsking(true)
-    else void attempt(() => api.plugins.setOn(root, plugin, next))
+    else void attempt(() => set(next))
   }
-  // Cosmo's own are turned off by project.
-  if (locked || problem || (from === 'cosmo' && !root)) return <Setting {...row}>{locked && <Tag>{t('plugins.always_on')}</Tag>}{problem && <Tag tone="err">{t('plugins.does_not_work')}</Tag>}</Setting>
+  if (problem) return <Setting {...row}><Tag tone="err">{t('plugins.does_not_work')}</Tag></Setting>
   return (
     <>
-      <SwitchSetting {...row} on={on} onChange={change} />
-      {asking && <TurnOn root={root} plugin={plugin} onClose={() => setAsking(false)} />}
+      <SwitchSetting {...row} on={here ? !off_here : on} onChange={change} />
+      {asking && (
+        <Confirm title={t('plugins.turn_on_ask', { name: nameOf(plugin) })} text={t(plugin.from === 'project' ? 'plugins.turn_on_project' : 'plugins.turn_on_text')} action={t('plugins.turn_on')} onConfirm={() => set(true)} onClose={() => setAsking(false)}>
+          <Commands commands={commands} />
+        </Confirm>
+      )}
     </>
   )
 }
 
-function TurnOn({ root, plugin, onClose }: { root: string | null; plugin: PluginInfo; onClose: () => void }) {
-  return (
-    <Confirm title={t('plugins.turn_on_ask', { name: nameOf(plugin) })} text={t(plugin.from === 'project' ? 'plugins.turn_on_project' : 'plugins.turn_on_text')} action={t('plugins.turn_on')} onConfirm={() => api.plugins.setOn(root, plugin, true)} onClose={onClose}>
-      <Commands commands={plugin.commands} />
-    </Confirm>
-  )
+/** The same for one skill. While its plugin is off there is nothing to switch. */
+export function SkillSwitch({ root, plugin, skill, here = false, ...row }: SwitchRow & { plugin: PluginInfo; skill: SkillRow }) {
+  return <SwitchSetting {...row} on={here ? !skill.off_here : skill.on} disabled={!plugin.on} onChange={(next) => void attempt(() => api.plugins.setSkillOn(whereOf(root, plugin, here), skill.name, next))} />
 }

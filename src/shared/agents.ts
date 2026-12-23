@@ -59,6 +59,8 @@ export interface AgentInfo {
   efforts: Effort[]
   /** The modes its CLI has a flag for. In any other it follows its own settings. */
   permissions: Permission[]
+  /** Whether its sessions load what the user gave the agent itself; null where that cannot be left out. */
+  own: { skills: boolean | null; servers: boolean | null }
   /** What a session starts with when nothing is chosen. */
   defaults: Omit<AgentChoice, 'agent'>
   /** Its CLI is being asked for its models. */
@@ -124,6 +126,8 @@ export interface AgentPatch {
   env?: string
   port?: number | null
   in_terminal?: boolean
+  own_skills?: boolean
+  own_servers?: boolean
   defaults?: Partial<Omit<AgentChoice, 'agent'>>
 }
 

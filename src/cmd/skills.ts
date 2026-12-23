@@ -1,14 +1,31 @@
 import * as places from '../core/skill_places'
 import * as plugins from '../core/plugins'
 import * as skills from '../core/skills'
+import { Home } from '../core/user_plugins'
 import { pad, type Context, type Words } from './context'
+import { usersOnly } from './missions'
 import { Usage } from './command'
 
-/** The workspace's skills (enabled plugins' and its own), outside a workspace the built-in ones. */
-const available = (c: Context): skills.Skill[] => (c.inWorkspace() ? plugins.activeSkills(c.store) : skills.builtIn())
+/** The skills that are on: here, outside a workspace in every one. */
+const available = (c: Context): skills.Skill[] => plugins.activeSkills(c.inWorkspace() ? c.store : null)
 
 export function list(c: Context): void {
-  for (const skill of available(c)) c.say(`${skill.name}\t${skill.description}`)
+  const on = available(c)
+  for (const skill of on) c.say(`${skill.name}\t${skill.description}`)
+  const off = skills.builtIn().filter(({ name }) => !on.some((skill) => skill.name === name)).map(({ name }) => name)
+  if (off.length > 0) c.note(`switched off: ${off.join(', ')}`)
+}
+
+/** Switches skills on or off: in every project, or `here` only. */
+export async function setOn(c: Context, { words, here }: Words & { here: boolean }, on: boolean): Promise<void> {
+  usersOnly(c, 'choose which skills agents get')
+  const known = [...skills.builtIn(), ...Home.user().skills(), ...(c.inWorkspace() ? [...skills.workspace(c.store), ...plugins.load(c.store).flatMap(plugins.skillsOf)] : [])]
+  const missing = words.find((name) => !known.some((skill) => skill.name === name))
+  if (missing !== undefined) throw new Error(`no skill \`${missing}\`. Run \`cosmo skills list\`.`)
+  plugins.setOn(here ? c.store : null, 'skills', words, on)
+  // Files that agents read already say what is on.
+  if (c.inWorkspace()) await skills.writeProjectFiles(c.store, c.root, plugins.activeSkills(c.store), 'present')
+  c.say(`${words.join(', ')}: ${on ? 'on' : 'off'} ${here ? 'in this project' : 'in every project'}, from the next session on`)
 }
 
 export function get(c: Context, a: Words & { reference: string | null; references: boolean; full: boolean }): void {
@@ -37,7 +54,7 @@ export function get(c: Context, a: Words & { reference: string | null; reference
 /** Installs the skills in the agents' folders, or refreshes the copies that are there. */
 export async function place(c: Context, mode: places.Mode, a: { global: boolean; project: boolean; dryRun: boolean; force: boolean }): Promise<void> {
   const global = a.global || (!a.project && !c.inWorkspace())
-  const plan = global ? await places.planGlobal(mode) : await planProject(c, mode, a.dryRun)
+  const plan = global ? await places.planGlobal(mode, plugins.activeSkills(null)) : await planProject(c, mode, a.dryRun)
   printPlan(c, plan)
   if (a.dryRun) return
   const replace = a.force ? places.Plan.leftAlone(plan).map((op) => op.path) : []

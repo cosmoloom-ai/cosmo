@@ -256,6 +256,17 @@ describe('skills', () => {
     expect(names.length).toBeGreaterThan(3)
     expect(await ok('skills', 'get', names[0]!)).toContain(`name: ${names[0]}`)
     expect((await cosmo(['skills', 'get', 'nope'])).err).toContain('no skill `nope`')
+    // Off here, off in every project, and on again.
+    expect(await ok('skills', 'off', 'cosmo-uml', '--here')).toBe('cosmo-uml: off in this project, from the next session on\n')
+    await ok('skills', 'off', 'cosmo-erd')
+    await ok('plugin', 'disable', 'linear')
+    const fewer = await cosmo(['skills'])
+    for (const name of ['cosmo-uml', 'cosmo-erd', 'cosmo-linear']) expect([fewer.out.includes(`${name}\t`), fewer.err.includes(name)], name).toEqual([false, true])
+    await ok('skills', 'on', 'cosmo-uml', '--here')
+    await ok('skills', 'on', 'cosmo-erd')
+    await ok('plugin', 'enable', 'linear')
+    expect((await ok('skills')).trim().split('\n')).toHaveLength(names.length)
+    expect((await cosmo(['skills', 'off', 'nope'])).err).toContain('no skill `nope`')
   })
 
   test('a dry run writes nothing', async () => {

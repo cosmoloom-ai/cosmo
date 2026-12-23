@@ -1,6 +1,6 @@
 import * as catalog from '../core/plugin_catalog'
 import * as runtime from '../core/plugin_runtime'
-import { display, PanePlacement, Platform, previewLines } from '../core/plugins'
+import { display, PanePlacement, Platform, previewLines, setOn } from '../core/plugins'
 import { Home, Source, type Prepared } from '../core/user_plugins'
 import { call } from './app'
 import { become } from './child'
@@ -71,7 +71,8 @@ export async function remove(c: Context, { words: [id] }: Words): Promise<void> 
 }
 
 export function setEnabled(c: Context, { words: [id] }: Words, on: boolean): void {
-  home().setEnabled(id!, on)
+  if (catalog.isBuiltInId(id!)) setOn(null, 'plugins', [id!], on)
+  else home().setEnabled(id!, on)
   c.say(`${id} is ${on ? 'on' : 'off'}.`)
 }
 

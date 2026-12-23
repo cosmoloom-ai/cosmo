@@ -2,13 +2,11 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import * as home from './home'
 import { now } from './model'
-import { current } from './plugin_catalog'
 import { type Destination, destinations, type Scope } from './skill_places/destinations'
 import { Ledger, type Placed, recordsDir } from './skill_places/ledger'
 import { backUp, clear, compare, copy, digestsOf, fingerprint, type Found, leadsTo, link, look, statesOf } from './skill_places/locations'
 import { files, type SkillFile } from './skills/files'
 import { type Skill, validName } from './skills/skill'
-import { Home } from './user_plugins'
 import { mapLimit } from './util/async'
 import { reason } from './util/paths'
 
@@ -276,13 +274,8 @@ function reportOf(plan: Plan, outcomes: Outcome[]): Report {
 
 // ---- this computer ----------------------------------------------------------------
 
-/** The skills for every project: Cosmo's own, and those of the plugins the user installed and has on. */
-function globalSkills(): Skill[] {
-  const own = current().skills
-  return [...own, ...Home.user().skills().filter((skill) => !own.some(({ name }) => name === skill.name))]
-}
-
-export const planGlobal = (mode: Mode): Promise<Plan> => plan('global', home.dir(), globalSkills(), mode)
+/** `active`: the skills that are on for every project. */
+export const planGlobal = (mode: Mode, active: readonly Skill[]): Promise<Plan> => plan('global', home.dir(), active, mode)
 
 /** Take away the skills Cosmo placed on this computer (its own, unchanged ones). */
 export const uninstallGlobal = async (): Promise<Report> => apply(await plan('global', home.dir(), [], 'install'), new Set())
@@ -290,5 +283,5 @@ export const uninstallGlobal = async (): Promise<Report> => apply(await plan('gl
 /** Whether Cosmo placed skills on this computer. */
 export const globalInstalled = (): boolean => !Ledger.read('global', home.dir()).isEmpty()
 
-/** At how many places on this computer a newer version of a skill waits. */
-export const globalUpdates = async (): Promise<number> => (globalInstalled() ? Plan.pending(await planGlobal('update')) : 0)
+/** At how many places on this computer the skills are not as they should be: a newer version waits, or one was switched on or off since. */
+export const globalUpdates = async (active: readonly Skill[]): Promise<number> => (globalInstalled() ? Plan.pending(await planGlobal('install', active)) : 0)
