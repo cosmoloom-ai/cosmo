@@ -3,7 +3,7 @@ name: cosmo-plugin-maker
 description: "Make a skill or a plugin for Cosmo: a playbook every agent can use, or a plugin with commands in the palette, hooks on Cosmo's events, panes and link handlers. Use when the user wants agents to always do something a certain way, wants to automate a step on an event such as a finished task, or asks to write, change or debug a Cosmo skill or plugin."
 references: plugin-manifest
 metadata:
-  short-description: write a Cosmo plugin
+  short-description: write a skill or a Cosmo plugin
 ---
 
 # cosmo-plugin-maker
