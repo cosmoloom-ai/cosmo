@@ -20,7 +20,8 @@ export function problems({ steps }: Pick<Mission, 'steps'>): Problem[] {
   if (ids.includes('')) add('no_id', true, [])
   for (const id of new Set(ids.filter((id, i) => id && ids.indexOf(id) !== i))) add('same_id', true, [id])
   for (const step of steps) {
-    if (!step.brief.trim()) add('no_brief', true, [step.id])
+    // One agent alone gets the goal as the user wrote it.
+    if (!step.brief.trim() && steps.length > 1) add('no_brief', true, [step.id])
     for (const need of step.needs) if (!ids.includes(need)) add('unknown_need', true, [step.id], need)
     if (step.checks.length === 0) add('no_checks', false, [step.id])
   }

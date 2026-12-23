@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { git, read, repo, tempDir, write } from './util/repo'
+import { commit, git, read, repo, tempDir, write } from './util/repo'
 import { workspace_trust } from '../../src/core/config'
 import { Store } from '../../src/core/store'
 import * as meta from '../../src/core/worktree_meta'
@@ -45,7 +45,7 @@ describe('the settings of a repository', () => {
       '.cosmo/worktree.json': '{"setup":["make"],"include":[".env","local.cfg"]}'
     })
     expect(setup.worktreeConfig(store)).toEqual({
-      setup: ['make'], archive: script('echo bye'), include: ['.env', 'local.cfg'], shared: ['node_modules'],
+      setup: ['make'], archive: script('echo bye'), include: ['.env', 'local.cfg'], shared: ['node_modules'], dependencies: true,
       tabs: [{ title: 'Server', command: 'npm run dev', color: null }]
     })
     fs.rmSync(path.join(dir, '.cosmo/worktree.json'))
@@ -118,6 +118,51 @@ describe('the files of a new worktree', () => {
     expect(fs.readlinkSync(path.join(worktree, 'tools/start'))).toBe('run.sh')
     expect(fs.statSync(path.join(worktree, 'tools/run.sh')).mode & 0o777).toBe(0o755)
     expect(fs.lstatSync(path.join(worktree, 'linked.env')).isFile()).toBe(true)
+  })
+
+  it('bring the packages that are installed, as copies, unless the setup installs them', async () => {
+    const root = repo()
+    write(root, { '.gitignore': 'node_modules/\n.env\nbuild/\n', 'web/package.json': '{}', 'gone/package.json': '{}' })
+    commit(root, 'two packages')
+    write(root, { 'node_modules/a/index.js': 'a', 'web/node_modules/b/index.js': 'b', 'gone/node_modules/c/index.js': 'c', 'build/out.js': 'o', '.env': 'S=1' })
+    const worktree = path.join(tempDir(), 'wt')
+    git(root, 'worktree', 'add', '-q', '-b', 'one', worktree)
+    fs.rmSync(path.join(worktree, 'gone'), { recursive: true })
+    const lines: string[] = []
+    const bring = (more: object): Promise<void> => setup.linkAndCopy(root, worktree, setup.WorktreeConfig.from(more), (line) => lines.push(line))
+    await bring({ dependencies: false })
+    await bring({ setup: ['npm ci'] })
+    expect(lines).toEqual([])
+    await bring({})
+    expect(lines.sort()).toEqual(['⧉ copied node_modules', '⧉ copied web/node_modules'])
+    expect([there(worktree, 'build'), there(worktree, 'gone'), there(worktree, '.env')]).toEqual([false, false, false])
+    // What an agent installs is its own.
+    write(worktree, { 'node_modules/a/index.js': 'changed' })
+    expect(read(root, 'node_modules/a/index.js')).toBe('a')
+    await bring({})
+    expect(read(worktree, 'node_modules/a/index.js')).toBe('changed')
+  })
+
+  // Its tests would run the code of the user's checkout, and pass.
+  it.skipIf(WINDOWS)('give a Python environment the code of the worktree', async () => {
+    const root = fs.realpathSync(repo())
+    write(root, { '.gitignore': '.venv/\n' })
+    commit(root, 'ignore')
+    const site = '.venv/lib/python3.14/site-packages'
+    write(root, {
+      '.venv/pyvenv.cfg': `home = /usr/bin\ncommand = python -m venv ${root}/.venv\n`, '.venv/bin/pytest': `#!${root}/.venv/bin/python\nrun()\n`,
+      [`${site}/__editable__.shop.pth`]: `${root}/src\n${root}-other/src\n`, [`${site}/shop-1.dist-info/direct_url.json`]: `{"url": "file://${root}"}`, [`${site}/pkg/data.txt`]: root
+    })
+    fs.symlinkSync('/usr/bin/python3', path.join(root, '.venv/bin/python'))
+    const worktree = path.join(fs.realpathSync(tempDir()), 'wt')
+    git(root, 'worktree', 'add', '-q', '-b', 'one', worktree)
+    await setup.bringDependencies(root, worktree)
+    expect(read(worktree, '.venv/bin/pytest')).toBe(`#!${worktree}/.venv/bin/python\nrun()\n`)
+    expect(read(worktree, `${site}/__editable__.shop.pth`)).toBe(`${worktree}/src\n${root}-other/src\n`)
+    expect(read(worktree, `${site}/shop-1.dist-info/direct_url.json`)).toBe(`{"url": "file://${worktree}"}`)
+    expect(read(worktree, '.venv/pyvenv.cfg')).toContain(`${worktree}/.venv`)
+    expect([fs.readlinkSync(path.join(worktree, '.venv/bin/python')), read(worktree, `${site}/pkg/data.txt`)]).toEqual(['/usr/bin/python3', root])
+    expect(read(root, `${site}/__editable__.shop.pth`)).toBe(`${root}/src\n${root}-other/src\n`)
   })
 
   it('are counted no further than the budget', async () => {

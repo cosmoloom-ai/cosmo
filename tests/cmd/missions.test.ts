@@ -30,6 +30,7 @@ describe('cosmo mission', () => {
     const seat = { agent: 'claude_code', model: 'claude-opus-5-6', effort: 'high', permission: 'full' }
     const flags = ['--agent', 'claude', '--model', seat.model, '--effort', 'high', '--permission', 'full', '--review', 'agent']
     expect(await json('new', 'Codes', ...flags)).toMatchObject({ seat, review: 'agent', reviewer: seat })
+    expect(await json('new', 'Codes', '--review', 'large')).toMatchObject({ review: 'large', reviewer: { agent: 'claude_code' } })
     expect(await cosmo(['mission', 'new', 'Codes', '--permission', 'everything'])).toMatchObject({ code: 2, err: expect.stringContaining('plan, auto, full') })
     expect(await cosmo(['mission', 'new', 'Codes', '--effort', '--x'])).toMatchObject({ code: 2 })
     process.env.COSMO_RUN_ID = 'r-1'
@@ -44,6 +45,14 @@ describe('cosmo mission', () => {
     expect((await plan(id, 'steps: none')).err).toContain('the plan is not valid JSON')
     expect((await plan(id, { steps: [{ id: 'a', brief: 'x', owns: ['../other'] }] })).err).toContain('outside the repository')
     expect((await plan(id, { steps: [{ id: 'a', brief: 'x', agents: ['claud'] }] })).err).toContain('no agent is called `claud`')
+  })
+
+  it('takes a plan for one agent without a file; the goal says what to do', async () => {
+    const id = await make()
+    const { code, out } = await cosmo(['mission', 'plan', id, '--alone', '--check', 'npm test', '--check', 'npm run lint'])
+    expect([code, out]).toEqual([0, '1 step in the plan of Customers can use discount codes.\nIt can start. The user reads it and starts it.\n'])
+    expect((await json('show', id)).steps).toMatchObject([{ id: 'work', title: 'Customers can use discount codes', brief: '', checks: ['npm test', 'npm run lint'] }])
+    for (const wrong of [['--alone', '--file', 'plan.json'], ['--file', 'plan.json', '--check', 'npm test']]) expect(await cosmo(['mission', 'plan', id, ...wrong])).toMatchObject({ code: 2, err: expect.stringContaining('--alone') })
   })
 
   it('takes nothing from a plan that only happens while it is carried out', async () => {

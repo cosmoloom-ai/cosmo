@@ -50,7 +50,7 @@ export const missionsFeature = (app: App) => {
       change: (key: MissionKey, { who, reviewer, parallel, tokens, review, ...words }: MissionPatch): void => plan(key, (mission) => {
         Object.assign(mission, words, who && { seat: seatOf(who) }, review && { review })
         if (reviewer !== undefined) mission.reviewer = reviewer && seatOf(reviewer, 'reviewer')
-        if (mission.review === 'agent') mission.reviewer ??= { ...mission.seat, role: 'reviewer' }
+        if (mission.review === 'agent' || mission.review === 'large') mission.reviewer ??= { ...mission.seat, role: 'reviewer' }
         if (parallel !== undefined) mission.limits.parallel = Math.max(1, Math.min(12, Math.floor(parallel)))
         if (tokens !== undefined) mission.limits.tokens = tokens
       }),

@@ -11,7 +11,10 @@ Many programs open several agents side by side. Cosmo brings one piece of work t
 * Work that fails goes back to the same agent with the exact output, then to a fresh attempt that is told what went wrong, then to the user. Each has a limit.
 * Two steps that change the same files never run at the same time.
 * Everything is merged into the mission's own branch, one step at a time. The user's branch changes only when the user says so.
-* Agents get what they need and no more: their step, their files, the reports they build on, what failed before (`missions/brief.ts`). Short briefs are cheaper and followed better.
+* **The user's words arrive as they are.** Every agent gets the goal word for word. A planner that writes it anew loses points of it and makes it four times as long (measured on 2026-12-23).
+* Beside that, agents get what they need and no more: their step, their files, the reports they build on, what failed before (`missions/brief.ts`).
+* **Who has read the project goes on.** The session that writes the plan has a worktree from the start and does the first step itself (`missions/planner.ts`, `by_planner`). A plan of one step therefore costs one agent, not two.
+* **A second pair of eyes where it pays.** The review `large` looks at a step from 400 changed lines of code on; tests, texts and lock files do not count.
 * Every token counts towards the mission, lost races and failed attempts too. A limit pauses it and asks.
 
 ## Three sizes of work
@@ -26,9 +29,9 @@ Cosmo proposes the size and says why in one line; the user can change it. A task
 
 ## How a mission goes
 
-1. The user writes a goal. A planning agent reads the project and writes the plan as steps: brief, files, needs, checks, and who does it (a strong model where it is hard, a cheap one where it is not).
+1. The user writes a goal. A planning agent decides whether it is work for one agent or for several, reading no more than it needs for that. For one, the plan is a check (`cosmo mission plan <id> --alone --check …`). For several, it is steps: brief, files, needs, checks, and who does it (a strong model where it is hard, a cheap one where it is not).
 2. The plan is one page: steps in the order they can run, what runs side by side, what is wrong with it (`problems`). The user changes what they like and says **Start 3 agents**.
-3. Cosmo runs it (`progress.advance`). The user sees every step with its state, its agent's last line and its tokens, and opens any of them as a normal task.
+3. The planner takes the first step and Cosmo starts agents for the others (`progress.advance`). Installed packages come along into each worktree (`worktree_setup/dependencies.ts`). The user sees every step with its state, its agent's last line and its tokens, and opens any of them as a normal task.
 4. Cosmo asks only at a choice, a stuck step or the token limit. All three can be answered in place.
 5. At the end there is one branch, one diff and one report: what each step brought, what was checked, what it cost. Then **Open pull request**.
 

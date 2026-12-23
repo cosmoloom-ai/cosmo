@@ -122,6 +122,7 @@ function Worktrees({ root, settings: { worktree, repository, setup_policy } }: {
           <Segments label={t('side.setup_policy')} value={setup_policy} onChange={(policy) => attempt(() => api.projectSettings.setSetupPolicy(root, policy))} items={(['run', 'ask', 'skip'] as const).map((value) => ({ value, label: t(`side.setup_${value}`) }))} />
         </Setting>
         {script('archive', 'docker compose down')}
+        <SwitchSetting name="pset.dependencies" hint={t('pset.dependencies_hint')} on={worktree.dependencies} onChange={(dependencies) => set({ dependencies })} />
         {paths('include', '.env')}
         {paths('shared', 'node_modules')}
       </SettingGroup>

@@ -187,6 +187,21 @@ describe('a mission', long, () => {
     expect(o.runs().filter((run) => run.mission!.reviews).map((run) => run.permission)).toEqual(['plan', 'plan'])
   })
 
+  it('has only large changes reviewed, whatever tests and texts came with a small one', async () => {
+    const { driver, now, turns, o } = await bench(`
+      if (isReview) return void done('good')
+      const lines = (n) => Array.from({ length: n }, (_, i) => 'line ' + i).join('\\n') + '\\n'
+      put('src/' + step + '.ts', lines(step === 'big' ? 400 : 20))
+      put('tests/' + step + '.test.ts', lines(900))
+      put('README.md', lines(900))
+      done('wrote it')`,
+      [step('small'), step('big', { needs: ['small'] })], { review: 'large', reviewer: Seat.default() })
+    await driver.approve(now().id)
+    await eventually(() => now().state).toBe('done')
+    expect(now().steps.map(({ attempts }) => attempts[0]!.size)).toEqual([20, 400])
+    expect([turns('review small'), turns('review big'), o.runs().length]).toEqual([0, 1, 3])
+  })
+
   it('lets two agents race and the user pick', async () => {
     const { root, driver, now, asked, phases } = await bench(`put('who.txt', process.cwd()); done('here')`, [step('race', { seats: [Seat.default(), Seat.default()], owns: ['who.txt'] })])
     await driver.approve(now().id)
@@ -299,6 +314,60 @@ it('goes from a goal to the merged result: a planner hands in the plan, the user
   await driver.approve(now().id)
   await eventually(() => asked).toEqual(['plan', 'over'])
   expect(fileOn(root, now().branch, 'one.txt')).toBe('one')
+})
+
+describe('the session that wrote the plan', long, () => {
+  const plans = (...words: string[]): string => `
+    const id = /cosmo mission plan (m-\\w+)/.exec(brief)?.[1]
+    if (!id) { put(step + '.txt', 'by another'); save(step); return void done('did ' + step) }
+    cosmo(['mission', 'plan', id, ...${JSON.stringify(words)}], ${JSON.stringify(JSON.stringify({ steps: [{ id: 'one', brief: 'Make one.' }, { id: 'two', brief: 'Make two.', needs: ['one'] }] }))})
+    stop()
+    let heard = ''
+    typed((line) => {
+      heard += line + '\\n'
+      if (!line.includes('a clear no is better')) return
+      put('heard.txt', heard)
+      save('mine')
+      done('did it myself')
+      stop()
+    })`
+
+  it('goes on with the work itself, in the same worktree', async () => {
+    const { root, driver, now, o, asked } = await bench(plans('--alone', '--check', 'test -f heard.txt'), [])
+    const planner = driver.plan(now().id)
+    await eventually(() => asked).toEqual(['plan'])
+    await driver.approve(now().id)
+    await eventually(() => now().state).toBe('done')
+    const { steps: [work], branch } = now()
+    expect(o.runs().map(({ id, title, mission }) => [id, title, mission!.attempt])).toEqual([[planner, 'Shop', work!.attempts[0]!.id]])
+    expect(work!.attempts[0]).toMatchObject({ by_planner: true, run: planner, runs: [planner], phase: 'merged', report: 'did it myself' })
+    expect(fileOn(root, branch, 'heard.txt')).toContain('The user said yes to your plan. Now do all that the goal asks for yourself')
+    await eventually(() => work && now().steps[0]!.attempts[0]!.closed).toBe(true)
+    expect(git(root, 'worktree', 'list').split('\n'), 'only the mission’s own is left').toHaveLength(2)
+  })
+
+  it('does the first of several steps; another agent does the next', async () => {
+    const { root, driver, now, o, asked } = await bench(plans('--file', '-'), [])
+    const planner = driver.plan(now().id)
+    await eventually(() => asked).toEqual(['plan'])
+    await driver.approve(now().id)
+    await eventually(() => now().state).toBe('done')
+    expect(now().steps.map(({ attempts: [attempt] }) => attempt!.run === planner)).toEqual([true, false])
+    expect([o.runs().length, fileOn(root, now().branch, 'heard.txt').includes('You do the step `one`'), fileOn(root, now().branch, 'two.txt')]).toEqual([2, true, 'by another'])
+  })
+
+  it('goes, with its worktree and branch, when the user chooses somebody else', async () => {
+    const { root, driver, now, o, asked } = await bench(plans('--alone'), [])
+    const planner = driver.plan(now().id)
+    await eventually(() => asked).toEqual(['plan'])
+    missions.edit(o.workspace.store, now().id, (mission) => void (mission.seat = { ...mission.seat, model: 'another' }))
+    await driver.approve(now().id)
+    await eventually(() => now().state).toBe('done')
+    const [attempt] = now().steps[0]!.attempts
+    expect([attempt!.run === planner, fileOn(root, now().branch, 'Shop.txt')]).toEqual([false, 'by another'])
+    await eventually(() => git(root, 'branch', '--format=%(refname:short)').split('\n').filter((name) => name.includes('plan'))).toEqual([])
+    expect(fs.existsSync(o.run(planner)!.cwd)).toBe(false)
+  })
 })
 
 it('takes a mission away with all it made, and keeps the branch', long, async () => {

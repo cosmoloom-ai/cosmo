@@ -16,9 +16,16 @@ To lead helpers yourself while they work, use `cosmo-lead` instead.
 
 ## Is it worth a mission?
 
-Every agent starts from nothing and reads the project again: that costs time and tokens. Say so, and
-plan a single step, when one agent would finish the goal in one sitting, or when every part changes the
-same few files. A plan with one step is a good plan for a small goal: it is still checked and reviewed.
+Every agent starts from nothing and reads the project again: that costs time and tokens. One agent is
+right when it would finish the goal in one sitting, when the parts change the same files, or when each
+waits for the one before. Then this is the whole plan, and the goal goes along as the user wrote it:
+
+```
+cosmo mission plan <id> --alone --check "<command>"
+```
+
+Decide this first, and read no more of the project than you need for it. When Cosmo started you for the
+plan, you do the first step yourself after the user's yes, in the same worktree.
 
 ## Make the plan
 
@@ -28,14 +35,15 @@ same few files. A plan with one step is a good plan for a small goal: it is stil
    own: first, small, and exact. Everything after it `needs` it.
 3. **Give every step its files.** Two steps that can run at the same time never `own` the same path.
    When they would, let one need the other, or cut somewhere else.
-4. **Write the brief for someone who knows nothing.** What to do, what is there already to build on, what
-   to leave alone, and what is true when it is done. Its agent sees the goal, its own brief, whose files
-   to leave alone and the reports of the steps before it, and nothing else of the plan.
+4. **Do not repeat the goal in a brief.** Every agent gets the goal word for word. The brief says which
+   part of it is this step's, what is there already to build on, and what has to fit together with the
+   other steps: names, types, formats. Beside that its agent sees whose files to leave alone and the
+   reports of the steps before it, and nothing else of the plan.
 5. **Give it a check that can fail.** A command that ends with 0 only when the step is right: the narrow
    test, the type check, the build. Prefer one that takes seconds. Run it now and see that it starts:
    it may fail because the work is not there yet, not because the command is wrong. A check that passes
    before the work is done proves nothing, unless it guards what must not break.
-6. **Keep it small.** Two to five steps are usual. More than eight is a sign that this is two missions.
+6. **Keep it small.** As few steps as possible; more than five are seldom right.
 
 ## Hand it in
 

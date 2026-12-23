@@ -43,17 +43,19 @@ export interface ClaudeState {
   told_key: boolean
   /** It wrote something in this turn. */
   spoke: boolean
+  /** It is meant to judge by itself what is safe. Not every account, model and company has that mode. */
+  judges: boolean
 }
 
 export const claudeState = (): ClaudeState => ({
   calls: 0, open: {}, session: null, ready: false, turn: false, message: null, whole: 0, live: {}, window: 0, asked: [], limit: null, told_key: false,
-  spoke: false
+  spoke: false, judges: false
 })
 
 /** How the lines begin that are only pieces of a reply. */
 export const CLAUDE_PASSING = ['{"type":"stream_event"']
 
-const MODES: Record<Permission, string> = { cli: 'default', inherit: 'default', plan: 'plan', auto: 'acceptEdits', full: 'bypassPermissions' }
+const MODES: Record<Permission, string> = { cli: 'default', inherit: 'default', plan: 'plan', auto: 'auto', full: 'bypassPermissions' }
 
 /** The words Claude gets for a no, the same as from the hook. */
 const DENIED = text((JSON.parse(permissionReply(false)) as Json).hookSpecificOutput?.decision?.message)
@@ -70,9 +72,9 @@ export class ClaudeAdapter extends Adapter<ClaudeState> {
 
   // ---- what Cosmo wants ----
 
-  open({ own_key }: Opening): void {
+  open({ own_key, access }: Opening): void {
     // Its arguments said the rest.
-    this.state.told_key = own_key
+    Object.assign(this.state, { told_key: own_key, judges: access === 'auto' })
     this.request({ subtype: 'initialize' })
   }
 
@@ -109,7 +111,15 @@ export class ClaudeAdapter extends Adapter<ClaudeState> {
   change({ model, effort, access }: Change): void {
     if (model !== undefined) this.request({ subtype: 'set_model', ...(model && { model }) })
     if (effort !== undefined) this.request({ subtype: 'apply_flag_settings', settings: { effortLevel: effort } })
-    if (access !== undefined) this.request({ subtype: 'set_permission_mode', mode: MODES[access] })
+    if (access === undefined) return
+    this.state.judges = access === 'auto'
+    this.request({ subtype: 'set_permission_mode', mode: MODES[access] })
+  }
+
+  /** Where that mode is missing it would ask before every edit: then it asks before commands only. */
+  private judgesNot(): void {
+    this.state.judges = false
+    this.request({ subtype: 'set_permission_mode', mode: 'acceptEdits' })
   }
 
   private request(request: { subtype: string; [more: string]: unknown }): void {
@@ -187,6 +197,7 @@ export class ClaudeAdapter extends Adapter<ClaudeState> {
       this.offers(items(response?.commands).filter((one) => !text(one.name).startsWith('__')), (one) => text(one.argumentHint))
       return this.opened(failed ? text(error) : null, response?.account ?? {})
     }
+    if (failed && asked === 'set_permission_mode' && state.judges) return this.judgesNot()
     if (failed && asked !== 'interrupt') this.out.status(null, tf('link.not_set', { error: text(error) }))
   }
 
@@ -205,6 +216,7 @@ export class ClaudeAdapter extends Adapter<ClaudeState> {
         const session = filled(message.session_id)
         if (session !== null && session !== state.session) out.signal({ kind: 'session_id', value: session })
         state.session = session
+        if (state.judges && text(message.permissionMode) === 'default') this.judgesNot()
         const key = filled(message.apiKeySource)
         if (key !== null && key !== 'none' && !state.told_key) {
           out.status(null, tf('link.on_api_key', { source: key }))

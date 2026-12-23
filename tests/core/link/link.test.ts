@@ -297,6 +297,31 @@ describe('Claude Code', () => {
   }
   const init = (apiKeySource = 'none'): object => ({ type: 'system', subtype: 'init', session_id: 's', model: 'm', apiKeySource })
 
+  it('edits without asking where it cannot judge by itself what is safe', async () => {
+    const instead = { request: { subtype: 'set_permission_mode', mode: 'acceptEdits' } }
+    // It was started so: the first turn shows whether it can.
+    for (const [permissionMode, isRight] of [['auto', true], ['default', false]] as const) {
+      const t = talk('claude')
+      t.link.open(opening({ access: 'auto' }))
+      t.wire.says({ type: 'control_response', response: { subtype: 'success', request_id: t.wire.next().request_id, response: {} } })
+      await settled()
+      greet(t).wire.next()
+      for (let turn = 0; turn < 2; turn++) t.wire.says({ ...init(), permissionMode })
+      await settled()
+      if (!isRight) expect(t.wire.next()).toMatchObject(instead)
+      expect(t.wire.isQuiet, permissionMode).toBe(true)
+    }
+    // The user chooses it later.
+    const t = await opened(undefined, '')
+    t.link.change({ access: 'auto' })
+    const { request_id, request } = t.wire.next()
+    expect(request).toEqual({ subtype: 'set_permission_mode', mode: 'auto' })
+    t.wire.says({ type: 'control_response', response: { subtype: 'error', request_id, error: 'Cannot set permission mode to auto' } })
+    await settled()
+    expect(t.wire.next()).toMatchObject(instead)
+    expect(items(t.chat)).toEqual([])
+  })
+
   it('tells that nobody is signed in', async () => {
     const t = await opened({ tokenSource: 'none', apiProvider: 'firstParty' })
     expect(t.signals).toMatchObject([{ kind: 'no_link', sign_in: true }])

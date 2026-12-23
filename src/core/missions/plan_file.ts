@@ -46,6 +46,9 @@ function plainPath(path: string): string {
   return plain
 }
 
+/** The plan for work that one agent does: the goal says all there is to say. */
+export const aloneBy = ({ title }: Pick<Mission, 'title'>, checks: string[]): PlanFile => ({ title: null, steps: [{ ...Step.from({}), id: 'work', title, checks: checks.map((line) => line.trim()).filter(Boolean) }] })
+
 /** Puts a plan into a mission that has not begun. Returns what is still wrong with it. */
 export function setPlan(mission: Mission, { title, steps }: PlanFile): Problem[] {
   if (mission.state !== 'plan') throw new Error(t('mission.begun'))

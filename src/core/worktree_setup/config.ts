@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { isTrusted } from '../config/workspace_trust'
 import { logWarn, type Store } from '../store'
-import { fields, listOf, optStr, str, strs } from '../util/fields'
+import { bool, fields, listOf, optStr, str, strs } from '../util/fields'
 import { load as loadMeta } from '../worktree_meta'
 import { readRepoFiles, unique } from './repo_files'
 
@@ -30,6 +30,8 @@ export interface WorktreeConfig {
   include: string[]
   /** Git-ignored folders linked from the main checkout. */
   shared: string[]
+  /** Copy installed packages (`node_modules`, a Python environment), unless the setup scripts install them. */
+  dependencies: boolean
   /** Terminal tabs opened once in each new worktree. */
   tabs: DefaultTab[]
 }
@@ -42,6 +44,7 @@ export const WorktreeConfig = {
       archive: strs(f.archive),
       include: strs(f.include),
       shared: strs(f.shared),
+      dependencies: bool(f.dependencies, true),
       tabs: listOf(DefaultTab.from)(f.tabs)
     }
   },

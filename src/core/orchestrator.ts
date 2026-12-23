@@ -29,7 +29,7 @@ import { Snapshots } from './orchestrator/snapshots'
 import { TimeRules } from './orchestrator/time_rules'
 import { lastReport, turnsOf } from './orchestrator/turns'
 import { Ways } from './orchestrator/ways'
-import type { Applied, ChatView, LiveChange, Report, RunInfo, RunSpec } from './orchestrator/types'
+import type { Applied, ChatView, LiveChange, MissionPart, Report, RunInfo, RunSpec } from './orchestrator/types'
 import { t } from './i18n'
 import type { AgentKind, Effort, Permission } from './providers'
 import type { ChatChange } from './session'
@@ -358,6 +358,16 @@ export class Orchestrator {
     const run = this.sessions.need(id)
     run.renamed = true
     this.setTitle(run, name)
+  }
+
+  /** A session of a mission goes on with another part of it: whoever wrote the plan does a step. Said twice it changes nothing more. */
+  assign(id: string, title: string, part: MissionPart): void {
+    const run = this.sessions.need(id)
+    if (JSON.stringify(run.info.mission) === JSON.stringify(part)) return
+    run.spec.mission = part
+    run.info.mission = part
+    run.info.reported = false
+    this.setTitle(run, run.renamed ? run.info.title : title)
   }
 
   private setTitle(run: Run, title: string): void {

@@ -1,6 +1,6 @@
 import { t } from '../i18n'
 import { now } from '../model'
-import { Attempt, type CheckResult, type Mission, type Phase, type Step } from './mission'
+import { Attempt, type CheckResult, type Mission, noTokens, type Phase, type Step } from './mission'
 import { problems, sharedPath, urgency } from './plan'
 
 /**
@@ -94,7 +94,9 @@ function begin(mission: Mission): void {
     // A race with more agents than the limit has the place to itself.
     if (busy > 0 && busy + seats.length > mission.limits.parallel) continue
     const round = (currentRound(step)[0]?.round ?? 0) + 1
-    step.attempts.push(...seats.map((seat) => Attempt.new_(round, seat)))
+    // Who wrote the plan has read the project: it takes the first step itself. Another agent would read all of it again.
+    const isFirst = mission.planner !== null && seats.length === 1 && everyAttempt(mission).length === 0
+    step.attempts.push(...seats.map((seat) => ({ ...Attempt.new_(round, seat), by_planner: isFirst })))
   }
 }
 
@@ -109,6 +111,14 @@ export function ofRun(mission: Mission, run: string): { step: Step; attempt: Att
 export function started(attempt: Attempt, run: string): void {
   Object.assign(attempt, { run, started: now() })
   attempt.runs.push(run)
+}
+
+/** The session that wrote the plan goes on with a step, where it is. What it used so far counts for the step from now on. */
+export function takenOn(mission: Mission, attempt: Attempt, { id, cwd, branch }: { id: string; cwd: string; branch: string | null }, message: string): void {
+  started(attempt, id)
+  placed(attempt, cwd, branch)
+  attempt.message = message
+  mission.plan_tokens = noTokens()
 }
 
 /** Where it works: known once its worktree is made. */
@@ -165,21 +175,26 @@ export function exited(step: Step, attempt: Attempt, reviews: boolean, why = 'Th
   if (reviews && attempt.phase === 'reviewing') attempt.phase = 'passed'
 }
 
-export function checked(mission: Mission, step: Step, attempt: Attempt, results: CheckResult[]): void {
+export function checked(mission: Mission, step: Step, attempt: Attempt, results: CheckResult[], size: number | null = null): void {
   if (attempt.phase !== 'checking') return
-  attempt.results = results
+  // Sent back for one line it is still the large change it was.
+  Object.assign(attempt, { results, size: size === null ? null : Math.max(size, attempt.size ?? 0) })
   const failed = results.filter((result) => !result.ok)
   if (failed.length === 0) return accept(mission, step, attempt)
   const shown = failed.map(({ command, output }) => `$ ${command}\n${output.trim()}`).join('\n\n')
   sendBack(mission, step, attempt, `These checks failed in your worktree. Fix the cause, not the check, and report again.\n\n${shown}`)
 }
 
+/** From this many changed lines of code a second pair of eyes is worth what it costs. */
+const LARGE = 400
+
 /** Its checks passed. In a race the user picks, whoever reviews. */
 function accept(mission: Mission, step: Step, attempt: Attempt): void {
   const isRace = currentRound(step).length > 1
-  const byAgent = mission.review === 'agent' && mission.reviewer !== null
+  const { review } = mission
+  const byAgent = mission.reviewer !== null && (review === 'agent' || (review === 'large' && (attempt.size ?? LARGE) >= LARGE))
   attempt.review_run = null
-  attempt.phase = isRace ? 'passed' : byAgent ? 'reviewing' : mission.review === 'none' ? 'merging' : 'passed'
+  attempt.phase = isRace ? 'passed' : byAgent ? 'reviewing' : review === 'none' || (review === 'large' && mission.reviewer !== null) ? 'merging' : 'passed'
 }
 
 export function reviewed(mission: Mission, step: Step, attempt: Attempt, ok: boolean, notes: string): void {

@@ -21,7 +21,7 @@ export interface Mission {
   /** Who does the steps that name nobody. */
   seat: Seat
   review: Review
-  /** Who looks at each step's work when `review` is `agent`. */
+  /** Who looks at a step's work when `review` is `agent` or `large`. */
   reviewer: Seat | null
   limits: Limits
   /** In the order the plan lists them. */
@@ -41,8 +41,8 @@ const STATES = ['plan', 'running', 'paused', 'done', 'stopped'] as const
 /** `plan`: waits for the user's yes to its plan. */
 export type MissionState = (typeof STATES)[number]
 
-const REVIEWS = ['user', 'agent', 'none'] as const
-/** Who has to accept a step's work, after its checks passed and before it is merged. */
+export const REVIEWS = ['user', 'agent', 'large', 'none'] as const
+/** Who has to accept a step's work, after its checks passed and before it is merged. `large`: an agent, when much was changed. */
 export type Review = (typeof REVIEWS)[number]
 
 export interface Limits {
@@ -59,7 +59,7 @@ export interface Limits {
 export interface Step {
   id: string
   title: string
-  /** What to do and when it is done; the agent sees it word for word. */
+  /** What to do and when it is done; the agent sees it word for word. Empty in a plan of one step: the goal says it. */
   brief: string
   /** Steps whose work it builds on. */
   needs: string[]
@@ -95,6 +95,8 @@ export interface Attempt {
   runs: string[]
   cwd: string | null
   branch: string | null
+  /** Whoever wrote the plan does it, in the same session: it knows the project already. */
+  by_planner: boolean
   /** What the agent is to be told next. */
   message: string | null
   /** How often its agent was reminded to report since it was last told something. */
@@ -103,6 +105,8 @@ export interface Attempt {
   /** What the agent said when it was done. */
   report: string
   results: CheckResult[]
+  /** Lines of code it changed, when somebody asked. */
+  size: number | null
   /** What its agent and its reviewer used so far. */
   tokens: Tokens
   /** Why it failed. */
@@ -136,7 +140,7 @@ const CheckResult = {
   }
 }
 
-const noTokens = (): Tokens => ({ input: 0, output: 0, cache_read: 0, cache_write: 0 })
+export const noTokens = (): Tokens => ({ input: 0, output: 0, cache_read: 0, cache_write: 0 })
 
 function tokensFrom(raw: unknown): Tokens {
   const f = fields(raw)
@@ -154,11 +158,13 @@ export const Attempt = {
     runs: [],
     cwd: null,
     branch: null,
+    by_planner: false,
     message: null,
     reminded: 0,
     fixes: 0,
     report: '',
     results: [],
+    size: null,
     tokens: noTokens(),
     why: null,
     closed: false,
@@ -178,11 +184,13 @@ export const Attempt = {
       runs: strs(f.runs),
       cwd: optStr(f.cwd),
       branch: optStr(f.branch),
+      by_planner: bool(f.by_planner, false),
       message: optStr(f.message),
       reminded: num(f.reminded, 0),
       fixes: num(f.fixes, 0),
       report: str(f.report, ''),
       results: list(f.results, CheckResult.from),
+      size: optNum(f.size),
       tokens: tokensFrom(f.tokens),
       why: optStr(f.why),
       closed: bool(f.closed, false),

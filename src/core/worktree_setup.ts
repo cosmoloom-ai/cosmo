@@ -8,5 +8,6 @@
  * - `conductor.json`: its `setup` and `archive` scripts, when the others have none.
  */
 export { DefaultTab, scriptCommands, scriptText, WorktreeConfig, worktreeConfig, worktreeConfigAsWritten, withoutSetup } from './worktree_setup/config'
+export { bringDependencies } from './worktree_setup/dependencies'
 export { linkAndCopy, linkDir } from './worktree_setup/files'
 export { prepareWorktree, runScripts, setupEnv } from './worktree_setup/scripts'

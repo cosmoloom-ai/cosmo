@@ -6,6 +6,7 @@ import { capture } from '../process'
 import { logWarn } from '../store'
 import { canonical, inside, reason } from '../util/paths'
 import type { WorktreeConfig } from './config'
+import { bringDependencies } from './dependencies'
 import { normalizeRel, unique } from './repo_files'
 
 const WINDOWS = process.platform === 'win32'
@@ -119,10 +120,11 @@ export async function copyIncludes(root: string, worktree: string, include: stri
   return [copied, warnings]
 }
 
-/** Link the shared folders, then copy the included files; `line` gets what was done. */
+/** Link the shared folders, then copy the included files and the installed packages; `line` gets what was done. */
 export async function linkAndCopy(root: string, worktree: string, cfg: WorktreeConfig, line: (text: string) => void): Promise<void> {
   for (const linked of await linkShared(root, worktree, cfg.shared)) line(`⇄ linked ${linked}`)
   const [copied, warnings] = await copyIncludes(root, worktree, cfg.include)
   for (const file of copied) line(`⧉ copied ${file}`)
   for (const warning of warnings) line(`⚠ ${warning}`)
+  if (cfg.dependencies && cfg.setup.length === 0) await bringDependencies(root, worktree, line)
 }

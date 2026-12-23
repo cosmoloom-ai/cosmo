@@ -4,10 +4,10 @@ import { now } from './model'
 import { logWarn, type Store } from './store'
 import { reason } from './util/paths'
 
-export { brief } from './missions/brief'
+export { brief, goOn, reviewBrief } from './missions/brief'
 export * from './missions/mission'
 export { type Problem, problems } from './missions/plan'
-export { inWords, readPlan, setPlan } from './missions/plan_file'
+export { aloneBy, inWords, readPlan, setPlan } from './missions/plan_file'
 export * as progress from './missions/progress'
 
 /** Missions: `.cosmo/missions/<id>.json`, a file each. The app, the planning agent and the `cosmo` command all change them under its lock. */

@@ -17,20 +17,28 @@ useCli()
 
 const PLAN = { steps: [{ id: 'one', title: 'First part', brief: 'Write one.txt', owns: ['one.txt'], checks: ['test -f one.txt'] }, { id: 'two', title: 'Second part', brief: 'Write two.txt', owns: ['two.txt'], needs: ['one'] }] }
 
-/** Plans when it is told to plan, and else writes the file its brief names; the first one only when it is sent back. */
+/** Plans when it is told to plan, and goes on with the first part. Writes the file its brief names; the first one only when it is sent back. */
 const HANDS = `
 const told = args.map((arg) => /\\S+\\.prompt\\.md/.exec(arg)?.[0]).find(Boolean)
 const brief = told ? fs.readFileSync(told, 'utf8') : ''
 const plan = /cosmo mission plan (\\S+)/.exec(brief)
 if (plan) cosmo(['mission', 'plan', plan[1], '--file', '-'], ${JSON.stringify(JSON.stringify(PLAN))})
-const file = /Write (\\w+\\.txt)/.exec(brief)?.[1]
+let file = /Write (\\w+\\.txt)/.exec(brief)?.[1]
 const make = () => { if (file) fs.writeFileSync(here(file), 'made') }
 if (file !== 'one.txt') make()
-cosmo(['done', 'did it'])
-hook({ hook_event_name: 'Stop', session_id: 's-1' })
-process.stdout.write('❯ ')
-let sent = false
-typed(() => { if (!sent) { sent = true; make(); cosmo(['done', 'now it is there']) } })
+const done = (words) => {
+  cosmo(['done', words])
+  hook({ hook_event_name: 'Stop', session_id: 's-1' })
+  process.stdout.write('❯ ')
+}
+done('did it')
+typed((line) => {
+  file = /Write (\\w+\\.txt)/.exec(line)?.[1] ?? file
+  if (line.includes('a clear no is better')) done('did it')
+  if (!line.includes('Nothing is changed')) return
+  make()
+  done('now it is there')
+})
 setInterval(() => {}, 1000)
 `
 
@@ -111,7 +119,7 @@ describe('cosmo mission run', { timeout: 20_000 }, () => {
   })
 
   it('takes its agents with it when it is interrupted, and leaves the mission to go on with', async () => {
-    agent('claude', `${HANDS.replace('const told', "note('../pids', String(process.pid))\nif (!args.some((arg) => arg.includes('.prompt.md'))) process.exit()\nconst told")}`)
+    agent('claude', `${HANDS.replace('const told', `fs.appendFileSync(${JSON.stringify(path.join(root, '../pids'))}, process.pid + '\\n')\nif (!args.some((arg) => arg.includes('.prompt.md'))) process.exit()\nconst told`)}`)
     const id = await make()
     const child = spawn(installed(), ['mission', 'run', id, '--yes', '--trust'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
     let err = ''

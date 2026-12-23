@@ -50,7 +50,7 @@ function Form({ mission, step }: Pick<PanelProps, 'mission' | 'step'>) {
   return (
     <>
       <Typed label={t('missions.title')} value={step.title} one onDone={(title) => title && change({ title })} />
-      <Typed label={t('missions.brief')} hint={t('missions.brief_hint')} value={step.brief} rows={8} onDone={(brief) => change({ brief })} />
+      <Typed label={t('missions.brief')} hint={t(others.length > 0 ? 'missions.brief_hint' : 'missions.brief_alone_hint')} value={step.brief} rows={8} onDone={(brief) => change({ brief })} />
       <Labelled label={t('missions.who_step')}><Who mission={mission} step={step} onChange={(who) => change({ who })} /></Labelled>
       <Typed label={t('missions.checks')} hint={t('missions.checks_hint')} code value={step.checks.join('\n')} rows={2} onDone={(text) => !same(lines(text), step.checks) && change({ checks: lines(text) })} />
       <Typed label={t('missions.owns')} hint={t('missions.owns_hint')} code value={step.owns.join('\n')} rows={2} onDone={(text) => !same(lines(text), step.owns) && change({ owns: lines(text) })} />
@@ -96,7 +96,7 @@ function Result({ mission, step }: Pick<PanelProps, 'mission' | 'step'>) {
   return (
     <>
       {step.attempts.toReversed().map((attempt) => <Attempt key={attempt.id} mission={mission} attempt={attempt} many={step.attempts.length > 1} />)}
-      <Part title={t('missions.brief')}><Markdown text={step.brief} /></Part>
+      {step.brief.trim() && <Part title={t('missions.brief')}><Markdown text={step.brief} /></Part>}
       <Part title={t('missions.checks')}>{step.checks.length ? <pre>{step.checks.join('\n')}</pre> : t('missions.checks_none')}</Part>
       <Part title={t('missions.owns')}>{step.owns.length ? <pre>{step.owns.join('\n')}</pre> : t('missions.owns_any')}</Part>
       <Part title={t('missions.needs')}>{step.needs.length ? step.needs.map((need) => titleOf(mission.steps, need)).join(', ') : t('missions.needs_none')}</Part>

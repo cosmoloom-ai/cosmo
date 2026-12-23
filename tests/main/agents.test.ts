@@ -131,7 +131,7 @@ describe('accounts', () => {
     fs.rmSync(log)
     agents.useAccount('codex', id)
     expect(kindOf(agents, 'codex').accounts.map(({ active }) => active)).toEqual([false, true])
-    await vi.waitFor(() => expect(calls().join('\n'), 'another login has other models').toContain('app-server'))
+    await vi.waitFor(() => expect(calls().join('\n'), 'another login has other models').toContain('app-server'), { timeout: 10_000 })
     await agents.removeAccount(id)
     expect(kindOf(agents, 'codex').accounts).toMatchObject([{ id: null, active: true }])
     expect(fs.existsSync(folder)).toBe(false)

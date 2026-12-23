@@ -86,7 +86,7 @@ export const FILE_TOOLS = [
   tool({
     name: 'mission_plan',
     description:
-      'Hand in the plan of a mission that has not begun: `{"steps":[{"id","title","brief","owns":[],"needs":[],"checks":[]}]}` as JSON text. Answers with what is wrong with it. The user starts it, not you.',
+      'Hand in the plan of a mission that has not begun: `{"steps":[{"id","title","brief","owns":[],"needs":[],"checks":[]}]}` as JSON text. One step without a `brief` when one agent does all of it: it gets the goal as it is. Answers with what is wrong with it. The user starts it, not you.',
     params: { id: required(text('mission id')), plan: required(text('the plan as JSON')) },
     read_only: false,
     // Planning is what it is for.

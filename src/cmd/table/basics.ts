@@ -103,7 +103,7 @@ export const BASICS: Section = {
         command({
           name: 'new|create',
           usage:
-            '"goal" [--title TEXT] [--file PLAN.json|-] [--agent ID] [--model ID] [--effort LEVEL] [--permission plan|cli|auto|full] [--review user|agent|none] [--reviewer ID] [--parallel N] [--tokens N]',
+            '"goal" [--title TEXT] [--file PLAN.json|-] [--agent ID] [--model ID] [--effort LEVEL] [--permission plan|cli|auto|full] [--review user|agent|large|none] [--reviewer ID] [--parallel N] [--tokens N]',
           takes: [1, MANY],
           text: 0,
           flags: { title: 'text', file: 'text', agent: 'text', model: 'text', effort: 'text', permission: 'text', review: 'text', reviewer: 'text', parallel: 'count', tokens: 'count' },
@@ -111,10 +111,10 @@ export const BASICS: Section = {
         }),
         command({
           name: 'plan',
-          usage: '<id> [--file PLAN.json|-]',
-          about: 'hand in its steps; says what is wrong with them',
+          usage: '<id> [--file PLAN.json|-] | <id> --alone [--check "COMMAND"]…',
+          about: 'hand in its steps; says what is wrong with them. --alone: one agent does all of it, and gets the goal as it is',
           takes: 1,
-          flags: { file: 'text' },
+          flags: { file: 'text', alone: 'switch', check: 'list' },
           run: async (c, a) => (await missions()).plan(c, a)
         }),
         command({ name: 'start|resume', usage: '<id>', about: 'for the user: agents start on it, or go on', takes: 1, run: async (c, a) => (await missions()).start(c, a) }),

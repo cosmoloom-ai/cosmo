@@ -1,10 +1,11 @@
 import fs from 'node:fs'
-import type { AppConfig } from '../config'
+import { AppConfig } from '../config'
 import { isTrusted } from '../config/workspace_trust'
 import { reasonText, t, tf } from '../i18n'
 import * as missions from '../missions'
 import type { MissionPart, Orchestrator, Report, RunInfo } from '../orchestrator'
 import { RunSpec } from '../orchestrator'
+import { activeSkills } from '../plugins'
 import type { Tokens } from '../session/usage_ledger'
 import { limiter } from '../util/async'
 import { logWarn } from '../store'
@@ -13,8 +14,9 @@ import { reason } from '../util/paths'
 import * as worktrees from '../worktrees'
 import * as git from '../git'
 import { begin } from './begin'
-import { brief, PICKED_UP, planBrief, reminder, reviewBrief } from './brief'
+import { brief, goOn, PICKED_UP, reminder, reviewBrief } from './brief'
 import type { Attempt, CheckResult, Mission, Step } from './mission'
+import { Planner } from './planner'
 import * as progress from './progress'
 import * as repo from './repo'
 
@@ -48,11 +50,13 @@ export class MissionDriver extends Emitter<Events> {
   private readonly unsure = new Set<string>()
   /** The mission's branch is made once, also when two steps begin at the same moment. */
   private readonly oneAtATime = limiter(1)
+  private readonly planner: Planner
   private readonly stops: (() => void)[] = []
   private closed = false
 
   constructor(private readonly agents: Orchestrator, private config: AppConfig, private readonly silentMs = SILENT_MS) {
     super()
+    this.planner = new Planner(agents)
     this.stops.push(
       agents.on('report', ({ id, ...report }) => this.heard(id, report)),
       agents.on('ended', ({ id, state, reported }) => void this.ended(id, state, reported)),
@@ -100,9 +104,7 @@ export class MissionDriver extends Emitter<Events> {
     const mission = this.need(id)
     if (mission.state !== 'plan') throw new Error(t('mission.begun'))
     if (!isTrusted(this.agents.workspace.root)) throw new Error(t('mission.not_trusted'))
-    const run = this.agents.start({
-      ...RunSpec.default(), title: mission.title, prompt: planBrief(mission), seat: mission.seat, placement: 'main', is_leader: true, mission: { id, attempt: null, reviews: false }
-    })
+    const run = this.planner.start(mission)
     this.edit(id, (now) => void Object.assign(now, { planner: run, trouble: null }))
     return run
   }
@@ -139,7 +141,8 @@ export class MissionDriver extends Emitter<Events> {
     if (mission.state === 'running' || mission.state === 'paused') this.stop(id)
     const sessions = this.sessionsOf(id)
     for (const { id: run } of sessions) this.agents.stop(run)
-    for (const attempt of attemptsOf(mission)) if (attempt.cwd) await repo.clear(this.agents.workspace, attempt.cwd, true)
+    // Its planner's, too. In the project's own folder nothing is cleared.
+    for (const cwd of new Set([...attemptsOf(mission).map((attempt) => attempt.cwd), ...sessions.map((run) => run.cwd)])) if (cwd) await repo.clear(this.agents.workspace, cwd, true, cwd === this.agents.run(mission.planner ?? '')?.cwd)
     const place = await git.userAsked(() => worktrees.findBranch(this.agents.workspace.root, mission.branch))
     if (place && !place.is_main) await repo.clear(this.agents.workspace, place.path, true)
     for (const { id: run } of sessions) if (this.agents.run(run)) this.agents.remove(run)
@@ -178,7 +181,8 @@ export class MissionDriver extends Emitter<Events> {
     let actions = progress.advance(mission)
     if (JSON.stringify(mission) !== before) actions = this.edit(id, progress.advance)
     const now = this.need(id)
-    for (const { do: what, attempt } of actions) this.begin(now, what, attempt)
+    // The end of its planner's turn brings us back here.
+    for (const { do: what, attempt } of actions) if (!(what === 'start' && attempt.by_planner && this.planner.isBusy(now))) this.begin(now, what, attempt)
     this.tell(now)
   }
 
@@ -188,8 +192,8 @@ export class MissionDriver extends Emitter<Events> {
     const questions = progress.questions(mission)
     const before = this.told.get(id)
     this.told.set(id, { asks: new Set(questions.map(keyOf)), state })
-    // Its planner has done its part.
-    if (before?.state === 'plan' && state !== 'plan' && mission.planner && this.agents.run(mission.planner)) this.agents.stop(mission.planner)
+    // Its planner has done its part, unless it goes on with a step.
+    if (before?.state === 'plan' && state !== 'plan' && !attemptsOf(mission).some((attempt) => attempt.by_planner)) this.planner.letGo(mission)
     for (const question of questions) if (!before?.asks.has(keyOf(question))) this.emit('asks', { id, question })
     if (state === 'done' && before?.state !== 'done') this.emit('over', { id })
   }
@@ -215,7 +219,6 @@ export class MissionDriver extends Emitter<Events> {
   private async perform(id: string, what: progress.Action['do'], attemptId: string, signal: AbortSignal): Promise<void> {
     const mission = this.need(id)
     const { step, attempt } = need(mission, attemptId)
-    const { root } = this.agents.workspace
     /** Puts down what came of it, on the mission as it is by then. */
     const put = (result: (now: Mission, step: Step, attempt: Attempt) => void): void => this.edit(id, (now) => {
       const found = need(now, attemptId)
@@ -225,6 +228,11 @@ export class MissionDriver extends Emitter<Events> {
       case 'start': {
         await this.openBranch(mission)
         signal.throwIfAborted()
+        if (attempt.by_planner && attempt.cwd === null) {
+          const planner = await this.planner.goesOn(this.config, mission, attempt)
+          if (planner) return put((now, step, attempt) => progress.takenOn(now, attempt, planner, goOn(mission, step, { ...attempt, branch: planner.branch })))
+          this.planner.letGo(mission)
+        }
         // An interrupted attempt goes on in its folder, with what is there.
         const place = attempt.cwd && fs.existsSync(attempt.cwd) ? { cwd: attempt.cwd } : { placement: 'worktree' as const, base: mission.branch }
         const lost = this.lost(mission, attempt, false)
@@ -238,19 +246,21 @@ export class MissionDriver extends Emitter<Events> {
       }
       case 'tell': {
         const [run, message] = [attempt.run!, attempt.message!]
+        this.agents.assign(run, step.title, { id, attempt: attemptId, reviews: false })
         if (!this.unsure.delete(attemptId) || !this.hasHeard(run, message)) this.agents.sendFromChat(run, message, false)
         return put((_now, _step, attempt) => progress.told(attempt))
       }
       case 'check': {
         const results = await this.check(mission, step, attempt, signal)
-        return put((now, step, attempt) => progress.checked(now, step, attempt, results))
+        const size = mission.review === 'large' ? await repo.changedLines(attempt.cwd!, mission.branch) : null
+        return put((now, step, attempt) => progress.checked(now, step, attempt, results, size))
       }
       case 'review': {
         // It looks and runs, and writes nothing.
         const seat = { ...mission.reviewer!, permission: 'plan' as const }
         const lost = this.lost(mission, attempt, true)
         const run = lost ?? this.agents.start({
-          ...RunSpec.default(), title: `${step.title}: review`, prompt: reviewBrief(mission, step, attempt), seat, cwd: attempt.cwd, is_leader: true, mission: { id, attempt: attemptId, reviews: true }
+          ...RunSpec.default(), title: `${step.title}: review`, prompt: reviewBrief(mission, step, attempt, this.guideTo('cosmo-code-review')), seat, cwd: attempt.cwd, is_leader: true, mission: { id, attempt: attemptId, reviews: true }
         })
         put((_now, _step, attempt) => progress.reviewing(attempt, run))
         if (lost) this.catchUpOn(id, need(this.need(id), attemptId).attempt)
@@ -261,7 +271,7 @@ export class MissionDriver extends Emitter<Events> {
         if (kept) return put((now, step, attempt) => progress.notMerged(now, step, attempt, `$ ${kept.command}\n${kept.output}`))
         const place = await this.openBranch(mission)
         const checks = mission.steps.filter((other) => other === step || other.attempts.some(({ phase }) => phase === 'merged')).flatMap((other) => other.checks)
-        const result = await repo.merge(root, place, attempt.branch!, step.title, [...new Set(checks)], signal)
+        const result = await repo.merge(this.agents.workspace, place, attempt.branch!, step.title, [...new Set(checks)], signal)
         return put((now, step, attempt) => (result.ok ? progress.merged(attempt) : progress.notMerged(now, step, attempt, result.why)))
       }
       case 'close': {
@@ -278,6 +288,9 @@ export class MissionDriver extends Emitter<Events> {
       }
     }
   }
+
+  /** What a skill of the user's active plugins says, for an agent whose part it is. */
+  private guideTo = (skill: string): string | null => activeSkills(this.store).find(({ name }) => name === skill)?.body ?? null
 
   private openBranch(mission: Mission): Promise<string> {
     return this.oneAtATime(async () => {
@@ -373,6 +386,8 @@ export class MissionDriver extends Emitter<Events> {
       this.idle.set(run, Date.now())
       void this.count(part.id, part.attempt)
     }
+    // The plan is there, and whoever wrote it is free now.
+    if (part.attempt === null && wasBusy && info.state === 'idle') return this.go(part.id)
     if (!part.attempt || part.reviews || info.state === 'queued' || !info.cwd) return
     const mission = missions.get(this.store, part.id)
     const known = mission && progress.ofRun(mission, run)?.attempt
@@ -407,7 +422,8 @@ export class MissionDriver extends Emitter<Events> {
   private async count(id: string, attemptId: string | null): Promise<void> {
     const mission = missions.get(this.store, id)
     if (!mission) return
-    const runs = attemptId === null ? (mission.planner ? [mission.planner] : []) : (attemptsOf(mission).find((attempt) => attempt.id === attemptId)?.runs ?? [])
+    const goesOn = attemptsOf(mission).some(({ runs }) => runs.includes(mission.planner ?? ''))
+    const runs = attemptId === null ? (mission.planner && !goesOn ? [mission.planner] : []) : (attemptsOf(mission).find((attempt) => attempt.id === attemptId)?.runs ?? [])
     const used = (await Promise.all(runs.map((run) => this.agents.tokens(run).catch(() => null)))).filter((one) => one !== null)
     if (used.length === 0 || this.closed || !missions.get(this.store, id)) return
     const sum = used.reduce((a, b) => ({ input: a.input + b.input, output: a.output + b.output, cache_read: a.cache_read + b.cache_read, cache_write: a.cache_write + b.cache_write }))

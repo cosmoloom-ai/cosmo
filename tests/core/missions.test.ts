@@ -47,7 +47,7 @@ describe('a plan', () => {
     expect(kinds(mission([]))).toEqual(['no_steps'])
     expect(kinds(mission([step('a'), step('a')]))).toContain('same_id')
     expect(kinds(mission([step('')]))).toContain('no_id')
-    expect(problems(mission([step('a', { brief: ' ', needs: ['x'] })]))).toEqual([
+    expect(problems(mission([step('a', { brief: ' ', needs: ['x'] }), step('b')]))).toEqual([
       { kind: 'no_brief', blocks: true, steps: ['a'] },
       { kind: 'unknown_need', blocks: true, steps: ['a'], detail: 'x' }
     ])
@@ -55,6 +55,8 @@ describe('a plan', () => {
     expect(problems(circle)).toEqual([{ kind: 'circle', blocks: true, steps: ['a', 'b', 'c'] }])
     expect(() => progress.approve(circle)).toThrow('circle')
     expect(circle.state).toBe('plan')
+    // The goal says it.
+    expect(problems(mission([step('a', { brief: '' })]))).toEqual([])
   })
 
   it('tells of steps that would have to wait for each other’s files, and of steps nobody checks', () => {
@@ -203,6 +205,28 @@ describe('work that is not right', () => {
   })
 })
 
+describe('a review only of large changes', () => {
+  const reviewed = (sizes: (number | null)[], more: Partial<Mission> = {}): string[] => {
+    const a = step('a')
+    const m = mission([a], { review: 'large', reviewer: seat('claude_code'), ...more })
+    carryOut(m)
+    for (const size of sizes) {
+      if (last(a).phase === 'reviewing') progress.reviewed(m, a, last(a), false, 'Not yet.')
+      carryOut(m, ['tell'])
+      report(m, a)
+      advance(m)
+      progress.checked(m, a, last(a), ok, size)
+    }
+    return [last(a).phase]
+  }
+  it('looks at those, and at what it sent back once', () => {
+    expect([reviewed([30]), reviewed([399]), reviewed([400]), reviewed([900, 20])]).toEqual([['merging'], ['merging'], ['reviewing'], ['reviewing']])
+  })
+  it('leaves nothing unseen when nobody can tell the size, or nobody is there to look', () => {
+    expect([reviewed([null]), reviewed([30], { reviewer: null })]).toEqual([['reviewing'], ['passed']])
+  })
+})
+
 describe('the user', () => {
   it('has the last word on each step, and can ask for changes as often as they like', () => {
     const a = step('a', { checks: [] })
@@ -281,6 +305,43 @@ it('an agent is told its own part, what it builds on, and whose files to leave a
   for (const part of ['# Step web', 'Codes at checkout', 'Do web.', '- `src/web`', '- `src/mail` (Step mail)', '- Step api: Codes live in src/discounts.ts.', '- `npm test`', '`cosmo/web`', 'cosmo done']) expect(text).toContain(part)
   expect(text).not.toContain('Do mail.')
   expect(text).not.toContain('What went wrong')
+})
+
+describe('the session that wrote the plan', () => {
+  it('does the first step itself, never one that agents race for, nor a second try', () => {
+    const [api, web] = [step('api'), step('web')]
+    const m = mission([api, web], { planner: 'r-1' })
+    advance(m)
+    expect([last(api).by_planner, last(web).by_planner]).toEqual([true, false])
+    m.plan_tokens.input = 500
+    progress.takenOn(m, last(api), { id: 'r-1', cwd: '/work/plan', branch: 'cosmo/plan' }, 'Go on.')
+    expect([last(api).runs, last(api).message, m.plan_tokens.input]).toEqual([['r-1'], 'Go on.', 0])
+    expect(advance(m).filter(({ step: s }) => s === api).map((action) => action.do)).toEqual(['tell'])
+    last(api).message = null
+    progress.reported(api, last(api), false, 'I cannot.')
+    advance(m)
+    expect([api.attempts.length, last(api).by_planner]).toEqual([2, false])
+
+    const race = step('race', { seats: [seat('codex'), seat('claude_code')] })
+    advance(mission([race], { planner: 'r-1' }))
+    expect(race.attempts.map(({ by_planner }) => by_planner)).toEqual([false, false])
+  })
+
+  it('and whoever works alone hear the goal as the user wrote it', () => {
+    const goal = 'Codes at checkout.\n\nThey have to work together with gift cards.'
+    const alone = mission([step('work', { brief: '' })], { goal })
+    advance(alone)
+    const [only] = alone.steps
+    for (const text of [brief(alone, only!, last(only!)), missions.reviewBrief(alone, only!, last(only!))]) {
+      expect(text).toContain(goal)
+      expect(text).not.toContain('larger piece of work')
+    }
+    expect(missions.goOn(alone, only!, last(only!))).toContain('all that the goal asks for')
+    const both = mission([step('api'), step('web', { owns: ['src/web'] })], { goal })
+    advance(both)
+    const text = missions.goOn(both, both.steps[0]!, last(both.steps[0]!))
+    for (const part of ['`api` (Step api) yourself', 'Do api.', '- `src/web` (Step web)', '- `npm test`']) expect(text).toContain(part)
+  })
 })
 
 describe('the files', () => {

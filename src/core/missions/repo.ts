@@ -9,7 +9,7 @@ import * as project_env from '../project_env'
 import { commitAll, normalizeBaseRef } from '../source_control'
 import type { Store } from '../store'
 import { inside, reason } from '../util/paths'
-import { setupEnv, worktreeConfig } from '../worktree_setup'
+import { bringDependencies, setupEnv, worktreeConfig } from '../worktree_setup'
 import * as worktrees from '../worktrees'
 import type { CheckResult, Mission } from './mission'
 
@@ -55,6 +55,19 @@ export async function keepWork(cwd: string, title: string): Promise<CheckResult 
   }
 }
 
+/** Not worth a second pair of eyes by themselves: tests, texts, and what programs write. */
+const NO_CODE = /(^|\/)(tests?|__tests__|specs?|docs?|fixtures?|snapshots?|vendor|dist)\/|[._-](test|spec)\.[^/]+$|(^|\/)test_[^/]+$|\.(md|mdx|rst|txt|snap|lock|svg)$|(^|\/)(package-lock\.json|pnpm-lock\.yaml|[^/]*\.min\.[^/]+)$/i
+
+/** How many lines of code a worktree changed since the mission's branch. */
+export async function changedLines(cwd: string, branch: string): Promise<number> {
+  const rows = (await userAsked(() => git(cwd, ['diff', '--numstat', '--no-renames', '-z', `${branch}...HEAD`]))).split('\0').filter(Boolean).map((row) => row.split('\t'))
+  // A binary file has a dash for both numbers.
+  return rows.filter(([, , file = '']) => !NO_CODE.test(file)).reduce((sum, [added, removed]) => sum + (Number(added) || 0) + (Number(removed) || 0), 0)
+}
+
+/** Brings the worktree of the session that made the plan to where the mission's branch is: that may have moved since. */
+export const follow = async (cwd: string, branch: string): Promise<void> => void (await userAsked(() => git(cwd, ['merge', '--ff-only', '--quiet', branch])))
+
 /** Whether a branch has commits the mission's branch does not have. */
 export const hasWork = async (cwd: string, branch: string): Promise<boolean> => (await userAsked(() => git(cwd, ['rev-list', '--count', `${branch}..HEAD`]))).trim() !== '0'
 
@@ -63,7 +76,8 @@ export async function openBranch({ root, store }: Place, config: AppConfig, miss
   return userAsked(async () => {
     const existing = await worktrees.findBranch(root, mission.branch)
     if (existing && fs.existsSync(existing.path)) return existing.path
-    return worktrees.create(root, AppConfig.worktreeBase(config), mission.branch, mission.base || null, worktreeConfig(store), () => {})
+    // Its packages come with the first checks: with one step there are none.
+    return worktrees.create(root, AppConfig.worktreeBase(config), mission.branch, mission.base || null, { ...worktreeConfig(store), dependencies: false }, () => {})
   })
 }
 
@@ -73,7 +87,7 @@ export type MergeResult = { ok: true } | { ok: false; why: string }
  * Merges `branch` into the mission's branch in its worktree `place` and runs `checks` on the result: the work of two agents can each be right
  * and still be wrong together. When something does not fit, the mission's branch is as it was. Done twice it changes nothing more.
  */
-export async function merge(root: string, place: string, branch: string, title: string, checks: readonly string[], signal: AbortSignal): Promise<MergeResult> {
+export async function merge({ root, store }: Place, place: string, branch: string, title: string, checks: readonly string[], signal: AbortSignal): Promise<MergeResult> {
   return userAsked(async () => {
     const theirs = await commitOf(place, branch)
     // A crash may have left it half done: in the middle of the merge, or while its checks ran.
@@ -96,6 +110,8 @@ export async function merge(root: string, place: string, branch: string, title: 
     }
     // Nothing else was merged meanwhile: these are the files that were checked already.
     if ((await commitOf(place, 'HEAD^{tree}')) === (await commitOf(place, `${theirs}^{tree}`))) return { ok: true }
+    const { dependencies, setup } = worktreeConfig(store)
+    if (dependencies && setup.length === 0 && checks.length > 0) await bringDependencies(root, place)
     const failed = (await runChecks(root, worktrees.projectIn(root, place), checks, signal)).filter((result) => !result.ok)
     if (failed.length > 0) return back(`Merged without conflicts, but these checks fail then:\n\n${failed.map(({ command, output }) => `$ ${command}\n${output}`).join('\n\n')}`)
     // Checks may write files, too.
@@ -108,13 +124,13 @@ const isChanged = async (cwd: string): Promise<boolean> => (await checkoutState(
 const commitOf = async (cwd: string, rev: string): Promise<string> => (await git(cwd, ['rev-parse', '--verify', '--end-of-options', rev])).trim()
 const parents = async (cwd: string, rev: string): Promise<string[]> => (await git(cwd, ['rev-list', '--parents', '-n', '1', rev])).trim().split(' ').slice(1)
 
-/** Takes a worktree of the mission away. Its branch stays: the work is on it. `force`: also with changes nobody committed. */
-export async function clear({ root, store }: Place, cwd: string, force: boolean): Promise<void> {
+/** Takes a worktree of the mission away. Its branch stays, the work is on it, unless `withBranch` and nothing is. `force`: also with changes nobody committed. */
+export async function clear({ root, store }: Place, cwd: string, force: boolean, withBranch = false): Promise<void> {
   if (!fs.existsSync(cwd)) return
   await userAsked(async () => {
     // An agent that got no worktree worked in the project's own folder: nothing of that goes.
     const tree = (await worktrees.list(root)).find((one) => !one.is_main && inside(cwd, one.path))
-    if (tree) await worktrees.remove(root, tree.path, worktreeConfig(store), force, false)
+    if (tree) await worktrees.remove(root, tree.path, worktreeConfig(store), force, withBranch)
   })
 }
 

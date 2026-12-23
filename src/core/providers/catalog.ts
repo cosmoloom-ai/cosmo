@@ -30,7 +30,7 @@ const neverAsk = (...full: string[]): Partial<PermissionFlags> => ({ full })
 
 const CLAUDE_PERMISSIONS: Partial<PermissionFlags> = {
   ask: ['--permission-mode', 'default'],
-  accept_edits: ['--permission-mode', 'acceptEdits'],
+  // It judges each command by itself, and stops or asks when one is risky.
   auto: ['--permission-mode', 'auto'],
   full: ['--dangerously-skip-permissions']
 }

@@ -3,8 +3,8 @@ import { AppConfig } from '../core/config'
 import { Seat } from '../core/crew'
 import * as git from '../core/git'
 import * as missions from '../core/missions'
-import { type Attempt, Mission, progress, type Step } from '../core/missions'
-import { inWords, readPlan, setPlan } from '../core/missions/plan_file'
+import { type Attempt, Mission, progress, REVIEWS, type Step } from '../core/missions'
+import { aloneBy, inWords, readPlan, setPlan } from '../core/missions/plan_file'
 import { agentByName } from '../core/orchestrator/agent_name'
 import { Effort, Permission } from '../core/providers'
 import { choice, Usage } from './command'
@@ -85,12 +85,10 @@ export async function create(c: Context, a: New): Promise<void> {
     usersOnly(c, 'choose what agents may do')
     mission.seat.permission = choice('permission', a.permission, Permission.LEADER)
   }
-  if (a.review !== null) {
-    if (a.review !== 'user' && a.review !== 'agent' && a.review !== 'none') throw new Usage(`unknown review \`${a.review}\`: user, agent or none`)
-    mission.review = a.review
-  }
-  if (a.reviewer !== null) Object.assign(mission, { review: 'agent', reviewer: seatOf(a.reviewer) })
-  else if (mission.review === 'agent') mission.reviewer = { ...mission.seat }
+  if (a.review !== null) mission.review = choice('review', a.review, REVIEWS)
+  else if (a.reviewer !== null) mission.review = 'agent'
+  if (a.reviewer !== null) mission.reviewer = seatOf(a.reviewer)
+  else if (mission.review === 'agent' || mission.review === 'large') mission.reviewer = { ...mission.seat }
   if (a.parallel) mission.limits.parallel = a.parallel
   if (a.tokens) mission.limits.tokens = a.tokens
   if (a.file !== null) setPlan(mission, readPlan(await textOf(c, a.file), mission))
@@ -109,9 +107,10 @@ const firstWords = (goal: string): string => {
 const textOf = async (c: Context, file: string): Promise<string> => (file === '-' ? c.io.stdin() : fs.readFileSync(pathOf(file), 'utf8'))
 
 /** Hands in the plan of a mission that has not begun. */
-export async function plan(c: Context, { words: [id], file }: Words & { file: string | null }): Promise<void> {
-  const { seat } = find(c, id!)
-  const steps = readPlan(await textOf(c, file ?? '-'), { seat })
+export async function plan(c: Context, { words: [id], file, alone, check }: Words & { file: string | null; alone: boolean; check: string[] }): Promise<void> {
+  const before = find(c, id!)
+  if (alone ? file !== null : check.length > 0) throw new Usage('either `--alone` with its `--check`s, or `--file`, where each step has its own')
+  const steps = alone ? aloneBy(before, check) : readPlan(await textOf(c, file ?? '-'), before)
   missions.edit(c.store, id!, (mission) => setPlan(mission, steps))
   const mission = find(c, id!)
   c.answer(mission, () => {

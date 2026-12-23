@@ -13,7 +13,7 @@ import { AgentPicker } from '../agents/picker'
 import styles from './missions.module.css'
 import { problemText } from './words'
 
-const REVIEWS: readonly Review[] = ['user', 'agent', 'none']
+const REVIEWS: readonly Review[] = ['user', 'large', 'agent', 'none']
 const PARALLEL: readonly number[] = [1, 2, 3, 4, 6, 8]
 const LIMITS: readonly number[] = [500_000, 1_000_000, 2_000_000, 5_000_000, 10_000_000]
 
@@ -30,7 +30,7 @@ export function PlanOptions({ mission }: { mission: MissionView }) {
       <Option name={t('missions.review')}>
         <Select<Review> name={t('missions.review')} value={review} onChange={(next) => change({ review: next })} options={REVIEWS.map((value) => ({ value, label: t(`missions.review.${value}`), hint: t(`missions.review.${value}_hint`) }))} />
       </Option>
-      {review === 'agent' && reviewer && <Option name={t('missions.who_step')}><AgentPicker value={reviewer} onChange={(next) => change({ reviewer: next })} /></Option>}
+      {(review === 'agent' || review === 'large') && reviewer && <Option name={t('missions.who_step')}><AgentPicker value={reviewer} onChange={(next) => change({ reviewer: next })} /></Option>}
       <Option name={t('missions.parallel')}><Select name={t('missions.parallel')} value={String(limits.parallel)} onChange={(n) => change({ parallel: Number(n) })} options={parallel.map(agents)} /></Option>
       <Option name={t('missions.limit')}>
         <Select name={t('missions.limit')} value={String(limits.tokens ?? '')} onChange={(n) => change({ tokens: n ? Number(n) : null })} options={[{ value: '', label: t('missions.no_limit') }, ...tokens.map((n) => ({ value: String(n), label: compact(n) }))]} />
