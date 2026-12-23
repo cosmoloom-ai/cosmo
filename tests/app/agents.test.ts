@@ -1,4 +1,6 @@
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { expect, test } from 'vitest'
 import { launch, MOD, type TestApp } from './harness'
@@ -137,4 +139,84 @@ test('the picker stays quick with very many models', async () => {
   expect(open).toBeLessThan(150)
   expect(search).toBeLessThan(150)
   expect(t.errors).toEqual([])
+})
+
+/** Speaks the Agent Client Protocol: two models, and an answer to each message. */
+const SPEAKER = `
+require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+  const { id, method, params } = JSON.parse(line)
+  const say = (message) => console.log(JSON.stringify({ jsonrpc: '2.0', ...message }))
+  if (method === 'initialize') return say({ id, result: { protocolVersion: 1, agentCapabilities: {} } })
+  if (method === 'session/new') return say({ id, result: { sessionId: 's', configOptions: [{ type: 'select', id: 'model', category: 'model', name: 'Model', currentValue: 'tiny', options: [{ value: 'tiny', name: 'Tiny One' }, { value: 'huge', name: 'Huge One' }] }] } })
+  if (method === 'session/prompt') {
+    say({ method: 'session/update', params: { sessionId: 's', update: { sessionUpdate: 'agent_message_chunk', messageId: 'm', content: { type: 'text', text: 'The speaker heard you' } } } })
+    return say({ id, result: { stopReason: 'end_turn' } })
+  }
+  if (id !== undefined) say({ id, result: {} })
+})`
+
+test('an agent of the user’s own is added by its command, answers in a chat, and is removed', async () => {
+  process.env.COSMO_AGENT_REGISTRY = 'http://127.0.0.1:1/none.json'
+  await using t = await launch({ projects: { shop: {} }, config: { trust_workspaces: false }, programs: { ...programs, speaker: SPEAKER } })
+  const { page } = t
+  await openAgents(t)
+  await page.getByRole('button', { name: 'Add an agent…' }).click()
+  await page.getByText('The registry did not answer').waitFor()
+  await page.getByTestId('own-agent-name').fill('Speaker')
+  await page.getByTestId('own-agent-command').fill('speaker --acp')
+  await t.shot('agents-add-own')
+  await page.keyboard.press('Enter')
+  // Its page opens, and its models were asked for at once.
+  await page.getByRole('heading', { name: 'Speaker' }).waitFor()
+  await page.getByText('2 models').waitFor()
+  await t.shot('agents-own')
+
+  await page.getByRole('button', { name: 'New task with it' }).click()
+  await page.getByTestId('brief').fill('Say something')
+  await page.getByTestId('start').click()
+  await page.getByText('The speaker heard you').first().waitFor()
+  await t.shot('agents-own-chat')
+
+  await openAgents(t)
+  // The one used last is the default agent now, so its name stands in the picker as well.
+  await page.getByRole('button', { name: /^Speaker .*signed in/ }).click()
+  await page.getByRole('button', { name: 'Remove…' }).click()
+  await page.getByRole('button', { name: 'Remove', exact: true }).click()
+  await page.getByText('On this computer', { exact: true }).waitFor()
+  await expect.poll(() => page.getByRole('button', { name: /^Speaker/ }).count()).toBe(0)
+  expect(saved(t, 'own:speaker')).toBeUndefined()
+  expect(t.errors).toEqual([])
+})
+
+test('an agent of the registry is found and added; what cannot be checked is only shown', async () => {
+  const agents = [
+    { id: 'packed', name: 'Packed', version: '0.3.1', description: 'An agent that comes as a package', license: 'Apache-2.0', distribution: { npx: { package: '@example/packed@0.3.1', args: ['--acp'] } } },
+    { id: 'snake', name: 'Snake', version: '2.1.0', description: 'One whose runner is not here', license: 'MIT', distribution: { uvx: { package: 'snake' } } },
+    { id: 'closed', name: 'Closed', version: '2.0.0', description: 'One that has no download', website: 'https://closed.example', distribution: {} }
+  ]
+  const server = http.createServer((_request, response) => response.end(JSON.stringify({ version: '1.0.0', agents })))
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  process.env.COSMO_AGENT_REGISTRY = `http://127.0.0.1:${(server.address() as AddressInfo).port}/list.json`
+  try {
+    await using t = await launch({ projects: { shop: {} }, config: { trust_workspaces: false }, programs: { ...programs, npx: SPEAKER } })
+    const { page } = t
+    await openAgents(t)
+    await page.getByRole('button', { name: 'Add an agent…' }).click()
+    await page.getByText('An agent that comes as a package').waitFor()
+    await page.getByText('Needs uvx, which is not on this computer').waitFor()
+    expect(await page.getByTestId('agent-add-closed').count()).toBe(0)
+    await t.shot('agents-registry')
+    await t.shotOther('agents-registry')
+    await page.getByRole('textbox', { name: 'Search agents' }).fill('package')
+    await expect.poll(() => page.getByText('One that has no download').count()).toBe(0)
+    await page.getByTestId('agent-add-packed').click()
+    await page.getByRole('button', { name: 'Added' }).click()
+    await page.getByRole('heading', { name: 'Packed' }).waitFor()
+    await page.getByText('2 models').waitFor()
+    expect(saved(t, 'own:packed')).toMatchObject({ command: 'npx' })
+    expect(t.errors).toEqual([])
+  } finally {
+    delete process.env.COSMO_AGENT_REGISTRY
+    server.close()
+  }
 })

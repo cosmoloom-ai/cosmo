@@ -1,5 +1,5 @@
 import { type Ref, useState } from 'react'
-import { specOf } from '../../../../core/providers/catalog'
+import { agentName } from '../../../lib/agent_names'
 import { Diagram } from '../../../../core/diagrams/model'
 import type { DiagramAsk, DiagramJob, DiagramNote } from '../../../../shared/diagrams'
 import { flat, type Work } from '../../../../shared/work'
@@ -103,7 +103,7 @@ function Target({ target, session, sessions, onChange }: { target: Target; sessi
   return (
     <Menu align="end" side="top" trigger={
       <button type="button" className={styles.to} aria-label={t('diagrams.ask_to')} data-testid="diagram-ask-to">
-        {session ? <AgentGlyph agent={session.agent} name={specOf(session.agent).name} size={14} /> : <Icon name={target === 'task' ? 'square-pen' : 'sparkles'} size={14} />}
+        {session ? <AgentGlyph agent={session.agent} name={agentName(session.agent)} size={14} /> : <Icon name={target === 'task' ? 'square-pen' : 'sparkles'} size={14} />}
         <span className="cut">{session?.title ?? t(target === 'task' ? 'diagrams.to_task' : 'diagrams.to_here')}</span>
         <Icon name="chevron-down" size={12} />
       </button>
@@ -111,7 +111,7 @@ function Target({ target, session, sessions, onChange }: { target: Target; sessi
       <MenuItem icon="sparkles" checked={target === 'here'} hint={t('diagrams.to_here_hint')} onClick={() => onChange('here')}>{t('diagrams.to_here')}</MenuItem>
       <MenuItem icon="square-pen" checked={target === 'task'} hint={t('diagrams.to_task_hint')} onClick={() => onChange('task')}>{t('diagrams.to_task')}</MenuItem>
       {sessions.length > 0 && <><MenuLine /><MenuTitle>{t('diagrams.to_session')}</MenuTitle></>}
-      {sessions.map((one) => <MenuItem key={one.id} lead={<AgentGlyph agent={one.agent} name={specOf(one.agent).name} size={15} />} checked={session?.id === one.id} onClick={() => onChange({ session: one.id })}>{one.title}</MenuItem>)}
+      {sessions.map((one) => <MenuItem key={one.id} lead={<AgentGlyph agent={one.agent} name={agentName(one.agent)} size={15} />} checked={session?.id === one.id} onClick={() => onChange({ session: one.id })}>{one.title}</MenuItem>)}
     </Menu>
   )
 }

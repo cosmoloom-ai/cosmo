@@ -7,6 +7,7 @@ import { ComputerSign } from './features/computer/computer_sign'
 import { shareDrafts } from './features/pop_outs/pop_outs'
 import { installTooltips } from './kit/tooltip'
 import { ALONE, IS_SIGN } from './lib/alone'
+import { setAddedNames } from './lib/agent_names'
 import { installShortcuts, runCommand, setKeyOverrides } from './lib/commands'
 import { type Locale, setLocale } from './lib/i18n'
 import { api, follow, live } from './lib/ipc'
@@ -35,7 +36,7 @@ const following = <T,>(ref: LiveRef<'all', T>, use: (value: T) => unknown): Prom
 })
 
 async function start(): Promise<void> {
-  await Promise.all([loadPrefs(), following(live.app.locale, (locale) => setLocale(locale as Locale)), following(live.app.keys, setKeyOverrides)])
+  await Promise.all([loadPrefs(), following(live.app.locale, (locale) => setLocale(locale as Locale)), following(live.app.keys, setKeyOverrides), following(live.agents.added, setAddedNames)])
   applyLook()
   onPrefs(applyLook)
   installShortcuts()

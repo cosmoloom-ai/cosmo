@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { specOf } from '../../../core/providers/catalog'
+import { agentName } from '../../lib/agent_names'
 import type { AutomationInfo, AutomationRun } from '../../../shared/automations'
 import { Button, IconButton } from '../../kit/button'
 import { Switch } from '../../kit/choice'
@@ -31,7 +31,7 @@ export function One({ automation, onBack, onEdit }: { automation: AutomationInfo
   const runs = useLive(live.automations.runs, id)
   const where = workspace_mode === 'new_per_run' ? t('automations.target_new') : (target ?? t('automations.target_main'))
   const facts = [
-    [t('automations.agent'), [specOf(agent).name, model].filter(Boolean).join(' · ')], [t('automations.workspace'), project], [t('automations.runs_in'), where],
+    [t('automations.agent'), [agentName(agent), model].filter(Boolean).join(' · ')], [t('automations.workspace'), project], [t('automations.runs_in'), where],
     ...(reuse_session ? [[t('automations.session'), t('automations.session_reuse')]] : []), ...(precheck ? [[t('automations.precheck'), precheck.command]] : [])
   ] as [string, string][]
   return (

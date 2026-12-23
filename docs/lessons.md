@@ -105,7 +105,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **P1** Every program Cosmo starts has a time limit, bounded output and no window on Windows, and is collected when it ends (no zombies). (ff55bb1, 8aafd6d, d1951fd)
 - **P2** Control socket: a request line of 8 MiB at most, 64 connections, read and write limits; what a gone client asked for or subscribed to is dropped; every wait ends within an hour. It wakes the app at once. (023cb67, 038e538)
 - **P3** A command on another machine reads the same in every shell there; ControlPath fits macOS's limit; forwards do not hang on the main connection. (8aafd6d, 023cb67)
-- **P4** A skill's name is checked as a path: empty or `../..` can never delete a folder. (ff55bb1)
+- **P4** A skill's name is checked as a path: empty or `../..` can never delete a folder. (ff55bb1) So is every word of others that names a folder, like the version of an agent in the registry.
 - **P5** Syncing never rewrites the user's own skills or MCP servers; "Move to Cosmo" keeps links and permissions. Links in a project are relative. Front matter is valid YAML. (ff55bb1)
 - **P6** Header secrets are named by the server's id. A failing keychain is not "no token" for ever. (ff55bb1, 8aafd6d)
 - **P7** On Windows the PATH entry keeps `%VARIABLES%` and REG_EXPAND_SZ, and reading it starts no PowerShell. (d1951fd, e50cafb)
@@ -203,3 +203,4 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **X2** A test waits for what it needs, not for a time; the fake agent's turn lasts while the test holds it. (5ca67b4, 4515dea)
 - **X3** A test that could not run is not a pass. (408bbad)
 - **X4** The CLI is built and tested by itself too. (27ae36b)
+- **X5** Nothing the window loads needs Node, also not by a detour over a file of the core: types and code tests say nothing, and the window stays empty. (The agents a user adds were read from the disk in the catalogue, which the window reads for its names.)

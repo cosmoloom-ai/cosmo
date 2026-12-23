@@ -120,6 +120,27 @@ describe('the list', () => {
     expect(launched('opencode', '/work/other')).toBe(0)
   })
 
+  it('off for all is off for the agents that come later too, and one can be switched on again', async () => {
+    const { id } = await store.add(http('web', 'https://x.example/mcp'))
+    const on = (): string[] => ['claude_code', 'cursor', 'own:later'].filter((agent) => store.forLaunch(agent, null).some((s) => s.id === id))
+    store.setAllAgents(id, false)
+    expect(on()).toEqual([])
+    store.setAgent(id, 'cursor', true)
+    await store.update(id, http('renamed', 'https://x.example/mcp'))
+    expect(on()).toEqual(['cursor'])
+    // As an earlier version reads it: on for none of the five it knew.
+    expect(JSON.parse(read(store.file())).servers.at(-1)).toMatchObject({ agents_only: ['cursor'], agents_off: ['claude_code', 'codex', 'opencode', 'copilot', 'amp'] })
+    store.setAllAgents(id, true)
+    expect(on()).toHaveLength(3)
+    for (const agent of mcp.AGENT_KEYS) store.setAgent(id, agent, false)
+    expect(on()).toEqual(['cursor', 'own:later'])
+  })
+
+  it('what an earlier version wrote as off for all is that', () => {
+    write(store.file(), JSON.stringify({ servers: [{ id: 'm', name: 'x', transport: 'http', url: 'https://x', agents_off: [...mcp.AGENT_KEYS] }] }))
+    expect(store.forLaunch('cursor', null)).toEqual([])
+  })
+
   it('what a newer Cosmo wrote is kept, and hides nothing', async () => {
     const newer = { id: 'n', name: 'socket', transport: 'websocket', url: 'wss://x' }
     write(store.file(), JSON.stringify({ version: 9, servers: [newer, { id: 'm', name: 'x', transport: 'http', url: 'https://x', icon: 'star' }] }))
@@ -154,8 +175,15 @@ describe('the list', () => {
 describe('agents', () => {
   it('and their variants follow one switch; one that takes no servers has none', () => {
     const key = (id: string) => mcp.agentKey(AgentKind.fromId(id)!)
-    expect(['claude_code', 'claude_agent_teams', 'opencode2', 'antigravity'].map(key)).toEqual(['claude_code', 'claude_code', 'opencode', null])
-    expect(mcp.agents()).toHaveLength(mcp.AGENT_KEYS.length)
+    expect(['claude_code', 'claude_agent_teams', 'opencode2', 'kimi', 'aider'].map(key)).toEqual(['claude_code', 'claude_code', 'opencode', 'kimi', null])
+  })
+
+  it('that Cosmo is connected to all have a switch of their own, once', () => {
+    const all = mcp.agents()
+    expect(all.slice(0, mcp.AGENT_KEYS.length)).toEqual([...mcp.AGENT_KEYS])
+    expect(new Set(all).size).toBe(all.length)
+    for (const kind of AgentKind.all()) expect(mcp.agentKey(kind) !== null, kind).toBe(all.includes(kind) || ['claude_agent_teams', 'opencode2'].includes(kind))
+    expect(all).toEqual(expect.arrayContaining(['kimi', 'goose', 'qoder']))
   })
 })
 

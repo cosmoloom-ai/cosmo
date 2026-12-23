@@ -1,4 +1,4 @@
-import { specOf } from '../../../core/providers/catalog'
+import { agentName } from '../../lib/agent_names'
 import type { AgentKind } from '../../../core/providers/types'
 import type { Notice } from '../../../shared/notices'
 import { flat, type Work } from '../../../shared/work'
@@ -8,7 +8,7 @@ import { api } from '../../lib/ipc'
 import { closeNotices, goTo, openOverlay } from '../../lib/nav'
 
 /** What happened, in a sentence; empty when the notice says it all itself. */
-export const sentenceOf = ({ agent, kind }: Notice): string => (agent && kind !== 'info' ? t(`toast.${kind}`, { agent: specOf(agent as AgentKind).name }) : '')
+export const sentenceOf = ({ agent, kind }: Notice): string => (agent && kind !== 'info' ? t(`toast.${kind}`, { agent: agentName(agent as AgentKind) }) : '')
 
 /** The session a notice is about, while it waits for the user. */
 export const waitingFor = (notice: Notice, work: readonly Work[] | undefined): Work | undefined =>

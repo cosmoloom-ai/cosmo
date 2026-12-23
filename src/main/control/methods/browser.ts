@@ -1,6 +1,6 @@
 import { MethodError, type Request } from '../../../core/control'
 import { RunState, type RunInfo } from '../../../core/orchestrator'
-import { specOf } from '../../../core/providers/catalog'
+import { specOf } from '../../../core/providers/specs'
 import { inside } from '../../../core/util/paths'
 import type { AgentUse, Caller } from '../../browser/agent'
 import { COMMANDS } from '../../browser/agent_commands'

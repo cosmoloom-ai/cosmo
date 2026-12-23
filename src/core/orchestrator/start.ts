@@ -5,7 +5,7 @@ import { Accounts, Provider } from '../accounts'
 import { AppConfig } from '../config'
 import type { Seat } from '../crew'
 import { cosmoCli } from '../doctor'
-import { t } from '../i18n'
+import { t, tf } from '../i18n'
 import { forLaunch } from '../mcp/launch'
 import { now } from '../model'
 import { batchArgSafe, resolve } from '../process'
@@ -124,7 +124,7 @@ export async function startAgent(sessions: Sessions, run: Run, setup: boolean): 
     launch = { ...(await launchWith('')), typed: plan.prompt }
   }
   env.push(...mcp.env, ...launch.env.filter(([name]) => !given.has(name)))
-  const command = connection ? connectedCommand(connection, launch, mcp.args) : ([launch.program, launch.args] as [string, string[]])
+  const command = connection ? connectedCommand(connection, launch, mcp.args, AgentKind.spec(seat.agent).only_connected) : ([launch.program, launch.args] as [string, string[]])
   run.command = command.flat()
   log(`$ ${run.command.join(' ')}`)
 
@@ -171,6 +171,7 @@ function planFor(sessions: Sessions, run: Run): Plan {
   const givesModel = extra_args.some((arg) => arg === '--model' || arg === '-m')
   if (givesModel) seat.model = 'default'
   if (extra_args.some((arg) => /^(--effort|--reasoning-effort|--thinking|model_reasoning_effort=.*)$/.test(arg))) seat.effort = 'default'
+  if (AgentKind.isGone(seat.agent)) throw new Error(tf('link.gone', { agent: AgentKind.label(seat.agent) }))
   const connection = connectionOf(run, AppConfig.provider(config, seat.agent), seat.model)
   const next = connection ? run.next : carriedOver(sessions, run, run.next)
   run.proc.began = run.next

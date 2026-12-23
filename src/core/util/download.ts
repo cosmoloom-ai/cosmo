@@ -18,7 +18,8 @@ export function networkReason(e: unknown): string {
 export interface WebFile {
   url: string
   sha256: string
-  size: number
+  /** null: only the server knows. */
+  size: number | null
 }
 
 export interface Progress {
@@ -36,13 +37,14 @@ export async function download({ url, sha256, size }: WebFile, dest: string, { s
   const timer = setTimeout(() => silent.abort(new Error(`no data for ${SILENCE_MS / 1000} seconds`)), SILENCE_MS)
   const hash = createHash('sha256')
   let received = 0
+  let all = size ?? 0
   const checked = async function* (chunks: AsyncIterable<Uint8Array>): AsyncGenerator<Uint8Array> {
     for await (const chunk of chunks) {
       timer.refresh()
       received += chunk.length
-      if (received > size) return
+      if (received > (size ?? Infinity)) return
       hash.update(chunk)
-      progress(received / size)
+      if (all > 0) progress(Math.min(1, received / all))
       yield chunk
     }
   }
@@ -50,6 +52,7 @@ export async function download({ url, sha256, size }: WebFile, dest: string, { s
     const stop = AbortSignal.any([signal, silent.signal])
     const res = await fetch(url, { headers: HEADERS, signal: stop })
     if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`)
+    all ||= Number(res.headers.get('content-length'))
     await pipeline(res.body, checked, fs.createWriteStream(dest, { flush: true }), { signal: stop })
   } catch (e) {
     signal.throwIfAborted()
@@ -57,5 +60,5 @@ export async function download({ url, sha256, size }: WebFile, dest: string, { s
   } finally {
     clearTimeout(timer)
   }
-  if (received !== size || hash.digest('hex') !== sha256.trim().toLowerCase()) throw new Error('the download is damaged (checksum mismatch)')
+  if ((size !== null && received !== size) || hash.digest('hex') !== sha256.trim().toLowerCase()) throw new Error('the download is damaged (checksum mismatch)')
 }

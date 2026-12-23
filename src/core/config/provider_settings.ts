@@ -1,4 +1,5 @@
-import { AGENTS, specOf } from '../providers/catalog'
+import { isAgent, specOf } from '../providers/specs'
+import { ownAgent } from '../providers/own_agents'
 import { AuthMode, Effort, Permission } from '../providers/choices'
 import { ListedModels } from '../providers/model_entry'
 import type { AgentKind } from '../providers/types'
@@ -30,9 +31,6 @@ export interface ProviderSettings {
   in_terminal: boolean
   /** Hidden from launch menus although installed. */
   disabled: boolean
-  /** Its sessions in Cosmo load the skills, commands and plugins the user gave the agent itself, and its own MCP servers. */
-  own_skills: boolean
-  own_servers: boolean
 }
 
 /** What older versions copied from their catalogue into every agent's settings, among the models the user added. */
@@ -54,18 +52,16 @@ export const ProviderSettings = {
     default_permission: Permission.default(),
     ollama_port: null,
     local_tags: [],
-    env: new Map(),
+    env: new Map(ownAgent(kind)?.env),
     in_terminal: false,
-    disabled: false,
-    own_skills: true,
-    own_servers: true
+    disabled: false
   }),
 
   /** Null for an agent this version does not know. Settings of older versions are brought up to date. */
   from(raw: unknown): ProviderSettings | null {
     const f = fields(raw)
-    const kind = str(f.kind) as AgentKind
-    if (!AGENTS.has(kind)) return null
+    const kind = str(f.kind)
+    if (!isAgent(kind)) return null
     const none = ProviderSettings.default(kind)
     // Older versions ran Antigravity through the Gemini CLI, now an agent of its own.
     const wasGemini = kind === 'antigravity' && f.command === 'gemini'
@@ -85,9 +81,7 @@ export const ProviderSettings = {
       local_tags: [],
       env: mapOf((value) => str(value))(f.env),
       in_terminal: bool(f.in_terminal, false),
-      disabled: bool(f.disabled, false),
-      own_skills: bool(f.own_skills, true),
-      own_servers: bool(f.own_servers, true)
+      disabled: bool(f.disabled, false)
     }
   },
 
@@ -105,8 +99,6 @@ export const ProviderSettings = {
     default_permission: s.default_permission,
     ...(s.env.size && { env: Object.fromEntries([...s.env].sort(([a], [b]) => (a < b ? -1 : 1))) }),
     ...(s.in_terminal && { in_terminal: true }),
-    ...(s.disabled && { disabled: true }),
-    ...(!s.own_skills && { own_skills: false }),
-    ...(!s.own_servers && { own_servers: false })
+    ...(s.disabled && { disabled: true })
   })
 }

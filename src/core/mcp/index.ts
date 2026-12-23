@@ -4,11 +4,11 @@ import { newId } from '../model'
 import { AgentKind } from '../providers'
 import { readJson, updateJson } from '../store'
 import { fields, list } from '../util/fields'
-import { Draft, McpServer, nameWithSuffix, Saved, Workspaces, workspaceKey } from './model'
+import { AGENT_KEYS, type AgentKey, Draft, McpServer, nameWithSuffix, Saved, Workspaces, workspaceKey } from './model'
 import * as vault from './vault'
 
-export { cleanName, Draft, McpServer, mergeKey, quoteWord, Saved, validName, Workspaces, workspaceKey } from './model'
-export type { DraftKind, Endpoint, Pair, Problem } from './model'
+export { AGENT_KEYS, cleanName, Draft, McpServer, mergeKey, quoteWord, Saved, validName, Workspaces, workspaceKey } from './model'
+export type { AgentKey, DraftKind, Endpoint, Pair, Problem } from './model'
 export { vault }
 
 /**
@@ -17,21 +17,23 @@ export { vault }
  * ever carries them.
  */
 
-/** The agents Cosmo hands its servers to at launch, in Settings' order. Other agents read only their own MCP files. */
-export const AGENT_KEYS = ['claude_code', 'codex', 'opencode', 'copilot', 'amp'] as const
-export type AgentKey = (typeof AGENT_KEYS)[number]
-
 /** Agents that follow the switch of the one they are a variant of. */
 const VARIANTS: Record<string, AgentKey> = { claude_agent_teams: 'claude_code', opencode2: 'opencode' }
 
-/** The switch an agent's sessions follow; `null` for an agent that takes no servers from Cosmo. */
-export function agentKey(kind: AgentKind): AgentKey | null {
+/** The switch an agent's sessions follow, by its id; `null` for an agent that takes no servers from Cosmo: it reads only its own files. */
+export function agentKey(kind: AgentKind): string | null {
   const id = AgentKind.id(kind)
-  return VARIANTS[id] ?? AGENT_KEYS.find((key) => key === id) ?? null
+  if (VARIANTS[id]) return VARIANTS[id]
+  return hasOwnWay(id) || AgentKind.spec(kind).connection ? id : null
 }
 
-/** The agents with a switch, as catalogue entries. */
-export const agents = (): AgentKind[] => AGENT_KEYS.map((key) => AgentKind.fromId(key)).filter((kind) => kind !== null)
+/** Every agent with a switch: those with a way of their own first. */
+export function agents(): AgentKind[] {
+  const others = AgentKind.all().filter((kind) => !hasOwnWay(kind) && agentKey(kind) === AgentKind.id(kind))
+  return [...AGENT_KEYS, ...others]
+}
+
+const hasOwnWay = (id: string): id is AgentKey => (AGENT_KEYS as readonly string[]).includes(id)
 
 /** The entries stay as they were read: one a newer Cosmo wrote is kept, not dropped. */
 interface ListFile {
@@ -77,7 +79,7 @@ export class McpStore {
   async add(draft: Draft, agentsOff: string[] = [], workspaces = Workspaces.default()): Promise<McpServer> {
     Draft.validate(draft)
     this.refuseTakenName(draft.name, null)
-    const server: McpServer = { id: newId('mcp'), name: draft.name, ...Draft.endpoint(draft), agents_off: agentsOff, workspaces }
+    const server: McpServer = { id: newId('mcp'), name: draft.name, ...Draft.endpoint(draft), agents_off: agentsOff, agents_only: null, workspaces }
     await this.storeValues(server.id, Draft.values(draft), Saved.default(), () => {
       updateJson(this.file(), ListFile.from, (file) => {
         this.refuseTakenName(draft.name, null, file)
@@ -95,7 +97,7 @@ export class McpStore {
     this.refuseTakenName(draft.name, id)
     const old = McpServer.savedKeys(current).length ? await vault.get(id) : Saved.default()
     return this.storeValues(id, Saved.keepingBlanksFrom(Draft.values(draft), old), old, () =>
-      this.change(id, ({ agents_off, workspaces }) => ({ id, name: draft.name, ...Draft.endpoint(draft), agents_off, workspaces })),
+      this.change(id, ({ agents_off, agents_only, workspaces }) => ({ id, name: draft.name, ...Draft.endpoint(draft), agents_off, agents_only, workspaces })),
     )
   }
 
@@ -111,11 +113,12 @@ export class McpStore {
 
   setAgent = (id: string, agent: string, on: boolean): McpServer =>
     this.change(id, (s) => {
-      const others = s.agents_off.filter((a) => a !== agent)
-      return { ...s, agents_off: on ? others : [...others, agent] }
+      const change = (list: string[], isIn: boolean): string[] => [...list.filter((one) => one !== agent), ...(isIn ? [agent] : [])]
+      return s.agents_only ? { ...s, agents_only: change(s.agents_only, on) } : { ...s, agents_off: change(s.agents_off, !on) }
     })
 
-  setAllAgents = (id: string, on: boolean): McpServer => this.change(id, (s) => ({ ...s, agents_off: on ? [] : [...AGENT_KEYS] }))
+  /** Off means also for agents that are added later: a server can hold saved values. */
+  setAllAgents = (id: string, on: boolean): McpServer => this.change(id, (s) => ({ ...s, agents_off: [], agents_only: on ? null : [] }))
 
   /** One workspace's checkbox. */
   setWorkspace = (id: string, key: string, on: boolean): McpServer => this.change(id, (s) => ({ ...s, workspaces: Workspaces.with(s.workspaces, key, on) }))

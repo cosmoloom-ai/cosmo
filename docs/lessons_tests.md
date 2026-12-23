@@ -5,7 +5,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 
 - **F1** `core/store` 'held by another writer: nothing is written without it'; `core/shared_settings` 'a change that could not be saved holds, and goes into the file with the next one'; `core/config` 'go out with the next save when one fails'
 - **F2** `core/store` 'keeps links, hard links and permissions, and refuses a file that changed', 'leaves the old file, and no temporary one, when it fails'. The flush to disk is only read
-- **F3** `core/config` 'of a newer Cosmo are read as far as they are known', 'that only a newer Cosmo knows are kept when another is changed (F3)'
+- **F3** `core/config` 'of a newer Cosmo are read as far as they are known', 'that only a newer Cosmo knows are kept when another is changed (F3)'; `core/own_agents` 'a damaged entry costs only itself, and what a newer Cosmo wrote stays in the file (F3)'
 - **F4** `core/config` 'are saved field by field, so two of us never undo each other'
 - **F5** `core/store` '%s is taken over at once', 'taken over meanwhile stays with its new holder'; `core/workspace` 'left by an app that crashed is no lock, even if its id is a running program again'
 - **F6** `main/screens` 'reads the states of a page again when it was written twice within one tick of the clock'; `core/util` 'keeps what a file says until its time or size changes'; `core/session_history` 'reads a file again when it grew within one tick of the clock'
@@ -83,7 +83,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **P1** `core/source_rules` 'programs start through `process.ts`; what starts one itself opens no window on Windows (P1)', 'whoever waits for a program says how long, or how it is stopped (P1)'; `core/process` 'kills the program and its children on %s', 'keeps whole last lines of a long output, and stops one without end'
 - **P2** `core/control_socket` 'serves 64 connections, and one more when another has left', 'closes a connection that asks nothing for ten seconds, and one that reads no answer', 'refuses a line over 8 MiB and closes', 'does not take up what a client asked before it left'; `cmd/app` 'a wait lasts an hour at most, as in the app, whatever is asked'
 - **P3** `core/remote/ssh` 'reads the same in %s', 'is short enough for a socket', 'for a forward never use a shared connection'
-- **P4** `main/plugins` 'the name of a skill never leads out of the folder of skills (P4)'; `core/skill_places` 'one that is no folder name is never placed, and clears nothing'
+- **P4** `main/plugins` 'the name of a skill never leads out of the folder of skills (P4)'; `core/skill_places` 'one that is no folder name is never placed, and clears nothing'; `core/own_agents` 'stays in its own folder, whatever the registry calls its version (P4)'
 - **P5** `main/plugins` 'a switch rewrites only files that have Cosmo’s part, and never the words of the user (P5)'; `core/skills` 'syncing never rewrites them, and takes all their files but links'; `core/mcp_agent_configs` 'keeps a linked file a link, with its permissions'; `core/skill_places` 'in a project they are relative, and the ledger moves with it'; `core/plugin_catalog` 'has front matter every agent’s YAML reader takes, as shipped and as Cosmo writes it'
 - **P6** `main/mcp` 'a saved value is of its server, not of its name (P6)', 'a keychain that fails once is no server without a token (P6)'; `core/mcp_launch` 'are named by the server’s id: `my-db` and `my_db` never share a variable'; `core/integrations/connections` 'that is locked is asked again: a failure is not "no token"'
 - **P7** `core/cli_path` 'compares and extends a Path value of Windows', 'reads the Path of an exported registry key with its variables'. The registry itself needs Windows
@@ -156,3 +156,4 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **X2** how the tests are written: agents in tests hold their turn until they are told (`heard`, `endTurn` in `tests/app/agents.ts`)
 - **X3** how the tests are written: `skipIf` and `runIf` show a test as skipped, never as passed
 - **X4** `cmd/program` 'runs by itself, with its exit codes', 'contains nothing of Electron or the window, and loads only what a command needs'
+- **X5** `core/source_rules` 'nothing the window loads needs Node: it would stay empty, and only a test with a real window would say so (X5)'

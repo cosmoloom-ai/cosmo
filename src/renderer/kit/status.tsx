@@ -1,4 +1,6 @@
 import type { CSSProperties, ReactNode } from 'react'
+import type { AgentKind } from '../../core/providers'
+import { agentName } from '../lib/agent_names'
 import { AGENT_LOGOS, CREW_COLORS, CREW_ICONS, logoUrl } from './badges'
 import { cx } from './cx'
 import { Icon, type IconName } from './icon'
@@ -41,10 +43,10 @@ function monogram(name: string): string {
 const TILE_COLORS = ['#2b2f35', '#1f2a44', '#5b4bc4', '#2f6f68', '#7a4a2e', '#4a3f6b']
 
 /** An agent's logo by the agent's id; a monogram for agents without one. */
-export function AgentGlyph({ agent, name = agent, size = 18 }: { agent: string; name?: string; size?: number }) {
+export function AgentGlyph({ agent, name = agentName(agent as AgentKind), size = 18 }: { agent: string; name?: string; size?: number }) {
   const logo = AGENT_LOGOS[agent]
   if (!logo) {
-    return <span className={styles.tile} style={{ width: size, height: size, borderRadius: size / 4, fontSize: Math.max(7.5, size / 2), background: TILE_COLORS[pick(agent, TILE_COLORS.length)] }}>{monogram(name)}</span>
+    return <span aria-hidden className={styles.tile} style={{ width: size, height: size, borderRadius: size / 4, fontSize: Math.max(7.5, size / 2), background: TILE_COLORS[pick(agent, TILE_COLORS.length)] }}>{monogram(name)}</span>
   }
   const url = logoUrl(logo.file)
   // One-colour marks take the text's colour, so they read on either theme.

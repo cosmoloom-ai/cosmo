@@ -33,8 +33,6 @@ it('says why a server cannot start', async () => {
   await vault.delete_(id)
   await expect(run(store, id)).rejects.toThrow('the value of PGPASSWORD for pg is no longer in the keychain')
   await expect(run(store, 'mcp-gone')).rejects.toThrow('no MCP server mcp-gone any more')
-  const url = await store.add(Draft.http('web', 'https://x.example/mcp'))
-  await expect(run(store, url.id)).rejects.toThrow('not a command')
   const missing = await store.add(Draft.command('none', 'no-such-program-here', []))
   await expect(run(store, missing.id)).rejects.toThrow("no-such-program-here isn't installed")
 })

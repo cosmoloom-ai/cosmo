@@ -1,5 +1,5 @@
 import { type ReactNode, useState } from 'react'
-import { specOf } from '../../../core/providers/catalog'
+import { agentName } from '../../lib/agent_names'
 import type { AutomationDraft, AutomationInfo } from '../../../shared/automations'
 import { PageHead } from '../../app/page_head'
 import { Button } from '../../kit/button'
@@ -75,7 +75,7 @@ function Row({ automation, onOpen }: { automation: AutomationInfo; onOpen: () =>
     <div className={styles.row} data-off={!enabled || undefined} onClick={onOpen}>
       <button type="button" className={styles.name} onClick={(event) => { event.stopPropagation(); onOpen() }}>
         <b className="cut">{name}</b>
-        <small className="cut">{[paceText(pace), specOf(agent).name, several && workspace.split(/[\\/]/).at(-1)].filter(Boolean).join(' · ')}</small>
+        <small className="cut">{[paceText(pace), agentName(agent), several && workspace.split(/[\\/]/).at(-1)].filter(Boolean).join(' · ')}</small>
       </button>
       {last && <span className={styles.last} data-tip={t('automations.last_run', { when: near(last.at * 1000) })}><StatusDot status={RUN_STATUS[last.status]} />{t(`automations.status.${last.status}`)}</span>}
       <span className={styles.when}>{when}</span>

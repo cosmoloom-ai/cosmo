@@ -1,10 +1,10 @@
 import path from 'node:path'
 import { tokenize } from '../../core/editor_settings'
-import { agents, AGENT_KEYS, type Draft, McpServer, McpStore, type Pair, Workspaces, workspaceKey } from '../../core/mcp'
+import { agents, type Draft, McpServer, McpStore, type Pair, Workspaces, workspaceKey } from '../../core/mcp'
 import { agentLabel, copy, discover, type Discovered, Homes, moveTo, repoServers } from '../../core/mcp/agent_configs'
 import { CATALOG, Entry, title } from '../../core/mcp/catalog'
 import { parse } from '../../core/mcp/paste'
-import { AgentKind } from '../../core/providers'
+import { AgentKind, detect } from '../../core/providers'
 import { Emitter } from '../../core/util/emitter'
 import type { FoundServer, McpCheck, McpFound, McpInfo, McpList } from '../../shared/mcp'
 import type { App } from '../app'
@@ -13,7 +13,7 @@ import { checkServer } from '../mcp_check'
 import { text } from '../text'
 
 /** The MCP servers every new agent session gets, and those the agents have on their own. */
-export const mcpFeature = ({ settings, workspaces }: App) => {
+export const mcpFeature = ({ agents: present, settings, workspaces }: App) => {
   const store = McpStore.user()
   const changes = new Emitter<{ change: void }>()
   const changed = <T>(result: T): T => {
@@ -28,7 +28,7 @@ export const mcpFeature = ({ settings, workspaces }: App) => {
   const list = (): McpList => {
     const servers = store.list()
     const known = projects(servers)
-    return { agents: agents().map((kind, i) => ({ key: AGENT_KEYS[i]!, name: AgentKind.label(kind) })), servers: servers.map((server) => about(server, known)) }
+    return { agents: agents().filter(detect.installed).map((kind) => ({ key: AgentKind.id(kind), name: AgentKind.label(kind) })), servers: servers.map((server) => about(server, known)) }
   }
   /** Read again for every use: the agents change their files themselves. */
   const found = async (key: string): Promise<Discovered> => {
@@ -92,7 +92,7 @@ export const mcpFeature = ({ settings, workspaces }: App) => {
     },
     live: {
       list: snapshot<'all', McpList>(list, (_key, tell) => {
-        const stops = [changes.on('change', tell), workspaces.on('change', tell)]
+        const stops = [changes.on('change', tell), workspaces.on('change', tell), present.on('change', tell)]
         return () => stops.forEach((stop) => stop())
       }),
       /** By project; `''` without one. */
@@ -106,7 +106,7 @@ export const mcpFeature = ({ settings, workspaces }: App) => {
 
 function about(server: McpServer, projects: ReadonlyMap<string, string>): McpInfo {
   return {
-    id: server.id, name: server.name, title: title(server.name), http: McpServer.isHttp(server), line: McpServer.detail(server), values: McpServer.savedKeys(server), off: server.agents_off,
+    id: server.id, name: server.name, title: title(server.name), http: McpServer.isHttp(server), line: McpServer.detail(server), values: McpServer.savedKeys(server), off: agents().filter((kind) => !McpServer.isOnForAgent(server, kind)),
     projects: [...projects].map(([key, name]) => ({ key, name, on: Workspaces.isOn(server.workspaces, key) })), later: server.workspaces.default_on, missing: McpServer.problem(server) !== null
   }
 }

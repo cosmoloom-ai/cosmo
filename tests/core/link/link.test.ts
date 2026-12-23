@@ -55,9 +55,9 @@ describe('ACP', () => {
     expect(t.wire.next()).toMatchObject({ method: 'session/prompt', params: { prompt: [{ type: 'text', text: 'Hello' }] } })
   })
 
-  it('gets its MCP servers with the session, those by URL only where it takes them', async () => {
+  it('gets its MCP servers with the session, those by URL as a program where it takes none', async () => {
     const files: AcpServer = { name: 'files', command: '/bin/files', args: ['-x'], env: [] }
-    const docs: AcpServer = { type: 'http', name: 'docs', url: 'https://docs.example/mcp', headers: [] }
+    const docs = { type: 'http', name: 'docs', url: 'https://docs.example/mcp', headers: [], program: { name: 'docs', command: '/bin/cosmo', args: ['mcp', 'run', 'mcp-1'], env: [] } } satisfies AcpServer
     const given = async (http: boolean): Promise<Talk> => {
       const t = talk('acp')
       t.link.open(opening({ servers: [files, docs] }))
@@ -65,10 +65,8 @@ describe('ACP', () => {
       await settled()
       return t
     }
-    expect((await given(true)).wire.next()).toMatchObject({ method: 'session/new', params: { mcpServers: [files, docs] } })
-    const t = await given(false)
-    expect(t.wire.next().params).toMatchObject({ mcpServers: [files] })
-    expect(items(t.chat)).toMatchObject([{ type: 'status', text: expect.stringContaining('docs') as string }])
+    expect((await given(true)).wire.next()).toMatchObject({ method: 'session/new', params: { mcpServers: [files, { type: 'http', name: 'docs', url: docs.url, headers: [] }] } })
+    expect((await given(false)).wire.next().params).toMatchObject({ mcpServers: [files, docs.program] })
   })
 
   it('goes on when an option is refused or not there, and says so', async () => {

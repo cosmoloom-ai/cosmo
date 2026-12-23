@@ -191,6 +191,11 @@ describe('automations.json', () => {
     expect(again.run('arun-2')).not.toBeNull()
   })
 
+  it('of an agent that was taken off the list stays, for the user to change or delete', () => {
+    save({ version: 2, automations: [{ id: 'auto-9', title: 't', prompt: 'p', agent: 'own:gone', workspace: '/w', run_in: 'folder', when: { rule: 'x', from: 0 }, enabled: true, due_at: 0, catch_up_minutes: 5 }] })
+    expect(load().automations).toMatchObject([{ id: 'auto-9', agent: 'own:gone' }])
+  })
+
   it('without a required field is not taken as on', () => {
     save({ version: 2, automations: [{ id: 'auto-9', title: 't', prompt: 'p', agent: 'claude_code', workspace: '/w', run_in: 'folder', when: { rule: 'FREQ=HOURLY', from: 0 }, due_at: 0, catch_up_minutes: 5 }] })
     expect([load().automations.length, load().shelf.length]).toEqual([0, 1])

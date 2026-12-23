@@ -13,8 +13,9 @@ import type { Sessions } from './sessions'
 import type { Plan } from './start'
 
 /** The command that starts an agent Cosmo is connected to. `servers`: the arguments for its MCP servers. */
-export function connectedCommand({ protocol, program, args }: Connection, launch: Launch, servers: readonly string[]): [program: string, args: string[]] {
-  const more = protocol === 'claude' ? launch.args : protocol === 'codex' ? servers : []
+export function connectedCommand({ protocol, program, args }: Connection, launch: Launch, servers: readonly string[], isOwn = false): [program: string, args: string[]] {
+  // The user's own arguments are for the command as Cosmo starts it: of Claude, and of an agent that has no other.
+  const more = protocol === 'claude' || isOwn ? launch.args : protocol === 'codex' ? servers : []
   return [program ?? launch.program, [...args, ...more]]
 }
 

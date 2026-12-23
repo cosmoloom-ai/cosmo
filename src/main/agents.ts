@@ -1,22 +1,25 @@
 import * as accounts from '../core/accounts'
 import { Accounts, Provider } from '../core/accounts'
 import * as auth from '../core/agent_auth'
-import { AppConfig, type ProviderSettings, secrets } from '../core/config'
+import { AppConfig, ProviderSettings, secrets } from '../core/config'
 import { tokenize } from '../core/editor_settings'
 import { now } from '../core/model'
-import { type AgentKind, AgentKind as Kind, detect, models } from '../core/providers'
+import { type AgentKind, agentOffers, AgentKind as Kind, detect, type Env, models, ownAgents } from '../core/providers'
+import { which } from '../core/process'
 import { importLoginShellPath } from '../core/shells'
 import { logWarn } from '../core/store'
 import { Emitter } from '../core/util/emitter'
 import { reason } from '../core/util/paths'
-import type { AgentList, AgentPage, AgentPatch, AgentRun } from '../shared/agents'
-import { agentList, agentPage } from './agent_facts'
+import type { AgentList, AgentOffer, AgentPage, AgentPatch, AgentRun } from '../shared/agents'
+import { agentList, agentPage, quoted } from './agent_facts'
 import { AgentRuns } from './agent_runs'
 import type { Settings } from './settings'
 import { text, why } from './text'
 
 /** How often the saved accounts are looked at while someone sees them: sessions and `cosmo accounts` change them, too, and limits end. */
 const ACCOUNTS_MS = 3000
+/** An agent to download can be some 100 MB. */
+const DOWNLOAD_MS = 20 * 60_000
 
 /** The saved accounts and which of their limits still hold, to compare. */
 function accountsNow(): string {
@@ -29,6 +32,8 @@ export class Agents extends Emitter<{ change: void }> {
   readonly runs: AgentRuns
   /** Whether a key is in the keychain, by its entry there: asking it is slow, and asks the user on some systems. */
   private readonly keys = new Map<string, boolean>()
+  /** The offers that are being fetched, by their ids. */
+  private readonly adding = new Map<string, Promise<AgentKind>>()
   private followers = 0
   private watch: NodeJS.Timeout | undefined
 
@@ -219,16 +224,102 @@ export class Agents extends Emitter<{ change: void }> {
     await accounts.deleteHome(account)
   }
 
+  // ---- agents that the user adds ----
+
+  /** What the protocol's registry offers now. */
+  async offers(): Promise<AgentOffer[]> {
+    return (await agentOffers.offers()).map((offer) => {
+      const { start, ...about } = offer
+      const added = agentOffers.addedFrom(offer)
+      return {
+        ...about,
+        start: start && (start.archive ? new URL(start.archive.url).host : [start.command, ...start.args].map(quoted).join(' ')),
+        download: Boolean(start?.archive),
+        missing: start && !start.archive && which(start.command) === null ? start.command : null,
+        adding: this.adding.has(offer.id),
+        added: added?.offer ? { agent: added.id, version: added.offer.version } : null
+      }
+    })
+  }
+
+  /** Adds one of the registry, or brings it up to the version there; asked twice, it is done once. */
+  addOffered(id: string): Promise<AgentKind> {
+    const running = this.adding.get(id) ?? this.addOffer(id).finally(() => this.adding.delete(id))
+    this.adding.set(id, running)
+    return running
+  }
+
+  /** The registry is asked again: what was shown can be old. */
+  private async addOffer(id: string): Promise<AgentKind> {
+    const offer = (await agentOffers.offers()).find((one) => one.id === id)
+    if (!offer) throw new Error(text('agents.offer_gone'))
+    const before = agentOffers.addedFrom(offer)
+    const kind = await agentOffers.addOffer(offer, AbortSignal.timeout(DOWNLOAD_MS))
+    if (!before) return this.added(kind)
+    const { command, env } = ownAgents.ownAgent(kind)!
+    this.settings.update((config) => {
+      const mine = AppConfig.providerMut(config, kind)
+      // Its new version is another program; a command of the user's own stays.
+      if (mine.command === before.command) mine.command = command
+      mine.env = envAfter(before.env, env, mine.env)
+    })
+    return this.lookAt(kind)
+  }
+
+  /** Adds the agent that `line` makes speak the protocol. */
+  addOwn(name: string, line: string): Promise<AgentKind> {
+    const [command, ...args] = tokenize(line)
+    if (!name.trim() || !command) throw new Error(text('agents.own_needs'))
+    const id = ownAgents.idFor(name)
+    ownAgents.keepAgent({ id, name: name.trim(), command, args, env: [], homepage: '', offer: null })
+    return this.added(id)
+  }
+
+  /** It begins with settings of its own: some can be left of another that had this id. */
+  private added(kind: AgentKind): Promise<AgentKind> {
+    this.settings.update((config) => {
+      config.providers = [...config.providers.filter((one) => one.kind !== kind), ProviderSettings.default(kind)]
+    })
+    return this.lookAt(kind)
+  }
+
+  private async lookAt(kind: AgentKind): Promise<AgentKind> {
+    await detect.refresh(this.settings.get())
+    void this.askAgain(kind)
+    return kind
+  }
+
+  /** Takes an agent the user added off the list, with its settings and its download. Its conversations stay. */
+  async removeOwn(kind: AgentKind): Promise<void> {
+    const own = ownAgents.ownAgent(kind)
+    if (!own) return
+    ownAgents.forgetAgent(kind)
+    this.settings.update((config) => {
+      config.providers = config.providers.filter((one) => one.kind !== kind)
+      if (config.default_agent === kind) config.default_agent = Kind.default()
+    })
+    await detect.refresh(this.settings.get())
+    await agentOffers.removeDownloads(own.id)
+  }
+
   setAutoSwitch(on: boolean): void {
     accounts.update((all) => void (all.auto_switch = on))
     this.emit('change')
   }
 }
 
+/** The variables of an agent whose new version wants others: what the user changed, or took away, stays so. */
+export function envAfter(before: Env, now: Env, mine: ReadonlyMap<string, string>): Map<string, string> {
+  const old = new Map(before)
+  const own = [...mine].filter(([name, value]) => old.get(name) !== value)
+  const removed = [...old.keys()].filter((name) => !mine.has(name))
+  return new Map([...now.filter(([name]) => !removed.includes(name)), ...own])
+}
+
 const NAME = /^[A-Za-z_]\w*$/
 
 /** The settings a patch means. */
-function read(kind: AgentKind, { off, auth: mode, command, extra_args, extra_models, env, port, in_terminal, own_skills, own_servers, defaults = {} }: AgentPatch): Partial<ProviderSettings> {
+function read(kind: AgentKind, { off, auth: mode, command, extra_args, extra_models, env, port, in_terminal, defaults = {} }: AgentPatch): Partial<ProviderSettings> {
   if (port !== undefined && port !== null && !(Number.isInteger(port) && port > 0 && port < 65_536)) throw new Error(text('settings.ollama_bad_port'))
   return {
     ...(off !== undefined && { disabled: off }),
@@ -238,8 +329,6 @@ function read(kind: AgentKind, { off, auth: mode, command, extra_args, extra_mod
     ...(extra_models !== undefined && { extra_models: [...new Set(extra_models.split(/[\s,]+/).filter(Boolean))] }),
     ...(env !== undefined && { env: readEnv(env) }),
     ...(in_terminal !== undefined && { in_terminal }),
-    ...(own_skills !== undefined && { own_skills }),
-    ...(own_servers !== undefined && { own_servers }),
     ...(port !== undefined && { ollama_port: port === 11434 ? null : port }),
     ...(defaults.model !== undefined && { default_model: defaults.model }),
     ...(defaults.effort && { default_effort: defaults.effort }),

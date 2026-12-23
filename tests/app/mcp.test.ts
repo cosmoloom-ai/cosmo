@@ -61,7 +61,8 @@ test('a server is pasted, checked, given to some agents and removed', async () =
 
   await page.keyboard.press('Escape')
   await page.getByRole('button', { name: /^Tickets/ }).waitFor()
-  await page.getByText('Not for Codex · Not in every project').waitFor()
+  // Of the agents that are on this computer.
+  await page.getByText('Claude Code · Not in every project').waitFor()
   await t.shot('mcp-list')
   await page.getByRole('button', { name: /^Tickets/ }).click()
   await page.getByRole('button', { name: 'Remove…' }).click()

@@ -1,5 +1,5 @@
 import { useEffect, useReducer } from 'react'
-import { specOf } from '../../../core/providers/catalog'
+import { agentName } from '../../lib/agent_names'
 import type { AgentKind } from '../../../core/providers/types'
 import { type Ask, flat, toolKind, type Work, type WorkGroup } from '../../../shared/work'
 import { attempt } from '../../kit/toasts'
@@ -32,7 +32,7 @@ export function saying(work: Work): string {
 
 /** What a permission is for, in a sentence. */
 export function askTitle(ask: Ask, agent: AgentKind): string {
-  const name = specOf(agent).name
+  const name = agentName(agent)
   if (ask.kind === 'approval') return t('ask.approve', { agent: name })
   return t(`ask.${toolKind(ask.tool)}`, { agent: name, tool: ask.tool ?? '' })
 }

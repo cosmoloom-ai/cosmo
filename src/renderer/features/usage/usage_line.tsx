@@ -1,4 +1,4 @@
-import { specOf } from '../../../core/providers/catalog'
+import { agentName } from '../../lib/agent_names'
 import type { AgentLimits } from '../../../main/features/usage'
 import type { UsageNow } from '../../../shared/usage'
 import { Button } from '../../kit/button'
@@ -21,7 +21,7 @@ const tightest = ({ windows }: AgentLimits): AgentLimits['windows'][number] | un
 /** What the line says: a limit that is reached, the one that is closest, or what was used today. */
 function line({ limits, today }: UsageNow): { text: string; used?: number; hit?: boolean } | null {
   const hit = limits.find(({ limit }) => limit)
-  if (hit) return { text: t('usage.line_hit', { agent: specOf(hit.agent).name }), used: 100, hit: true }
+  if (hit) return { text: t('usage.line_hit', { agent: agentName(hit.agent) }), used: 100, hit: true }
   const [first] = limits
   const window = first && tightest(first)
   if (window) return { text: t(WINDOWS[window.label] ? `usage.line_${WINDOWS[window.label]}` : 'usage.line_other', { percent: percent(window.used_percent / 100), window: window.label }), used: window.used_percent }
@@ -55,7 +55,7 @@ function Details({ now: { limits, today } }: { now: UsageNow }) {
       {today.length > 0 && (
         <section>
           <h3>{t('usage.today')}</h3>
-          {today.map(({ agent, tokens }) => <p key={agent} className={styles.tokens}><AgentGlyph agent={agent} size={14} /><span>{specOf(agent as AgentLimits['agent']).name}</span><b>{t('usage.n_tokens', { tokens: compact(tokens) })}</b></p>)}
+          {today.map(({ agent, tokens }) => <p key={agent} className={styles.tokens}><AgentGlyph agent={agent} size={14} /><span>{agentName(agent as AgentLimits['agent'])}</span><b>{t('usage.n_tokens', { tokens: compact(tokens) })}</b></p>)}
         </section>
       )}
       <Button small kind="ghost" onClick={() => { close(); openOverlay('settings', { section: 'usage' }) }}>{t('usage.all')}</Button>
@@ -64,7 +64,7 @@ function Details({ now: { limits, today } }: { now: UsageNow }) {
 }
 
 function Limits({ of: { agent, windows, seen_at, limit } }: { of: AgentLimits }) {
-  const { name } = specOf(agent)
+  const name = agentName(agent)
   return (
     <section>
       <h3><AgentGlyph agent={agent} size={16} />{name}<small>{t('usage.seen', { when: ago(seen_at) })}</small></h3>

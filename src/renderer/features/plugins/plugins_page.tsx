@@ -10,7 +10,6 @@ import { api, live, useLive } from '../../lib/ipc'
 import { openOverlay } from '../../lib/nav'
 import { PluginSwitch } from './commands'
 import { AddPlugin, NewPlugin } from './install'
-import { OwnThings } from './own_things'
 import { aboutOf, costOf, isOn, nameOf, type PluginRef, skillAbout, skillCost, tokens, useDraft, usePlugins } from './plugins'
 import styles from './plugins.module.css'
 import { ReviewPlaces } from './review'
@@ -36,7 +35,6 @@ export function PluginsPage({ root, onPlugin, onSkill }: ListProps) {
       <SettingGroup name="plugins.from_cosmo" hint={list.tokens > 0 ? t('plugins.from_cosmo_hint', { n: tokens(list.tokens) }) : t('plugins.from_cosmo_off')} action={<CatalogMenu {...list.catalog} own={own} />}>
         {own.map((plugin) => <PluginRow key={plugin.id} root={root} plugin={plugin} onOpen={() => onPlugin(plugin)} />)}
       </SettingGroup>
-      <OwnThings />
       <Places root={root} />
     </>
   )

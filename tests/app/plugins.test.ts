@@ -100,9 +100,8 @@ test('a single skill, a plugin in one project, and what an agent brings itself c
   expect(await cost()).toBeLessThan(before)
   for (const name of ['cosmo-uml', 'cosmo-erd']) await expect.poll(() => fs.existsSync(at(t, 'shop/.cosmo/skills', name))).toBe(false)
 
-  await page.getByRole('switch', { name: /its MCP servers and connectors/ }).click()
-  await expect.poll(() => json('config/config.json').providers.find(({ kind }: { kind: string }) => kind === 'claude_code').own_servers).toBe(false)
-  await t.shot('skills-own-things')
+  // What the agents bring themselves is theirs: only what is Cosmo's has a switch.
+  expect(await page.getByRole('switch', { name: /Claude Code/ }).count()).toBe(0)
 
   const more = page.getByRole('button', { name: /^Cosmo's plugins, version/ })
   await more.click()

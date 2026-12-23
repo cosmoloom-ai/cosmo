@@ -243,9 +243,12 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
     const { can } = this.state
     if (!this.opening) return
     const { cwd, resume, folders, servers } = this.opening
-    const usable = servers.filter((one) => can.http || 'command' in one)
-    if (usable.length < servers.length) this.out.status(null, tf('link.no_servers', { names: servers.filter((one) => !usable.includes(one)).map(({ name }) => name).join(', ') }))
-    const place = { cwd, mcpServers: usable, ...(can.folders && folders.length > 0 && { additionalDirectories: folders }) }
+    const mcpServers = servers.map((one) => {
+      if (!('url' in one)) return one
+      const { program, ...byUrl } = one
+      return can.http ? byUrl : program
+    })
+    const place = { cwd, mcpServers, ...(can.folders && folders.length > 0 && { additionalDirectories: folders }) }
     if (resume === null) this.call('session/new', place)
     else if (can.resume) this.call('session/resume', { sessionId: resume, ...place })
     else if (can.load) this.call('session/load', { sessionId: resume, ...place })

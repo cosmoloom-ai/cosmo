@@ -4,3 +4,6 @@
 .all:hover { background: var(--hover); color: var(--fg) }
 .port { width: 96px }
 .bad { color: var(--err) }
+.search { width: 200px }
+.how { display: flex; min-width: 0; white-space: pre; color: var(--fg3) }
+.addOwn { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 8px 12px }

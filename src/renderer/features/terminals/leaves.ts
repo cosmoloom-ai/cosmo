@@ -1,4 +1,4 @@
-import { specOf } from '../../../core/providers/catalog'
+import { agentName } from '../../lib/agent_names'
 import type { AgentKind } from '../../../core/providers/types'
 import { paneSession } from '../../../core/panes'
 import type { TerminalInfo, TerminalTab } from '../../../shared/terminals'
@@ -26,7 +26,7 @@ export function leafOf(id: string, terminals: readonly TerminalInfo[], work: rea
     const session = work.find((one) => one.id === run) ?? null
     return {
       id, name: session?.title ?? '…', detail: session?.branch ?? '', shell: null, work: session,
-      agent: session && { kind: session.agent, label: specOf(session.agent).name, status: session.status, message: null }
+      agent: session && { kind: session.agent, label: agentName(session.agent), status: session.status, message: null }
     }
   }
   const shell = terminals.find((terminal) => terminal.id === id) ?? null

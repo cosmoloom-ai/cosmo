@@ -2,14 +2,49 @@ import { folder, program } from '../util/sandbox'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { eventually, itemsOf, runOf, stateOf } from './bench'
+import { eventually, itemsOf, open, runOf, stateOf } from './bench'
 import { connectedScript } from './connected_agent'
-import { AGENTS, heard, resting, says, start, texts } from './connected_bench'
+import { AGENTS, configured, heard, resting, says, spec, start, texts } from './connected_bench'
+import { AppConfig } from '../../../src/core/config'
 import { t } from '../../../src/core/i18n'
 import * as inbox from '../../../src/core/inbox'
 import { Places, slashItems } from '../../../src/core/session/composer'
 import type { Orchestrator } from '../../../src/core/orchestrator'
 import { AgentKind } from '../../../src/core/providers'
+import { forgetAgent, keepAgent } from '../../../src/core/providers/own_agents'
+
+describe('an agent of the user’s own', () => {
+  const started = async (mood: string, prompt: string): Promise<{ o: Orchestrator; id: string }> => {
+    keepAgent({ id: 'own:mine', name: 'Mine', command: program(`mine${mood}`, connectedScript(mood)), args: ['acp'], env: [], homepage: '', offer: null })
+    const config = configured()
+    Object.assign(AppConfig.providerMut(config, 'own:mine'), { command: AgentKind.spec('own:mine').command, extra_args: ['--more'], in_terminal: true })
+    const o = await open(folder('ws'), config)
+    return { o, id: o.start(spec('own:mine', prompt)) }
+  }
+
+  it('is always connected, with the user’s arguments behind its own', async () => {
+    const { o, id } = await started('', 'hello there')
+    await eventually(() => says(o, id)).toEqual(['heard hello there'])
+    expect(heard(o)[0]).toEqual({ started: ['acp', '--more'], language: 'acp' })
+    expect(o.run(id)).toMatchObject({ connected: true, can: { switch: false } })
+  })
+
+  it.each([['broken', 'config.toml is broken'], ['signed_out', 'is not signed in']])('says why it does not start, and is not put into a terminal (%s)', async (mood, why) => {
+    const { o, id } = await started(mood, 'hello there')
+    await eventually(() => stateOf(o, id)).toBe('failed')
+    expect(texts(o, id, 'error').join()).toContain(why)
+    expect(heard(o).filter((one) => one.started)).toHaveLength(1)
+  })
+
+  it('that was taken off the list is not started: its name could be that of any program', async () => {
+    const { o, id } = await started('', 'hello there')
+    await resting(o, id)
+    forgetAgent('own:mine')
+    const next = o.start(spec('own:mine', 'and now?'))
+    await eventually(() => stateOf(o, next)).toBe('failed')
+    expect(texts(o, next, 'error').join()).toContain('no longer on the list')
+  })
+})
 
 describe.each(AGENTS)('%s, connected', (agent) => {
   it('gets the message and answers, without a terminal', async () => {

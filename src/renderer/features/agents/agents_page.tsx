@@ -20,7 +20,7 @@ import styles from './agents_page.module.css'
 const SUGGESTED = 5
 
 /** Every agent: the one new work starts with, those on this computer, and those that can be installed. */
-export function AgentsPage({ onOpen }: { onOpen: (agent: AgentKind) => void }) {
+export function AgentsPage({ onOpen, onAdd }: { onOpen: (agent: AgentKind) => void; onAdd: () => void }) {
   const list = useAgents()
   const [checking, setChecking] = useState(false)
   if (!list) return null
@@ -34,7 +34,7 @@ export function AgentsPage({ onOpen }: { onOpen: (agent: AgentKind) => void }) {
   return (
     <>
       {here.length > 0 && <NewWork list={list} />}
-      <SettingGroup title={t('agents.here')} action={<Button small kind="ghost" icon="refresh-cw" disabled={checking} onClick={check}>{t(checking ? 'login.checking' : 'agents.check_again')}</Button>}>
+      <SettingGroup title={t('agents.here')} action={<><Button small kind="ghost" icon="refresh-cw" disabled={checking} onClick={check}>{t(checking ? 'login.checking' : 'agents.check_again')}</Button><Button small icon="plus" onClick={onAdd}>{t('agents.add')}…</Button></>}>
         {here.map((agent) => <Here key={agent.id} agent={agent} isDefault={agent.id === list.default_agent} onOpen={() => onOpen(agent.id)} />)}
       </SettingGroup>
       {here.length === 0 && others.length > 0 && <Note>{t('agents.none_here')}</Note>}

@@ -25,6 +25,7 @@ export function list(c: Context): void {
     detail: McpServer.detail(s),
     savedValues: McpServer.savedKeys(s),
     agentsOff: s.agents_off,
+    agentsOnly: s.agents_only,
     workspaces: { defaultOn: s.workspaces.default_on, except: s.workspaces.except }
   }))
   c.answer(rows, () => {
@@ -36,7 +37,7 @@ export function list(c: Context): void {
 function notes(s: mcp.McpServer): string {
   const { default_on, except } = s.workspaces
   const found = [
-    s.agents_off.length && `off for ${s.agents_off.join(', ')}`,
+    s.agents_only ? (s.agents_only.length ? `only for ${s.agents_only.join(', ')}` : 'off for every agent') : s.agents_off.length && `off for ${s.agents_off.join(', ')}`,
     !mcp.Workspaces.isAll(s.workspaces) && `${default_on ? 'all workspaces but' : 'only'} ${except.join(', ')}`,
     McpServer.savedKeys(s).length && `saved: ${McpServer.savedKeys(s).join(', ')}`
   ].filter(Boolean)
@@ -88,8 +89,8 @@ export function setEnabled(c: Context, a: Words & { agent: string | null; worksp
 
 function agentKey(name: string): string {
   const kind = AgentKind.fromId(name)
-  const key = (kind && mcp.agentKey(kind)) ?? mcp.AGENT_KEYS.find((k) => k === name)
-  if (!key) throw new Error(`Cosmo hands MCP servers to ${mcp.AGENT_KEYS.join(', ')} only`)
+  const key = kind && mcp.agentKey(kind)
+  if (!key) throw new Error(`Cosmo hands MCP servers to ${mcp.agents().join(', ')} only`)
   return key
 }
 

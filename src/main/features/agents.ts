@@ -1,8 +1,8 @@
 import { asksToSignIn } from '../../core/agent_auth'
 import * as integrations from '../../core/agent_integrations'
-import type { AgentKind } from '../../core/providers'
+import { type AgentKind, ownAgents } from '../../core/providers'
 import type { ViewMessage } from '../../core/term'
-import type { AgentList, AgentPage, AgentPatch, AgentRun, AgentRunState, AuthAction } from '../../shared/agents'
+import type { AgentList, AgentOffer, AgentPage, AgentPatch, AgentRun, AgentRunState, AuthAction } from '../../shared/agents'
 import type { SessionKey } from '../../shared/session'
 import type { App } from '../app'
 import { snapshot, stream } from '../ipc/live'
@@ -21,6 +21,12 @@ export const agentsFeature = (app: App) => {
       setDefault: (kind: AgentKind): void => agents.setDefault(kind),
       change: (kind: AgentKind, patch: AgentPatch): Promise<void> => agents.change(kind, patch),
       setKey: (kind: AgentKind, key: string): Promise<void> => agents.setKey(kind, key),
+
+      /** Asks the protocol's registry. */
+      offers: (): Promise<AgentOffer[]> => agents.offers(),
+      addOffered: (id: string): Promise<AgentKind> => agents.addOffered(id),
+      addOwn: (name: string, line: string): Promise<AgentKind> => agents.addOwn(name, line),
+      removeOwn: (kind: AgentKind): Promise<void> => agents.removeOwn(kind),
 
       addAccount: (kind: AgentKind, label: string): Promise<string> => agents.addAccount(kind, label),
       renameAccount: (id: string, label: string): void => agents.renameAccount(id, label),
@@ -44,6 +50,8 @@ export const agentsFeature = (app: App) => {
     live: {
       /** Every agent with what one can choose of it. */
       list: snapshot<'all', AgentList>(() => agents.list(), (_key, changed) => agents.follow(changed)),
+      /** The names of those the user added, which no window knows by itself. */
+      added: snapshot<'all', Record<string, string>>(() => Object.fromEntries(ownAgents.ownAgents().map(({ id, name }) => [id, name])), (_key, changed) => agents.on('change', changed)),
       page: snapshot<AgentKind, AgentPage>((kind) => agents.page(kind), (_kind, changed) => agents.follow(changed)),
       /** A session that cannot go on before the user signs its agent in. */
       wantsSignIn: snapshot<SessionKey, boolean>((key) => wantsSignIn(app, key), ({ root, id }, changed) => {

@@ -4,7 +4,8 @@ import { now } from '../model'
 import { logWarn } from '../store/log'
 import { reason } from '../util/paths'
 import { familyRows } from './antigravity_models'
-import { availableHere, specOf } from './catalog'
+import { availableHere, takesModel } from './catalog'
+import { specOf } from './specs'
 import { Effort } from './choices'
 import { type ListedModels, ModelEntry } from './model_entry'
 import { listModels } from './model_listing'
@@ -106,7 +107,7 @@ export function effortKeyOrder(levels: string[]): string[] {
 /** Cosmo lists models only for agents with a listing command and a model flag that run on this system. */
 export function canList(kind: AgentKind): boolean {
   const spec = specOf(kind)
-  return (kind === 'ollama' || spec.list_models !== null) && spec.model_flag !== null && availableHere(spec)
+  return (kind === 'ollama' || spec.list_models !== null) && takesModel(spec) && availableHere(spec)
 }
 
 /** OpenCode's listing leaves its background server running, and an Agent Client Protocol one opens a session. */

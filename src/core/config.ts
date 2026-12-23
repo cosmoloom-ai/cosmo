@@ -8,7 +8,7 @@ import * as home from './home'
 import { SYSTEM, t } from './i18n'
 import type { Seat } from './crew'
 import * as keybindings from './keybindings'
-import { AGENTS, specOf } from './providers/catalog'
+import { agentKinds, isAgent, isGone, specOf } from './providers/specs'
 import type { AgentKind } from './providers/types'
 import { isCommand } from '../shared/shortcuts'
 import { updateJsonFields } from './store'
@@ -75,7 +75,7 @@ const READERS: Readers<AppConfig> = {
   locale: text,
   recent: (raw) => list(raw, text),
   providers: readProviders,
-  default_agent: (raw) => (AGENTS.has(raw as AgentKind) ? (raw as AgentKind) : 'claude_code'),
+  default_agent: (raw) => (isAgent(raw) ? raw : 'claude_code'),
   default_agent_chosen: flag,
   worktree_dir: (raw) => (raw === null ? null : str(raw)),
   permission_hold_secs: count,
@@ -94,14 +94,14 @@ const READERS: Readers<AppConfig> = {
 function readProviders(raw: unknown): ProviderSettings[] {
   const byKind = new Map<AgentKind, ProviderSettings>()
   for (const saved of list(raw, ProviderSettings.from)) if (saved && !byKind.has(saved.kind)) byKind.set(saved.kind, saved)
-  for (const kind of AGENTS.keys()) if (!byKind.has(kind)) byKind.set(kind, ProviderSettings.default(kind))
+  for (const kind of agentKinds()) if (!byKind.has(kind)) byKind.set(kind, ProviderSettings.default(kind))
   return [...byKind.values()]
 }
 
 /** Agents only a newer Cosmo knows stay in the file when the others are written. */
 function withUnknownAgents(fields: Record<string, unknown>, saved: unknown): Record<string, unknown> {
   if (!fields.providers || !Array.isArray(saved)) return fields
-  const unknown = saved.filter((one) => typeof one?.kind === 'string' && !AGENTS.has(one.kind))
+  const unknown = saved.filter((one) => typeof one?.kind === 'string' && !isAgent(one.kind))
   return { ...fields, providers: [...(fields.providers as unknown[]), ...unknown] }
 }
 
@@ -167,7 +167,14 @@ export const AppConfig = {
   worktreeBase: (cfg: AppConfig): string => cfg.worktree_dir ?? path.join(home.dir(), '.cosmo', 'worktrees'),
 
   /** The agent's settings to change. */
-  providerMut: (cfg: AppConfig, kind: AgentKind): ProviderSettings => cfg.providers.find((p) => p.kind === kind)!,
+  providerMut(cfg: AppConfig, kind: AgentKind): ProviderSettings {
+    const known = cfg.providers.find((p) => p.kind === kind)
+    if (known) return known
+    // The user added it after the settings were read. One that was taken off the list leaves nothing behind.
+    const added = ProviderSettings.default(kind)
+    if (!isGone(kind)) cfg.providers.push(added)
+    return added
+  },
 
   /** The agent's settings to run it with: Codex and aider also run on the local Ollama's models. */
   provider(cfg: AppConfig, kind: AgentKind): ProviderSettings {

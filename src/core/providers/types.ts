@@ -6,6 +6,10 @@ export type AgentKind =
   | 'qwen_code' | 'kiro' | 'goose' | 'aider' | 'amp' | 'kilocode' | 'cline' | 'continue' | 'droid' | 'crush' | 'auggie' | 'devin' | 'mistral_vibe'
   | 'deepseek_harness' | 'reasonix' | 'qoder' | 'qoder_cn' | 'zcode' | 'codebuddy' | 'codebuff' | 'freebuff' | 'command_code' | 'pi' | 'omp'
   | 'prime_agent' | 'ante' | 'autohand' | 'minimax_code' | 'muse' | 'hermes' | 'rovo_dev' | 'openclaw' | 'trae' | 'mimo_code' | 'openclaude' | 'jcode'
+  | OwnKind
+
+/** An agent the user added (`own_agents.ts`). */
+export type OwnKind = `own:${string}`
 
 /** Environment variables in the order they are set; a later one wins. */
 export type Env = [name: string, value: string][]
@@ -125,7 +129,20 @@ export interface AgentSpec {
   list_models: ModelListing | null
   /** `null`: it can only be run in its terminal. */
   connection: Connection | null
-  /** Leaves out what the user gave the agent itself: its skills, commands and plugins, and its MCP servers. `null`: it has no such flag. */
-  without: { skills: string[] | null; servers: string[] | null }
+  /** Nobody knows how it runs in a terminal: Cosmo is connected to it, or it does not run. */
+  only_connected: boolean
   trust: TrustPreset | null
+}
+
+/** An agent that the user added, by the command that makes it speak the Agent Client Protocol. */
+export interface OwnAgent {
+  id: OwnKind
+  name: string
+  command: string
+  args: string[]
+  /** What it wants in its environment at the least; the user can change it like any agent's. */
+  env: Env
+  homepage: string
+  /** Its id and version in the protocol's registry; null: the user wrote the command. */
+  offer: { id: string; version: string } | null
 }

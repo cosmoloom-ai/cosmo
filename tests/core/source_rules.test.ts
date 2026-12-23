@@ -67,3 +67,20 @@ it('the window reads PDFs, arranges diagrams and parses Mermaid only in workers 
   expect(users.length).toBeGreaterThan(3)
   expect(users.filter((file) => !file.endsWith('worker.ts'))).toEqual([])
 })
+
+it('nothing the window loads needs Node: it would stay empty, and only a test with a real window would say so (X5)', () => {
+  const loaded = new Set(files.filter((file) => file.startsWith('renderer/')))
+  const needs: string[] = []
+  // What is added while it runs is looked through as well.
+  for (const file of loaded) {
+    for (const [, what, from] of text.get(file)!.matchAll(/^(?:import|export) (?!type\b)(?:([^'\n]*?) from )?'([^']+)'/gm)) {
+      const onlyTypes = /^\{/.test(what ?? '') && what!.slice(1, -1).split(',').every((name) => name.trim().startsWith('type '))
+      if (onlyTypes) continue
+      if (/^(node:|electron$)/.test(from!)) needs.push(`${file}: ${from}`)
+      const at = path.posix.join(path.posix.dirname(file), from!)
+      const found = from!.startsWith('.') && [`${at}.ts`, `${at}.tsx`, `${at}/index.ts`].find((one) => text.has(one))
+      if (found) loaded.add(found)
+    }
+  }
+  expect(needs).toEqual([])
+})

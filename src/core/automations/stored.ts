@@ -67,11 +67,10 @@ const flag = (v: unknown): boolean => or(v, bool, false)
 const maybeText = (v: unknown): string | null => or(v, str, null)
 const maybeNum = (v: unknown): number | null => or(v, num, null)
 
-/** An agent this version knows: an unknown one never stands for another agent. */
+/** An agent this version knows, if one the user took off the list: an unknown one never stands for another agent. */
 function agent(v: unknown): AgentKind {
-  const kind = AgentKind.fromId(str(v))
-  if (!kind) throw new Error('an unknown agent')
-  return kind
+  if (!AgentKind.isAgent(v)) throw new Error('an unknown agent')
+  return v
 }
 
 const precheck = (raw: unknown): Automation['precheck'] => {

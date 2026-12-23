@@ -120,39 +120,53 @@ describe('each agent gets the servers in its own way, and no saved value in word
     expect(delivery).toEqual({ args: [], env: [], files: [], servers: [], skipped: [expect.stringContaining('not plain JSON')] })
   })
 
-  it('over the ACP: in the opening of the session, without saved headers', async () => {
-    const { db } = await addFour()
+  it('over the ACP: in the opening of the session; Cosmo stands in for a server with saved values', async () => {
+    const { db, tracker } = await addFour()
     const delivery = await launch('opencode', { acp: true })
-    expect(delivery).toMatchObject({ args: [], env: [], files: [] })
-    expect(delivery.skipped).toEqual([expect.stringContaining('tracker is left out')])
-    expect(delivery.servers.map((server) => ('url' in server ? server : { ...server, command: path.basename(server.command) }))).toEqual([
-      { name: 'files', command: 'npx', args: ['-y', 'server-files', 'D:\\src'], env: [] },
-      { name: 'db', command: path.basename(CLI), args: ['mcp', 'run', db], env: [] },
-      { type: 'http', name: 'docs', url: 'https://docs.example/mcp', headers: [] },
-    ])
+    expect(delivery).toMatchObject({ args: [], env: [], files: [], skipped: [] })
+    const [files, ...others] = delivery.servers
+    expect(files).toEqual({ name: 'files', command: expect.stringMatching(/npx/) as string, args: ['-y', 'server-files', 'D:\\src'], env: [] })
+    const cosmo = (name: string, id: string) => ({ name, command: CLI, args: ['mcp', 'run', id], env: [] })
+    const docs = store.get('docs')!.id
+    expect(others).toEqual([cosmo('db', db), cosmo('tracker', tracker), { type: 'http', name: 'docs', url: 'https://docs.example/mcp', headers: [], program: cosmo('docs', docs) }])
+    expect(JSON.stringify(delivery)).not.toContain('s3cret')
   })
 
-  it('over the ACP: Cosmo’s own server to an agent that is not in the list of servers, and nothing in its terminal', async () => {
-    await addFour()
-    const connected = await launch('antigravity', { acp: true, cosmoServer: true })
-    expect(connected.servers).toEqual([{ name: 'cosmo', command: expect.stringContaining(path.basename(CLI)) as string, args: expect.arrayContaining(['mcp', 'serve']) as string[], env: [] }])
-    expect(connected.skipped).toEqual([])
-    expect((await launch('antigravity', { acp: true, cosmoServer: false })).servers).toEqual([])
-    expect(await launch('antigravity', { acp: false, cosmoServer: true })).toEqual({ args: [], env: [], files: [], servers: [], skipped: [] })
-  })
-
-  it('Copilot and Amp: a file; a server with saved headers is left out, with the reason', async () => {
+  it('over the ACP: every agent gets them, unless they are off for it; in its terminal none without a way of its own', async () => {
     const { db } = await addFour()
+    const names = async (agent: string, acp = true) => (await launch(agent, { acp, cosmoServer: true })).servers.map(({ name }) => name)
+    expect(await names('kimi')).toEqual(['cosmo', 'files', 'db', 'tracker', 'docs'])
+    store.setAgent(db, 'kimi', false)
+    expect(await names('kimi')).toEqual(['cosmo', 'files', 'tracker', 'docs'])
+    expect(await names('goose')).toContain('db')
+    store.setAllAgents(db, false)
+    expect(await names('goose')).not.toContain('db')
+    expect(await launch('kimi', { acp: false, cosmoServer: true })).toEqual({ args: [], env: [], files: [], servers: [], skipped: [] })
+  })
+
+  it('on another machine: without those whose saved values would have to come from this one', async () => {
+    const { id } = MachineStore.user().addSsh('dev@box', null, [])
+    const root = path.join(standInBase(), id, 'app')
+    write(path.join(root, '.cosmo', 'remote.json'), JSON.stringify({ machine: id, folder: '/srv/app' }))
+    await addFour()
+    const delivery = await launch('copilot', { root })
+    expect(Object.keys(serversOf(runFile('copilot')))).toEqual(['files', 'docs'])
+    expect(delivery.skipped).toEqual([expect.stringContaining('db is left out'), expect.stringContaining('tracker is left out')])
+  })
+
+  it('Copilot and Amp: a file; Cosmo stands in for a server with saved headers', async () => {
+    const { db, tracker } = await addFour()
     const copilot = await launch('copilot')
-    expect(copilot).toMatchObject({ args: ['--additional-mcp-config', `@${runFile('copilot')}`], env: [], skipped: [expect.stringContaining('tracker is left out')] })
+    expect(copilot).toMatchObject({ args: ['--additional-mcp-config', `@${runFile('copilot')}`], env: [], skipped: [] })
     expect(serversOf(runFile('copilot'))).toEqual({
       files: { type: 'local', command: 'npx', args: ['-y', 'server-files', 'D:\\src'], tools: ['*'] },
       db: { type: 'local', command: CLI, args: ['mcp', 'run', db], tools: ['*'] },
+      tracker: { type: 'local', command: CLI, args: ['mcp', 'run', tracker], tools: ['*'] },
       docs: { type: 'http', url: 'https://docs.example/mcp', tools: ['*'] },
     })
     const amp = await launch('amp')
-    expect(amp).toMatchObject({ args: ['--mcp-config', runFile('amp')], env: [], skipped: [expect.stringContaining('tracker')] })
-    expect(jsonOf(runFile('amp'))).toMatchObject({ files: { command: 'npx' }, docs: { url: 'https://docs.example/mcp' } })
+    expect(amp).toMatchObject({ args: ['--mcp-config', runFile('amp')], env: [], skipped: [] })
+    expect(jsonOf(runFile('amp'))).toMatchObject({ files: { command: 'npx' }, tracker: { command: CLI }, docs: { url: 'https://docs.example/mcp' } })
     expect([runFile('copilot'), runFile('amp')].map(read).join()).not.toContain('s3cret')
   })
 

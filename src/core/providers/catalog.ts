@@ -1,4 +1,4 @@
-import type { AgentKind, AgentSpec, Connection, ModelListing, PermissionFlags, PromptMode, Reply } from './types'
+import type { AgentKind, AgentSpec, Connection, ModelListing, OwnAgent, OwnKind, PermissionFlags, PromptMode, Reply } from './types'
 
 // Every fact here comes from the agent's own documentation or `--help`. A capability the CLI does not document is left out,
 // so Cosmo never passes a flag the agent lacks. The order is the order agent pickers list them in.
@@ -51,7 +51,6 @@ const ENTRIES: Entry[] = [
       '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--include-partial-messages', '--replay-user-messages',
       '--permission-prompt-tool', 'stdio'
     ], { same_sessions: true }),
-    without: { skills: ['--disable-slash-commands'], servers: ['--strict-mcp-config'] },
     key: ['ANTHROPIC_API_KEY', 'anthropic'], api: 'anthropic',
     install: 'curl -fsSL https://claude.ai/install.sh | bash', install_windows: 'https://claude.ai/install.ps1'
   },
@@ -355,16 +354,26 @@ const complete = ({ key, permissions, ...entry }: Entry): AgentSpec => ({
   unix_only: false,
   list_models: null,
   connection: null,
-  without: { skills: null, servers: null },
+  only_connected: false,
   trust: null,
   ...entry
 })
 
-/** Every agent by id, in the order pickers show them. */
-export const AGENTS: ReadonlyMap<AgentKind, AgentSpec> = new Map(ENTRIES.map((entry) => [entry.id, complete(entry)]))
+/** The agents Cosmo knows by itself. The window reads them too, so nothing here asks the disk; `specs.ts` adds those of the user. */
+export const CATALOGUE: ReadonlyMap<AgentKind, AgentSpec> = new Map(ENTRIES.map((entry) => [entry.id, complete(entry)]))
 
-/** What the catalogue says about `kind`. */
-export const specOf = (kind: AgentKind): AgentSpec => AGENTS.get(kind)!
+/** The id of an agent the user added. One that is gone still counts: its old conversations are not those of another agent. */
+export const isOwn = (id: string): id is OwnKind => /^own:[a-z0-9][a-z0-9-]*$/.test(id)
+
+/** `own:junie` → `junie`. */
+export const slugOf = (id: string): string => id.replace(/^own:/, '')
+
+/** What is known about an agent the user added: how it is started, and that it speaks the protocol. */
+export const ownSpec = ({ id, name, command, args, homepage }: Omit<OwnAgent, 'env' | 'offer'>): AgentSpec =>
+  complete({ id, catalog_id: slugOf(id), name, vendor: '', command, homepage, list_models: lists(args, 'acp'), connection: acp(...args), only_connected: true })
+
+/** Whether Cosmo can say which model it runs on: by a flag, or once it is connected. */
+export const takesModel = ({ model_flag, only_connected }: AgentSpec): boolean => model_flag !== null || only_connected
 
 /** Whether the agent exists for this system. */
 export const availableHere = ({ unix_only }: AgentSpec): boolean => !(unix_only && process.platform === 'win32')

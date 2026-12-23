@@ -1,4 +1,4 @@
-import { specOf } from '../providers/catalog'
+import { specOf } from '../providers/specs'
 import type { AgentKind } from '../providers/types'
 import { logWarn } from '../store/log'
 import * as keychain from '../util/keychain'

@@ -1,5 +1,5 @@
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { specOf } from '../../../core/providers/catalog'
+import { agentName } from '../../lib/agent_names'
 import type { OldSession } from '../../../shared/history'
 import { PageHead } from '../../app/page_head'
 import { Button, IconButton } from '../../kit/button'
@@ -78,7 +78,7 @@ export default function History({ head, root }: { head: ReactNode; root: string 
           setWhere(next)
           if (hits) void lookInside(next === HERE ? root : null)
         }} />
-        {agents.length > 1 && <Select bare name={t('history.agent')} value={agent} onChange={setAgent} options={[{ value: ALL, label: t('history.all_agents') }, ...agents.map((id) => ({ value: id as string, label: specOf(id).name, lead: <AgentGlyph agent={id} size={15} /> }))]} />}
+        {agents.length > 1 && <Select bare name={t('history.agent')} value={agent} onChange={setAgent} options={[{ value: ALL, label: t('history.all_agents') }, ...agents.map((id) => ({ value: id as string, label: agentName(id), lead: <AgentGlyph agent={id} size={15} /> }))]} />}
       </>}>{head}</PageHead>
       <div className={styles.scroll}>
         <div ref={list} className={styles.page} onKeyDown={move}>

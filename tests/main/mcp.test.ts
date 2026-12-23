@@ -3,12 +3,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { beforeAll, beforeEach, expect, test, vi } from 'vitest'
 import { McpStore, vault } from '../../src/core/mcp'
+import { detect } from '../../src/core/providers'
 import type { App } from '../../src/main/app'
 import { mcpFeature } from '../../src/main/features/mcp'
 import { Settings } from '../../src/main/settings'
 import type { Live } from '../../src/shared/ipc'
 
-const app = { settings: new Settings(), workspaces: { all: () => [], on: () => () => {} } } as unknown as App
+const app = { agents: { on: () => () => {} }, settings: new Settings(), workspaces: { all: () => [], on: () => () => {} } } as unknown as App
 const { call, live } = mcpFeature(app)
 const claude = path.join(home, '.claude.json')
 
@@ -38,6 +39,12 @@ test('values of servers never go to the window, neither of the list nor of an ag
   expect(sent).toContain('Authorization')
   expect(sent).not.toMatch(/first-secret|second-secret/)
   expect(read(McpStore.user().file())).not.toMatch(/first-secret|second-secret/)
+})
+
+test('the switches are for the agents on this computer', async () => {
+  const there = vi.spyOn(detect, 'installed').mockImplementation((kind) => ['codex', 'kimi', 'aider'].includes(kind))
+  expect((await first(live.list, 'all')).agents).toEqual([{ key: 'codex', name: 'Codex' }, { key: 'kimi', name: expect.stringContaining('Kimi') as string }])
+  there.mockRestore()
 })
 
 test('a saved value is of its server, not of its name (P6)', async () => {

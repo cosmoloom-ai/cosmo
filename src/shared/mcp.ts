@@ -1,5 +1,3 @@
-import type { AgentKey } from '../core/mcp'
-
 /** An MCP server of Cosmo's list. The values of its variables or headers never come to the window, only their names. */
 export interface McpInfo {
   id: string
@@ -21,8 +19,8 @@ export interface McpInfo {
 }
 
 export interface McpList {
-  /** The agents Cosmo gives servers to. */
-  agents: { key: AgentKey; name: string }[]
+  /** The agents on this computer that Cosmo gives servers to. */
+  agents: { key: string; name: string }[]
   servers: McpInfo[]
 }
 

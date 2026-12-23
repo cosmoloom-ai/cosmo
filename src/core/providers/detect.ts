@@ -3,7 +3,8 @@ import path from 'node:path'
 import { AppConfig, type ProviderSettings } from '../config'
 import { which } from '../process'
 import { Emitter } from '../util/emitter'
-import { AGENTS, availableHere, specOf } from './catalog'
+import { availableHere } from './catalog'
+import { agentKinds, specOf } from './specs'
 import { opencodeV2 } from './opencode'
 import type { AgentKind } from './types'
 
@@ -27,7 +28,7 @@ export const installed = (kind: AgentKind): boolean | null => found && found.has
 export const hidden = (kind: AgentKind): boolean => hiddenKinds.has(kind)
 
 /** The agents to offer. */
-export const listed = (): AgentKind[] => [...AGENTS.keys()].filter((kind) => !hidden(kind))
+export const listed = (): AgentKind[] => agentKinds().filter((kind) => !hidden(kind))
 
 /** Check every agent again. Callers at the same moment share one check. */
 export function refresh(config: AppConfig): Promise<void> {
@@ -46,7 +47,7 @@ async function check(config: AppConfig): Promise<void> {
 /** The agents whose commands are on this computer. */
 export async function installedAgents(config: AppConfig): Promise<AgentKind[]> {
   const names = await namesOnPath()
-  return [...AGENTS.keys()].filter((kind) => isInstalled(AppConfig.provider(config, kind), names))
+  return agentKinds().filter((kind) => isInstalled(AppConfig.provider(config, kind), names))
 }
 
 function isInstalled({ kind, command }: ProviderSettings, names: ReadonlySet<string>): boolean {

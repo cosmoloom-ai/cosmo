@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import * as accounts from '../../src/core/accounts'
 import { Accounts } from '../../src/core/accounts'
 import { secrets } from '../../src/core/config'
+import { keepAgent } from '../../src/core/providers/own_agents'
 import { Agents } from '../../src/main/agents'
 import { Settings } from '../../src/main/settings'
 import { type AgentRunState, effortsOf, effortThatFits } from '../../src/shared/agents'
@@ -173,4 +174,84 @@ test('an effort another model does not take becomes the nearest lower one (A12)'
   expect(effortThatFits(['default', 'high', 'low', 'very-deep'], 'max'), 'whatever order its CLI lists them in').toBe('high')
   const agent = kindOf(new Agents(new Settings()), 'codex')
   expect(effortsOf({ ...agent, models: [{ id: 'mini', label: 'Mini', efforts: ['default', 'low'], default_effort: 'low' }] }, 'mini')).toEqual(['default', 'low'])
+})
+
+describe('an agent the user adds', () => {
+  test('is on the list at once with what it offers, and leaves nothing but its conversations when it goes', async () => {
+    program('mine', `${LOG}
+      require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+        const { id, method } = JSON.parse(line)
+        const models = [{ value: 'tiny', name: 'Tiny' }, { value: 'huge', name: 'Huge' }]
+        const result = method === 'initialize' ? { protocolVersion: 1, agentCapabilities: {} } : { sessionId: 's', configOptions: [{ type: 'select', id: 'model', category: 'model', name: 'Model', currentValue: 'tiny', options: models }] }
+        if (id !== undefined) console.log(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      })`)
+    const settings = new Settings()
+    const agents = new Agents(settings)
+    await agents.start()
+    const id = await agents.addOwn(' My agent ', "mine --talk 'the protocol'")
+    expect(id).toBe('own:my-agent')
+    expect(kindOf(agents, id)).toMatchObject({ name: 'My agent', installed: true, takes_model: true, permissions: ['cli', 'full'] })
+    expect(await agents.page(id)).toMatchObject({ added: true, connects: false, command: 'mine', usual_command: "mine --talk 'the protocol'" })
+    await vi.waitFor(() => expect(kindOf(agents, id).models.map(({ id }) => id)).toEqual(expect.arrayContaining(['tiny', 'huge'])), 5000)
+    expect(calls()).toContain('mine --talk the protocol')
+    expect(saved(id)).toMatchObject({ command: 'mine' })
+
+    agents.setDefault(id)
+    await agents.removeOwn(id)
+    expect(agents.list()).toMatchObject({ default_agent: 'claude_code' })
+    expect(kindOf(agents, id)).toBeUndefined()
+    expect(saved(id)).toBeUndefined()
+    // One of the catalogue stays.
+    await agents.removeOwn('codex')
+    expect(kindOf(agents, 'codex')).toBeDefined()
+    expect(() => agents.addOwn('', 'x')).toThrow()
+  })
+
+  test('from the registry: what is here already, and in which version', async () => {
+    const entry = (id: string, version: string, start: object): object => ({ id, name: id, version, description: '', distribution: start })
+    const all = [entry('pack', '2', { npx: { package: 'pack@2' } }), entry('snake', '1', { uvx: { package: 'snake' } }), entry('bare', '1', {})]
+    vi.stubGlobal('fetch', () => Promise.resolve(Response.json({ agents: all })))
+    program('npx', '')
+    keepAgent({ id: 'own:pack', name: 'pack', command: 'npx', args: ['-y', 'pack@1'], env: [], homepage: '', offer: { id: 'pack', version: '1' } })
+    const agents = new Agents(new Settings())
+    expect(await agents.offers()).toMatchObject([
+      { id: 'pack', start: 'npx -y pack@2', missing: null, added: { agent: 'own:pack', version: '1' } }, { id: 'snake', start: 'uvx snake', missing: 'uvx', added: null }, { id: 'bare', start: null, missing: null }
+    ])
+    expect(await agents.addOffered('pack')).toBe('own:pack')
+    expect((await agents.offers())[0]!.added).toEqual({ agent: 'own:pack', version: '2' })
+    await expect(agents.addOffered('gone')).rejects.toThrow()
+    vi.unstubAllGlobals()
+  })
+
+  test('begins with settings of its own, whatever was left of one with its name', async () => {
+    program('real-program', '')
+    const agents = new Agents(new Settings())
+    const id = await agents.addOwn('Mine', 'real-program --acp')
+    await agents.change(id, { command: 'elsewhere' })
+    await agents.removeOwn(id)
+    // Someone still looks at the page of the one that is gone.
+    await agents.page(id)
+    expect(await agents.addOwn('Mine', 'real-program --acp')).toBe(id)
+    expect(saved(id)).toMatchObject({ command: 'real-program' })
+    expect(kindOf(agents, id)).toMatchObject({ installed: true })
+  })
+
+  test('is fetched once, however often that is asked for; its new version brings its variables', async () => {
+    program('npx', '')
+    let version = 1
+    let asked = 0
+    vi.stubGlobal('fetch', async () => {
+      asked++
+      await new Promise((done) => setTimeout(done, 20))
+      return Response.json({ agents: [{ id: 'vars', name: 'vars', version: String(version), description: '', distribution: { npx: { package: `vars@${version}`, env: { MODE: `v${version}`, KEPT: `v${version}`, GONE: '1' } } } }] })
+    })
+    const agents = new Agents(new Settings())
+    expect(await Promise.all([agents.addOffered('vars'), agents.addOffered('vars')])).toEqual(['own:vars', 'own:vars'])
+    expect(asked).toBe(1)
+    await agents.change('own:vars', { env: 'MODE=v1\nKEPT=mine\nOWN=x' })
+    version = 2
+    await agents.addOffered('vars')
+    expect(saved('own:vars').env).toEqual({ MODE: 'v2', KEPT: 'mine', OWN: 'x' })
+    vi.unstubAllGlobals()
+  })
 })

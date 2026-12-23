@@ -17,7 +17,9 @@ const CARRIED_CHARS = 60_000
 
 /** How Cosmo is to be connected to the agent of `run` at its next start; null: it runs in its terminal. */
 export function connectionOf(run: Run, settings: ProviderSettings, model: string): Connection | null {
-  const { connection } = AgentKind.spec(run.spec.seat.agent)
+  const { connection, only_connected, name } = AgentKind.spec(run.spec.seat.agent)
+  if (only_connected && remote.placeOf(run.info.cwd) !== null) throw new Error(tf('link.not_there', { agent: name }))
+  if (only_connected) return connection
   if (!connection || run.once_in_terminal || (run.in_terminal ?? settings.in_terminal)) return null
   // On another machine, or with a local model, only the agent's own command line leads there.
   if (remote.placeOf(run.info.cwd) !== null || localTag(settings.kind, model) !== null) return null
@@ -56,7 +58,12 @@ export class Ways {
   /** Cosmo could not be connected to the agent: it starts in its terminal, with the same message. The next start tries again. */
   fallBack(run: Run, reason: string, signIn: boolean): void {
     const { proc, info } = run
-    const agent = AgentKind.label(info.agent)
+    const { name: agent, only_connected } = AgentKind.spec(info.agent)
+    if (only_connected) {
+      proc.kill()
+      this.sessions.log(run, `✕ ${signIn ? tf('link.sign_in_first', { agent }) : tf('link.no_way', { agent, reason })}`)
+      return this.launcher.onFailed(run, proc)
+    }
     run.once_in_terminal = true
     run.shown_in = proc.first_seq
     proc.kill()

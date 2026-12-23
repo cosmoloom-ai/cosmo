@@ -1,6 +1,6 @@
 import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RunInfo } from '../../../core/orchestrator'
-import { specOf } from '../../../core/providers/catalog'
+import { agentName } from '../../lib/agent_names'
 import { DEFAULT_PREFS } from '../../../shared/prefs'
 import type { ChatAbout, SessionKey } from '../../../shared/session'
 import { flat, type Work } from '../../../shared/work'
@@ -69,7 +69,7 @@ function Task({ session, run, work, members }: { session: SessionKey; run: RunIn
   const [subagent, setSubagent] = useState<Subagent | null>(null)
   const question = useWorkQuestion()
   const computer = useLive(live.computer.state, id)
-  const name = specOf(run.agent).name
+  const name = agentName(run.agent)
   const canChange = Boolean(run.cwd)
   const [terminal, showTerminal] = useAgentTerminal(!run.connected && (run.screen_prompt || run.stalled !== null))
   // Where there is no room for both, or nothing to show yet, the talk comes first, and the changes only when they are asked for.

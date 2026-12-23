@@ -20,10 +20,10 @@ export function agentList(config: Readonly<AppConfig>): AgentList {
 }
 
 function agentInfo(settings: ProviderSettings): AgentInfo {
-  const { kind, default_model: model, default_effort: effort, default_permission: permission, own_skills, own_servers } = settings
+  const { kind, default_model: model, default_effort: effort, default_permission: permission } = settings
   const spec = Kind.spec(kind)
-  const { name, homepage, model_flag, permissions: can, without } = spec
-  const has = { plan: can.plan ?? can.ask, auto: can.accept_edits ?? can.auto, full: can.full ?? can.full_env }
+  const { name, homepage, permissions: can, only_connected } = spec
+  const has = { plan: can.plan ?? can.ask, auto: can.accept_edits ?? can.auto, full: can.full ?? can.full_env ?? only_connected }
   return {
     id: kind,
     name,
@@ -34,10 +34,9 @@ function agentInfo(settings: ProviderSettings): AgentInfo {
     available: AgentSpec.availableHere(spec),
     models: models.modelChoices(settings).map(({ id, label }) => ({ id, label, efforts: models.effortChoices(settings, id), default_effort: models.defaultEffort(settings, id) })),
     default_model: models.defaultModel(settings)?.id ?? null,
-    takes_model: model_flag !== null,
+    takes_model: AgentSpec.takesModel(spec),
     efforts: models.effortChoices(settings, 'default'),
     permissions: ['cli', ...(['plan', 'auto', 'full'] as const).filter((mode) => has[mode])],
-    own: { skills: without.skills && own_skills, servers: without.servers && own_servers },
     defaults: { model, effort, permission },
     listing: models.running(kind),
     accounts: accountsOf(kind)
@@ -62,7 +61,7 @@ export function agentPage(config: Readonly<AppConfig>, kind: AgentKind, key_save
   return {
     id: kind,
     command: settings.command,
-    usual_command: spec.command,
+    usual_command: spec.only_connected ? [spec.command, ...spec.connection!.args].map(quoted).join(' ') : spec.command,
     extra_args: settings.extra_args.map(quoted).join(' '),
     extra_models: settings.extra_models.join('\n'),
     env: [...settings.env].map(([name, value]) => `${name}=${value}`).join('\n'),
@@ -70,7 +69,8 @@ export function agentPage(config: Readonly<AppConfig>, kind: AgentKind, key_save
     key_env: spec.key_env,
     key_saved,
     can: { login: auth.supports(kind, 'login'), device_login: auth.supports(kind, 'device_login'), logout: auth.supports(kind, 'logout') },
-    connects: spec.connection !== null,
+    connects: spec.connection !== null && !spec.only_connected,
+    added: spec.only_connected,
     in_terminal: settings.in_terminal,
     many_accounts: provider !== null,
     login_folder: provider ? home.short(Provider.systemHome(provider)) : '',

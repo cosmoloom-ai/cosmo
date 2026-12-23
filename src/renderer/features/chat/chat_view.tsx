@@ -1,6 +1,6 @@
 import { useEffect, useReducer } from 'react'
 import type { RunInfo } from '../../../core/orchestrator'
-import { specOf } from '../../../core/providers/catalog'
+import { agentName } from '../../lib/agent_names'
 import type { ChatState, SessionKey } from '../../../shared/session'
 import { Icon } from '../../kit/icon'
 import { Busy, WorkingDots } from '../../kit/status'
@@ -28,7 +28,7 @@ export function ChatView({ session, run, chat, acts, sent }: { session: SessionK
 
 /** What happens at this moment, under the last thing said. */
 function Now({ run, began }: { run: RunInfo; began?: number }) {
-  if (run.starting || run.state === 'queued') return <Busy>{t('chat.starting', { agent: specOf(run.agent).name })}</Busy>
+  if (run.starting || run.state === 'queued') return <Busy>{t('chat.starting', { agent: agentName(run.agent) })}</Busy>
   // It may wait for nobody any more, and not have said yet that it goes on.
   const waits = run.state === 'waiting_on_agent' && run.waiting_for.length > 0
   if (waits) return <div className={styles.working}><WorkingDots /><span className="cut">{t('chat.waits_for', { who: run.waiting_for.join(', ') })}</span></div>

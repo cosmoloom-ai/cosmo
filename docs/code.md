@@ -42,7 +42,7 @@ Texts live in `resources/locales`, always in English and Turkish. Texts are neve
 
 ## Systems
 
-macOS, Linux and Windows, told apart while the program runs (`process.platform`). Where Windows needs its own functions, a small PowerShell script with a time limit calls them.
+macOS, Linux and Windows, told apart while the program runs (`process.platform`). The window has no Node: of the core it loads only what works without (`shared`, `providers/catalog.ts`, …), and asks the main process for the rest. Where Windows needs its own functions, a small PowerShell script with a time limit calls them.
 
 ## Tests
 

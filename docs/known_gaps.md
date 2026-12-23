@@ -6,9 +6,9 @@ Take a line out when it is no longer true.
 
 * **Linux and Windows.** The code for both is written and its rules are tested, but the app has never run there. That includes the background core, `.cmd` programs, process trees, file locks, the key stores, PowerShell scripts and computer use. The script for Linux was run against a made-up desktop only.
 * **Real services**: `gh`, GitLab, Azure, Linear, Jira, a real ssh server, 1Password, AWS, the models' own interfaces. Tests use stand-ins that answer like them.
-* **Agents over the ACP other than Antigravity and OpenCode**: Copilot, Cursor, Grok, Kimi, Qwen, Kiro, Goose, Cline, Auggie, Devin, Vibe, Qoder, Autohand, MiniMax and Muse. Their commands are from their documentation or the protocol's registry. One that does not work falls back to its terminal.
-* **Computer use on a Mac** with real windows: this computer has not allowed the terminal it was built in to use other apps. What needs no permission was tried: the list of windows, the keys of the user's keyboard, characters outside it, places and sizes, pictures.
+* **Agents over the ACP other than Antigravity and OpenCode**: Copilot, Cursor, Grok, Kimi, Qwen, Kiro, Goose, Cline, Auggie, Devin, Vibe, Qoder, Autohand, MiniMax and Muse. Their commands are from their documentation or the protocol's registry. One that does not work falls back to its terminal. Of the agents that the protocol's registry offers besides them, none was tried.
 * **Long work of real agents.** Claude Code, Codex, Antigravity and OpenCode were tried on 2026-12-23, connected, with short messages: an answer, a permission, a stop, going on after an end, a change of effort, a small task with its report, and the way to the terminal and back. A real answer *in* its terminal was tried with OpenCode only. Whole missions were tried with Claude Code only; usage limits and helpers with stand-ins only.
+* **Computer use on a Mac** with real windows: this computer has not allowed the terminal it was built in to use other apps. What needs no permission was tried: the list of windows, the keys of the user's keyboard, characters outside it, places and sizes, pictures.
 * Phones and simulators, a real microphone, the global key for dictation.
 * A signed and notarised package, an update from one release to the next, and the workflow in `.github`.
 
@@ -22,8 +22,8 @@ Take a line out when it is no longer true.
 
 * Computer use: no dragging and no double click. On Wayland it reads windows and acts on their elements, but no key, no click on a point and no picture: there each of those asks the user. On a Mac a web page in a Chrome window does not scroll by pages.
 * The iPhone simulator can be looked at, not touched.
-* The MCP servers of the user's list go to Claude Code, Codex, OpenCode, Copilot and Amp only. Every other agent that is connected over the ACP gets Cosmo's own server; one in its terminal gets none.
-* Agents over the ACP are a list in the code (`src/core/providers/catalog.ts`): there is no way yet to add one by its command, nor to take them from the protocol's registry.
+* The MCP servers of the user's list go to Claude Code, Codex, OpenCode, Copilot and Amp, and to every agent that is connected over the ACP. Any other agent in its terminal gets none: it reads only its own files.
+* An agent the user adds is connected or does not run: it has no terminal of its own, does not run on another machine, and signs in with its own command only. Those of the registry whose download has no checksum cannot be fetched by Cosmo.
 * Automations run while Cosmo runs, and not after it was quit.
 * The browser cannot read frames of other sites, its phone size has neither touch nor the phone's name, and what a site was allowed to do holds until Cosmo is quit.
 * Mermaid: flow and sequence diagrams only.

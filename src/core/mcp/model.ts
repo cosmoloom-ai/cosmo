@@ -114,6 +114,8 @@ export type McpServer = Endpoint & {
   name: string
   /** Agents (`agentKey`s) it is switched off for. */
   agents_off: string[]
+  /** It was switched off for all, also for those that come later; these were switched on again. null: it is on for all but `agents_off`. */
+  agents_only: string[] | null
   workspaces: Workspaces
 }
 
@@ -121,7 +123,17 @@ export type McpServer = Endpoint & {
 export type Problem = 'command_not_found'
 
 /** The fields this version writes; any other field of a saved server is kept as it is. */
-const OWN_FIELDS = new Set(['id', 'name', 'transport', 'command', 'args', 'env_keys', 'url', 'header_keys', 'agents_off', 'workspaces'])
+const OWN_FIELDS = new Set(['id', 'name', 'transport', 'command', 'args', 'env_keys', 'url', 'header_keys', 'agents_off', 'agents_only', 'workspaces'])
+
+/** The agents that take Cosmo's servers in a way of their own, in Settings' order. Every other one that is connected gets them over the ACP. */
+export const AGENT_KEYS = ['claude_code', 'codex', 'opencode', 'copilot', 'amp'] as const
+export type AgentKey = (typeof AGENT_KEYS)[number]
+
+/** Earlier versions gave servers to these five only, and wrote "off for all" as their names. */
+function onlyFrom(only: unknown, off: string[]): string[] | null {
+  if (only === undefined) return AGENT_KEYS.every((key) => off.includes(key)) ? [] : null
+  return only === null ? null : (texts(only) ?? [])
+}
 
 function endpointFrom(raw: Record<string, unknown>): Endpoint | null {
   if (raw.transport === 'command') {
@@ -141,13 +153,19 @@ export const McpServer = {
     if (!isObject(raw) || !isText(raw.id) || !isText(raw.name)) return null
     const endpoint = endpointFrom(raw)
     const agents_off = texts(raw.agents_off)
-    return endpoint && agents_off && { id: raw.id, name: raw.name, ...endpoint, agents_off, workspaces: Workspaces.from(raw.workspaces) }
+    if (!endpoint || !agents_off) return null
+    const agents_only = onlyFrom(raw.agents_only, agents_off)
+    return { id: raw.id, name: raw.name, ...endpoint, agents_off: agents_only ? [] : agents_off, agents_only, workspaces: Workspaces.from(raw.workspaces) }
   },
 
   /** How it is saved over `previous`, the entry it was read from. */
   toJson(s: McpServer, previous?: unknown): Record<string, unknown> {
     const endpoint = s.transport === 'http' ? { url: s.url, header_keys: s.header_keys } : { command: s.command, args: s.args, env_keys: s.env_keys }
-    const json: Record<string, unknown> = { id: s.id, name: s.name, transport: s.transport, ...endpoint, agents_off: s.agents_off, workspaces: s.workspaces }
+    const json: Record<string, unknown> = { id: s.id, name: s.name, transport: s.transport, ...endpoint, workspaces: s.workspaces }
+    const { agents_only: only } = s
+    // An earlier version knows `agents_off` alone.
+    json.agents_off = only ? AGENT_KEYS.filter((key) => !only.includes(key)) : s.agents_off
+    if (only || AGENT_KEYS.every((key) => s.agents_off.includes(key))) json.agents_only = only
     for (const optional of ['env_keys', 'header_keys', 'agents_off']) if ((json[optional] as string[] | undefined)?.length === 0) delete json[optional]
     const unknown = isObject(previous) ? Object.entries(previous).filter(([key]) => !OWN_FIELDS.has(key)) : []
     return Object.assign(json, Object.fromEntries(unknown))
@@ -157,7 +175,7 @@ export const McpServer = {
   isHttp: (s: McpServer): boolean => s.transport === 'http',
   /** The names of its secret values. */
   savedKeys: (s: McpServer): string[] => (s.transport === 'http' ? s.header_keys : s.env_keys),
-  isOnForAgent: (s: McpServer, agent: string): boolean => !s.agents_off.includes(agent),
+  isOnForAgent: ({ agents_off, agents_only }: McpServer, agent: string): boolean => (agents_only ? agents_only.includes(agent) : !agents_off.includes(agent)),
   /** Whether `agent` gets it in the workspace `key`. */
   isOnFor: (s: McpServer, agent: string, key: string | null): boolean => McpServer.isOnForAgent(s, agent) && Workspaces.isOn(s.workspaces, key),
   mergeKey: (s: McpServer): string => mergeKey(s),

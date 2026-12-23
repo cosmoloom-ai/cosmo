@@ -201,14 +201,6 @@ describe('OpenCode', () => {
   })
 })
 
-it('what the user gave Claude Code itself can be left out of its sessions', async () => {
-  const args = async (more: object): Promise<string[]> => (await start(settings('claude_code', more), 'default', 'default', 'cli', '')).args
-  expect(await args({})).toEqual([])
-  expect(await args({ own_skills: false })).toEqual(['--disable-slash-commands'])
-  expect(await args({ own_servers: false })).toEqual(['--strict-mcp-config'])
-  expect((await start(settings('codex', { own_skills: false, own_servers: false }), 'default', 'default', 'cli', '')).args, 'no flag for it').toEqual([])
-})
-
 describe('a one-shot answer', () => {
   /** An agent that writes down how it was run and answers. */
   const echo = (name: string, more = '') => program(name, `const input = fs.readFileSync(0, 'utf8')\n${more}\nconsole.log(JSON.stringify({ args, input, cwd: process.cwd(), mine: process.env.MINE }))`)

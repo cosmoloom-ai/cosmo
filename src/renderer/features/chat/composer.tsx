@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RunInfo } from '../../../core/orchestrator'
-import { specOf } from '../../../core/providers/catalog'
+import { agentName } from '../../lib/agent_names'
 import { wordsOf } from '../../../core/session/composer_text'
 import type { ChatEntry } from '../../../core/session/types'
 import type { ChatState, SessionKey } from '../../../shared/session'
@@ -44,7 +44,7 @@ export function Composer({ session, run, chat, onSent, children }: ComposerProps
   const box = useRef<HTMLTextAreaElement>(null)
   const foot = useToastLift<HTMLDivElement>()
   const place = useRef<number | null>(null)
-  const name = specOf(run.agent).name
+  const name = agentName(run.agent)
   const working = run.state === 'working' || run.state === 'waiting' || run.state === 'waiting_on_agent'
   const text = editing?.text ?? draft.text
   /** The agent is in a turn that can be ended, and there is nothing to send: the button ends it. */

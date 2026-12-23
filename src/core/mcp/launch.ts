@@ -19,7 +19,7 @@ import { type AgentKey, agentKey, type McpServer, McpStore, vault } from './inde
  *
  * Saved values never appear on a command line or in a file. A command server with saved environment starts through `cosmo mcp run <id>`
  * (`bridge`), which reads them from the keychain. A URL server's saved headers travel in environment variables of the agent, which the
- * agent's configuration names. Copilot and Amp cannot name a variable there, so for them such a server is left out, with the reason.
+ * agent's configuration names; for an agent that cannot name a variable there, the bridge stands in for that server, too.
  *
  * Files written for a run are named `<run id>.mcp-<agent>.json`, so deleting a session's `<run id>.*` files takes them too.
  */
@@ -34,8 +34,16 @@ export interface Delivery {
   skipped: string[]
 }
 
-/** A server as the Agent Client Protocol has it. */
-export type AcpServer = { name: string; command: string; args: string[]; env: [] } | { type: 'http'; name: string; url: string; headers: [] }
+/** A program as the Agent Client Protocol has it. */
+export interface AcpProgram {
+  name: string
+  command: string
+  args: string[]
+  env: []
+}
+
+/** A server for the opening of a session. `program`: the same one for an agent that takes none by URL. */
+export type AcpServer = AcpProgram | { type: 'http'; name: string; url: string; headers: []; program: AcpProgram }
 
 export interface Launch {
   agent: AgentKind
@@ -64,7 +72,7 @@ interface HeaderVariable {
 }
 
 type Program = { program: string; args: string[] }
-type Remote = { url: string; headers: HeaderVariable[] }
+type Remote = { url: string; headers: HeaderVariable[]; bridge: Program }
 
 /** A server as it is handed to an agent. */
 type Reachable = { name: string } & (Program | Remote)
@@ -73,14 +81,13 @@ type Reachable = { name: string } & (Program | Remote)
 export async function forLaunch(launch: Launch): Promise<Delivery> {
   const key = agentKey(launch.agent)
   const delivery: Delivery = { args: [], env: [], files: [], servers: [], skipped: [] }
-  const recipient = launch.acp ? acp : key && RECIPIENTS[key]
+  const recipient = launch.acp ? acp : RECIPIENTS[key as AgentKey]
   if (!recipient) return delivery
-  // The user turns the listed servers on and off for the agents with a key; every other one over the ACP gets Cosmo's own alone.
   const listed = key ? McpStore.user().forLaunch(key, launch.root) : []
   const servers = await Promise.all(
     listed.map(async (server) => {
       try {
-        return await reachable(server, launch.cli, recipient.namesVariables)
+        return await reachable(server, launch, recipient.namesVariables)
       } catch (e) {
         delivery.skipped.push(`${AgentKind.label(launch.agent)}: ${server.name} is left out, as ${reason(e)}`)
         return null
@@ -110,20 +117,22 @@ function ownServer({ cli, root, runId, env, permission }: Launch): Reachable {
 }
 
 /** How the agent reaches `server`; throws the reason why it cannot. */
-async function reachable(server: McpServer, cli: string, namesVariables: boolean): Promise<Reachable> {
+async function reachable(server: McpServer, { cli, root }: Launch, namesVariables: boolean): Promise<Reachable> {
   const { name } = server
-  if (server.transport === 'command') {
-    const direct = server.env_keys.length === 0
-    return direct ? { name, program: server.command, args: server.args } : { name, program: cli, args: ['mcp', 'run', server.id] }
+  const bridge: Program = { program: cli, args: ['mcp', 'run', server.id] }
+  if (server.transport === 'command' && !server.env_keys.length) return { name, program: server.command, args: server.args }
+  if (server.transport === 'http' && !server.header_keys.length) return { name, url: server.url, headers: [], bridge }
+  if (server.transport === 'command' || !namesVariables) {
+    if (placeOf(root) !== null) throw new Error('its saved values are in the keychain of this computer, and the agent runs on another one')
+    return { name, ...bridge }
   }
-  if (!server.header_keys.length) return { name, url: server.url, headers: [] }
-  if (!namesVariables) throw new Error('its saved headers would have to be written into a file')
   const { headers } = await vault.get(server.id).catch((e: unknown) => {
     throw new Error(`the keychain cannot be read: ${reason(e)}`)
   })
   return {
     name,
     url: server.url,
+    bridge,
     headers: server.header_keys.map((header, i) => {
       const value = headers[header]
       if (value === undefined) throw new Error(`the value of ${header} is no longer in the keychain`)
@@ -256,7 +265,8 @@ const acp: Recipient = {
   namesVariables: false,
   deliver(servers, _, delivery) {
     // The protocol wants whole paths.
-    delivery.servers = servers.map((s) => ('url' in s ? { type: 'http', name: s.name, url: s.url, headers: [] } : { name: s.name, command: which(s.program) ?? s.program, args: s.args, env: [] }))
+    const program = (name: string, { program, args }: Program): AcpProgram => ({ name, command: which(program) ?? program, args, env: [] })
+    delivery.servers = servers.map((s) => ('url' in s ? { type: 'http', name: s.name, url: s.url, headers: [], program: program(s.name, s.bridge) } : program(s.name, s)))
   },
 }
 

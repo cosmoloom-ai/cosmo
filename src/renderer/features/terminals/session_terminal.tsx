@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react'
 import type { RunInfo } from '../../../core/orchestrator'
-import { specOf } from '../../../core/providers/catalog'
+import { agentName } from '../../lib/agent_names'
 import { sessionPane } from '../../../core/panes'
 import { canSwitchNow, type SessionKey } from '../../../shared/session'
 import { Button } from '../../kit/button'
@@ -37,7 +37,7 @@ function AgentScreen({ session: { root, id }, run, ...rest }: SessionTerminalPro
 /** Cosmo is connected to the agent directly: there is nothing to show here, but the conversation can go on in the agent's own terminal. */
 function NoTerminal({ session, run }: { session: SessionKey; run: RunInfo }) {
   const [busy, setBusy] = useState(false)
-  const { name } = specOf(run.agent)
+  const name = agentName(run.agent)
   const canSwitch = canSwitchNow(run)
   const goOn = async (): Promise<void> => {
     setBusy(true)

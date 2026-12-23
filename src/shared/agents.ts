@@ -59,8 +59,6 @@ export interface AgentInfo {
   efforts: Effort[]
   /** The modes its CLI has a flag for. In any other it follows its own settings. */
   permissions: Permission[]
-  /** Whether its sessions load what the user gave the agent itself; null where that cannot be left out. */
-  own: { skills: boolean | null; servers: boolean | null }
   /** What a session starts with when nothing is chosen. */
   defaults: Omit<AgentChoice, 'agent'>
   /** Its CLI is being asked for its models. */
@@ -74,6 +72,25 @@ export interface AgentList {
   default_agent: AgentKind
   /** A session that stops on a usage limit goes on with the next account. */
   auto_switch: boolean
+}
+
+/** An agent of the protocol's registry, to add with one press. */
+export interface AgentOffer {
+  id: string
+  name: string
+  about: string
+  version: string
+  licence: string
+  homepage: string
+  /** What Cosmo would start, or the server it would download from; null: nothing for this computer that can be checked. */
+  start: string | null
+  download: boolean
+  /** The program that it needs and that is not here (`npx`, `uvx`). */
+  missing: string | null
+  /** It is being fetched. */
+  adding: boolean
+  /** It is on the list, in this version. */
+  added: { agent: AgentKind; version: string } | null
 }
 
 export type AuthAction = 'login' | 'device_login' | 'logout'
@@ -97,6 +114,8 @@ export interface AgentPage {
   /** Cosmo can be connected to it directly; `in_terminal`: the user wants it in its terminal all the same. */
   connects: boolean
   in_terminal: boolean
+  /** The user added it, and can take it off the list. */
+  added: boolean
   /** Several accounts can be used side by side. */
   many_accounts: boolean
   /** The folder of its usual login, as the user would write it; empty when it keeps none of its own. */
@@ -126,8 +145,6 @@ export interface AgentPatch {
   env?: string
   port?: number | null
   in_terminal?: boolean
-  own_skills?: boolean
-  own_servers?: boolean
   defaults?: Partial<Omit<AgentChoice, 'agent'>>
 }
 

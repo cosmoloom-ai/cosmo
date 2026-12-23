@@ -1,7 +1,7 @@
 import { type ProviderSettings, secrets } from '../config'
 import { cosmoCli } from '../doctor'
 import { which } from '../process'
-import { specOf } from './catalog'
+import { specOf } from './specs'
 import type { Env } from './types'
 
 /** The executable to start: the configured command, or an installed alias of the agent when its usual command is not there. */

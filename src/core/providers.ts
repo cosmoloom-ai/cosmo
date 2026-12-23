@@ -1,29 +1,30 @@
-import { AGENTS, availableHere, specOf } from './providers/catalog'
+import { availableHere, takesModel } from './providers/catalog'
+import { agentKinds, isAgent, isGone, specOf } from './providers/specs'
 import { configEnv, launch, launchWith } from './providers/launch'
 import { opencodeV2 } from './providers/opencode'
 import type { AgentKind as Kind, AgentSpec as Spec } from './providers/types'
-import { oneOf } from './util/fields'
 
 export { AuthMode, Effort, Permission } from './providers/choices'
+export * as agentOffers from './providers/agent_offers'
 export { resolveCommand } from './providers/command'
 export { answersHeadless, complete } from './providers/complete'
 export * as detect from './providers/detect'
 export type { Launch } from './providers/launch'
 export * as models from './providers/models'
 export { opencodeMajor } from './providers/opencode'
+export * as ownAgents from './providers/own_agents'
 export type { Connection, Env, Level, PermissionFlags, PromptMode, Protocol, TrustPreset } from './providers/types'
 
 /**
- * The coding agents Cosmo can run, all described by one table (`providers/catalog.ts`). Each runs its own interactive UI in a real
- * terminal, started with its plain command and only the flags the user picked. Some also have a headless mode, which Cosmo uses for
- * one-shot jobs; with an API key those can ask the vendor's HTTP API directly.
+ * The coding agents Cosmo can run: those of one table (`providers/catalog.ts`), and those the user adds (`providers/own_agents.ts`).
+ * One of the table can run its own interactive UI in a real terminal, started with its plain command and only the flags the user picked.
+ * Some also have a headless mode, which Cosmo uses for one-shot jobs; with an API key those can ask the vendor's HTTP API directly.
+ * One the user adds speaks the Agent Client Protocol, and is always connected.
  */
 export type AgentKind = Kind
 
 /** One agent of the catalogue. */
 export type AgentSpec = Spec
-
-const ALL: readonly AgentKind[] = [...AGENTS.keys()]
 
 export const AgentKind = {
   CLAUDE_CODE: 'claude_code',
@@ -32,11 +33,15 @@ export const AgentKind = {
   OLLAMA: 'ollama',
 
   /** Every agent, in the order pickers show them. */
-  all: (): readonly AgentKind[] => ALL,
+  all: agentKinds,
   default: (): AgentKind => 'claude_code',
-  fromId: (id: string): AgentKind | null => ALL.find((kind) => kind === id) ?? null,
+  fromId: (id: string): AgentKind | null => agentKinds().find((kind) => kind === id) ?? null,
   /** A saved id; one from a newer Cosmo must not make the whole file unreadable. */
-  from: (raw: unknown): AgentKind => oneOf(raw, ALL, 'claude_code'),
+  from: (raw: unknown): AgentKind => (isAgent(raw) ? raw : 'claude_code'),
+
+  /** Whether a saved id names an agent, also one that was taken off the list. */
+  isAgent,
+  isGone,
 
   spec: specOf,
   id: (kind: AgentKind): string => kind,
@@ -62,5 +67,6 @@ export const AgentSpec = {
     return install?.startsWith('npm ') ? install : null
   },
 
-  availableHere
+  availableHere,
+  takesModel
 }

@@ -20,7 +20,7 @@ export function McpPage({ root, onOpen, onAdd }: { root: string | null; onOpen: 
   return (
     <>
       <SettingGroup><SwitchSetting name="mcp.cosmo_server" hint={t('mcp.cosmo_server_hint')} on={app.cosmo_mcp_server} onChange={(on) => setApp({ cosmo_mcp_server: on })} /></SettingGroup>
-      <SettingGroup title={t('mcp.yours')} hint={t('mcp.yours_hint', { agents: list.agents.map(({ name }) => name).join(', ') })} action={<Button small icon="plus" onClick={onAdd}>{t('mcp.add_server')}…</Button>}>
+      <SettingGroup title={t('mcp.yours')} hint={t('mcp.yours_hint')} action={<Button small icon="plus" onClick={onAdd}>{t('mcp.add_server')}…</Button>}>
         {list.servers.map((server) => <Setting key={server.id} lead={<Icon name={server.http ? 'globe' : 'square-terminal'} />} label={server.title} hint={<Cut>{server.line}</Cut>} onOpen={() => onOpen(server.id)}><Where server={server} agents={list.agents} /></Setting>)}
         {list.servers.length === 0 && <Setting label={<span className="dim">{t('mcp.none')}</span>} />}
       </SettingGroup>
