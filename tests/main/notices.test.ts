@@ -1,5 +1,5 @@
+import { folder } from '../core/util/sandbox'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { InboxItem } from '../../src/core/inbox'
@@ -14,7 +14,7 @@ const ROOT = '/w/shop'
 
 /** The app around the notices, as a test needs it. */
 function setup() {
-  const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-notices-')), 'notifications.json')
+  const file = path.join(folder(), 'notifications.json')
   const state = {
     prefs: structuredClone({ notify: true, sound: true, notices: DEFAULT_PREFS.notices }), runs: new Map<string, RunInfo>(), items: [] as InboxItem[], muted: '', front: true, screen: null as string | null,
     system: [] as { notice: Notice; gone: boolean }[], missions: new Map<string, MissionView>()

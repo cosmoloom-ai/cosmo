@@ -72,11 +72,13 @@ describe('finding text in a terminal', () => {
   })
   it('lets the window draw while it reads a hundred thousand lines', async () => {
     const terminal = await showing(Array.from({ length: 100_000 }, (_, i) => `line ${i}`).join('\n'))
+    // Its own time on the processor: by the clock it would also wait for whatever else this computer does.
+    const spent = (): number => { const { user, system } = process.threadCpuUsage(); return (user + system) / 1000 }
     let longest = 0
-    let last = performance.now()
+    let last = spent()
     const timer = setInterval(() => {
-      longest = Math.max(longest, performance.now() - last)
-      last = performance.now()
+      longest = Math.max(longest, spent() - last)
+      last = spent()
     })
     const { matches, calls } = await find(terminal, 'line 9999')
     clearInterval(timer)

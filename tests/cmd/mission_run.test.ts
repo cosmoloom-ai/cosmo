@@ -122,6 +122,8 @@ describe('cosmo mission run', { timeout: 20_000 }, () => {
     agent('claude', `${HANDS.replace('const told', `fs.appendFileSync(${JSON.stringify(path.join(root, '../pids'))}, process.pid + '\\n')\nif (!args.some((arg) => arg.includes('.prompt.md'))) process.exit()\nconst told`)}`)
     const id = await make()
     const child = spawn(installed(), ['mission', 'run', id, '--yes', '--trust'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] })
+    // Its agents go with it, so it is asked to end, also when this test goes wrong before that.
+    onTestFinished(() => void child.kill('SIGTERM'))
     let err = ''
     child.stderr.on('data', (chunk: Buffer) => (err += chunk.toString()))
     const ended = new Promise<number | null>((done) => child.on('exit', done))
