@@ -16,7 +16,7 @@
 .words { flex: 1; overflow-wrap: anywhere }
 .hint { margin-top: 1px; font-size: var(--small); line-height: 18px; color: var(--fg3) }
 .control { flex: 0 1 auto; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; max-width: 100% }
-.below { flex: 1 0 100%; padding-bottom: 4px }
+.below { padding-bottom: 4px }
 .open { width: 100%; border-radius: 12px }
 .open:hover { background: var(--hover) }
 /* The label opens, the switch turns. */

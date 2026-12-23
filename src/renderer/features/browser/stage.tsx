@@ -2,6 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { type BrowserKey, type BrowserState, type Fit, fit } from '../../../shared/browser'
 import type { ScreenKey } from '../../../shared/screens'
 import { Button } from '../../kit/button'
+import { restOf } from '../../kit/mark'
 import { Empty } from '../../kit/text'
 import { useCommand } from '../../lib/commands'
 import { t } from '../../lib/i18n'
@@ -39,7 +40,7 @@ export function Stage({ at, state, children }: { at: BrowserKey; state: BrowserS
     let takes = false
 
     const place = async (next: number | 'all'): Promise<void> => {
-      const { x, y, width, height } = element.getBoundingClientRect()
+      const { x, y, width, height } = restOf(element)
       const rect = { x: Math.round(x), y: Math.round(y), width: Math.round(width), height: Math.round(height) }
       const says = JSON.stringify([rect, next])
       if (told === says || rect.width < 1 || rect.height < 1) return
@@ -59,7 +60,7 @@ export function Stage({ at, state, children }: { at: BrowserKey; state: BrowserS
     }
     settle.current = async () => {
       const mine = ++turn
-      const next = coverOf(element.getBoundingClientRect())
+      const next = coverOf(restOf(element))
       // The picture is there before the page goes, so nothing flickers.
       if (next !== 0 && (cut === 0 || (next === 'all' && cut !== 'all'))) await drawStill()
       if (closed || mine !== turn) return

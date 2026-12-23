@@ -148,6 +148,9 @@ it('makes room for what lies over it, leaves the app its shortcuts, and stays as
   // Another task and back: the same page, not loaded again.
   await view.evaluate('window.kept = 7')
   const at = await view.evaluate<number>('scrollY')
+  // The bar of the search above it has gone.
+  await page.waitForTimeout(400)
+  const place = await view.place()
   await start(t, 'Another one', 'Say hello', 'worktree')
   await goTo(t, 'Another one')
   await expect.poll(async () => (await view.place()).visible).toBe(false)
@@ -155,6 +158,9 @@ it('makes room for what lies over it, leaves the app its shortcuts, and stays as
   await goTo(t, 'Cart page')
   await expect.poll(async () => (await view.place()).visible).toBe(true)
   expect(await view.evaluate('[window.kept, window.loads, scrollY]')).toEqual([7, 1, at])
+  // The task slides in; what lies over the window is where the task comes to rest.
+  await page.waitForTimeout(400)
+  expect(await view.place()).toEqual(place)
   expect(t.errors).toEqual([])
 }, 60_000)
 

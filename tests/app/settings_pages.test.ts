@@ -282,3 +282,31 @@ it('tells one tip on the start page, and never again', async () => {
   await expect.poll(() => file(t, 'config/app.json').tips_seen).toEqual(['palette', 'jump', 'cli', 'history'])
   expect(t.errors).toEqual([])
 })
+
+it('gives what stands under a setting the whole line', async () => {
+  await using t = await launch({ trusted: true, projects: { shop: { 'src/cart.ts': 'export const total = 0\n' } } })
+  const { page } = t
+  await page.getByTestId('new-task').waitFor()
+  await page.keyboard.press(`${MOD}+Comma`)
+  const pages = page.getByRole('dialog', { name: 'Settings' }).getByRole('navigation').getByRole('button')
+  await pages.first().waitFor()
+  let seen = 0
+  for (let i = 0; i < await pages.count(); i++) {
+    await pages.nth(i).click()
+    await page.waitForTimeout(250)
+    const lines = await page.locator('[data-setting] > [data-fold]').evaluateAll((folds) => folds.map((fold) => {
+      const { paddingLeft, paddingRight } = getComputedStyle(fold.parentElement!)
+      return { of: (fold.parentElement as HTMLElement).dataset.setting, missing: Math.round(fold.parentElement!.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight) - (fold as HTMLElement).offsetWidth) }
+    }))
+    seen += lines.length
+    expect(lines.filter(({ missing }) => missing !== 0)).toEqual([])
+  }
+  expect(seen).toBeGreaterThan(3)
+  // The themes stand side by side.
+  await page.getByTestId('settings-appearance').click()
+  const themes = page.getByRole('radiogroup', { name: 'Dark theme' }).getByRole('radio')
+  await themes.first().waitFor()
+  await t.shot('settings-themes')
+  expect(new Set(await themes.evaluateAll((all) => all.map((one) => Math.round(one.getBoundingClientRect().top)))).size).toBeLessThan(3)
+  expect(t.errors).toEqual([])
+})

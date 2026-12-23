@@ -11,6 +11,7 @@ import { WorkList } from '../features/work/work_list'
 import { Switcher } from '../features/workspaces/switcher'
 import { IconButton } from '../kit/button'
 import { Icon, type IconName } from '../kit/icon'
+import { useMarked } from '../kit/mark'
 import { Grip } from '../kit/split'
 import { Kbd } from '../kit/text'
 import { runCommand, useKeys } from '../lib/commands'
@@ -44,12 +45,15 @@ export function Sidebar({ workspace }: { workspace: WorkspaceInfo }) {
 }
 
 function Content({ workspace }: { workspace: WorkspaceInfo }) {
-  const { place } = usePage()
+  const page = usePage()
+  const { place } = page
+  const shown = page.place === 'task' ? page.run : page.place === 'mission' ? page.id : page.place
+  const marked = useMarked<HTMLElement>(`${workspace.root} ${shown}`, () => document.querySelector<HTMLElement>(`.${styles.sheet}`))
   const newKeys = useKeys('task.new')
   const pet = usePrefs((prefs) => prefs.pet)
   const status = usePrefs((prefs) => prefs.status_bar)
   return (
-    <aside>
+    <aside ref={marked}>
       <div className={styles.sideTop}>
         <IconButton icon="search" tip={withKeys(t('palette.title'), useKeys('app.palette'))} onClick={() => runCommand('app.palette')} />
         <IconButton icon="panel-left" tip={t('sidebar.hide')} onClick={() => setPrefs({ sidebar: { hidden: true } })} />

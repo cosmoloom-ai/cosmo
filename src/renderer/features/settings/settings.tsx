@@ -5,6 +5,7 @@ import { IconButton } from '../../kit/button'
 import { Dialog } from '../../kit/dialog'
 import { Field } from '../../kit/field'
 import { Icon } from '../../kit/icon'
+import { useMarked } from '../../kit/mark'
 import { Cut } from '../../kit/text'
 import { t } from '../../lib/i18n'
 import { useWorkspace, useWorkspaceName } from '../workspaces/workspaces'
@@ -78,13 +79,14 @@ export default function Settings({ section, row, onClose }: OverlayProps<'settin
     back.current()
   }
   useReveal(box, place)
+  const list = useMarked<HTMLElement>(place.section, () => box.current!.querySelector('main'))
 
   const { View } = SECTIONS.find(({ id }) => id === place.section)!
   return (
     // Escape comes here when what had the keyboard is gone (a row that was removed).
     <Dialog keep name={t('place.settings')} className={styles.dialog} onClose={() => (back.current ?? onClose)()}>
       <div ref={box} className={styles.frame} style={{ '--w': `${width}px`, '--h': `${height}px` } as React.CSSProperties} onKeyDown={byEscape}>
-        <nav className={styles.nav} aria-label={t('place.settings')} onKeyDown={byKey}>
+        <nav ref={list} className={styles.nav} aria-label={t('place.settings')} onKeyDown={byKey}>
           <Field autoFocus icon="search" data-testid="settings-search" aria-label={t('settings.search')} placeholder={t('settings.search')} value={query} onChange={search} onEnter={() => pick(picked)} onEscape={query ? () => search('') : undefined} />
           <div className={styles.list}>
             {query.trim()

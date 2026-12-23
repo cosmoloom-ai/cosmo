@@ -1,4 +1,5 @@
 import { type RefObject, useLayoutEffect, useRef } from 'react'
+import { restOf } from './mark'
 
 /** What stands at the foot of the window now. */
 const feet = new Set<HTMLElement>()
@@ -8,7 +9,7 @@ function lift(): void {
   const { style } = document.documentElement
   const near = [...feet].filter((foot) => !over || over.contains(foot))
   if (!near.length) return void style.removeProperty('--toast-lift')
-  const top = Math.min(...near.map((foot) => foot.getBoundingClientRect().top))
+  const top = Math.min(...near.map((foot) => restOf(foot).top))
   style.setProperty('--toast-lift', `${window.innerHeight - top - 8}px`)
 }
 

@@ -18,6 +18,7 @@ it('goes with a task into a window of its own and comes back, without loading ag
   })()])
   const inPage = pageView(t, 'page')
   // The window is narrow: there the browser takes the place of the talk, and comes when it is asked for.
+  await window.getByTestId('browser-stage').or(window.getByRole('button', { name: 'Browser', exact: true })).first().waitFor()
   if (!(await window.getByTestId('browser-stage').isVisible().catch(() => false))) await window.getByRole('button', { name: 'Browser', exact: true }).click()
   await expect.poll(async () => (await inPage.place().catch(() => null))?.visible, { timeout: 5000 }).toBe(true)
   await expect.poll(async () => {
@@ -61,6 +62,7 @@ it('shows the browser of one folder in one window at a time', async () => {
   await expect.poll(async () => (await inMain.place()).visible).toBe(true)
   const [window] = await Promise.all([app.waitForEvent('window'), page.evaluate(([root, run]) => globalThis.window.cosmo.call('popOuts.open', [root, { place: 'task', run }]), [path.join(t.home, 'shop'), id] as const)])
   const inPage = pageView(t, 'page')
+  await window.getByTestId('browser-stage').or(window.getByRole('button', { name: 'Browser', exact: true })).first().waitFor()
   if (!(await window.getByTestId('browser-stage').isVisible().catch(() => false))) await window.getByRole('button', { name: 'Browser', exact: true }).click()
   await window.getByText('This page is on screen in another window').waitFor()
   await window.waitForTimeout(400)

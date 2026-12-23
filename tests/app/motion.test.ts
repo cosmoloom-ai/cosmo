@@ -162,7 +162,7 @@ const choose = ({ page }: TestApp, name: string) => page.evaluate(async (name) =
   const on = main.querySelector<HTMLElement>(':scope > header [role=radio][aria-checked=true]')!
   const moving = document.getAnimations().map(({ effect }) => effect as KeyframeEffect)
   return {
-    name: on.firstChild!.textContent, mark: moving.some(({ target, pseudoElement }) => target === on && pseudoElement === '::before'), way: Number(main.style.getPropertyValue('--way')),
+    name: on.firstChild!.textContent, mark: moving.some(({ target, pseudoElement }) => target === on && pseudoElement === '::before'), way: Number(main.style.getPropertyValue('--from-x')),
     // Who goes through the tabs by keyboard stays on them, except where the page has a search of its own.
     keeps: main.contains(document.activeElement)
   }
@@ -186,6 +186,37 @@ it('the tabs of a page slide to the one chosen, and what it shows comes from the
   expect(t.errors).toEqual([])
 }, 60_000)
 
+/** Chooses a page in a list at the left, and says what moves with the next picture: the mark of the list, and from where the page comes. */
+const turnTo = ({ page }: TestApp, id: string) => page.evaluate(async (id) => {
+  const item = document.querySelector<HTMLElement>(`[data-testid=${id}]`)!
+  item.click()
+  await new Promise(requestAnimationFrame)
+  const shown = (item.closest('dialog') ?? document).querySelector('main')!
+  return {
+    mark: document.getAnimations().some(({ effect }) => (effect as KeyframeEffect).target === item && (effect as KeyframeEffect).pseudoElement === '::before'),
+    way: Number(shown.style.getPropertyValue('--from-y'))
+  }
+}, id)
+
+it('the lists of pages slide to the one chosen, and it comes from there', async () => {
+  await using t = await start()
+  const { page } = t
+  const lists = { place: ['home', 'plan', 'code', 'git', 'terminals'], settings: ['general', 'appearance', 'agents', 'terminal', 'about'] }
+  for (const [list, names] of Object.entries(lists)) {
+    if (list === 'settings') await page.keyboard.press(`${MOD}+Comma`)
+    await page.getByTestId(`${list}-${names[0]}`).click()
+    await page.waitForTimeout(400)
+    for (const name of names.slice(1)) expect(await turnTo(t, `${list}-${name}`), `${list}: ${name}`).toEqual({ mark: true, way: 1 })
+    for (const name of names.slice(0, -1).toReversed()) {
+      await page.waitForTimeout(350)
+      expect(await turnTo(t, `${list}-${name}`), `${list}: back to ${name}`).toEqual({ mark: true, way: -1 })
+    }
+    // What opens in the page after that comes from nowhere.
+    await soon(() => page.evaluate(() => [...document.querySelectorAll('main')].map((main) => main.style.cssText + String(main.hasAttribute('data-new'))).join())).toMatch(/^false(,false)?$/)
+  }
+  expect(t.errors).toEqual([])
+}, 60_000)
+
 it('nothing moves once the user has turned animations off, from the moment they do', async () => {
   await using t = await start()
   const { page } = t
@@ -202,6 +233,8 @@ it('nothing moves once the user has turned animations off, from the moment they 
   await show(t, 'klinik', { place: 'plan', view: 'tasks' })
   expect(await choose(t, 'Diagrams')).toMatchObject({ name: 'Diagrams', mark: false })
   expect(await choose(t, 'Tasks')).toMatchObject({ name: 'Tasks', mark: false })
+  expect(await turnTo(t, 'place-git')).toMatchObject({ mark: false })
+  await show(t, 'klinik', { place: 'plan', view: 'tasks' })
   const card = page.locator('[data-task]').first()
   await card.click({ button: 'right' })
   await page.getByRole('menu').waitFor()

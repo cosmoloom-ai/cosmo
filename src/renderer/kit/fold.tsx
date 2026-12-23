@@ -26,6 +26,6 @@ export function Fold({ open, className, children }: { open: boolean; className?:
     way.current = current.animate([start, open ? { height: `${full}px`, opacity: 1, overflow: 'clip' } : shut], { ...GLIDE, fill: open ? 'none' : 'forwards' })
     if (!open) way.current.onfinish = () => setDrawn(false)
   }, [open])
-  // The outer box is the one that grows: it has no padding of its own to stay behind.
-  return drawn && <div ref={box} style={{ display: 'flow-root' }} inert={!open}><Held open={open}>{className ? <div className={className}>{children}</div> : children}</Held></div>
+  // The outer box is the one that grows: it has no padding of its own to stay behind. It takes a line of its own, whatever it lies in.
+  return drawn && <div ref={box} data-fold style={{ display: 'flow-root', flex: 'none', width: '100%' }} inert={!open}><Held open={open}>{className ? <div className={className}>{children}</div> : children}</Held></div>
 }
