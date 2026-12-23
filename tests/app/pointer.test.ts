@@ -31,7 +31,9 @@ const wrong = (page: Page): Promise<string[]> => page.evaluate(() => {
   const over = (node: Element): number => Number(node.closest('dialog:modal, :popover-open') !== null)
   const strips = [...document.querySelectorAll('*')].toSorted((a, b) => over(a) - over(b)).flatMap((node) => {
     const mode = getComputedStyle(node).getPropertyValue('-webkit-app-region')
-    return mode === 'none' ? [] : [{ mode, box: node.getBoundingClientRect() }]
+    // A backdrop lies under what it belongs to, over the whole window.
+    const behind = over(node) && node.matches(':modal, :popover-open') ? getComputedStyle(node, '::backdrop').getPropertyValue('-webkit-app-region') : 'none'
+    return [...(behind === 'none' ? [] : [{ mode: behind, box: new DOMRect(0, 0, innerWidth, innerHeight) }]), ...(mode === 'none' ? [] : [{ mode, box: node.getBoundingClientRect() }])]
   })
   const movesWindow = (x: number, y: number): boolean => strips.findLast(({ box }) => x >= box.left && x < box.right && y >= box.top && y < box.bottom)?.mode === 'drag'
   const isUnderStrip = (node: Element): boolean => {

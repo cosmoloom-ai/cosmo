@@ -43,7 +43,7 @@ What must not go wrong again is in `docs/lessons.md`; its sections K, L and S ar
   * Closing is `useLeave()` on the element's `ref`, or `<Leaving>` for one that is drawn only sometimes (a hook cannot be called there). The element is gone at once, so no key, click or test waits; what the user still sees is its look, playing the opening backwards. Dialogs, menus, messages and hover labels do it by themselves.
   * What unfolds under a line is a `<Fold open>`; `<details>` does it by itself. A list whose rows change place uses `useGlide` (`kit/glide.ts`), a `VirtualList` with rows that fold has `folds`.
   * A movement says something (this is new, this moved, this waits for you) and comes to an end; only work that goes on may move without end, with `[data-motion='on']` in its rule.
-* The head of a page moves the window: the system keeps the clicks there. A button in it is `no-drag`, and dialogs and popovers are as a whole (`base.css`).
+* The head of a page moves the window: the system keeps the clicks there. A button in it is `no-drag`, and dialogs and popovers are as a whole, but never their `::backdrop`: it covers the window, and nothing would move it any more (`base.css`). Styles do not tell what the system makes of them: `tests/app/drag.test.ts` asks Electron for the region it uses.
 * Links and files are opened by the main process (`api.app.openLink`), which decides what may be opened. Never `innerHTML`; text from agents, repositories and the web is data.
 
 ## Commands and keys

@@ -54,9 +54,10 @@ it('starts a task in a worktree of its own, with what was written and chosen', a
 
   await window.getByTestId('launch-base').click()
   await expect.poll(() => page.evaluate(() => document.activeElement?.getAttribute('aria-label'))).toBe('Branches and commits')
-  await page.keyboard.type('rel')
   await page.getByRole('option', { name: /release/ }).waitFor()
   await t.shot('launcher-branch')
+  // At once, before the list follows: nothing of the old one is taken.
+  await page.keyboard.type('rel')
   await page.keyboard.press('Enter')
   await window.getByText('from release').waitFor()
   await page.keyboard.press(`${MOD}+Enter`)

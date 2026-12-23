@@ -80,6 +80,8 @@ code, pre, kbd, .mono { font-family: var(--mono); font-size: inherit; margin: 0;
 img, svg { display: block; flex: none }
 /* What lies over the page takes its clicks also where the head under it moves the window: the system would keep them. */
 dialog, [popover] { -webkit-app-region: no-drag }
+/* Each of them has a backdrop over the whole window, seen or not, that would inherit it: then nothing moved the window any more. */
+::backdrop { app-region: initial }
 ::placeholder { color: var(--fg3); opacity: 1 }
 ::selection { background: color-mix(in srgb, var(--accent) 28%, transparent) }
 

@@ -166,6 +166,13 @@ it('offers commands and files, takes a model of the user, marks a picture, and f
   await page.getByRole('listbox', { name: 'Files' }).getByRole('option', { name: /cart\.ts/ }).click()
   expect(await box.inputValue()).toMatch(/^Look at @src\/cart\.ts/)
   await box.fill('')
+  // Taken at once, before the list follows: nothing of the old one.
+  await page.keyboard.type('Look at @')
+  await page.getByRole('listbox', { name: 'Files' }).waitFor()
+  await page.keyboard.type('cart')
+  await page.keyboard.press('Enter')
+  await expect.poll(() => box.inputValue()).toMatch(/^Look at @src\/cart\.ts/)
+  await box.fill('')
   await page.keyboard.type('Ask @nobodyhere')
   await page.getByText('No matching files or folders').waitFor()
   // It takes no key but Escape: Enter sends.

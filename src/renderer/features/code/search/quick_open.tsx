@@ -81,11 +81,19 @@ function Open({ root, onClose }: { root: string; onClose: () => void }) {
     event.preventDefault()
     step(event.key === 'ArrowDown' ? 1 : -1)
   }
+  /** Enter was pressed before the list for what is written came: the first of that one opens then, and nothing of the old list. */
+  const [waiting, setWaiting] = useState<{ metaKey: boolean; ctrlKey: boolean } | null>(null)
+  useEffect(() => {
+    if (!waiting || !found) return
+    setWaiting(null)
+    open(rows[at], waiting)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, found])
   const height = rows.reduce((sum, row) => sum + ('title' in row ? TITLE : ROW), 0)
   return (
     <Dialog name={t('code.open_file')} width={620} top={110} onClose={onClose}>
       <div className={styles.field}>
-        <Field autoFocus bare icon="search" value={query} onChange={(text) => { setQuery(text); setPicked(0) }} onKeyDown={byKey} onEnter={(event) => open(rows[at], event)} placeholder={t('quick_open.placeholder')} aria-label={t('quick_open.placeholder')} data-testid="quick-open" />
+        <Field autoFocus bare icon="search" value={query} onChange={(text) => { setQuery(text); setPicked(0); setWaiting(null) }} onKeyDown={byKey} onEnter={({ metaKey, ctrlKey }) => (found || here ? open(rows[at], { metaKey, ctrlKey }) : setWaiting({ metaKey, ctrlKey }))} placeholder={t('quick_open.placeholder')} aria-label={t('quick_open.placeholder')} data-testid="quick-open" />
       </div>
       {here ? <Muted className={styles.none}>{active ? t('quick_open.go_to_line', { n: here[0], file: nameOf(active) }) : t('quick_open.no_file')}</Muted>
         : rows.length > 0 ? (

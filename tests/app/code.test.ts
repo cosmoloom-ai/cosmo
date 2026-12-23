@@ -189,9 +189,11 @@ it('opens files by name and finds and replaces text in all of them (E8)', async 
   await page.keyboard.press('Enter')
   await tab(t, 'pay.ts').waitFor()
   await page.keyboard.press(`${MOD}+p`)
+  await soon(() => page.getByTestId('quick-open-row').count()).toBeGreaterThan(8)
+  // At once, before the list follows: nothing of the old one opens.
   await page.keyboard.type('cart.ts:16')
-  await soon(() => page.getByTestId('quick-open-row').first().innerText()).toContain('cart.ts')
   await page.keyboard.press('Enter')
+  await tab(t, 'cart.ts').waitFor()
   await soon(() => page.getByTestId('cursor').innerText()).toBe('Ln 16, Col 1')
 
   await page.keyboard.press(`${MOD}+Shift+f`)

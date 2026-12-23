@@ -85,14 +85,16 @@ export function StartsFrom({ side = 'top', ...starts }: StartsProps & { side?: '
 function Starts({ root, branch, value, onChange }: StartsProps) {
   const [query, setQuery] = useState('')
   const [at, setAt] = useState(0)
-  const [found, setFound] = useState<RefChoice[]>([])
+  const [{ list: found, of }, setFound] = useState<{ list: RefChoice[]; of: string | null }>({ list: [], of: null })
+  /** Enter was pressed before the answer to what is written came: its first is taken then, and nothing of the old list. */
+  const [isWaiting, setIsWaiting] = useState(false)
   const close = useCloseMenu()
   const wanted = useDeferredValue(query.trim())
   useEffect(() => {
     let current = true
     void api.worktrees.starts(root, wanted).then((list) => {
       if (!current) return
-      setFound(list)
+      setFound({ list, of: wanted })
       setAt(0)
     }, () => {})
     return () => {
@@ -104,10 +106,17 @@ function Starts({ root, branch, value, onChange }: StartsProps) {
     onChange(one.name === branch ? null : one.name)
     close()
   }
+  const isAnswered = of === query.trim()
+  useEffect(() => {
+    if (!isWaiting || !isAnswered) return
+    setIsWaiting(false)
+    take(found[0])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isWaiting, isAnswered])
   return (
     <>
       <Field
-        bare icon="search" className={styles.search} aria-label={t('launch.find_branch')} placeholder={t('wt.from_search')} value={query} onChange={setQuery} onEnter={() => take(found[at])} aria-controls="starts" aria-activedescendant={found[at] && `start-${at}`}
+        bare icon="search" className={styles.search} aria-label={t('launch.find_branch')} placeholder={t('wt.from_search')} value={query} onChange={(next) => { setQuery(next); setIsWaiting(false) }} onEnter={() => (isAnswered ? take(found[at]) : setIsWaiting(true))} aria-controls="starts" aria-activedescendant={found[at] && `start-${at}`}
         onKeyDown={(event) => {
           const by = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
           if (!by || found.length === 0) return

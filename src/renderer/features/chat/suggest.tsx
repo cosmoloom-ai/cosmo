@@ -17,6 +17,8 @@ interface Suggestion {
 
 const SLASH_ROWS = 40
 
+const NOTHING = { list: null, of: null }
+
 /** What fits the `/` or `@` word at the cursor: a list over the message box, which the arrows walk and Enter or Tab takes. */
 export function useSuggestions(session: Recipient, text: string, cursor: number, write: (text: string, cursor: number) => void): { list: ReactNode; onKey: (event: KeyboardEvent) => boolean } {
   // A command is the first word; `$` calls Codex's skills.
@@ -25,18 +27,20 @@ export function useSuggestions(session: Recipient, text: string, cursor: number,
   const token: Token | null = slash?.start === 0 ? slash : mention
   const id = token && `${slash ? '/' : '@'}${token.start}`
   const query = useDeferredValue(token?.query ?? null)
-  const [found, setFound] = useState<readonly Suggestion[] | null>(null)
+  const [{ list: found, of }, setFound] = useState<{ list: readonly Suggestion[] | null; of: string | null }>(NOTHING)
+  /** The word for which one was taken before its list came: the first of that one is meant, and nothing of the old list. */
+  const [waitsFor, setWaitsFor] = useState<string | null>(null)
   const [at, setAt] = useState(0)
   const [closed, setClosed] = useState<string | null>(null)
   const commands = useRef<{ of: string; items: Promise<SlashItem[]> } | null>(null)
   const isSlash = Boolean(slash && token)
 
   useEffect(() => {
-    if (query === null) return setFound(null)
+    if (query === null) return setFound(NOTHING)
     let current = true
     const show = (list: Suggestion[]): void => {
       if (!current) return
-      setFound(list)
+      setFound({ list, of: query })
       setAt(0)
     }
     if (isSlash) {
@@ -62,12 +66,20 @@ export function useSuggestions(session: Recipient, text: string, cursor: number,
   /** An `@` that finds nothing says so, instead of a list that is just not there; the keys stay with the text. */
   const isNone = token !== null && !isSlash && token.query !== '' && found?.length === 0 && closed !== id
   const take = (item: Suggestion): void => write(...replaceToken(text, token!, cursor, item.insert))
+  const word = token?.query ?? null
+  useEffect(() => {
+    if (waitsFor === null) return
+    if (waitsFor === word && of !== word) return
+    setWaitsFor(null)
+    if (waitsFor === word && isOpen) take(found[0]!)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waitsFor, word, of])
   const onKey = (event: KeyboardEvent): boolean => {
     if (event.nativeEvent.isComposing || !(isOpen || (isNone && event.key === 'Escape'))) return false
     const list = found!
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
     if (step) setAt((at + step + list.length) % list.length)
-    else if ((event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey) || event.key === 'Tab') take(list[at]!)
+    else if ((event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey) || event.key === 'Tab') of === word ? take(list[at]!) : setWaitsFor(word)
     else if (event.key === 'Escape') setClosed(id)
     else return false
     event.preventDefault()

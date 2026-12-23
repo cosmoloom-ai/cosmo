@@ -1,4 +1,6 @@
 .app { display: flex; height: 100%; background: var(--backdrop) }
+/* The window can be taken at its very edge too, above the sheet. */
+.app::before { content: ''; position: fixed; inset: 0 0 auto; height: 8px; -webkit-app-region: drag }
 :global([data-blur]) .app { background: color-mix(in srgb, var(--backdrop) var(--blur-tint), transparent) }
 
 .side { flex: none; width: var(--side-width); overflow: hidden; transition: width var(--slow) var(--ease), opacity var(--slow) var(--ease) }
