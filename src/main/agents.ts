@@ -137,8 +137,12 @@ export class Agents extends Emitter<{ change: void }> {
     }
   }
 
-  /** Something changed what the agent offers: it is asked however fresh its last answer is. */
-  private askAgain(kind: AgentKind): Promise<void> {
+  /**
+   * Something changed what the agent offers: it is asked however fresh its last answer is. A question that is under way was asked
+   * before the change, for example with another login, so its answer does not count.
+   */
+  private async askAgain(kind: AgentKind): Promise<void> {
+    await models.settled(kind)
     return this.listModels(kind, 'forced').catch((error: unknown) => logWarn(reason(error)))
   }
 

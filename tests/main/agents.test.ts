@@ -131,11 +131,21 @@ describe('accounts', () => {
     fs.rmSync(log)
     agents.useAccount('codex', id)
     expect(kindOf(agents, 'codex').accounts.map(({ active }) => active)).toEqual([false, true])
-    await vi.waitFor(() => expect(calls().join('\n'), 'another login has other models').toContain('app-server'), { timeout: 10_000 })
+    await vi.waitFor(() => expect(calls().join('\n'), 'another login has other models').toContain('app-server'))
     await agents.removeAccount(id)
     expect(kindOf(agents, 'codex').accounts).toMatchObject([{ id: null, active: true }])
     expect(fs.existsSync(folder)).toBe(false)
     expect(read(shared)).toBe('kept')
+  })
+
+  test('an account chosen while the agent is being asked for its models has it asked once more (A21)', async () => {
+    const agents = new Agents(new Settings())
+    const id = await agents.addAccount('codex', 'Second')
+    const before = agents.listModels('codex', 'forced').catch(() => {})
+    agents.useAccount('codex', id)
+    await before
+    await vi.waitFor(() => expect(calls().filter((call) => call.includes('app-server'))).toHaveLength(2))
+    await agents.removeAccount(id)
   })
 
   test('a limit shows with the time it ends', () => {

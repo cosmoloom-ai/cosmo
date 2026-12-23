@@ -124,6 +124,9 @@ const lastAsked = new Map<AgentKind, number>()
 /** Is this agent being asked for its models right now? */
 export const running = (kind: AgentKind): boolean => asking.has(kind)
 
+/** Resolves once no question to this agent is under way, whatever came of it. */
+export const settled = async (kind: AgentKind): Promise<void> => void (await asking.get(kind)?.catch(() => {}))
+
 /**
  * Whether to ask an agent for its models now. `picker`: a model picker opened, and the last answer is old. `launch`: Cosmo
  * started, which asks however fresh the last answer is. `forced`: the user pressed Refresh. The first two leave an hour between tries.

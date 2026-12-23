@@ -68,6 +68,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **A18** `app/settings` 'stops all agents only after it asked, and only when some run'
 - **A19** `app/window_rules` 'sends one message for Ctrl+Enter with text, and stays on the page that starts a task when it asks for that (A6, A19, F10)'
 - **A20** `main/live` 'never sends an old value after a change during the read'. That a view drops the value of another key (`useRead`, `useLiveState`) is only read
+- **A21** `main/agents` 'an account chosen while the agent is being asked for its models has it asked once more (A21)'
 - **R1** `core/orchestrator/delivery` 'that the agent never shows is not confirmed, and goes again only when the user says so', 'that Cosmo’s end cut off is not confirmed in the next one'
 - **R2** `core/orchestrator/permissions` 'gets the answer given %s that at the prompt in the terminal', 'says so when that prompt is gone, too, and types nothing', 'answered while the prompt of another one is up waits for its own', 'that another tool’s end does not concern stays open'
 - **R3** `core/orchestrator/background` 'says what still runs, and does not sleep before that is over', 'is looked at once more right before it sleeps'

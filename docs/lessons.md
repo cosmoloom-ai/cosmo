@@ -82,6 +82,7 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **A18** Stopping all agents: written in words, red, beside the ones that run, only when some run, asks first with their number. (939518e, 0b2c5db)
 - **A19** A session started from a page stays on that page when the page asks for it. (9506c2d)
 - **A20** Old results never replace those of a newer choice (session, file, account, search). (386de20)
+- **A21** What is asked again because something changed is asked again also while the old question is under way: its answer comes from before the change. (An account chosen while the models were being listed kept the models of the other one.)
 
 ## R · Driving agents
 
