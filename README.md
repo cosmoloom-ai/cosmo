@@ -26,7 +26,7 @@ For macOS, Linux and Windows, from one code base in TypeScript and Electron. Lic
 
 **Code, plan, terminals.** An editor with quick open and search, viewers for Markdown, notebooks, tables, PDF and pictures; requirements, tasks, 19 kinds of diagrams and runnable screens; split terminals that go on when the window is closed.
 
-**Also here:** a memory all agents share, project rules, skills and plugins (Cosmo's own in `resources/plugins`), MCP servers in one place, several accounts, SSH and WSL machines, port forwarding, an Android emulator view, computer use (Windows), English and Turkish, dark and light.
+**Also here:** a memory all agents share, project rules, skills and plugins (Cosmo's own in `resources/plugins`), MCP servers in one place, several accounts, SSH and WSL machines, port forwarding, an Android emulator view, computer use, English and Turkish, dark and light.
 
 ## Run it
 

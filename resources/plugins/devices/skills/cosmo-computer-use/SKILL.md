@@ -21,8 +21,10 @@ needs GUI control those cannot reach.
 - The user sees a sign over all windows while you use their computer, and can stop you at any
   moment: `stopped_by_user` means that they took the permission back. Say where you were and
   wait; do not go on another way.
-- `cosmo computer capabilities --json` says what this computer supports (Windows: UI
-  Automation; macOS and Linux answer `unsupported_platform` for now).
+- It works on Windows, macOS and Linux. `cosmo computer permissions --json` says in `missing`
+  and `message` what the user still has to allow (macOS: Accessibility, and Screen Recording
+  for pictures) or what this desktop does not let anybody do (Wayland: keys, clicks on a point,
+  pictures). A command that fails with `permission_denied` says the same: tell the user, wait.
 
 ## Snapshot → act → snapshot
 
@@ -47,7 +49,7 @@ cosmo computer click --app notepad --element-index 12 --json
 
 ## Selecting apps and windows
 
-- `--app` takes the exe name from `list-apps` (`notepad`, `notepad.exe`), its full path, or
+- `--app` takes a name from `list-apps` (`notepad`, `Notes`, `gedit`), the full path there, or
   `pid:<number>` when names collide.
 - Several windows: `cosmo computer list-windows --app <app> --json`, then `--window-id <id>`
   (or `--window-index <n>`).
@@ -66,15 +68,18 @@ cosmo computer wait --app <app> --text "Saved" [--timeout 10000]
 ```
 
 - Prefer semantic actions (`click`, `set-value`, `perform-secondary-action`): they go through
-  UI Automation without moving the pointer or taking the keyboard, and survive focus changes.
+  the accessibility interface without moving the pointer or taking the keyboard, and survive focus changes.
 - Popup menus and combo boxes: `set-value` or `perform-secondary-action --action Expand`
   rather than clicking.
+- Coordinates are those of the elements and windows, not of the picture: divide a place in the
+  picture by `result.screenshot.scale` and add the window's `x` and `y`.
 - Coordinate clicks (`--x --y`), clicks on elements without an accessibility action, typing
   without `--element-index`, and keys need the real pointer or keyboard: they are refused
   (`window_not_foreground`) while the window is not in front. Never add `--restore-window`
   on your own: ask the user first, because it brings the window forward over their work.
+- `--key CmdOrCtrl+S` is Command on macOS and Ctrl elsewhere.
 - `press-key` / `hotkey` refuse shortcuts that close the app or lock / end the session
-  (`Alt+F4`, `Win+L`, `Ctrl+Shift+Esc`: `system_shortcut_blocked`). Do not pass
+  (`Alt+F4`, `Win+L`, `Cmd+Q`, `Ctrl+Alt+Delete`: `system_shortcut_blocked`). Do not pass
   `--allow-system-shortcut` unless the user asked for exactly that.
 - Instead of sleeping, `wait` for what the app should show next (`--text`, `--enabled`,
   `--window-title`); it fails with `wait_timeout`.

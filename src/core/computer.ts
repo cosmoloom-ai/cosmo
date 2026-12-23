@@ -1,7 +1,10 @@
 import path from 'node:path'
 import { Control } from './computer/control'
-import { type Desktop, stopDesktop, windowsDesktop } from './computer/desktop'
+import type { Desktop, System } from './computer/desktop'
+import { linuxDesktop } from './computer/linux'
+import { macDesktop } from './computer/mac'
 import { readParams } from './computer/params'
+import { windowsDesktop } from './computer/windows'
 import { configDir } from './config/dir'
 import { MethodError } from './control_messages'
 import { readJson, updateJson } from './store'
@@ -22,6 +25,14 @@ export const COMMANDS = [
   'perform-secondary-action', 'wait'
 ] as const
 
+const DESKTOPS: Partial<Record<string, () => Desktop>> = { win32: () => windowsDesktop, darwin: () => macDesktop(), linux: () => linuxDesktop() }
+
+/** The one of this computer; null: agents can use no other apps here. A test never sees that of whoever runs it, only the one it names. */
+function desktopHere(): Desktop | null {
+  const platform = process.env.COSMO_TEST ? process.env.COSMO_TEST_DESKTOP : process.platform
+  return DESKTOPS[platform ?? '']?.() ?? null
+}
+
 /** Ends with `stopNow`: what was begun before, or waits for its turn, does nothing more. */
 interface Session {
   control: Control
@@ -29,48 +40,53 @@ interface Session {
 }
 let session: Session | null = null
 
-function begin(): Session {
+function begin(desktop: Desktop): Session {
   let isOver = false
-  const desktop = new Proxy(windowsDesktop, {
-    get: (target, name: keyof Desktop) => (...args: never[]): unknown => {
-      if (isOver) return Promise.reject(new MethodError('stopped_by_user', 'the user stopped computer use'))
-      return (target[name] as (...args: never[]) => unknown)(...args)
+  const watched = new Proxy(desktop, {
+    get(target, name: keyof Desktop) {
+      const part = target[name]
+      if (typeof part !== 'function') return part
+      return (...args: never[]): unknown =>
+        isOver ? Promise.reject(new MethodError('stopped_by_user', 'the user stopped computer use')) : (part as (...args: never[]) => unknown)(...args)
     }
   })
-  return { control: new Control(desktop), end: () => (isOver = true) }
+  const end = (): void => {
+    isOver = true
+    desktop.stop()
+  }
+  return { control: new Control(watched), end }
 }
 
 /** Breaks off what runs, in the middle of a click or a word, and all that waits. */
 export function stopNow(): void {
   session?.end()
   session = null
-  stopDesktop()
 }
 
-/** Agents can use other apps here. Tests look at it on every system, with a stand-in for PowerShell. */
-export const supported = (): boolean => process.platform === 'win32' || (Boolean(process.env.COSMO_TEST) && process.env.COSMO_TEST_DESKTOP === 'windows')
+/** Agents can use other apps here. */
+export const supported = (): boolean => desktopHere() !== null
 
 /** Run one command. Throws `MethodError`. */
 export async function execute(command: string, params: unknown): Promise<object> {
   const p = readParams(params)
   if (command === 'capabilities') return capabilities()
-  if (command === 'permissions') return permissions()
   if (!(COMMANDS as readonly string[]).includes(command)) throw new MethodError('unknown_command', `unknown \`cosmo computer ${command}\``)
-  if (!supported()) throw new MethodError('unsupported_platform', unsupported())
-  session ??= begin()
+  const desktop = desktopHere()
+  if (command === 'permissions') return desktop ? desktop.permissions() : { accessibility: 'unsupported', screenRecording: 'unsupported', missing: ['platform'], message: UNSUPPORTED }
+  if (!desktop) throw new MethodError('unsupported_platform', UNSUPPORTED)
+  session ??= begin(desktop)
   return session.control.run(command, p)
 }
 
-const unsupported = (): string =>
-  process.platform === 'darwin'
-    ? 'computer use on macOS needs the Accessibility (AX) API, which Cosmo does not drive yet; it works on Windows'
-    : 'computer use on Linux needs AT-SPI, which Cosmo does not drive yet; it works on Windows'
+const UNSUPPORTED = 'computer use works on Windows, macOS and Linux'
+const PROVIDERS: Record<System, string> = { windows: 'uia', macos: 'ax', linux: 'atspi' }
 
 export function capabilities(): object {
-  const yes = supported()
+  const system = desktopHere()?.system
+  const yes = system !== undefined
   return {
-    platform: yes ? 'windows' : process.platform === 'darwin' ? 'macos' : process.platform,
-    provider: yes ? 'uia' : 'none',
+    platform: system ?? process.platform,
+    provider: system ? PROVIDERS[system] : 'none',
     supported: yes,
     supports: {
       apps: { list: yes, launch: false },
@@ -81,11 +97,6 @@ export function capabilities(): object {
       }
     }
   }
-}
-
-export function permissions(): object {
-  if (process.platform === 'win32') return { accessibility: 'granted', screenRecording: 'not_required', missing: [] }
-  return { accessibility: 'unsupported', screenRecording: 'unsupported', missing: ['platform'], message: unsupported() }
 }
 
 // Which sessions may.

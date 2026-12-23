@@ -414,7 +414,7 @@ export const MORE: Section[] = [
     title: 'COMPUTER USE (add --json)',
     groups: [COMPUTER],
     after:
-      '                     APP: exe name (notepad), pid:<n>; actions print the changed tree lines\n' +
+      '                     APP: a name of list-apps (notepad), pid:<n>; actions print the changed tree lines\n' +
       '                     (--full-tree for all). Only when the user turned on Allow computer use\n' +
       '                     for this session.'
   },

@@ -3,15 +3,15 @@ import type { Desktop, Window } from './desktop'
 
 /** Which app and window a command means. */
 
-/** The program without its folder and `.exe`, as agents name apps. */
-export const appName = (path: string): string => path.slice(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1).replace(/\.exe$/i, '')
+/** The program without its folder, `.exe` and `.app`, as agents name apps. */
+export const appName = (path: string): string => path.slice(Math.max(path.lastIndexOf('\\'), path.lastIndexOf('/')) + 1).replace(/\.(exe|app)$/i, '')
 
-/** Whether `selector` names this app: `pid:N`, or its program with or without `.exe` or folder, in any case. */
+/** Whether `selector` names this app: `pid:N`, or its program with or without `.exe`, `.app` or folder, in any case. */
 export function appMatches(selector: string, pid: number, path: string): boolean {
   const wanted = selector.trim().toLowerCase()
   if (wanted.startsWith('pid:')) return wanted.slice(4).trim() === String(pid)
   if (!wanted || !path) return false
-  return wanted === path.toLowerCase() || wanted.replace(/\.exe$/, '') === appName(path).toLowerCase()
+  return wanted === path.toLowerCase() || wanted.replace(/\.(exe|app)$/, '') === appName(path).toLowerCase()
 }
 
 /** The windows of the app that `selector` names, front to back; the title of a window names it too. */

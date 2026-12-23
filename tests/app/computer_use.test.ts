@@ -31,7 +31,7 @@ const AGENT = claude(`heard(async (text) => {
   await endTurn()
 })`)
 
-beforeAll(() => void vi.stubEnv('COSMO_TEST_DESKTOP', 'windows'))
+beforeAll(() => void vi.stubEnv('COSMO_TEST_DESKTOP', 'win32'))
 afterAll(() => void vi.unstubAllEnvs())
 
 const root = (t: TestApp): string => path.join(t.home, 'shop')
@@ -145,12 +145,12 @@ it('reads the permission from its file at every command', async () => {
   expect(t.errors).toEqual([])
 })
 
-it.skipIf(process.platform === 'win32')('says where it does not work yet, and asks for nothing there', async () => {
+it.skipIf(process.platform === 'win32')('says where it does not work, and asks for nothing there', async () => {
   vi.stubEnv('COSMO_TEST_DESKTOP', '')
   await using t = await start()
   const { page } = t
   await openDetails(page)
-  await page.getByText('Agents cannot use other apps on').waitFor()
+  await page.getByText('Agents cannot use other apps on this system').waitFor()
   expect(await page.getByRole('switch', { name: 'Allow this agent to use other apps' }).isDisabled()).toBe(true)
   expect(await page.getByRole('button', { name: 'Open settings' }).count()).toBe(0)
   await t.shot('computer-not-here')

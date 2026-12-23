@@ -22,7 +22,7 @@ export function ComputerDetails({ session }: { session: string }) {
         <b>{t('computer.allow')}</b>
         <Switch on={allowed} disabled={!supported && !allowed} name={t('computer.allow')} onChange={(on) => void attempt(() => api.computer.allow(session, on))} />
       </label>
-      {!supported && <Note>{t(window.cosmo.platform === 'darwin' ? 'computer.not_on_mac' : 'computer.not_on_linux')}</Note>}
+      {!supported && <Note>{t('computer.not_here')}</Note>}
       {supported && <ul>
         <li><Icon name="eye" />{t('computer.it_reads')}</li>
         <li><Icon name="mouse-pointer-click" />{t('computer.it_acts')}</li>

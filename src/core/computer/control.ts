@@ -6,7 +6,7 @@ import { limiter, sleep } from '../util/async'
 import { reason } from '../util/paths'
 import { appName, describeApp, describeWindow, findWindow, type Target, windowsOf } from './apps'
 import type { Act, Desktop, Window } from './desktop'
-import { checkKey, press, type Stroke, typeText } from './keys'
+import { checkKey } from './keys'
 import { type Params, required } from './params'
 import { buildTree, diffLines, type Element, MAX_DEPTH, queryLines, renderLine, subtree, type Tree, treeText } from './tree'
 
@@ -64,11 +64,14 @@ export class Control {
         return this.look(p)
       case 'press-key':
       case 'hotkey': {
-        const strokes = press(checkKey(required(p.key, 'key'), p.allow_system_shortcut))
-        return this.withKeys(p, 'a key press', strokes)
+        const key = checkKey(required(p.key, 'key'), p.allow_system_shortcut, this.desktop.system)
+        return this.withKeys(p, 'a key press', () => this.desktop.press(key))
       }
       case 'type-text':
-        if (p.element_index === null) return this.withKeys(p, 'typing without --element-index', typeText(required(p.text, 'text')))
+        if (p.element_index === null) {
+          const text = required(p.text, 'text')
+          return this.withKeys(p, 'typing without --element-index', () => this.desktop.type(text))
+        }
         break
       case 'click':
         if (p.element_index === null) return this.clickPoint(p)
@@ -111,9 +114,11 @@ export class Control {
       const folder = path.join(configDir(), 'computer', 'shots')
       const file = path.join(folder, `${window.id}-${Date.now()}.png`)
       await fsp.mkdir(folder, { recursive: true })
-      const [width, height] = await this.desktop.capture(window.id, file)
+      const [width, height] = await this.desktop.capture(window, file)
       await keepNewest(folder, KEPT_SHOTS)
-      return { screenshot: { path: file, format: 'png', width, height, scale: 1 }, screenshotStatus: { state: 'captured' } }
+      // On a sharp display of a Mac a point has several pixels.
+      const scale = Math.round((width / (window.right - window.left)) * 100) / 100
+      return { screenshot: { path: file, format: 'png', width, height, scale }, screenshotStatus: { state: 'captured' } }
     } catch (e) {
       return { screenshot: null, screenshotStatus: { state: 'failed', code: 'screenshot_failed', message: reason(e) } }
     }
@@ -196,11 +201,10 @@ export class Control {
 
   // The real keyboard and pointer.
 
-  private async withKeys(p: Params, what: string, strokes: Stroke[]): Promise<object> {
+  private async withKeys(p: Params, what: string, send: () => Promise<boolean>): Promise<object> {
     const target = await findWindow(this.desktop, p)
     await this.bringToFront(target[0], p, what)
-    if (!(await this.desktop.keys(strokes)))
-      throw new MethodError('input_failed', 'Windows refused the input (another window or a program with more rights has it)')
+    if (!(await send())) throw new MethodError('input_failed', 'the system refused the input (another window or a program with more rights has it)')
     return this.after(target, p)
   }
 
@@ -215,7 +219,7 @@ export class Control {
   private async pointer(window: Window, x: number, y: number): Promise<void> {
     const outcome = await this.desktop.click(window.id, Math.round(x), Math.round(y))
     if (outcome === 'elsewhere') throw invalid(`the window is not at ${Math.round(x)}, ${Math.round(y)}`)
-    if (outcome === 'blocked') throw new MethodError('input_failed', 'Windows refused the click')
+    if (outcome === 'blocked') throw new MethodError('input_failed', 'the system refused the click')
   }
 
   /** Real input goes to the window in front; an agent changes which one that is only with `--restore-window`. */

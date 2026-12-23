@@ -1,27 +1,21 @@
 import { MethodError } from '../control_messages'
+import type { System } from './desktop'
 
-/** Keys for Windows: from what an agent writes (`CmdOrCtrl+Shift+A`) to the strokes that go to the system. */
+/** Keys as an agent writes them (`CmdOrCtrl+Shift+A`), and which of them it may not press. Each system sends them in its own way. */
 
 const invalid = (message: string): MethodError => new MethodError('invalid_argument', message)
 
-const MODIFIERS = { ctrl: 0x11, alt: 0x12, shift: 0x10, win: 0x5b } as const
-type Modifier = keyof typeof MODIFIERS
+/** `meta`: the Windows key, Command, or Super. */
+export type Modifier = 'ctrl' | 'alt' | 'shift' | 'meta'
 
 const MODIFIER_NAMES: Record<string, Modifier> = {
-  ctrl: 'ctrl', control: 'ctrl', cmdorctrl: 'ctrl', commandorcontrol: 'ctrl', alt: 'alt', option: 'alt', shift: 'shift', meta: 'win', super: 'win',
-  win: 'win', cmd: 'win', command: 'win'
+  ctrl: 'ctrl', control: 'ctrl', alt: 'alt', option: 'alt', shift: 'shift', meta: 'meta', super: 'meta', win: 'meta', cmd: 'meta', command: 'meta'
 }
+/** Command on macOS, Ctrl elsewhere. */
+const MAIN_MODIFIER = new Set(['cmdorctrl', 'commandorcontrol'])
 
 const SAME_KEY: Record<string, string> = {
   esc: 'escape', enter: 'return', del: 'delete', arrowup: 'up', arrowdown: 'down', arrowleft: 'left', arrowright: 'right'
-}
-
-/** The keys right of the letters: without this mark Windows takes them for those of the number block, which Shift changes. */
-const EXTENDED = new Set(['insert', 'delete', 'up', 'down', 'left', 'right', 'home', 'end', 'pageup', 'pagedown'])
-
-const CODES: Record<string, number> = {
-  return: 0x0d, tab: 0x09, escape: 0x1b, backspace: 0x08, delete: 0x2e, insert: 0x2d, space: 0x20, up: 0x26, down: 0x28, left: 0x25, right: 0x27,
-  home: 0x24, end: 0x23, pageup: 0x21, pagedown: 0x22
 }
 
 export interface KeySpec {
@@ -30,11 +24,12 @@ export interface KeySpec {
   key: string
 }
 
-export function parseKey(spec: string): KeySpec {
+export function parseKey(spec: string, system: System): KeySpec {
   const parts = spec.split('+').map((part) => part.trim().toLowerCase())
   const key = parts.pop()
   if (!key) throw invalid(`no key in \`${spec}\``)
-  const modifiers = parts.map((name) => {
+  const modifiers = parts.map((name): Modifier => {
+    if (MAIN_MODIFIER.has(name)) return system === 'macos' ? 'meta' : 'ctrl'
     if (!Object.hasOwn(MODIFIER_NAMES, name)) throw invalid(`unknown modifier \`${name}\``)
     return MODIFIER_NAMES[name]!
   })
@@ -42,64 +37,51 @@ export function parseKey(spec: string): KeySpec {
 }
 
 /** Shortcuts that would end the user's work, and what they do. */
-const BLOCKED: [modifiers: Modifier[], key: string, effect: string][] = [
-  [['alt'], 'f4', 'close the app'],
-  [['win'], 'l', 'lock Windows'],
-  [['ctrl', 'shift'], 'escape', 'open Task Manager']
-]
+const BLOCKED: Record<System, [modifiers: Modifier[], key: string, effect: string][]> = {
+  windows: [
+    [['alt'], 'f4', 'close the app'],
+    [['meta'], 'l', 'lock Windows'],
+    [['ctrl', 'shift'], 'escape', 'open Task Manager']
+  ],
+  macos: [
+    [['meta'], 'q', 'close the app'],
+    [['meta', 'alt'], 'escape', 'open Force Quit'],
+    [['meta', 'ctrl'], 'q', 'lock the screen'],
+    [['meta', 'shift'], 'q', 'log the user out'],
+    [['meta', 'shift', 'alt'], 'q', 'log the user out']
+  ],
+  linux: [
+    [['alt'], 'f4', 'close the app'],
+    [['ctrl'], 'q', 'close the app'],
+    [['meta'], 'l', 'lock the screen'],
+    [['ctrl', 'alt'], 'delete', 'log the user out'],
+    [['ctrl', 'alt'], 'backspace', 'end the session']
+  ]
+}
 
 /** A key an agent may press; those of the system only when the user asked for it. */
-export function checkKey(spec: string, allowSystem: boolean): KeySpec {
-  const pressed = parseKey(spec)
+export function checkKey(spec: string, allowSystem: boolean, system: System): KeySpec {
+  const pressed = parseKey(spec, system)
   const same = (modifiers: Modifier[]): boolean => modifiers.length === pressed.modifiers.length && modifiers.every((m) => pressed.modifiers.includes(m))
-  const blocked = BLOCKED.find(([modifiers, key]) => key === pressed.key && same(modifiers))
+  const blocked = BLOCKED[system].find(([modifiers, key]) => key === pressed.key && same(modifiers))
   if (blocked && !allowSystem) {
     throw new MethodError('system_shortcut_blocked', `${spec} would ${blocked[2]}; pass --allow-system-shortcut only if the user asked for it`)
   }
   return pressed
 }
 
-/** One key going down or up, as Windows' `KEYBDINPUT` has it. */
-export interface Stroke {
-  /** Virtual key; 0 for a character. */
-  key: number
-  /** The character (UTF-16). */
-  scan: number
-  flags: number
+/** The number a system has for a key: by its name, or for `f1` and on from a list or the first one's number. */
+export function codeOf(key: string, names: Record<string, number>, functionKeys: readonly number[]): number | null {
+  if (Object.hasOwn(names, key)) return names[key]!
+  return functionKeys[Number(/^f(\d{1,2})$/.exec(key)?.[1]) - 1] ?? null
 }
 
-const KEY_EXTENDED = 1
-const KEY_UP = 2
-const KEY_CHARACTER = 4
+/** `count` numbers from `first` on. */
+export const numbersFrom = (first: number, count: number): number[] => Array.from({ length: count }, (_, i) => first + i)
 
-export function keyCode(key: string): number {
-  if (Object.hasOwn(CODES, key)) return CODES[key]!
-  if (/^[a-z0-9]$/.test(key)) return key.toUpperCase().charCodeAt(0)
-  const f = Number(/^f(\d{1,2})$/.exec(key)?.[1])
-  if (f >= 1 && f <= 24) return 0x70 + f - 1
-  throw invalid(`unknown key \`${key}\``)
-}
+export const unknownKey = (key: string): MethodError => invalid(`unknown key \`${key}\``)
 
-/** Press a key: its modifiers down, the key, the modifiers up again. */
-export function press({ modifiers, key }: KeySpec): Stroke[] {
-  const stroke = (code: number, flags: number): Stroke => ({ key: code, scan: 0, flags })
-  const extended = EXTENDED.has(key) ? KEY_EXTENDED : 0
-  const code = keyCode(key)
-  const held = modifiers.map((m) => MODIFIERS[m])
-  return [
-    ...held.map((m) => stroke(m, 0)),
-    stroke(code, extended),
-    stroke(code, extended | KEY_UP),
-    ...held.reverse().map((m) => stroke(m, KEY_UP))
-  ]
-}
-
-/** Type text as characters, whatever the keyboard; line breaks and tabs as their keys. */
-export function typeText(text: string): Stroke[] {
-  return text.replaceAll('\r\n', '\n').split('').flatMap((c): Stroke[] => {
-    if (/[\r\n]/.test(c)) return press({ modifiers: [], key: 'return' })
-    if (c === '\t') return press({ modifiers: [], key: 'tab' })
-    const scan = c.charCodeAt(0)
-    return [KEY_CHARACTER, KEY_CHARACTER | KEY_UP].map((flags) => ({ key: 0, scan, flags }))
-  })
+/** Text to type in parts: characters as they are, line breaks and tabs as their keys. */
+export function typed(text: string): ({ text: string } | { key: 'return' | 'tab' })[] {
+  return text.split(/(\r\n|[\r\n\t])/).filter(Boolean).map((part) => (part === '\t' ? { key: 'tab' } : /^[\r\n]/.test(part) ? { key: 'return' } : { text: part }))
 }

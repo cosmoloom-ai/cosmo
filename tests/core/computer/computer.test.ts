@@ -2,16 +2,20 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { capabilities, execute, sessionAllowed, setSessionAllowed } from '../../src/core/computer'
-import { appMatches, appName, windowsOf } from '../../src/core/computer/apps'
-import { Control } from '../../src/core/computer/control'
-import { type Act, type Desktop, parseNode, rows, type Window } from '../../src/core/computer/desktop'
-import { checkKey, keyCode, parseKey, press, typeText } from '../../src/core/computer/keys'
-import { readParams } from '../../src/core/computer/params'
-import { buildTree, diffLines, hidesChildren, isFolded, queryLines, type RawNode, renderLine, subtree, treeText } from '../../src/core/computer/tree'
+import { capabilities, execute, sessionAllowed, setSessionAllowed } from '../../../src/core/computer'
+import { appMatches, appName, windowsOf } from '../../../src/core/computer/apps'
+import { Control } from '../../../src/core/computer/control'
+import type { Act, Desktop, Permissions, Window } from '../../../src/core/computer/desktop'
+import { checkKey, type KeySpec, parseKey } from '../../../src/core/computer/keys'
+import { readParams } from '../../../src/core/computer/params'
+import { buildTree, diffLines, hidesChildren, isFolded, queryLines, type RawNode, renderLine, subtree, treeText } from '../../../src/core/computer/tree'
+import { parseNode, rows } from '../../../src/core/computer/windows'
+import { keyCode, press, typeText } from '../../../src/core/computer/windows_keys'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-computer-'))
 vi.stubEnv('COSMO_CONFIG_DIR', root)
+// The windows of whoever runs the tests are none of its business.
+vi.stubEnv('COSMO_TEST', '1')
 afterAll(() => {
   vi.unstubAllEnvs()
   fs.rmSync(root, { recursive: true, force: true })
@@ -31,24 +35,27 @@ const walk = (nodes: RawNode[]): RawNode[] =>
 
 describe('keys', () => {
   it('have the names agents use', () => {
-    expect(parseKey('CmdOrCtrl+Shift+A')).toEqual({ modifiers: ['ctrl', 'shift'], key: 'a' })
-    expect([parseKey('Enter').key, parseKey('Esc').key, parseKey('ArrowUp').key]).toEqual(['return', 'escape', 'up'])
-    for (const odd of ['Hyper+X', 'Ctrl+', '', 'constructor+A']) expect(() => parseKey(odd), odd).toThrow()
+    expect(parseKey('CmdOrCtrl+Shift+A', 'windows')).toEqual({ modifiers: ['ctrl', 'shift'], key: 'a' })
+    expect([parseKey('Enter', 'windows').key, parseKey('Esc', 'windows').key, parseKey('ArrowUp', 'windows').key]).toEqual(['return', 'escape', 'up'])
+    for (const odd of ['Hyper+X', 'Ctrl+', '', 'constructor+A']) expect(() => parseKey(odd, 'windows'), odd).toThrow()
     expect([keyCode('return'), keyCode('f4'), keyCode('a'), keyCode('7')]).toEqual([0x0d, 0x73, 0x41, 0x37])
     for (const odd of ['f30', 'f0', 'ü', 'toString']) expect(() => keyCode(odd), odd).toThrow(/unknown key/)
   })
 
   it('that end the user’s work are refused', () => {
     for (const combo of ['Alt+F4', 'Win+L', 'Shift+Ctrl+Esc']) {
-      expect(() => checkKey(combo, false), combo).toThrow(expect.objectContaining({ code: 'system_shortcut_blocked' }))
-      expect(checkKey(combo, true)).toBeTruthy()
+      expect(() => checkKey(combo, false, 'windows'), combo).toThrow(expect.objectContaining({ code: 'system_shortcut_blocked' }))
+      expect(checkKey(combo, true, 'windows')).toBeTruthy()
     }
     // Only exactly those.
-    expect([checkKey('Ctrl+Alt+F4', false).key, checkKey('Ctrl+S', false).key]).toEqual(['f4', 's'])
+    expect([checkKey('Ctrl+Alt+F4', false, 'windows').key, checkKey('Ctrl+S', false, 'windows').key]).toEqual(['f4', 's'])
+    // Each system has its own; the main modifier is Command on a Mac.
+    for (const [combo, system] of [['CmdOrCtrl+Q', 'macos'], ['Cmd+Option+Esc', 'macos'], ['Ctrl+Q', 'linux'], ['Super+L', 'linux']] as const) expect(() => checkKey(combo, false, system), combo).toThrow(/pass --allow-system-shortcut/)
+    expect([checkKey('Ctrl+Q', false, 'macos').modifiers, checkKey('CmdOrCtrl+S', false, 'macos').modifiers]).toEqual([['ctrl'], ['meta']])
   })
 
   it('go down in order and up again', () => {
-    expect(press(parseKey('Ctrl+Shift+Left')).map((s) => [s.key, s.flags])).toEqual([[0x11, 0], [0x10, 0], [0x25, 1], [0x25, 3], [0x10, 2], [0x11, 2]])
+    expect(press(parseKey('Ctrl+Shift+Left', 'windows')).map((s) => [s.key, s.flags])).toEqual([[0x11, 0], [0x10, 0], [0x25, 1], [0x25, 3], [0x10, 2], [0x11, 2]])
     expect(typeText('é\r\n').map((s) => [s.key, s.scan, s.flags])).toEqual([[0, 0xe9, 4], [0, 0xe9, 6], [0x0d, 0, 0], [0x0d, 0, 2]])
   })
 })
@@ -121,6 +128,8 @@ describe('apps', () => {
 
 /** A desktop with one app: a form. */
 class Fake implements Desktop {
+  system = 'windows' as const
+  permissions = async (): Promise<Permissions> => ({ accessibility: 'granted', screenRecording: 'not_required', missing: [] })
   open = [window(7, 70, 'Form', 'form'), window(8, 80, 'Other', 'other')]
   nodes = [
     node(0, 'window', 'Form'),
@@ -146,15 +155,17 @@ class Fake implements Desktop {
   scroll = async (at: number, ...way: number[]): Promise<void> => void this.did.push([this.nodes[at]!.name, ...way])
   foreground = async (): Promise<number> => this.front
   raise = async (id: number): Promise<void> => void (this.front = id)
-  keys = async (strokes: readonly unknown[]): Promise<boolean> => this.did.push(['keys', strokes.length]) > 0
+  press = async ({ modifiers, key }: KeySpec): Promise<boolean> => this.did.push(['press', ...modifiers, key]) > 0
+  type = async (text: string): Promise<boolean> => this.did.push(['type', text]) > 0
   click = async (_: number, x: number, y: number): Promise<'ok' | 'elsewhere'> => {
     this.did.push(['click', x, y])
     return x < 800 ? 'ok' : 'elsewhere'
   }
-  async capture(_: number, file: string): Promise<[number, number]> {
+  async capture(_: Window, file: string): Promise<[number, number]> {
     fs.writeFileSync(file, 'picture')
-    return [800, 600]
+    return [1600, 1200]
   }
+  stop = (): void => {}
 }
 
 describe('commands', () => {
@@ -175,7 +186,7 @@ describe('commands', () => {
       '0 window Form', '\t1 list Rows', '\t\t2 edit Name Ada', '\t\t3 check box Agree, Secondary Actions: Toggle', '\t4 slider Size', '\t5 custom Canvas'
     ])
     expect(snapshot).toMatchObject({ id: 'form:70:7', elementCount: 6, window: { width: 800, title: 'Form' } })
-    expect([fs.existsSync(screenshot.path), screenshotStatus]).toEqual([true, { state: 'captured' }])
+    expect([fs.existsSync(screenshot.path), screenshot.scale, screenshotStatus]).toEqual([true, 2, { state: 'captured' }])
     const part = await run('get-app-state', { element_index: 1, max_elements: 2, no_screenshot: true })
     expect(part.snapshot.treeText.split('\n').slice(4)).toEqual(['\t1 list Rows', '\t\t2 edit Name Ada', '... 1 more not shown (--max-elements)'])
     expect(part.screenshot).toBeNull()
@@ -243,7 +254,9 @@ describe('commands', () => {
     expect((await run('click', { element_index: 5, restore_window: true })).action.delivery).toBe('foreground')
     expect(desktop.did.at(-1)).toEqual(['click', 350, 400])
     await run('type-text', { text: 'hi' })
-    expect(desktop.did.at(-1)).toEqual(['keys', 4])
+    expect(desktop.did.at(-1)).toEqual(['type', 'hi'])
+    await run('hotkey', { key: 'Ctrl+S' })
+    expect(desktop.did.at(-1)).toEqual(['press', 'ctrl', 's'])
     await refused('invalid_argument', 'click', { x: 900, y: 5 })
     desktop.nodes[5]!.rect = [0, 0, 0, 0]
     await refused('action_unsupported', 'click', { element_index: 5 })
@@ -297,15 +310,19 @@ it('a session may only when the user said so', () => {
 it('odd calls are told what is wrong', async () => {
   await expect(execute('nope', {})).rejects.toMatchObject({ code: 'unknown_command' })
   await expect(execute('click', { x: 'left' })).rejects.toMatchObject({ code: 'invalid_argument' })
-  expect(capabilities()).toMatchObject({ supported: process.platform === 'win32' })
+  expect(capabilities()).toMatchObject({ supported: false, provider: 'none' })
 })
 
-it.skipIf(process.platform === 'win32')('other systems say so', async () => {
+it('a computer without a way says so', async () => {
   await expect(execute('list-apps', {})).rejects.toMatchObject({ code: 'unsupported_platform' })
   expect(await execute('permissions', {})).toMatchObject({ missing: ['platform'] })
+  vi.stubEnv('COSMO_TEST_DESKTOP', 'darwin')
+  expect(capabilities()).toMatchObject({ platform: 'macos', provider: 'ax', supported: true })
+  vi.stubEnv('COSMO_TEST_DESKTOP', undefined)
 })
 
 /** Against Windows itself, only reading: the C# compiles and answers. */
 it.runIf(process.platform === 'win32')('Windows answers', async () => {
+  vi.stubEnv('COSMO_TEST_DESKTOP', 'win32')
   expect(await execute('list-apps', {})).toHaveProperty('apps')
 }, 60_000)
