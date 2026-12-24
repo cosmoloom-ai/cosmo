@@ -61,11 +61,18 @@ async function withTemporaryIndex<T>(use: (index: string) => Promise<T>): Promis
   }
 }
 
+/** With its time: git reads a file again that was written in the same second as the index, and takes it for unchanged when the index is newer. */
+async function copyIndex(from: string, to: string): Promise<void> {
+  const { atime, mtimeMs } = await fsp.stat(from)
+  await fsp.copyFile(from, to)
+  await fsp.utimes(to, atime, new Date(Math.floor(mtimeMs)))
+}
+
 /** The working tree as a tree object. */
 const snapshot = ({ top, index: usersIndex, head }: Repository): Promise<string> =>
   withTemporaryIndex(async (index) => {
     // From a copy of the user's index, only files changed since it was written are read again.
-    const seeded = await fsp.copyFile(usersIndex, index).then(
+    const seeded = await copyIndex(usersIndex, index).then(
       () => true,
       () => false
     )

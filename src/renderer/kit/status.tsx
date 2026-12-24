@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import type { AgentKind } from '../../core/providers'
 import { agentName } from '../lib/agent_names'
-import { AGENT_LOGOS, CREW_COLORS, CREW_ICONS, logoUrl } from './badges'
+import { AGENT_LOGOS, logoUrl } from './badges'
 import { cx } from './cx'
 import { Icon, type IconName } from './icon'
 import styles from './status.module.css'
@@ -52,19 +52,6 @@ export function AgentGlyph({ agent, name = agentName(agent as AgentKind), size =
   // One-colour marks take the text's colour, so they read on either theme.
   if (logo.kind === 'mark') return <span className={styles.mask} style={{ width: size, height: size, color: logo.color ?? 'var(--fg)', '--image': `url("${url}")` } as CSSProperties} />
   return <img src={url} alt="" width={size} height={size} style={{ borderRadius: logo.kind === 'picture' ? size / 4 : 0 }} />
-}
-
-export interface CrewBadge {
-  icon: number
-  tone: number
-}
-export function CrewGlyph({ badge, size = 18 }: { badge: CrewBadge; size?: number }) {
-  const color = CREW_COLORS[badge.tone % CREW_COLORS.length]
-  return (
-    <span className={styles.tile} style={{ width: size, height: size, borderRadius: Math.max(4, size / 4), color, background: `color-mix(in srgb, ${color} 20%, transparent)` }}>
-      <Icon name={CREW_ICONS[badge.icon % CREW_ICONS.length]!} size={size * 0.7} />
-    </span>
-  )
 }
 
 const PEOPLE_COLORS = ['#bb4000', '#6d5bd0', '#2f7fd1', '#c2457a', '#b45309']

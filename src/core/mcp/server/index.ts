@@ -4,21 +4,24 @@ import { reason } from '../../util/paths'
 import { VERSION } from '../../version'
 import { Access } from '../access'
 import { OWN_NAME } from '../launch'
-import { APP_TOOLS } from './app_tools'
-import { BROWSER_TOOLS } from './browser_tools'
+import { BROWSER_TOOL } from './browser_tool'
 import { FILE_TOOLS } from './file_tools'
+import { PROJECT_TOOLS } from './project_tools'
 import { listResources, readResource } from './resources'
 import { Session } from './session'
-import { TALK_TOOLS } from './talk_tools'
+import { DELEGATE, TASK_TOOLS } from './task_tools'
+import type { Tool } from './tool'
 
 export { Access } from '../access'
 
 /**
  * Cosmo's own MCP server, `cosmo mcp serve`: agents use the app through it as tools, without learning the `cosmo` command line.
  *
- * Transport: stdio, one JSON-RPC 2.0 message per line each way. Requests are answered side by side, so a long `agent_wait` does not
- * hold up a `ping`. Cosmo hands this server to every agent it starts (`launch`), with the workspace, run and role on the command line:
- * some agents (Codex) start MCP servers with only a few of their own variables.
+ * Transport: stdio, one JSON-RPC 2.0 message per line each way. Requests are answered side by side, so a long wait does not hold
+ * up a `ping`. Cosmo hands this server to every agent it starts (`launch`), with the workspace and run on the command line: some agents
+ * (Codex) start MCP servers with only a few of their own variables.
+ *
+ * Every conversation pays for the names and descriptions of its tools, so there are few, and they are short.
  */
 
 /** MCP versions spoken, newest first; a client asking for another gets the newest. */
@@ -32,10 +35,23 @@ const INTERNAL_ERROR = -32603
 /** MCP's code for a resource that is not there. */
 const RESOURCE_NOT_FOUND = -32002
 
-const TOOLS = [...APP_TOOLS, ...BROWSER_TOOLS, ...FILE_TOOLS, ...TALK_TOOLS]
+const ALWAYS = [...FILE_TOOLS, BROWSER_TOOL]
 
 const INSTRUCTIONS =
-  "Cosmo is the desktop app this session runs in. Its tools ask the user, show and drive the app (workspaces, terminals, browser pages, other agents, files, notices) and read and change the workspace's own files: tasks, shared memory, requirements, manifest rules, diagrams and screens. A Cosmo task brief already holds the memory and the rules that matter; without one, look at memory_list and manifest_rules first. Tools that need the app say so when it is not running; the file tools always work."
+  'Cosmo is the desktop app this session runs in. It shows diagrams, UI screens and API contracts: when the user asks for one, read design_guide first.'
+const ABOUT_TASKS = ' For large work whose parts do not depend on each other there is delegate_task.'
+const ABOUT_PROJECT = ' project_context finds things in the code faster than a search.'
+
+/** What a session has besides the tools that everybody gets. */
+export interface Offers {
+  /** It may hand work to others; `first`: it is to divide its work. */
+  tasks: boolean | 'first'
+  /** The project has an index. */
+  project: boolean
+}
+
+/** Claude looks tools up when it needs them, which is a request of its own: not for one that is needed for sure. */
+const AT_HAND = { 'anthropic/alwaysLoad': true }
 
 type Json = Record<string, unknown>
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v)
@@ -59,19 +75,14 @@ const GRACE_MS = 2000
 
 export class Serve {
   private readonly session: Session
-  private access: Access = 'full'
+  private readonly tools: readonly Tool[]
   /** Requests under way, by id (as JSON text). */
   private readonly running = new Map<string, AbortController>()
   private closed = false
 
-  constructor(root: string, run: string | null, role: string | null) {
-    this.session = new Session(root, run?.trim() ? run : null, role?.trim() ? role : 'agent')
-  }
-
-  /** What the session may do (`--access`). */
-  withAccess(access: Access): this {
-    this.access = access
-    return this
+  constructor(root: string, run: string | null, access: Access = 'full', private readonly offers: Offers = { tasks: run !== null, project: run !== null }, more: readonly Tool[] = []) {
+    this.session = new Session(root, run, access)
+    this.tools = [...(offers.tasks ? TASK_TOOLS : []), ...(offers.project ? PROJECT_TOOLS : []), ...ALWAYS, ...more]
   }
 
   /** Answer one message (a request, a notification or a batch of them); `null` when nothing is sent back. */
@@ -107,7 +118,7 @@ export class Serve {
   }
 
   /**
-   * Serve until the client closes `input`; then a waiting `ask_user` stops at once, and calls under way get a moment to answer (a client
+   * Serve until the client closes `input`; then calls under way get a moment to answer (a client
    * that pipes requests in and reads the answers). Long waits nobody would read are not waited for: end the process when this resolves.
    */
   async run(input: Readable = process.stdin, output: Writable = process.stdout): Promise<void> {
@@ -153,13 +164,13 @@ export class Serve {
           protocolVersion: PROTOCOL_VERSIONS.find((v) => v === params.protocolVersion) ?? PROTOCOL_VERSIONS[0],
           capabilities: { tools: { listChanged: false }, resources: { listChanged: false, subscribe: false } },
           serverInfo: { name: OWN_NAME, title: 'Cosmo', version: VERSION },
-          instructions: INSTRUCTIONS,
+          instructions: INSTRUCTIONS + (this.offers.tasks ? ABOUT_TASKS : '') + (this.offers.project ? ABOUT_PROJECT : ''),
         }
       case 'ping':
       case 'logging/setLevel':
         return {}
       case 'tools/list':
-        return { tools: TOOLS.filter((tool) => this.access === 'full' || tool.in_plan).map((tool) => tool.json) }
+        return { tools: this.tools.filter((tool) => this.session.access === 'full' || tool.in_plan).map((tool) => (this.offers.tasks === 'first' && tool.name === DELEGATE ? { ...tool.json, _meta: AT_HAND } : tool.json)) }
       case 'tools/call':
         return this.callTool(params, signal)
       case 'resources/list':
@@ -181,10 +192,10 @@ export class Serve {
 
   private async callTool(params: Json, signal: AbortSignal): Promise<Json> {
     const name = String(params.name ?? '')
-    const tool = TOOLS.find((t) => t.name === name)
+    const tool = this.tools.find((t) => t.name === name)
     if (!tool) throw new RpcError(INVALID_PARAMS, `unknown tool \`${name}\``)
-    if (this.access === 'plan' && !tool.in_plan) {
-      throw new RpcError(INVALID_PARAMS, `\`${name}\` is not available in Plan mode: this session may only read, ask and tell`)
+    if (this.session.access === 'plan' && !tool.in_plan) {
+      throw new RpcError(INVALID_PARAMS, `\`${name}\` is not available in Plan mode: this session may only read`)
     }
     const args = params.arguments ?? {}
     if (!isObject(args)) throw new RpcError(INVALID_PARAMS, '`arguments` is not an object')

@@ -1,14 +1,13 @@
 import { t, tf } from '../i18n'
+import { InboxItem } from '../inbox'
 import { AgentKind } from '../providers'
 import { sleep } from '../util/async'
 import type { Mail } from './mail'
 import type { Permissions } from './permissions'
-import { closeTask, report } from './reports'
 import type { Router } from './router'
 import type { AgentProcess, Run } from './run'
 import { exitMessage } from './screen_text'
 import type { Sessions } from './sessions'
-import { lastReport } from './turns'
 import { RunState } from './types'
 import type { Ways } from './ways'
 
@@ -17,7 +16,7 @@ const LAST_OUTPUT_MS = 100
 const LAST_OUTPUT_AT_LATEST_MS = 1000
 /** How long its last records are waited for. */
 const LAST_RECORDS_MS = 1000
-/** Lines of the log a run that did not report itself is reported with. */
+/** Lines of the log the user gets of one that failed. */
 const REPORT_LINES = 25
 
 /** What happens when an agent's program ended, or never started. */
@@ -69,27 +68,19 @@ export class Exits {
   private finished(run: Run, ok: boolean): void {
     const { sessions } = this
     const { proc, info, chat } = run
-    // `cosmo done` right before the end is its report.
-    this.router.drain()
+    // What it posted right before the end.
+    this.router.look()
     const screen = linesOf(proc)
     if (screen.length > 0) sessions.appendLog(run, screen.join('\n'))
     const log = [...run.log, ...screen]
     this.close(run)
-    const gaveUp = lastReport(chat.entries())?.ok === false
     if (!ok) {
       const said = exitMessage(log)
       sessions.say(run, { type: 'error', text: said ? `${tf('chat.exited_saying', { agent: AgentKind.label(info.agent) })}\n${said}` : t('chat.exited') })
-    } else if (!gaveUp && chat.entries().at(-1)?.item.type !== 'done') {
-      sessions.say(run, { type: 'done', summary: '', ok: true })
-    }
+    } else sessions.note(run, t('chat.ended'))
     sessions.setState(run, ok ? 'done' : 'failed')
-
-    if (!info.reported) {
-      const tail = log.slice(-REPORT_LINES).join('\n')
-      report(sessions, run, ok ? tail : `The run failed.\n\n${tail}`, ok)
-    }
-    if (ok && !gaveUp) closeTask(sessions, run)
-    sessions.fire(ok ? 'run_finished' : 'run_failed', { run_id: run.id, role: info.role })
+    // Whoever waits for its answer hears of it there.
+    if (!ok && !run.owes) sessions.toInbox(run, InboxItem.new_('error', run.label, info.title, log.slice(-REPORT_LINES).join('\n')))
     // A message sent just as a working agent ended goes on with it. One that never got past its start-up keeps its messages: the
     // user may have declined its start-up prompt.
     if (proc.ready && chat.queued().length > 0 && !chat.queuePaused()) this.mail.goOn(run)
@@ -106,4 +97,4 @@ export class Exits {
 }
 
 /** What the program showed last, or said beside the conversation. */
-const linesOf = ({ term, link }: AgentProcess): readonly string[] => term?.lines() ?? link?.said.split(/\r?\n/).filter((line) => line.trim()) ?? []
+export const linesOf = ({ term, link }: AgentProcess): readonly string[] => term?.lines() ?? link?.said.split(/\r?\n/).filter((line) => line.trim()) ?? []

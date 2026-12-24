@@ -11,7 +11,6 @@ import { WorkList } from '../features/work/work_list'
 import { Switcher } from '../features/workspaces/switcher'
 import { IconButton } from '../kit/button'
 import { Icon, type IconName } from '../kit/icon'
-import { useMarked } from '../kit/mark'
 import { Grip } from '../kit/split'
 import { Kbd } from '../kit/text'
 import { runCommand, useKeys } from '../lib/commands'
@@ -21,7 +20,7 @@ import { setPrefs, usePrefs } from '../lib/prefs'
 import styles from './frame.module.css'
 import { AwakeSign, UpdateSign } from './signs'
 
-const PLACES: readonly [place: MainPlace, icon: IconName][] = [['home', 'house'], ['plan', 'list-checks'], ['code', 'file-code'], ['git', 'git-branch'], ['terminals', 'terminal']]
+const PLACES: readonly [place: MainPlace, icon: IconName][] = [['home', 'house'], ['design', 'shapes'], ['code', 'file-code'], ['git', 'git-branch'], ['terminals', 'terminal'], ['browser', 'globe']]
 
 /** `text · keys`, for hover labels. */
 export const withKeys = (text: string, keys: string | null): string => (keys ? `${text} · ${keys}` : text)
@@ -45,15 +44,12 @@ export function Sidebar({ workspace }: { workspace: WorkspaceInfo }) {
 }
 
 function Content({ workspace }: { workspace: WorkspaceInfo }) {
-  const page = usePage()
-  const { place } = page
-  const shown = page.place === 'task' ? page.run : page.place === 'mission' ? page.id : page.place
-  const marked = useMarked<HTMLElement>(`${workspace.root} ${shown}`, () => document.querySelector<HTMLElement>(`.${styles.sheet}`))
+  const { place } = usePage()
   const newKeys = useKeys('task.new')
   const pet = usePrefs((prefs) => prefs.pet)
   const status = usePrefs((prefs) => prefs.status_bar)
   return (
-    <aside ref={marked}>
+    <aside>
       <div className={styles.sideTop}>
         <IconButton icon="search" tip={withKeys(t('palette.title'), useKeys('app.palette'))} onClick={() => runCommand('app.palette')} />
         <IconButton icon="panel-left" tip={t('sidebar.hide')} onClick={() => setPrefs({ sidebar: { hidden: true } })} />

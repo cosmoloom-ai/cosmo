@@ -1,5 +1,5 @@
 /**
- * The Cosmo diagram format v1, the JSON the app and the skills write: nodes with `data`, edges with `source` / `target`, optional
+ * The Cosmo diagram format v1, the JSON the app and agents write: nodes with `data`, edges with `source` / `target`, optional
  * positions. A diagram in memory has the shape of its file. Fields Cosmo does not know stay on the object they came with.
  */
 
@@ -188,7 +188,7 @@ export const Diagram = {
   default: (): Diagram => ({ version: 1, kind: 'uml-class', title: '', nodes: [], edges: [] }),
 
   /**
-   * A diagram from JSON written by the app, a skill or an agent. A field in a shape the format does not have (a list where text
+   * A diagram from JSON written by the app or an agent. A field in a shape the format does not have (a list where text
    * belongs, a number for a flag) is turned into the format's shape when it can be, else left out: one odd field never loses the
    * whole drawing. Older files (`details`, `parent`, `from` / `to`, `x` / `y`) are read too. Throws when it is no diagram at all.
    */

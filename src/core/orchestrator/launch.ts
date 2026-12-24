@@ -1,7 +1,7 @@
-import { Limits } from '../crew'
 import * as git from '../git'
 import { newId, now } from '../model'
 import { Chat } from '../session'
+import { Team } from '../teams'
 import { limiter } from '../util/async'
 import { reason } from '../util/paths'
 import { AgentProcess, Run, type NextStart } from './run'
@@ -17,6 +17,9 @@ export class Launcher {
   /** A process could not start; the log says why. */
   onFailed: (run: Run, proc: AgentProcess) => void = () => {}
 
+  /** Work that follows other work: whether it may begin, and what it begins with. */
+  follows: { mayBegin(run: Run): boolean; begins(run: Run): Promise<string> } = { mayBegin: () => true, begins: () => Promise.resolve('') }
+
   /** One folder at a time: two new tasks of the same name must not take the same branch. */
   private readonly oneAtATime = limiter(1)
 
@@ -24,11 +27,10 @@ export class Launcher {
 
   /** A new run, queued; `prepare` changes it before its agent starts. `id`: when files of it were made before. */
   start(spec: RunSpec, prepare: (run: Run) => void = () => {}, chat = new Chat(), id = newId('r')): Run {
-    const shown = !spec.prompt.trim() && !spec.plain ? spec.title : spec.prompt
-    const seq = shown.trim() ? chat.push({ type: 'user_message', text: shown.trim() }) : null
+    const text = spec.prompt.trim()
+    const seq = text ? chat.push({ type: 'user_message', text }) : null
     const run = Run.create(id, spec, this.sessions.ws.root, chat)
-    // A task's first message is the pointer to its brief, not what the user wrote.
-    if (spec.plain) run.shown_in = seq
+    run.shown_in = seq
     run.asked = git.asking()
     prepare(run)
     this.sessions.add(run)
@@ -47,7 +49,7 @@ export class Launcher {
     run.user_stopped = false
     run.interrupted = false
     run.cut = false
-    Object.assign(run.info, { ended: null, stalled: null, reported: false, hibernated: false, waiting_for: [] })
+    Object.assign(run.info, { ended: null, stalled: null, hibernated: false, waiting_for: [] })
     this.sessions.setState(run, 'queued')
     this.sessions.touch(run)
     this.pump()
@@ -68,12 +70,13 @@ export class Launcher {
     sessions.touch(run)
     try {
       await git.askedIf(run.asked, async () => {
+        const earlier = run.next.kind === 'fresh' ? await this.follows.begins(run) : ''
         const place = await this.oneAtATime(() => workdirFor(sessions, run.spec))
         proc.cancelled.signal.throwIfAborted()
         Object.assign(info, { cwd: place.cwd, branch: place.branch, started: now() })
         if (place.note !== null) sessions.log(run, `⚠ ${place.note}`)
         sessions.setState(run, opensTurn(run) ? 'working' : 'idle')
-        await startAgent(sessions, run, place.fresh)
+        await startAgent(sessions, run, place.fresh, earlier)
       })
     } catch (e) {
       // A run that was stopped or started again meanwhile has nothing to report.
@@ -83,24 +86,17 @@ export class Launcher {
     }
     // One without a start signal takes input from now on, and nothing else says so.
     sessions.show(run)
-    sessions.fire('run_started', { run_id: run.id, role: info.role })
     this.onStarted(run, proc)
   }
 
-  /**
-   * Whether a queued run gets a place now. A crew's leader always does; its members share the crew's `max_parallel`. Helpers outside
-   * a crew share the same limit (a new crew's) under the same top session. The runs above it do not count: they wait for it.
-   */
+  /** Whether a queued run gets a place now. The user's own always do; those with the same parent share the places of its team. */
   private mayStart(run: Run): boolean {
-    const { sessions } = this
-    const crew = sessions.crewOf(run.spec)
-    if (crew ? run.spec.is_leader : run.info.parent === null) return true
-    const above = sessions.above(run)
-    const top = above.at(-1)
-    const besides = (r: Run): boolean => (crew ? r.info.crew_id === crew.id && !r.spec.is_leader : r.info.parent !== null && sessions.above(r).at(-1) === top)
+    const { parent } = run.info
+    if (parent === null) return true
+    if (run.spec.after.length > 0 && !this.follows.mayBegin(run)) return false
     let taken = 0
-    for (const r of sessions.runs.values()) if (r !== run && atWork(r) && !above.includes(r.id) && besides(r)) taken++
-    return taken < Math.max(1, (crew?.limits ?? Limits.default()).max_parallel)
+    for (const other of this.sessions.runs.values()) if (other !== run && other.info.parent === parent && atWork(other)) taken++
+    return taken < Team.atOnce(this.sessions.config.teams, this.sessions.get(parent)?.spec.team ?? null)
   }
 }
 

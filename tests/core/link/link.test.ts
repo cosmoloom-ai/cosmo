@@ -238,6 +238,21 @@ describe('Codex', () => {
     expect(t.wire.next()).toMatchObject({ method: 'turn/interrupt', params: { threadId: 'th', turnId: 'u1' } })
   })
 
+  it('ends what a turn still runs when the user stops it, and leaves it alone when the turn is done', async () => {
+    const t = await opened()
+    started(t)
+    t.wire.next()
+    const command = (method: string, id: string, processId: string) => ({ method, params: { threadId: 'th', item: { type: 'commandExecution', id, processId, command: 'npm run dev', status: 'inProgress' } } })
+    t.wire.says({ method: 'turn/started', params: { threadId: 'th', turn: { id: 'u1' } } }, command('item/started', 'c1', '1'), { method: 'turn/completed', params: { threadId: 'th', turn: { id: 'u1', status: 'completed' } } })
+    expect(t.wire.isQuiet).toBe(true)
+    t.wire.says({ method: 'turn/started', params: { threadId: 'th', turn: { id: 'u2' } } }, command('item/started', 'c2', '2'), command('item/started', 'c3', '3'), command('item/completed', 'c2', '2'))
+    t.link.interrupt()
+    expect(t.wire.next()).toMatchObject({ method: 'turn/interrupt' })
+    t.wire.says({ method: 'turn/completed', params: { threadId: 'th', turn: { id: 'u2', status: 'interrupted' } } })
+    expect(t.wire.next()).toMatchObject({ method: 'thread/backgroundTerminals/terminate', params: { threadId: 'th', processId: '3' } })
+    expect(t.wire.isQuiet).toBe(true)
+  })
+
   it('changes model, effort and access with the next turn', async () => {
     const t = await opened()
     started(t, '')

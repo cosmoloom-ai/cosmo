@@ -13,11 +13,13 @@ export function popKey(root: string, page: Page): string | null {
   switch (page.place) {
     case 'home': return `home ${root}`
     case 'task': return `task ${page.run} ${root}`
-    case 'mission': return `mission ${page.id} ${root}`
     case 'code': return page.file ? `file ${page.file} ${root}` : null
     case 'terminals': return page.shell ? `terminal ${page.shell} ${root}` : `terminals ${root}`
-    case 'plan': return page.view === 'diagrams' && page.item ? `diagram ${page.item} ${root}` : null
-    case 'git': return null
+    case 'design': return page.view === 'diagrams' && page.item ? `diagram ${page.item} ${root}` : null
+    case 'git':
+    case 'browser': return null
+    // Saved by a version that had other pages.
+    default: return null
   }
 }
 

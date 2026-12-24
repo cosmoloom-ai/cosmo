@@ -5,9 +5,9 @@ import { text } from '../text'
 const KEEP = 40
 
 export class UndoList {
-  private readonly steps = new Map<string, () => Promise<unknown>>()
+  private readonly steps = new Map<string, (id: string) => Promise<unknown>>()
 
-  add(step: () => Promise<unknown>): string {
+  add(step: (id: string) => Promise<unknown>): string {
     const id = newId('undo')
     this.steps.set(id, step)
     if (this.steps.size > KEEP) this.steps.delete(this.steps.keys().next().value!)
@@ -19,6 +19,6 @@ export class UndoList {
     const step = this.steps.get(id)
     if (!step) throw new Error(text('undo.gone'))
     this.steps.delete(id)
-    await step()
+    await step(id)
   }
 }

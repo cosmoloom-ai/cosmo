@@ -28,7 +28,7 @@ export const SECTIONS: readonly Section[] = [
     id: 'general', icon: 'settings', group: 'app', View: General,
     rows: [
       'settings.language', 'settings.open_last', 'settings.start_at_login', 'settings.menu_bar', 'settings.window_title', 'settings.keep_awake', 'settings.new_tasks_run_in', 'settings.worktree_folder',
-      'settings.keep_running', 'settings.ask_to_quit', 'settings.running', 'settings.resume_agents', 'settings.continue_cut', 'settings.auto_continue', 'settings.hibernate', 'settings.coordinators_approve', 'settings.terminal_history',
+      'settings.project_context', 'settings.run_checks', 'settings.lean_start', 'settings.keep_running', 'settings.ask_to_quit', 'settings.running', 'settings.resume_agents', 'settings.continue_cut', 'settings.auto_continue', 'settings.pass_on', 'settings.helper_tokens', 'settings.hibernate', 'settings.terminal_history',
       'update.title', 'update.mode', 'update.channel', 'update.delay', 'guide.title', 'onboarding.reopen', 'settings.cli_path', 'settings.doctor'
     ]
   },
@@ -42,8 +42,7 @@ export const SECTIONS: readonly Section[] = [
   },
   { id: 'shortcuts', icon: 'keyboard', group: 'app', View: later(() => import('./sections/shortcuts')), rows: [...SHORTCUTS.map(({ label }) => label), 'keys.commands'] },
   { id: 'agents', icon: 'bot', group: 'agents', View: later(() => import('./sections/agents')), rows: ['settings.default_agent', 'accounts.auto_switch', 'recipe.title'] },
-  { id: 'crews', icon: 'users', group: 'agents', View: later(() => import('./sections/crews')), rows: [] },
-  { id: 'skills', icon: 'puzzle', group: 'agents', View: later(() => import('./sections/skills')), rows: ['plugins.from_cosmo'] },
+  { id: 'teams', icon: 'users', group: 'agents', View: later(() => import('./sections/teams')), rows: ['team.yours', 'team.templates'] },
   { id: 'mcp', icon: 'server', group: 'agents', View: later(() => import('./sections/mcp')), rows: ['mcp.cosmo_server'] },
   { id: 'usage', icon: 'gauge', group: 'agents', View: later(() => import('./sections/usage')), rows: ['usage.limits', 'usage.tokens', 'usage.by_model'] },
   {

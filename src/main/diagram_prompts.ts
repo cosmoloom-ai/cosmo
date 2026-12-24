@@ -1,7 +1,5 @@
-import { Kind } from '../core/diagrams/kinds'
 import { Diagram } from '../core/diagrams/model'
-import { slug } from '../core/model'
-import type { DiagramAsk } from '../shared/diagrams'
+import { reading } from '../core/diagrams/reading'
 
 /** The boxes and lines a request is about, as an agent finds them in the file. */
 function named(d: Diagram, ids: readonly string[]): string {
@@ -13,34 +11,13 @@ function named(d: Diagram, ids: readonly string[]): string {
   }).join('\n')
 }
 
-/** What the user asked, with the elements it is about: the request of a one-shot answer. */
-export function focused(d: Diagram, request: string, focus: readonly string[]): string {
+/** What an agent is asked, to change a diagram. `focus`: ids of what the request is about; empty: the whole diagram. */
+export function changeText(key: string, d: Diagram, request: string, focus: readonly string[]): string {
   const list = named(d, focus)
-  return list ? `${request}\n\nThe request is about these elements; change others only where it needs that:\n${list}` : request
-}
+  return `Change the diagram "${d.title}" (\`${key}\`): ${request}
+${list && `\nThis is about these elements; change others only where it needs that:\n${list}\n`}
+This is what it shows now; you need not read the file:
+${reading(key, d)}
 
-const FORMAT = 'the Cosmo diagram format v1 (JSON: `version`, `kind`, `title`, `nodes` with `id`, `type`, `label`, `data`, `edges` with `id`, `source`, `target`, `type`)'
-const types = (kind: Kind): string => {
-  const { nodes, edges } = Kind.rules(kind)
-  return `Node types: ${nodes.join(', ')}. Edge types: ${edges.join(', ')}.`
-}
-
-/** The same for an agent in a session, which writes the file itself. */
-export function taskText(ask: DiagramAsk, diagram: Diagram | null): string {
-  if (ask.do === 'change') {
-    const kind = diagram && Diagram.kind(diagram)
-    return `Change the diagram in \`${ask.key}\`.
-
-${diagram ? focused(diagram, ask.request, ask.focus) : ask.request}
-
-Edit that file in place, in ${FORMAT}. Keep the ids and the positions of everything that stays; leave out \`position\` for new nodes, Cosmo places them.${kind ? ` ${types(kind)}` : ''}`
-  }
-  const subject = ask.subject.trim() || 'the system in this folder'
-  const files = ask.kinds.map((kind) => `- a \`${kind}\` diagram in \`.cosmo/diagrams/${slug(`${kind} ${ask.subject}`.trim())}.json\`. ${types(kind)}`)
-  return `Draw ${subject}.
-
-Write ${ask.kinds.length === 1 ? 'this file' : 'these files'} in ${FORMAT}:
-${files.join('\n')}
-
-Read the code first and draw what is there; never guess numbers or names, write null. Leave out \`position\`: Cosmo places the boxes.`
+Save the change with the tool \`diagram_save\`: this key, and only what is new or different.`
 }

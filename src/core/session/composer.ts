@@ -1,12 +1,12 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import * as home from '../home'
-import { t, table } from '../i18n'
+import { t } from '../i18n'
 import type { AgentKind } from '../providers'
-import { Skill } from '../skills'
 import { mapLimit } from '../util/async'
 import { configDir } from './claude'
 import { MAX_DESCRIPTION, slashCommand, type SlashItem } from './composer_text'
+import { readFrontMatter } from './front_matter'
 import { agentHome, namesIn } from './locate'
 import { clip } from './types'
 
@@ -84,7 +84,7 @@ async function commandsIn(dir: string, prefix: string, depth: number): Promise<S
 }
 
 function described(name: string, text: string): SlashItem {
-  const { description, body } = Skill.parse(text, { kind: 'workspace' }, name)
+  const { description, body } = readFrontMatter(text)
   const heading = /^#*[ \t]*(\S.*)$/m.exec(body)?.[1]?.trim() ?? ''
   // By line: `[file]` would be a list to YAML.
   const hint = /^---[^]*?\nargument-hint[ \t]*:[ \t]*(.*)[^]*?\n---/.exec(text)?.[1]?.trim().replace(/^(["'])(.*)\1$/, '$2') ?? ''
@@ -97,17 +97,14 @@ async function skillsIn(dir: string, sign: '/' | '$'): Promise<SlashItem[]> {
   const found = await mapLimit(folders, 8, async (folder): Promise<SlashItem[]> => {
     const text = await readText(path.join(dir, 'skills', folder, 'SKILL.md'))
     if (text === null) return []
-    const skill = Skill.parse(text, { kind: 'workspace' }, folder)
-    const { name } = skill
-    return [{ kind: 'skill', name, description: aboutSkill(skill), hint: '', insert: `${sign}${name}` }]
+    const { name: own, description } = readFrontMatter(text)
+    const name = VALID_NAME.test(own) ? own : folder
+    return [{ kind: 'skill', name, description: clip(description, MAX_DESCRIPTION), hint: '', insert: `${sign}${name}` }]
   })
   return found.flat()
 }
 
-/** One of Cosmo's own in the user's language, in a few words; another as its author describes it. */
-function aboutSkill({ name, description, short }: Skill): string {
-  const key = `skills.own.${name}`
-  return table('core', 'en')[key] === short ? t(key) : clip(description, MAX_DESCRIPTION)
-}
+/** Names are folders, so an empty one, `..` or one with a separator never passes. */
+const VALID_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/
 
 const readText = (file: string): Promise<string | null> => fsp.readFile(file, 'utf8').catch(() => null)

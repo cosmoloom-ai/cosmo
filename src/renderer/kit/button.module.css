@@ -1,9 +1,8 @@
 .button {
   display: inline-flex; align-items: center; justify-content: center; gap: 8px; flex: none;
   height: 30px; padding: 0 12px; border-radius: 8px; font-size: var(--base); font-weight: 500; white-space: nowrap;
-  transition: background var(--quick), color var(--quick), transform var(--quick) var(--ease);
+  transition: background-color var(--quick), color var(--quick);
 }
-:global([data-motion='on']) .button:active:enabled { transform: scale(0.97) }
 .small { height: 26px; padding: 0 10px; gap: 6px; border-radius: 7px; font-size: var(--small) }
 .primary { background: var(--fg); color: var(--sheet) }
 .primary:hover:enabled { background: color-mix(in srgb, var(--fg) 86%, var(--sheet)) }

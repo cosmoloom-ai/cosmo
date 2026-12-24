@@ -16,7 +16,8 @@ export function Fold({ open, className, children }: { open: boolean; className?:
     if (was.current === open) return
     was.current = open
     const { current } = box
-    if (!current || !isMoving()) return setDrawn(open)
+    // On a page that was just chosen it is there with the rest.
+    if (!current || !isMoving() || current.closest('[data-still]')) return setDrawn(open)
     // Turned round on its way: it goes on from where it is.
     const from = way.current?.playState === 'running' ? current.getBoundingClientRect().height : null
     way.current?.cancel()

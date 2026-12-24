@@ -149,8 +149,16 @@ function quoteTexts(line: string): string {
   const text = FREE_TEXT.exec(line)
   if (text) {
     const [, before, value, after] = text as unknown as [string, string, string, string]
-    if (/:(\s|$)|^[`@%*&!]|^[{[].*[^}\]]$/.test(value)) return before + quoted(value) + after
+    // `name: { type: string }` is a property with that name, and no text; it may go on in the next line.
+    const inside = /^[{[]/.test(value) ? quoteInline(value) : null
+    if (inside !== null && (/^[{[](.*,)?$/.test(value) || !parsePiece([inside], 0).error)) return before + inside + after
+    if (inside !== null || /:(\s|$)|^[`@%*&!]/.test(value)) return before + quoted(value) + after
   }
+  return quoteInline(line)
+}
+
+/** The same for the values inside inline mappings. */
+function quoteInline(line: string): string {
   let out = ''
   let at = 0
   INLINE.lastIndex = 0

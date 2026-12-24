@@ -1,7 +1,8 @@
 import { t } from '../i18n'
 import type { Mail } from './mail'
 import { Deadlines } from './deadlines'
-import { helpersOf, type Run } from './run'
+import { waitsForHelpers } from './delegation'
+import type { Run } from './run'
 import type { Sessions } from './sessions'
 import type { RunState } from './types'
 import type { Ways } from './ways'
@@ -31,9 +32,8 @@ export class LinkReader {
     }
     if (proc.first_text !== null) this.mail.sendFirst(run)
     if (proc.wait_until !== null && proc.wait_until !== Infinity && due.passed(performance.now() - proc.wait_until, 0)) proc.wait_until = null
-    const helpers = helpersOf(sessions, run)
-    sessions.setState(run, this.stateOf(run, helpers.length > 0))
-    if (info.state === 'idle') {
+    sessions.setState(run, this.stateOf(run, waitsForHelpers(sessions, run)))
+    if (info.state === 'idle' || (info.state === 'waiting_on_agent' && proc.wait_until === null)) {
       // Its turn is over: what it did not show it took by now, it never will.
       run.chat.giveUpDelivery()
       this.mail.handOver(run)

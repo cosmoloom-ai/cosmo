@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { repository } from '../git'
-import { shellCommand } from '../plugins/command'
+import { shellCommand } from '../shell_command'
 import { type Env, run, RunError } from '../process'
 import * as projectEnv from '../project_env'
 import { reason } from '../util/paths'

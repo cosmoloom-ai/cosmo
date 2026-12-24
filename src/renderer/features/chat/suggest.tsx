@@ -77,6 +77,8 @@ export function useSuggestions(session: Recipient, text: string, cursor: number,
   const onKey = (event: KeyboardEvent): boolean => {
     if (event.nativeEvent.isComposing || !(isOpen || (isNone && event.key === 'Escape'))) return false
     const list = found!
+    // A command that is written out and takes nothing more: Enter means to send it, not to write it again.
+    if (event.key === 'Enter' && isSlash && of === word && list[at]!.insert === text.trim() && list[at]!.name === list[at]!.insert) return false
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
     if (step) setAt((at + step + list.length) % list.length)
     else if ((event.key === 'Enter' && !event.shiftKey && !event.metaKey && !event.ctrlKey) || event.key === 'Tab') of === word ? take(list[at]!) : setWaitsFor(word)

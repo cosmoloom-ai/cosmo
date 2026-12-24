@@ -10,16 +10,15 @@ import { now } from '../model'
 import type { SlashItem } from '../session/composer_text'
 import { isCommand } from './commands'
 import type { SavedRun } from './records'
-import type { Sessions } from './sessions'
 import { fromSpec, RunState, type RunInfo, type RunSpec } from './types'
 
 /** How the next process of a session starts. */
 export type NextStart =
-  /** A new conversation from the task brief. */
+  /** A new conversation, with the session's first message. */
   | { kind: 'fresh' }
   /** Go on with the agent's conversation `session`. */
   | { kind: 'resume'; session: string; text: string }
-  /** The agent cannot resume: a new conversation with the brief and `text`. */
+  /** The agent cannot resume: a new conversation with `text`. */
   | { kind: 'restart'; text: string }
 
 /** An agent runs in its terminal, or Cosmo is connected to it. */
@@ -103,8 +102,6 @@ export class AgentProcess {
   shows_prompt: number | null = null
   /** When the state last changed, or the agent became ready. */
   state_since = performance.now()
-  /** Time spent working (a crew's time limit counts only this), without the present stretch. */
-  worked = 0
   /** The model it runs with (`info.model` may already be the next start's). */
   model = ''
   /** A first message to give it once it can take one (its command line takes none), and the chat entry that shows it. */
@@ -170,11 +167,6 @@ export class AgentProcess {
     return running && this.ready && this.first_text === null && !this.typing && !running.asks() ? running : null
   }
 
-  /** The time worked, the present stretch included. */
-  workedFor(state: RunState): number {
-    return this.worked + (state === 'working' ? since(this.state_since) : 0)
-  }
-
   /** Nothing it still does reaches the run. */
   detach(): void {
     clearTimeout(this.timer)
@@ -205,11 +197,17 @@ export class Run {
   source: [path: string | null, offset: number] = [null, 0]
   /** Program and arguments of the last start; never the environment, which may hold an API key. */
   command: string[] = []
-  task_closed = false
   /** The agent's UI was ready at least once. */
   ever_ready = false
-  /** The user named the session: the agent's own title never replaces it. */
+  /** The session was given its name: the agent's own title never replaces it. */
   renamed = false
+  /** Its parent waits for its answer. */
+  owes = false
+  /** What its conversation had used when Cosmo ended its turn at its limit of tokens, and from where that limit counts. */
+  stopped_at: number | null = null
+  counted_from = 0
+  /** The checks Cosmo runs for it now, as commands. */
+  checking: string[] = []
   /** The saved account it runs under (null: the system's), and whether the user picked it for this session. */
   account: string | null = null
   account_chosen = false
@@ -237,6 +235,8 @@ export class Run {
   offered: readonly SlashItem[] | null = null
   /** A fork of an agent that cannot fork: its first message is to point at the earlier conversation (`carryFile`). */
   carries = false
+  /** What its agent was told last about dividing work (`howToWork`). */
+  told_how = ''
   /** How much of its hook log was read when the window closed and the agent went on. */
   hooks_read: number | null = null
   /** The last prompt (chat seq) a file snapshot was taken for. */
@@ -265,15 +265,18 @@ export class Run {
     const { record } = saved
     const run = new Run(fromSpec(record.id, record.spec, record.cwd, record.started), record.spec, saved.chat)
     const session = record.session !== null && validSessionId(record.session) ? record.session : null
-    const { state, branch, ended, hibernated, reported } = record
-    Object.assign(run.info, { state, branch, ended, session, hibernated, reported })
+    const { state, branch, ended, hibernated } = record
+    Object.assign(run.info, { state, branch, ended, session, hibernated })
     run.source = [record.source, record.source_offset]
     run.command = record.command
-    run.task_closed = record.task_closed
     run.ever_ready = record.ever_ready
     run.renamed = record.renamed
+    run.owes = record.owes
+    run.stopped_at = record.stopped_at
+    run.counted_from = record.counted_from
     run.account = record.account
     run.carries = record.carries
+    run.told_how = record.told_how
     run.hooks_read = record.hooks_read
     run.limit = record.limit
     run.cut = record.cut
@@ -309,8 +312,9 @@ export class Run {
     return this.loaded
   }
 
+  /** False: it is as it was saved, and nobody has looked at it. */
   get chatLoaded(): boolean {
-    return this.loaded !== null
+    return this.loaded !== null || !this.restored
   }
 
   /** Called with the chat once it is there. */
@@ -346,7 +350,7 @@ export class Run {
   }
 
   get label(): string {
-    return `${this.info.role} · ${AgentKind.label(this.info.agent)}`
+    return AgentKind.label(this.info.agent)
   }
 
   /**
@@ -379,16 +383,6 @@ export async function recordOf(run: Run, home: string): Promise<string | null> {
   const { session, agent } = run.info
   if (abilitiesOf(agent).transcript) return run.transcript(home)
   return run.source[0] ?? (agent === 'codex' && session !== null ? rolloutOf(session, home) : null)
-}
-
-/** The roles of the helpers `run` waits for; shown with it. */
-export function helpersOf(sessions: Sessions, run: Run): string[] {
-  const roles = sessions.children(run).filter((child) => child.live && child.info.state !== 'idle').map((child) => child.info.role)
-  if (roles.join() !== run.info.waiting_for.join()) {
-    run.info.waiting_for = roles
-    sessions.show(run)
-  }
-  return roles
 }
 
 const isFile = (file: string): boolean => fs.statSync(file, { throwIfNoEntry: false })?.isFile() ?? false

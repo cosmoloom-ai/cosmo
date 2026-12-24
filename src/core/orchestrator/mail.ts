@@ -7,6 +7,7 @@ import type { Launcher } from './launch'
 import { carryFile } from './records'
 import type { Run } from './run'
 import type { Sessions } from './sessions'
+import { howToWork, WORKS_ALONE } from './teamwork'
 
 /** Messages on their way to agents: typed in, held in the chat's queue until the agent can take them, or what an ended session goes on with. */
 export class Mail {
@@ -17,14 +18,23 @@ export class Mail {
 
   /**
    * The user's `text` for a session: typed when its agent can take it, held while it cannot, or would fail on a usage limit; an ended
-   * session goes on with it.
+   * session goes on with it. At rest it goes with what still waits, behind it.
    */
   send(run: Run, text: string): void {
     const words = checked(text)
     if (run.changing || run.limit !== null) run.chat.queue(words)
     else if (!run.live) this.goOn(run, words)
-    else if (run.takesMessage && !(run.busy && run.isCommand(words))) this.type(run, words)
+    else if (!run.busy && run.chat.queued().length > 0 && !run.chat.queuePaused()) {
+      run.chat.queue(words)
+      this.handOver(run)
+    } else if (run.takesMessage && !(run.busy && run.isCommand(words))) this.type(run, words)
     else run.chat.queue(words)
+  }
+
+  /** Before what waits: the agent takes up the work that a limit cut off, and the rest follows when that is done. */
+  sendAhead(run: Run, text: string): void {
+    if (run.live && run.takesMessage) this.type(run, text)
+    else this.send(run, text)
   }
 
   /** A message from the chat's composer: while the agent works or waits for the user it is queued, unless it is to `steer` the turn. */
@@ -61,15 +71,11 @@ export class Mail {
     else if (run.chat.queued().length > 0) this.goOn(run)
   }
 
-  /** The sessions a broadcast reaches: every live one, or those of one crew. An ended one would start again, so it is left out. */
-  broadcastTargets(crew: string | null): Run[] {
-    return [...this.sessions.live()].filter((run) => crew === null || run.info.crew_id === crew)
-  }
-
   /** `text` for those of `ids` that still run. One that works, or asks something, gets it when its turn is over: it must not answer a question. */
   broadcast(ids: readonly string[], text: string): number {
     checked(text)
-    const targets = this.broadcastTargets(null).filter(({ id }) => ids.includes(id))
+    // An ended one would start again.
+    const targets = [...this.sessions.live()].filter(({ id }) => ids.includes(id))
     if (targets.length === 0) throw new Error(t('session.none_running'))
     return this.toEach(targets, (run) => this.compose(run, text, false))
   }
@@ -106,7 +112,9 @@ export class Mail {
     sessions.note(run, session === null ? again : t('chat.resumed'))
     if (run.limit === null) chat.setQueuePaused(false)
     run.shown_in = chat.push({ type: 'user_message', text })
-    const message = this.withCarried(run, text)
+    // A new conversation knows nothing of what was told in the last one.
+    if (session === null) run.told_how = ''
+    const message = this.withUnseen(run, text)
     this.launcher.relaunch(run, session === null ? { kind: 'restart', text: message } : { kind: 'resume', session, text: message })
   }
 
@@ -135,26 +143,34 @@ export class Mail {
     if (mail.length === 0) return words ? this.type(run, words) : undefined
     let seq = words ? chat.push({ type: 'user_message', text: words }) : null
     // The user's answer is in the chat since it was given.
-    for (const { kind, from_role, body } of mail) {
+    for (const { kind, from, body } of mail) {
       if (kind === 'reply') continue
-      const shown = chat.push({ type: 'message', from: from_role, text: body.trim() })
+      const shown = chat.push({ type: 'message', from, text: body.trim() })
       seq ??= shown
     }
-    const typed = [...(words ? [this.withCarried(run, words)] : []), ...mail.map(bus.Envelope.render)].join('\n\n')
+    const typed = [...(words ? [this.withUnseen(run, words)] : []), ...mail.map(bus.Envelope.render)].join('\n\n')
     this.typeNow(run, typed, seq)
   }
 
   private type(run: Run, words: string): void {
     const seq = run.chat.push({ type: 'user_message', text: words })
     if (run.limit === null) run.chat.setQueuePaused(false)
-    this.typeNow(run, this.withCarried(run, words), seq)
+    this.typeNow(run, this.withUnseen(run, words), seq)
   }
 
-  /** The first message of a fork whose agent cannot fork points at the earlier conversation, once. */
-  private withCarried(run: Run, words: string): string {
-    if (!run.carries || run.isCommand(words)) return words
+  /**
+   * A message with what the agent has to know besides, each thing once: how to divide work, when the user chose or changed a team, and
+   * where the earlier conversation is, for a fork whose agent cannot fork.
+   */
+  private withUnseen(run: Run, words: string): string {
+    if (run.isCommand(words)) return words
+    const how = howToWork(this.sessions.config, run)
+    const news = how === run.told_how ? '' : how || WORKS_ALONE
+    run.told_how = how
+    const message = news ? `${words}\n\n${news}` : words
+    if (!run.carries) return message
     run.carries = false
-    return carriedMessage(carryFile(this.sessions.ws.store, run.id), words)
+    return carriedMessage(carryFile(this.sessions.ws.store, run.id), message)
   }
 
   /** Give a connected agent the message it was started with. */
@@ -174,7 +190,7 @@ export class Mail {
     proc.sent_at = performance.now()
     // No hook and no record tells of a command's end: the screen does.
     if (!proc.link && run.isCommand(typed)) proc.in_turn = null
-    if (run.info.state === 'idle') this.sessions.setState(run, 'working')
+    if (!proc.asksUser && proc.wait_until === null) this.sessions.setState(run, 'working')
     this.sessions.wake(run)
   }
 }

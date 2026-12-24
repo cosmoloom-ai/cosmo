@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { type BaseWindow, type BrowserWindowConstructorOptions, type NavigationEntry, type Session, WebContentsView } from 'electron'
 import { isWeb, otherApp } from '../../core/browser/address'
 import { Refs } from '../../core/browser/outline'
@@ -46,6 +47,8 @@ const LARGEST_ICON = 200_000
 const ROUND = 8
 /** Before a page is on screen for the first time. */
 export const FIRST_PLACE: Rect = { x: 0, y: 0, width: 1280, height: 800 }
+
+const PRELOAD = path.join(import.meta.dirname, '../preload/page.cjs')
 
 type RunDialog = (info: { dialogType: 'alert' | 'confirm' | 'prompt'; messageText: string; defaultPromptText: string }, answer: (ok: boolean, text: string) => void) => void
 
@@ -101,7 +104,7 @@ export class Tab extends Emitter<Events> {
   }
 
   private get preferences(): Electron.WebPreferences {
-    return { session: this.host.session, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webviewTag: false, spellcheck: false, navigateOnDragDrop: false }
+    return { preload: PRELOAD, session: this.host.session, sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webviewTag: false, spellcheck: false, navigateOnDragDrop: false }
   }
 
   /** The page another one opened, with its tie to it. */
@@ -194,7 +197,8 @@ export class Tab extends Emitter<Events> {
         this.refused = { url, fingerprint: certificate.fingerprint }
         this.fail(error.replace(/^net::/, ''), url)
       }
-      answer(known)
+      // Not at once: of a request the page made behind its back, Electron still reads what an answer frees, and all of Cosmo would end.
+      setImmediate(() => answer(known))
     })
     // A page that asks "really leave?" must not keep the user in it.
     contents.on('will-prevent-unload', (event) => event.preventDefault())
@@ -234,7 +238,7 @@ export class Tab extends Emitter<Events> {
   }
 
   /**
-   * The questions of a page (`alert`, `confirm`) are shown in the browser: a window of the system would stop all of Cosmo, and an agent could
+   * The questions of a page (`alert`, `confirm`, `prompt`) are shown in the browser: a window of the system would stop all of Cosmo, and an agent could
    * not answer it. Electron has no public way for this; without the event they stay as they are.
    */
   private takeDialogs(contents: Electron.WebContents): void {
@@ -252,6 +256,7 @@ export class Tab extends Emitter<Events> {
       : /INTERNET_DISCONNECTED|NETWORK_CHANGED|ADDRESS_UNREACHABLE/.test(code) ? 'offline' : /BLOCKED|ACCESS_DENIED|UNSAFE_PORT|FILE_NOT_FOUND/.test(code) ? 'blocked' : 'other'
     this.failure = { kind, url, code }
     this.url = url
+    this.icon = null
     this.emit('change')
   }
 

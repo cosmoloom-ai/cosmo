@@ -2,18 +2,16 @@ import { expect, it } from 'vitest'
 import { isGroup, matches, type Member } from '../../src/core/groups'
 
 const member = (id: string, more: Partial<Member>): Member => ({
-  id, agent_id: 'claude_code', agent_label: 'Claude Code', live: true, idle: false, cwd: '/w/shop', branch: null, crew: 'c1', ...more
+  id, agent_id: 'claude_code', agent_label: 'Claude Code', live: true, idle: false, cwd: '/w/shop', branch: null, ...more
 })
 const lead = member('r1', {})
 const coder = member('r2', { agent_id: 'qwen_code', agent_label: 'Qwen Code', idle: true, cwd: '/w/shop-wt/Feat-Login', branch: 'feat/login' })
-const reached = (to: string, sender: string | null = null, crew: string | null = 'c1'): string[] => [lead, coder].filter((m) => matches(to, m, sender, crew)).map((m) => m.id)
+const reached = (to: string, sender: string | null = null): string[] => [lead, coder].filter((m) => matches(to, m, sender)).map((m) => m.id)
 
-it('reaches the live sessions of the crew, never the sender', () => {
+it('reaches the live sessions, never the sender', () => {
   expect(reached('@all')).toEqual(['r1', 'r2'])
   expect(reached('@all', 'r1')).toEqual(['r2'])
-  expect(reached('@all', null, 'other')).toEqual([])
-  expect(reached('@all', null, null)).toEqual(['r1', 'r2'])
-  expect(matches('@all', { ...coder, live: false }, null, 'c1')).toBe(false)
+  expect(matches('@all', { ...coder, live: false }, null)).toBe(false)
 })
 
 it('picks by state, agent and place', () => {

@@ -1,15 +1,12 @@
 import { folder } from '../util/sandbox'
-import { git, repo, write } from '../util/repo'
+import { repo, write } from '../util/repo'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { addAgent, addEnded, eventually, itemsOf, open, runOf, sessionsOf, settings, settle, stateOf, withTranscript } from './bench'
 import * as bus from '../../../src/core/bus'
-import * as coordinator from '../../../src/core/coordinator'
 import * as inbox from '../../../src/core/inbox'
 import { InboxItem } from '../../../src/core/inbox'
-import * as tasks from '../../../src/core/tasks'
-import { Task } from '../../../src/core/tasks'
 import { RunSpec } from '../../../src/core/orchestrator'
 
 describe('removing a session', () => {
@@ -24,11 +21,10 @@ describe('removing a session', () => {
       sessionsOf(o).log(runOf(o, id), 'line')
       bus.deliver(store, id, bus.Envelope.new_('send', 'x', 'hi'))
       bus.writeDecision(store, id, 'p', true)
-      coordinator.write(store, coordinator.promptId(id, 'p'), { allow: true, reason: '', by: 'x' })
       inbox.push(store, { ...InboxItem.new_('error', 'x', 'stuck', ''), run_id: id })
     }
     deep.says({ kind: 'permission_asked', request: 'p1', tool: 'Bash', detail: 'ls', held: true })
-    await sessionsOf(o).saver.flush()
+    sessionsOf(o).records.flush()
     expect(o.remove(top.id).sort()).toEqual([top.id, helper.id, deep.id].sort())
     expect(o.runs().map((run) => run.id)).toEqual([other.id])
     const names = (): string[] => [...fs.readdirSync(store.runsDir()), ...fs.readdirSync(store.busDir())]
@@ -90,17 +86,14 @@ describe('stopping a session', () => {
 })
 
 describe('an agent that ends', () => {
-  it('without a report is reported with what it wrote last; its task goes to review', async () => {
+  it('by itself says so; its last screen is in its log, and nothing of it in the Inbox', async () => {
     const o = await open()
-    const { store } = o.workspace
-    const task = tasks.add(store, Task.new_('Build', 'it'))
-    const { id, screen } = addAgent(o, { task_id: task.id, plain: false, state: 'working' })
+    const { id, screen } = addAgent(o, { state: 'working' })
     screen.text = ['built it']
     screen.exit(true)
     await eventually(() => stateOf(o, id)).toBe('done')
-    expect(itemsOf(o, id).at(-1)).toMatchObject({ type: 'done', ok: true })
-    expect(inbox.load(store)).toMatchObject([{ kind: 'report', body: 'built it' }])
-    expect(tasks.load(store)[0]!.status).toBe('review')
+    expect(itemsOf(o, id).at(-1)).toEqual({ type: 'status', text: 'The agent ended' })
+    expect(inbox.load(o.workspace.store)).toEqual([])
     expect(await o.log(id)).toContain('built it')
   })
 
@@ -129,40 +122,19 @@ describe('an agent that ends', () => {
 })
 
 describe('coming back', () => {
-  it('without a message starts no turn, and never does a task again', async () => {
+  it('without a message starts no turn', async () => {
     const o = await open()
-    const [plain, task] = [addEnded(o, 'done'), addEnded(o, 'done', { plain: false })]
-    expect([o.reopen(plain.id), o.reopen(task.id)]).toEqual([true, false])
-    expect(plain.next).toEqual({ kind: 'restart', text: '' })
-    await eventually(() => stateOf(o, plain.id)).toBe('idle')
-    expect(itemsOf(o, plain.id).map((item) => item.type)).toEqual(['status'])
-    // The user can have it done again.
-    o.restart(task.id)
-    expect(task.next).toEqual({ kind: 'restart', text: '' })
-    expect(() => o.restart(task.id)).toThrow('The agent is running')
-    o.stop(task.id)
+    const run = addEnded(o, 'done')
+    expect(o.reopen(run.id)).toBe(true)
+    expect(run.next).toEqual({ kind: 'restart', text: '' })
+    await eventually(() => stateOf(o, run.id)).toBe('idle')
+    expect(itemsOf(o, run.id).map((item) => item.type)).toEqual(['status'])
+    expect(() => o.restart(run.id)).toThrow('The agent is running')
+    o.stop(run.id)
   })
 })
 
 describe('new sessions', () => {
-  it('come from a task: its crew’s leader or its agent, on a branch of its own', async () => {
-    const root = repo()
-    const o = await open(root)
-    const { store } = o.workspace
-    const [first, second] = [tasks.add(store, Task.new_('Fix login', 'It fails.')), tasks.add(store, Task.new_('Fix login', 'Again.'))]
-    for (const task of [first, second]) tasks.edit(store, task.id, (one) => void (one.placement = 'worktree'))
-    const ids = [o.startTask(first.id), o.startTask(second.id)]
-    expect(() => o.startTask('nope')).toThrow('task no longer exists')
-    expect(tasks.load(store).map((task) => task.status)).toEqual(['doing', 'doing'])
-    await eventually(() => ids.map((id) => o.run(id)!.branch).filter(Boolean)).toHaveLength(2)
-    // Two of one name do not share a branch.
-    const [a, b] = ids.map((id) => o.run(id)!)
-    expect(a!.branch).toMatch(/^cosmo\/fix-login/)
-    expect(a!.branch).not.toBe(b!.branch)
-    expect(git(a!.cwd, 'branch', '--show-current')).toBe(a!.branch)
-    expect(path.relative(root, a!.cwd)).toMatch(/^\.\./)
-  })
-
   it('take over a conversation from another agent, or one it keeps on disk', async () => {
     const o = await open()
     const { id, run } = addAgent(o)
@@ -172,7 +144,7 @@ describe('new sessions', () => {
     run.chat.push({ type: 'agent_text', text: 'Tests pass.' })
     expect(o.turns(id)).toEqual([{ user: true, text: 'Add dark mode' }, { user: false, text: 'Added a toggle.\n\nTests pass.' }])
     const next = runOf(o, await o.handoff(id, 'codex'))
-    expect(next.info).toMatchObject({ agent: 'codex', plain: true })
+    expect(next.info).toMatchObject({ agent: 'codex' })
     expect(next.spec.prompt).toMatch(/Add dark mode[^]*Tests pass\./)
     // Nothing is left out, so nothing is said of that.
     expect(next.spec.prompt).not.toContain('Left out')
@@ -212,7 +184,7 @@ describe('new sessions', () => {
 
   it('say why their agent could not be started', async () => {
     const o = await open(undefined, settings(path.join(folder('none'), 'no-such-agent')))
-    const id = o.start({ ...RunSpec.default(), title: 'x', plain: true })
+    const id = o.start({ ...RunSpec.default(), title: 'x' })
     await eventually(() => stateOf(o, id)).toBe('failed')
     expect((await o.log(id)).join('\n')).toContain('no-such-agent')
     expect(itemsOf(o, id).at(-1)!.type).toBe('error')
@@ -220,7 +192,7 @@ describe('new sessions', () => {
 
   it('stopped before their agent started never start it', async () => {
     const o = await open()
-    const id = o.start({ ...RunSpec.default(), title: 'x', plain: true })
+    const id = o.start({ ...RunSpec.default(), title: 'x' })
     o.stop(id)
     await new Promise((resolve) => setTimeout(resolve, 300))
     expect(stateOf(o, id)).toBe('stopped')

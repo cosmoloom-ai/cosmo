@@ -1,3 +1,4 @@
+.page { flex: 1; display: flex; flex-direction: column; min-height: 0 }
 .panel { container-type: inline-size; position: relative; flex: 1; display: flex; flex-direction: column; min-height: 0 }
 .bar { flex: none; display: flex; align-items: center; gap: 2px; height: 44px; padding: 0 6px }
 .where { flex: 1; position: relative; margin: 0 4px }
@@ -35,13 +36,14 @@
 .device { box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-pop); background: var(--card) }
 .mark { border-radius: 4px; box-shadow: 0 0 0 2px var(--run); background: color-mix(in srgb, var(--run) 14%, transparent); pointer-events: none }
 
-.tabs { flex: none; display: flex; align-items: center; gap: 2px; height: 32px; padding: 0 8px 4px }
-.tab { flex: 0 1 180px; display: flex; align-items: center; height: 28px; padding-right: 4px; border-radius: 7px; color: var(--fg2); font-size: var(--small) }
+.tabs { flex: none; display: flex; align-items: center; gap: 4px; height: 34px; padding: 4px 8px 0 }
+.list { flex: 0 1 auto; display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none }
+.tab { flex: 0 1 auto; width: 180px; min-width: 88px; display: flex; align-items: center; height: 28px; padding-right: 4px; border-radius: 7px; color: var(--fg2); font-size: var(--small) }
 .tab:hover { background: var(--hover) }
 .tab[data-active] { background: var(--active); color: var(--fg) }
 .tab [role='tab'] { flex: 1; display: flex; align-items: center; gap: 6px; height: 100%; padding: 0 4px 0 8px; border-radius: inherit }
-.tab > :last-child { opacity: 0 }
-.tab:hover > :last-child, .tab[data-active] > :last-child, .tab > :last-child:focus-visible { opacity: 1 }
+/* Its cross takes room from the name only where it is to be seen. */
+.tab:not(:hover, [data-active]) > button + button:not(:focus-visible) { position: absolute; opacity: 0; pointer-events: none }
 
 .strip { flex: none; display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 0 8px 6px; padding: 4px 6px 4px 12px; border-radius: 8px; background: var(--card); box-shadow: 0 0 0 1px var(--line); font-size: var(--small); animation: come var(--normal) }
 .strip b { font-weight: 500 }

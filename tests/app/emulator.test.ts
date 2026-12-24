@@ -136,6 +136,43 @@ it('starts a device, shows its screen and passes on what the hands do', async ()
   expect(t.errors).toEqual([])
 })
 
+it('passes on the wheel, pasted words and the keys of the device, and says what the other kind needs', async () => {
+  await using t = await launch({ trusted: true, projects: { shop: {} }, programs: { ...TOOLS, xcrun: NO_XCODE } })
+  const { page } = t
+  await open(t)
+  const dialog = page.getByTestId('emulator')
+  await dialog.getByRole('button', { name: /Pixel 9/ }).click()
+  await dialog.getByRole('button', { name: 'Start' }).click()
+  const screen = dialog.getByRole('img', { name: 'Screen of Pixel 9' })
+  await screen.waitFor({ timeout: 10_000 })
+  const box = (await screen.boundingBox())!
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2)
+  // Down the page: the finger goes up.
+  for (let n = 0; n < 3; n++) await page.mouse.wheel(0, 60)
+  await until(() => expect(touches(t).at(-1)).toMatch(/^input swipe \d+ \d+ \d+ \d+ 150$/))
+  const [, , , y1, , y2] = touches(t).at(-1)!.split(' ').map(Number)
+  expect(y2).toBeLessThan(y1!)
+  await screen.focus()
+  await screen.evaluate((one) => {
+    const clipboardData = new DataTransfer()
+    clipboardData.setData('text/plain', 'ada pass')
+    one.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }))
+  })
+  await until(() => expect(touches(t).at(-1)).toMatch(/^input text .*ada%spass/))
+  await dialog.getByRole('button', { name: 'Back', exact: true }).click()
+  await until(() => expect(touches(t).at(-1)).toBe('input keyevent 4'))
+  await dialog.getByRole('button', { name: 'Recent apps' }).click()
+  await until(() => expect(touches(t).at(-1)).toBe('input keyevent 187'))
+  if (MAC) {
+    await dialog.getByRole('button', { name: 'iPhone and iPad' }).click()
+    await page.getByRole('button', { name: 'Get Xcode' }).waitFor()
+    await page.keyboard.press('Escape')
+  }
+  await dialog.getByRole('button', { name: 'Stop' }).click()
+  await dialog.getByText('Not running').waitFor({ timeout: 8000 })
+  expect(t.errors).toEqual([])
+})
+
 it.runIf(MAC)('shows an iPhone, which can only be looked at, and says why one did not start', async () => {
   await using t = await launch({ trusted: true, projects: { shop: {} }, programs: TOOLS })
   const { page } = t

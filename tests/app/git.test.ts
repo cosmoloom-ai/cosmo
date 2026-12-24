@@ -309,7 +309,12 @@ it('works with a project of several repositories, each on its own', async () => 
   await all.getByRole('button', { name: 'Push 2 repos' }).click()
   await expect.poll(() => all.getByRole('alert').count()).toBe(2)
   await t.shot('git-all-repositories-failed')
-  await all.getByRole('button', { name: 'Close' }).click()
+  // With the keys alone.
+  await all.getByRole('textbox', { name: 'Commit message' }).fill('Once more')
+  await page.keyboard.press('ControlOrMeta+Enter')
+  await expect.poll(last).toEqual(['Once more', 'Once more'])
+  await page.keyboard.press('Escape')
+  await all.waitFor({ state: 'detached' })
   await view(t, 'History')
   await page.getByRole('button', { name: 'Repository' }).waitFor()
   await page.getByRole('listbox', { name: 'History' }).getByRole('option').first().waitFor()

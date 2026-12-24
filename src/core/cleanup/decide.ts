@@ -15,7 +15,7 @@ export const Reason = {
 
 /** What stands in the way of removing a worktree. */
 export type Blocker =
-  | 'main_worktree' | 'pinned' | 'active_workspace' | 'live_agent' | 'running_terminal' | 'mission' | 'open_pr' | 'dirty_files'
+  | 'main_worktree' | 'pinned' | 'active_workspace' | 'live_agent' | 'running_terminal' | 'open_pr' | 'dirty_files'
   | 'unpushed_commits' | 'ignored_files' | 'unknown_base' | 'git_status_error' | 'archive_script' | 'locked'
 
 const KEEP_KEYS = {
@@ -30,7 +30,6 @@ const KEEP_KEYS = {
   agent_running: 'agent',
   open_pr: 'open_pr',
   terminal_running: 'terminal',
-  of_mission: 'mission',
   uncommitted_changes: 'uncommitted',
   unpushed_commits: 'unpushed',
   ignored_files: 'ignored',
@@ -87,7 +86,6 @@ const PROTECTIONS: [Blocker, KeepCause][] = [
   ['active_workspace', 'active_workspace'],
   ['live_agent', 'agent_running'],
   ['running_terminal', 'terminal_running'],
-  ['mission', 'of_mission'],
   ['open_pr', 'open_pr'],
   ['dirty_files', 'uncommitted_changes'],
   ['unpushed_commits', 'unpushed_commits'],

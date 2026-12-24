@@ -23,13 +23,10 @@ export interface Receiver extends SessionKey {
   waits: boolean
 }
 
-/** Whom a message to several agents reaches: those that run in a project, or in one of its crews. */
+/** Whom a message to several agents reaches: those that run in a project. */
 export interface Receivers {
   root: string
   project: string
-  /** Null: the whole project. */
-  crew: string | null
-  name: string
   agents: Receiver[]
 }
 

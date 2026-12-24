@@ -46,7 +46,7 @@ export class AfterLimit {
     sessions.openQueue(run)
     if (!goesOn) return sessions.wake(run)
     try {
-      this.mail.send(run, CONTINUE_MESSAGE)
+      this.mail.sendAhead(run, CONTINUE_MESSAGE)
     } catch (e) {
       logWarn(`continuing session ${run.id}: ${reason(e)}`)
     }

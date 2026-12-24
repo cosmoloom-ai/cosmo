@@ -1,11 +1,11 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
+import { hasBefore } from '../core/diagrams/before'
 import * as diagrams from '../core/diagrams/files'
 import { Kind } from '../core/diagrams/kinds'
 import { Diagram } from '../core/diagrams/model'
 import { faults } from '../core/diagrams/rules'
-import { fillMissing, fromKey, platforms } from '../core/manifest/platform'
 import { replaceFile, replaceUnchanged, type Store } from '../core/store'
 import { mapLimit } from '../core/util/async'
 import type { DiagramFile, DiagramInfo, SaveResult } from '../shared/diagrams'
@@ -15,17 +15,13 @@ const versionOf = (bytes: Uint8Array): string => createHash('sha1').update(bytes
 
 const isGone = (error: unknown): boolean => (error as NodeJS.ErrnoException).code === 'ENOENT'
 
-/** The diagram in the bytes of a file, with the manifest's platform on screens that name none (saved with the next edit). */
-function parsed(store: Store, key: string, bytes: Buffer): DiagramFile {
-  const diagram = diagrams.parse(bytes.toString('utf8'), key)
-  fillMissing(diagram, platforms(store), fromKey(key))
-  return { diagram, version: versionOf(bytes) }
-}
+/** The diagram in the bytes of a file. */
+const parsed = (key: string, bytes: Buffer): DiagramFile => ({ diagram: diagrams.parse(bytes.toString('utf8'), key), version: versionOf(bytes) })
 
 /** The diagram of a key; null when its file is gone. Throws when the file cannot be read as one. */
 export async function readDiagram(store: Store, key: string): Promise<DiagramFile | null> {
   try {
-    return parsed(store, key, await fsp.readFile(diagrams.pathOf(store, key)))
+    return parsed(key, await fsp.readFile(diagrams.pathOf(store, key)))
   } catch (error) {
     if (isGone(error)) return null
     throw error
@@ -47,7 +43,7 @@ export function saveDiagram(store: Store, key: string, diagram: Diagram, version
   const before = bytesOf(file)
   const changed = (): SaveResult => {
     const now = bytesOf(file)
-    return { changed: now && parsed(store, key, now) }
+    return { changed: now && parsed(key, now) }
   }
   if ((before && versionOf(before)) !== version) return changed()
   const text = Buffer.from(Diagram.toText(diagram))
@@ -86,7 +82,7 @@ export function restoreDiagram(store: Store, key: string, text: string): void {
 interface Known {
   /** Tells whether the file is still the one that was read. */
   stamp: string
-  info: DiagramInfo | null
+  info: Omit<DiagramInfo, 'news'> | null
 }
 
 /** The diagrams of a workspace for the gallery: only files that changed are read again. */
@@ -105,11 +101,11 @@ export class DiagramList {
       next.set(key, old?.stamp === stamp ? old : { stamp, info: await this.look(key, file, stat) })
     })
     this.known = next
-    return [...next.values()].flatMap(({ info }) => info ?? [])
+    return [...next].flatMap(([key, { info }]) => (info ? { ...info, news: hasBefore(this.store, key) } : []))
   }
 
   /** What the gallery shows of a file; null when it is some other JSON. */
-  private async look(key: string, file: string, stat: fs.Stats): Promise<DiagramInfo | null> {
+  private async look(key: string, file: string, stat: fs.Stats): Promise<Known['info']> {
     const changed = Math.floor(stat.mtimeMs / 1000)
     try {
       const d = await diagrams.read(file)

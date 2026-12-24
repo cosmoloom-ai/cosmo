@@ -1,5 +1,5 @@
 import type { AgentKind } from '../core/providers'
-import type { MissionBrief } from './missions'
+import type { Spent } from '../core/session/usage_ledger'
 
 /** What the window shows of an agent session wherever sessions are listed. */
 export interface Work {
@@ -8,8 +8,8 @@ export interface Work {
   id: string
   title: string
   agent: AgentKind
-  /** Its part in a crew; empty for a single agent. */
-  role: string
+  /** What it is in the team of the session that handed it its work. */
+  role: string | null
   status: WorkStatus
   group: WorkGroup
   /** What it does, asks or did, in one line; empty when there is nothing to say. */
@@ -22,10 +22,21 @@ export interface Work {
   since: number
   /** Its agent's program runs. */
   live: boolean
-  /** The sessions it started, and theirs. */
+  /** The sessions its agent handed work to. */
   helpers: Work[]
-  /** It is a mission and no session: `id` is the mission's, and `helpers` are those who work on it now. */
-  mission?: MissionBrief
+}
+
+/** What the work of one agent took so far. */
+export interface HelperCost {
+  id: string
+  model: string
+  /** Unix seconds; `started` 0: it waits for its turn. */
+  started: number
+  ended: number | null
+  /** The titles of what has to be done before it begins. */
+  after: string[]
+  /** null: there is no record that Cosmo can read. */
+  spent: Spent | null
 }
 
 export type WorkStatus = 'working' | 'waiting' | 'unseen' | 'done' | 'idle' | 'error'
@@ -53,8 +64,8 @@ export interface Ask {
 /** Every session of a list, helpers included. */
 export const flat = (work: readonly Work[]): Work[] => work.flatMap((one) => [one, ...flat(one.helpers)])
 
-/** Who waits for the user, everybody once: a mission only when it asks something itself, not for a session of its that waits. */
-export const whoWaits = (work: readonly Work[]): Work[] => flat(work).filter(({ status, mission }) => status === 'waiting' && (!mission || mission.asks !== null))
+/** Who waits for the user. */
+export const whoWaits = (work: readonly Work[]): Work[] => flat(work).filter(({ status }) => status === 'waiting')
 
 /** What a tool does, by the names agents give their tools. */
 export function toolKind(tool: string | null): 'run' | 'edit' | 'web' | 'tool' {

@@ -29,7 +29,7 @@ it('programs start through `process.ts`; what starts one itself opens no window 
   const visible = ['core/update/apply.ts', 'core/workspace/lock.ts']
   expect(direct.filter((file) => !text.get(file)!.includes('windowsHide: true')).toSorted()).toEqual(visible)
   expect(direct.toSorted()).toEqual([
-    'cmd/mission_run.ts', 'core/automations/precheck.ts', 'core/process.ts', 'core/process/tree.ts', 'core/ptyd/start.ts', 'core/update/apply.ts', 'core/wire/local.ts',
+    'core/automations/precheck.ts', 'core/process.ts', 'core/process/tree.ts', 'core/ptyd/start.ts', 'core/update/apply.ts', 'core/wire/local.ts',
     'core/workspace/lock.ts', 'main/features/terminals.ts'
   ])
 })
@@ -66,6 +66,15 @@ it('the window reads PDFs, arranges diagrams and parses Mermaid only in workers 
   const users = files.filter((file) => file.startsWith('renderer/') && heavy.test(text.get(file)!))
   expect(users.length).toBeGreaterThan(3)
   expect(users.filter((file) => !file.endsWith('worker.ts'))).toEqual([])
+})
+
+it('the core knows neither Electron nor the app around it, so that it runs in tests, in the command and in small processes', () => {
+  const leads = files.filter((file) => /^(core|shared)\//.test(file)).flatMap((file) =>
+    [...text.get(file)!.matchAll(/(?:^(?:import|export) [^'\n]*?|\bimport\()'([^']+)'/gm)].flatMap(([, from]) => {
+      const to = from!.startsWith('.') ? path.posix.join(path.posix.dirname(file), from!) : from!
+      return /^(electron$|main\/|renderer\/|cmd\/)/.test(to) ? [`${file}: ${to}`] : []
+    }))
+  expect(leads).toEqual([])
 })
 
 it('nothing the window loads needs Node: it would stay empty, and only a test with a real window would say so (X5)', () => {

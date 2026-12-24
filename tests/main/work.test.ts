@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest'
 import { InboxItem } from '../../src/core/inbox'
-import { Attempt, Mission, Step } from '../../src/core/missions'
 import { RunInfo } from '../../src/core/orchestrator'
 import { askOf, workList } from '../../src/main/work'
 
@@ -28,6 +27,11 @@ describe('the list of work', () => {
     ])
     expect(rest).toEqual([])
     expect(lead).toMatchObject({ id: 'lead', group: 'turn', status: 'working', helpers: [{ id: 'maker', group: 'turn', helpers: [{ id: 'tester', group: 'turn' }] }] })
+  })
+
+  it('leaves the worktree of a helper to the one that handed it work', () => {
+    const [lead] = list([run('lead', { cwd: '/wt/lead' }), run('maker', { cwd: '/wt/maker', parent: 'lead' })], [], ['/wt/lead', '/wt/maker'])
+    expect(lead).toMatchObject({ group: 'review', helpers: [{ id: 'maker', group: 'earlier' }] })
   })
 
   it('loses no session whose parent is gone', () => {
@@ -60,36 +64,5 @@ describe('the list of work', () => {
 
   it('offers nothing to answer for a report', () => {
     expect(askOf(InboxItem.new_('report', 'Agent', 'Done', 'All of it'))).toBeNull()
-  })
-
-  describe('with missions', () => {
-    const step = { ...Step.from({ id: 'cart', title: 'Cart' }), attempts: [{ ...Attempt.new_(1, Mission.new_('', '', '').seat), run: 'maker' }] }
-    const mission = (over: Partial<Mission> = {}): Mission => ({ ...Mission.new_('Discount codes', '', 'main'), id: 'm', state: 'running', steps: [step], ...over })
-    const brief = { state: 'running' as const, done: 0, total: 1, planning: false, asks: null }
-    const part = { id: 'm', attempt: step.attempts[0]!.id, reviews: false }
-    const withMission = (one: Mission, over: object, runs: RunInfo[]) =>
-      workList({ root: '/p', runs, items: [], since: (r) => r.started, missions: [{ mission: one, brief: { ...brief, state: one.state, ...over } }] }, () => false)
-
-    it('is one row with its agents in it, and what they started under them', () => {
-      const rows = withMission(mission(), {}, [run('maker', { state: 'working', mission: part }), run('helper', { state: 'working', parent: 'maker' }), run('own')])
-      expect(rows.map(({ id }) => id).sort()).toEqual(['m', 'own'])
-      expect(rows.find(({ id }) => id === 'm')).toMatchObject({ group: 'working', status: 'working', helpers: [{ id: 'maker', helpers: [{ id: 'helper' }] }] })
-    })
-
-    it('waits for the user when it asks, or when one of its agents does', () => {
-      expect(withMission(mission(), { asks: { kind: 'choose', step: 'Cart' } }, [])).toMatchObject([{ group: 'turn', status: 'waiting' }])
-      expect(withMission(mission(), {}, [run('maker', { state: 'waiting', mission: part })])).toMatchObject([{ group: 'turn', status: 'waiting' }])
-    })
-
-    it('is to review until its work was brought home', () => {
-      expect(withMission(mission({ state: 'done' }), {}, [])).toMatchObject([{ group: 'review' }])
-      expect(withMission(mission({ state: 'done', delivered: 5 }), {}, [])).toMatchObject([{ group: 'earlier' }])
-    })
-
-    it('leaves out agents whose part is over, and loses none whose mission is gone', () => {
-      const over = mission({ steps: [{ ...step, attempts: [{ ...step.attempts[0]!, closed: true }] }] })
-      expect(withMission(over, {}, [run('maker', { state: 'stopped', mission: part })])).toMatchObject([{ id: 'm', helpers: [] }])
-      expect(list([run('maker', { state: 'stopped', mission: part })]).map(({ id }) => id)).toEqual(['maker'])
-    })
   })
 })

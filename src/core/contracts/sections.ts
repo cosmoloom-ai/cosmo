@@ -29,7 +29,6 @@ export const operation = (op: unknown): Op => ({
   request: [],
   responses: [],
   messages: [],
-  requirements: strings(get(op, 'x-cosmo-requirements')),
   diagrams: strings(get(op, 'x-cosmo-diagram')),
   code: strings(get(op, 'x-cosmo-code')),
 })

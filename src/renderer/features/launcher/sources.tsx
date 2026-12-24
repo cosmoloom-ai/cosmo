@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import type { IssueRow, IssueSource, PlannedTask } from '../../../shared/launch'
+import type { IssueRow, IssueSource } from '../../../shared/launch'
 import { Field } from '../../kit/field'
 import { Icon } from '../../kit/icon'
 import { Menu, MenuItem, MenuTitle } from '../../kit/menu'
@@ -9,20 +9,6 @@ import { t } from '../../lib/i18n'
 import { api, live, useLive } from '../../lib/ipc'
 import { type LaunchSource as Source, openOverlay } from '../../lib/nav'
 import styles from './launcher.module.css'
-
-interface PlanProps {
-  tasks: readonly PlannedTask[]
-  onPick: (source: Source, task: PlannedTask) => void
-}
-
-/** A task of the plan as the brief. */
-export const FromPlan = ({ tasks, onPick }: PlanProps) => (
-  <Menu className={styles.sources} trigger={<button type="button" className={styles.option}><Icon name="list-checks" size={14} />{t('launch.from_plan')}</button>}>
-    <Filtered label={t('launch.find_task')} rows={tasks} textOf={({ title, detail }) => `${title} ${detail}`}>
-      {(found) => found.map((task) => <MenuItem key={task.id} icon="circle-dashed" onClick={() => onPick({ kind: 'task', id: task.id, label: '', title: task.title, url: null, text: [task.title, task.detail].filter(Boolean).join('\n\n') }, task)}>{task.title}</MenuItem>)}
-    </Filtered>
-  </Menu>
-)
 
 /** An open issue or pull request as the brief: from GitHub or where the repository is, and from connected trackers. */
 export function FromIssue({ root, onPick }: { root: string; onPick: (source: Source) => void }) {

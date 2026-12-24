@@ -16,10 +16,10 @@ export interface Source {
 
 /**
  * `message`: from the user (typed, a broadcast, an answer) · `received`: from another agent through `cosmo` · `replied`: the
- * agent's text · `permission`: its own request · `asked`: a question through `cosmo ask` · `reported`: `cosmo done`.
+ * agent's text · `permission`: its own request · `asked`: a question through `cosmo ask` · `handed_over`: work for another agent.
  */
 export type Kind =
-  | 'started' | 'message' | 'received' | 'replied' | 'tool' | 'edit' | 'permission' | 'asked' | 'reported' | 'error' | 'done' | 'failed' | 'stopped'
+  | 'started' | 'message' | 'received' | 'replied' | 'tool' | 'edit' | 'permission' | 'asked' | 'handed_over' | 'error' | 'done' | 'failed' | 'stopped'
 
 export const Kind = {
   /** Its text's key in the locales. */
@@ -35,11 +35,10 @@ export interface Entry {
   run: string
   title: string
   agent: AgentKind
-  role: string
   kind: Kind
   /** One line: the message, the tool and its input, the file. */
   text: string
-  /** Who sent a `received` message (a role). */
+  /** Who sent a `received` message: the title of a session. */
   from: string | null
   /** How a permission request or question was answered, if it was. */
   state: PermissionState | null
@@ -77,7 +76,7 @@ function next(lines: Generator<Entry, void>): { entry: Entry; lines: Generator<E
 
 function* newestFirst({ info, chat }: Source): Generator<Entry, void> {
   const line = (ts: number, seq: number, kind: Kind): Entry => ({
-    ts, seq, run: info.id, title: info.title, agent: info.agent, role: info.role, kind, text: '', from: null, state: null
+    ts, seq, run: info.id, title: info.title, agent: info.agent, kind, text: '', from: null, state: null
   })
   const started = info.started * 1000
   const entries = chat.entries()
@@ -113,8 +112,8 @@ function describe(item: ChatItem): Said | null {
       return { kind: 'permission', text: firstLine(item.detail ? `${item.tool}: ${firstLine(item.detail)}` : item.tool), state: item.state }
     case 'ask':
       return { kind: 'asked', text: firstLine(item.text), state: item.state }
-    case 'done':
-      return item.summary.trim() ? { kind: 'reported', text: firstLine(item.summary) } : null
+    case 'task':
+      return { kind: 'handed_over', text: firstLine(item.title) }
     case 'error':
       // `Claude Code exited with an error:`, and what it was.
       return { kind: 'error', text: firstLine(item.text.replace(/:\s*\n\s*/, ': ')) }

@@ -5,16 +5,15 @@
 .nav > span { width: auto; margin: 0 12px }
 /* It has the keyboard from the start: the caret says so. */
 .nav > span:focus-within { box-shadow: var(--ring) }
-.list { isolation: isolate; flex: 1; min-height: 0; overflow-y: auto; padding: 12px }
+.list { flex: 1; min-height: 0; overflow-y: auto; padding: 12px }
 .group { display: flex; flex-direction: column; gap: 1px }
 .group + .group { margin-top: 16px }
 .group h3 { padding: 0 8px 4px; font-size: var(--small); line-height: 16px; font-weight: 600; color: var(--fg3) }
-.item { position: relative; flex: none; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 8px; color: var(--fg2) }
+.item { flex: none; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 8px; border-radius: 8px; color: var(--fg2) }
 .item svg { color: var(--fg3) }
 .item:hover, .found:hover { background: var(--hover) }
 .found[aria-current] { background: var(--sel); color: var(--fg) }
-.item[aria-current] { background: none; color: var(--fg); font-weight: 500 }
-.item[aria-current]::before { content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--sel); transform-origin: 0 0 }
+.item[aria-current] { background: var(--sel); color: var(--fg); font-weight: 500 }
 .item[aria-current] svg { color: var(--fg) }
 .found { display: flex; flex-direction: column; justify-content: center; width: 100%; min-height: 32px; padding: 5px 8px; border-radius: 8px }
 .found small { font-size: var(--small); line-height: 16px; color: var(--fg3) }

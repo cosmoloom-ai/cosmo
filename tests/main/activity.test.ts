@@ -5,7 +5,7 @@ import { fold, headOf } from '../../src/main/features/activity'
 const NOON = new Date(2026, 11, 23, 12).getTime()
 const MINUTE = 60_000
 /** A line of session `a`, this many minutes before noon. */
-const line = (ago: number, kind: Entry['kind'], text = '', run = 'a'): Entry & { root: string } => ({ root: '/shop', ts: NOON - ago * MINUTE, seq: 100 - ago, run, title: 'Cart', agent: 'claude_code', role: 'lead', kind, text, from: null, state: null })
+const line = (ago: number, kind: Entry['kind'], text = '', run = 'a'): Entry & { root: string } => ({ root: '/shop', ts: NOON - ago * MINUTE, seq: 100 - ago, run, title: 'Cart', agent: 'claude_code', kind, text, from: null, state: null })
 const told = (entries: (Entry & { root: string })[]) => fold(entries).map(({ kind, text, count }) => [kind, text, count])
 
 it('tells tools and files of a session one after the other as one line, until something else happened in it', () => {

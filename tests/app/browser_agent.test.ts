@@ -17,13 +17,15 @@ it('lets an agent check its work in the browser the user sees, until the user ta
   // Without an address it is the page of the task. The browser is closed; its button tells of it.
   const opened = await agent('open')
   expect(opened).toMatch(/^page: http:\/\/localhost:\d+\/ "Your cart"/m)
+  // With the beginning of the page: a second question for it costs more than these lines.
+  expect(opened).toContain('heading "Your cart" level 1')
   const site = /http:\/\/localhost:\d+/.exec(opened)![0]
   // It has the size of a window although nobody has seen it.
   expect(await agent('evaluate', 'innerWidth + "x" + innerHeight')).toContain('1280x800')
   // The picture is of the page alone: where the system always shows scroll bars (with a mouse on macOS) it is narrower by one.
   const width = /wide(\d+)/.exec(await agent('evaluate', '"wide" + document.documentElement.clientWidth'))![1]
   expect(await agent('screenshot')).toContain(`width: ${width}\nheight: 800`)
-  const toggle = page.getByRole('button', { name: /Browser$/ })
+  const toggle = page.getByRole('main').getByRole('button', { name: /Browser$/ })
   await toggle.getByLabel('Claude Code uses the browser').waitFor()
   await t.shot('browser-agent-closed')
   await toggle.click()
@@ -40,8 +42,13 @@ it('lets an agent check its work in the browser the user sees, until the user ta
   expect(outline).toContain('heading "Your cart" level 1')
   expect(await agent('type', ref('textbox "Discount code"'), 'SPRING 20')).toContain('typed into: "Discount code"')
   expect(await view.evaluate('document.querySelector("input[name=code]").value')).toBe('SPRING 20')
-  expect(await agent('click', ref('button "Buy now"'))).toContain('clicked: "Buy now"')
-  expect(await agent('wait', 'Order 1042')).toContain('page: ')
+  // What came of it, and not the whole page again.
+  const bought = await agent('click', ref('button "Buy now"'))
+  expect(bought).toContain('clicked: "Buy now"')
+  expect(bought).toMatch(/\n\+ .*Order 1042 is on its way/)
+  expect(bought).toMatch(/\n- button "Buy now"/)
+  expect(bought).not.toContain('heading "Your cart"')
+  expect(await agent('wait', 'Order 1042')).toContain('nothing changed on the page so far')
   expect(await view.evaluate('document.querySelector("#note").textContent')).toBe('Order 1042 is on its way')
   await bar.getByText(/Waits for|Clicked/).waitFor()
   await page.waitForTimeout(200)
@@ -60,6 +67,8 @@ it('lets an agent check its work in the browser the user sees, until the user ta
   const log = await agent('console')
   expect(log).toContain('No price for Notebook')
   expect(log).toMatch(/\/api\/missing/)
+  expect(await agent('console', '--requests')).toMatch(/GET http\S+\/api\/missing \d{3}/)
+  expect(await agent('snapshot', '--controls')).not.toContain('The end of the page')
   const picture = /(\/\S+\.(?:png|jpg))/.exec(await agent('screenshot'))![1]!
   expect(fs.statSync(picture).size).toBeGreaterThan(3000)
   expect(picture).toContain('/.cosmo/runs/')
@@ -124,7 +133,7 @@ it('lets a session that plans only look, and each one only into the browser of i
   expect(await other('open', `${site}/about`)).toContain('"About us"')
   expect(await view.evaluate('location.pathname')).toBe('/')
   await goTo(t, 'Elsewhere')
-  await page.getByRole('button', { name: /Browser$/ }).click()
+  await page.getByRole('main').getByRole('button', { name: /Browser$/ }).click()
   await expect.poll(() => view.evaluate('location.pathname')).toBe('/about')
   await goTo(t, 'Cart page')
   await expect.poll(() => view.evaluate('[location.pathname, window.loads]')).toEqual(['/', 1])

@@ -17,7 +17,7 @@ const LONG = { lines: 12, letters: 1200 }
 
 interface SayingProps {
   session: SessionKey
-  block: Exclude<Block, { kind: 'steps' | 'edited' }>
+  block: Extract<Block, { entry: unknown }>
   open: boolean
   toggle: (key: string) => void
   acts: Acts
@@ -40,13 +40,7 @@ export function Saying({ session, block, open, toggle, acts }: SayingProps) {
     }
     case 'message': {
       const { from, text } = block.entry.item
-      return (
-        <div className={styles.letter}>
-          <header><Icon name="message-square" size={13} />{from}</header>
-          <div data-folded={!open || undefined}><Markdown text={text} /></div>
-          {text.split('\n').length > 4 && more}
-        </div>
-      )
+      return <Letter from={from} text={text} open={open} more={more} />
     }
     case 'ask': {
       const { text, reply, state, approval, command } = block.entry.item
@@ -59,12 +53,17 @@ export function Saying({ session, block, open, toggle, acts }: SayingProps) {
       )
     }
     case 'error': return <div className={styles.error} role="alert"><Icon name="circle-x" size={14} /><pre>{block.entry.item.text}</pre></div>
-    case 'done': {
-      const { ok, summary } = block.entry.item
-      return <div className={styles.done} data-ok={ok}><Icon name={ok ? 'circle-check' : 'circle-x'} size={14} /><Markdown text={summary || t(ok ? 'work.finished' : 'work.failed')} /></div>
-    }
   }
 }
+
+/** What another agent said. */
+const Letter = ({ from, text, open, more }: { from: string; text: string; open: boolean; more: ReactNode }) => (
+  <div className={styles.letter}>
+    <header><Icon name="message-square" size={13} />{from}</header>
+    <div data-folded={!open || undefined}><Markdown text={text} /></div>
+    {text.split('\n').length > 4 && more}
+  </div>
+)
 
 /** What the user said: their words, and what these are about. */
 function Mine({ session, entry, open, more, acts }: { session: SessionKey; entry: Entry<'user_message'>; open: boolean; more: ReactNode; acts: Acts }) {

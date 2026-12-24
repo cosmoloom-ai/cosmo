@@ -15,7 +15,7 @@ import { useTerminalCommands } from './commands'
 import { useDrag } from './drag'
 import styles from './floating.module.css'
 import { NewMenu } from './new_menu'
-import { PaneView } from './pane'
+import { PaneView, Pictures } from './pane'
 import { PaneArea } from './pane_area'
 import { activate, keepKeyboard, lastIn, leadOf, refocus, setZoomed, tabOf } from './place'
 import { Strip } from './strip'
@@ -111,6 +111,7 @@ function Panel() {
         <IconButton icon="plus" size={24} tip={t('term.new')} onClick={() => void openTerminal(FLOATING)} />
         <Menu trigger={<IconButton icon="chevron-down" size={18} iconSize={11} tip={t('term.new_menu')} />}><NewMenu root={FLOATING} /></Menu>
         <span className="grow" />
+        {active && !split && !zoomed && <Pictures at={{ root: FLOATING, id: active }} />}
         <IconButton icon={wide ? 'minimize-2' : 'maximize-2'} size={24} tip={t(wide ? 'term.floating_small' : 'term.floating_wide')} onClick={() => useFloating.setState({ wide: !wide })} />
         <IconButton icon="minus" size={24} tip={keys ? `${t('term.floating_hide')} · ${keys}` : t('term.floating_hide')} onClick={hide} />
       </header>

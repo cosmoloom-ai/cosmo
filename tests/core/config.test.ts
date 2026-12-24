@@ -3,7 +3,7 @@ import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { AppConfig, checkFiles, live_runs, ProviderSettings, secrets, takeWarnings, workspace_trust } from '../../src/core/config'
 import { configDir } from '../../src/core/config/dir'
-import type { Seat } from '../../src/core/crew'
+import type { Seat } from '../../src/core/seat'
 import * as home from '../../src/core/home'
 import { useTemp } from './util/temp'
 
@@ -125,17 +125,18 @@ describe('the settings of an agent', () => {
   it('fill in what a seat leaves open', () => {
     const cfg = AppConfig.default()
     Object.assign(AppConfig.providerMut(cfg, 'codex'), { default_model: 'gpt-x', default_effort: 'high', default_permission: 'plan' })
-    const seat: Seat = { ...AppConfig.defaultSeat(cfg, 'Coder'), agent: 'codex', permission: 'inherit' }
-    expect(AppConfig.resolve(cfg, seat)).toMatchObject({ role: 'Coder', model: 'gpt-x', effort: 'high', permission: 'plan' })
+    const seat: Seat = { ...AppConfig.defaultSeat(cfg), agent: 'codex', permission: 'inherit' }
+    expect(AppConfig.resolve(cfg, seat)).toMatchObject({ model: 'gpt-x', effort: 'high', permission: 'plan' })
     expect(AppConfig.resolve(cfg, { ...seat, model: 'other', effort: 'low', permission: 'full' })).toMatchObject({ model: 'other', effort: 'low', permission: 'full' })
   })
 
-  it('one-shot jobs use the default agent, never another, and ask when none was picked', () => {
+  it('one-shot jobs use the default agent, and another in its place only while none was chosen', () => {
     const cfg = AppConfig.default()
-    expect(AppConfig.oneshot(cfg)).toBeNull()
-    expect(() => AppConfig.oneshotReady(cfg)).toThrow()
+    expect(AppConfig.oneshotAgent(cfg, ['codex', 'claude_code'])).toBe('claude_code')
+    expect(AppConfig.oneshotAgent(cfg, ['codex', 'opencode'])).toBe('codex')
+    expect(AppConfig.oneshotAgent(cfg, [])).toBe('claude_code')
     Object.assign(cfg, { default_agent_chosen: true, default_agent: 'antigravity' })
-    expect(AppConfig.oneshotReady(cfg).kind).toBe('antigravity')
+    expect(AppConfig.oneshotAgent(cfg, ['codex'])).toBe('antigravity')
   })
 })
 

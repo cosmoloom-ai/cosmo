@@ -44,6 +44,8 @@ export interface CodexState extends RpcState {
   live: Live
   /** The files of changes not made yet, by item. */
   files: Record<string, string>
+  /** The programs this turn runs, by item. */
+  programs: Record<string, string>
   asked: Asked[]
   /** When the account's fullest limit resets. */
   resets_at: number | null
@@ -64,6 +66,7 @@ export const codexState = (): CodexState => ({
   held: [],
   live: {},
   files: {},
+  programs: {},
   asked: [],
   resets_at: null
 })
@@ -116,7 +119,8 @@ export class CodexAdapter extends RpcAdapter<CodexState> {
 
   open(opening: Opening): void {
     this.opening = opening
-    this.call('initialize', { clientInfo: { name: 'cosmo', title: 'Cosmo', version: VERSION } })
+    // Without `experimentalApi` it does not let go of what a stopped turn runs.
+    this.call('initialize', { clientInfo: { name: 'cosmo', title: 'Cosmo', version: VERSION }, capabilities: { experimentalApi: true } })
   }
 
   send(words: string): void {
@@ -258,7 +262,9 @@ export class CodexAdapter extends RpcAdapter<CodexState> {
   private turnOver(turn: Json): void {
     const { state } = this
     for (const { requests } of state.asked) for (const { request } of requests) this.out.signal({ kind: 'permission_dropped', request })
-    Object.assign(state, { starting: false, turn: null, live: {}, files: {}, asked: [] })
+    // Codex ends the turn alone: the command it waited for would go on.
+    if (text(turn.status) === 'interrupted') for (const processId of Object.values(state.programs)) this.call('thread/backgroundTerminals/terminate', { threadId: state.thread, processId })
+    Object.assign(state, { starting: false, turn: null, live: {}, files: {}, programs: {}, asked: [] })
     if (text(turn.status) === 'failed') this.turnFailed(turn.error ?? {})
     else {
       if (text(turn.status) === 'interrupted') this.out.status(`${itemKey(text(turn.id))}:end`, t('chat.interrupted'))
@@ -354,6 +360,11 @@ export class CodexAdapter extends RpcAdapter<CodexState> {
     }
     if (type === 'contextCompaction' && done) return out.status(itemKey(id), t('link.compacted'))
     if (type === 'fileChange') state.files = { ...state.files, [id]: filesOf(item) }
+    if (type === 'commandExecution') {
+      const { [id]: _, ...rest } = state.programs
+      const program = filled(item.processId)
+      state.programs = done || program === null ? rest : { ...rest, [id]: program }
+    }
     showItem(out, item, done)
   }
 

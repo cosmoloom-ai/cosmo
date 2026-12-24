@@ -1,6 +1,6 @@
 # How Cosmo looks and works
 
-Pictures: `docs/design/`. They are drawn by `tests/gallery/study.tsx` from the kit, on sample data.
+Pictures: `docs/pictures/`. The app tests make them, and many more (`COSMO_SHOTS`).
 
 One person runs many coding agents at once. The window answers three questions, in this order: **who waits for me, what is going on, what came out of it?** Everything else is a step away, never in the way.
 
@@ -13,7 +13,7 @@ One person runs many coding agents at once. The window answers three questions, 
 
 ## The frame
 
-* **Sidebar** (272): project switcher, New task, the five places (Home, Plan, Code, Git, Terminals), then the tasks by state. Two lines a task: its title and age; who works on it and what it is doing or asking right now. Settings, the bell and the account at the foot.
+* **Sidebar** (272): project switcher, New task, the six places (Home, Diagrams & Screens, Code, Git, Terminals, Browser), then the tasks by state. Two lines a task: its title and age; who works on it and what it is doing or asking right now. Settings, the bell and the account at the foot.
 * **Page**: one sheet from the top edge to the bottom. Its header (52) is also the window's title bar: title, state and branch at the left, at most three controls at the right, the rest under "…". There is no second bar of crumbs.
 * **Side panel** in a page (review, details): opens beside the content, resizes, closes with Escape, and is remembered.
 * **Status bar**: only what is out of the ordinary (an update, a limit near its end, a hidden terminal). When all is well there is none.
@@ -59,20 +59,8 @@ Steps of 4. Rows 32, task rows 52, controls 30 (26 small), page header 52, page 
 * **Empty places** say in one line what will be here and have the button that starts it.
 * **Waiting**: under 200 ms nothing; then what is known already with the rest in place; never a spinner over a whole page.
 * **Everything by keyboard**: arrows in lists, Enter opens, Escape goes back; the key stands beside the action in menus and labels.
-* **Movement** only shows where something came from (panel, dialog, folded steps), 120 to 200 ms, off when the user or the system wants none.
+* **Movement** only shows where something came from (panel, dialog, folded steps), 120 to 200 ms, off when the user or the system wants none. What goes on as long as an agent works moves only `transform` and `opacity`, of a box and not of an `svg` or a part of one, and in steps (`steps(…)`). Anything else wakes the page for every frame of the screen, 120 times a second, even where nothing is seen to move (`tests/app/still_speed.test.ts` counts it).
 
 ## Before a view is done
 
 Look at it dark and light, at 1440 × 900 and 1000 × 680, in English and Turkish, empty, full and broken. Then ask: what is the first thing the eye finds, and is that the first thing the user needs? What can go?
-
-## Skills and plugins
-
-Cosmo's own set (`resources/plugins`, 11 plugins with 27 skills) is there from the first start; nobody has to look for it.
-
-* **Settings › Agents › Add an agent…** says of each agent of the registry what adding it does: the command that will run, or the server a program is downloaded from. What cannot be added has the reason in the same place, not a grey button.
-* **Settings › Skills & plugins** is one page: *Added by you* and *From Cosmo*. What an agent brings itself, its own skills and MCP servers, is the agent's: Cosmo neither shows nor switches it off. A row is the name, one line of what it does, what it costs in tokens, and a switch; opening it shows its skills, and for a plugin that runs commands every command, before it is turned on.
-* **Everything has a switch**, each plugin and each single skill, Cosmo's core too: what an agent has to know to ask the user and to report is in its brief. The switch in the list counts in every project; on the page behind it a second one leaves something out in this project only. Off in either is off.
-* **The cost stands where the switch is**: the line that goes along with every session, and the text an agent reads when it opens the skill.
-* **Where the work is** the skills show up by themselves: `/` in the composer lists them with their descriptions, and the Plan, the diagrams and the review start an agent with the right skill from their own buttons ("Plan the tasks", "Review this change"). The user never needs to know a skill's name.
-* A chat shows which skill an agent opened as one quiet step line.
-* *Make your own* starts an agent with `cosmo-plugin-maker` and what the user wrote; the result opens in the editor.

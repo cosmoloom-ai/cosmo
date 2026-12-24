@@ -32,7 +32,7 @@ test('a copy has one commit and nothing of its history', () => {
 
 test('without --go nothing is started', () => {
   const said = execFileSync(process.execPath, [tool('run'), 'adds', '--side', 'cosmo'], { encoding: 'utf8' })
-  match(said, /mission run <id> --yes/)
+  match(said, /agent start work --kind claude/)
   match(said, /Nothing was started/)
   ok(!existsSync(join(work, 'results')))
   const refused = spawnSync(process.execPath, [tool('run'), 'adds', '--side', 'claude', '--go'], { encoding: 'utf8', env: { ...process.env, CLAUDE_CODE_OAUTH_TOKEN: '', ANTHROPIC_API_KEY: '' } })
@@ -70,25 +70,33 @@ test('Claude Code is answered when it ends without having done anything', async 
   ok(file('claude', 'diff.patch'))
 })
 
-test('Cosmo is answered with its own command, and the result is taken from the branch', async () => {
+test('Cosmo works in the app, is answered like the other side, and ends when no agent works any more', async () => {
   const run = await go('cosmo', '', { keep: true })
   equal(run.error, undefined)
   equal(run.exit, 0)
-  equal(run.branch, 'cosmo/m1')
-  deepEqual(run.questions.map(({ kind, answer }) => [kind, answer]), [['retry', settings().answer]])
+  deepEqual(run.questions.map(({ kind, asked, answer }) => [kind, asked, answer]), [['nothing done', 'Which way?', settings().answer]])
+  deepEqual(run.agents.map(({ status, parent }) => [status, parent]), [['idle', null], ['idle', 'r1']])
   equal(JSON.parse(file('cosmo', 'tokens.json')).all, 40)
   const diff = file('cosmo', 'diff.patch')
   match(diff, /a \+ b/)
   ok(!diff.includes('.cosmo'))
   const home = readdirSync(copies).map(name => join(copies, name, '.home')).find(existsSync)
   const calls = readFileSync(join(home, 'calls'), 'utf8').trim().split('\n').map(line => JSON.parse(line))
-  deepEqual(calls.map(([, what]) => what), ['new', 'run', 'retry', 'run', 'show'])
-  equal(calls[0][2], '`sum` must add its two numbers.')
+  deepEqual(calls.map(([, what]) => what), ['start', 'send'])
+  equal(calls[0][calls[0].indexOf('--prompt') + 1], '`sum` must add its two numbers.')
+  const [agent] = JSON.parse(readFileSync(join(home, 'cosmo/config.json'), 'utf8')).providers
+  deepEqual([agent.default_model, agent.default_effort, agent.default_permission], [settings().model, settings().effort, 'full'])
+  ok(!existsSync(join(home, 'app')), 'the app was asked to quit')
 })
 
-test('Cosmo does not start with other settings than Claude Code', async () => {
-  const run = await go('cosmo', 'other effort')
-  match(run.error, /effort low/)
+test('a question only the app can answer ends a run of Cosmo', async () => {
+  const run = await go('cosmo', 'waits')
+  deepEqual(run.questions.map(({ kind, asked, answer }) => [kind, asked, answer]), [['waits', 'Which way?', null]])
+})
+
+test('Cosmo does not work with another model than Claude Code', async () => {
+  const run = await go('cosmo', 'other model')
+  match(run.error, /took small/)
   equal(run.exit, 'error')
 })
 

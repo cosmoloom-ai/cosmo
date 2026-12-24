@@ -18,6 +18,7 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **F8** CLAUDE.md / AGENTS.md blocks: a file that cannot be read or is not UTF-8 is not empty and is never overwritten; keep CRLF and symlinks. (24bc057)
 - **F9** What belongs to a run (bus, cursors, decisions, MCP files, answers nobody waits for) goes when the run is deleted. (24bc057, ff55bb1, 023cb67)
 - **F10** Everything kept in memory by a key has a bound or is dropped with its owner. (038e538, a675e83, da2ab99, d1951fd)
+- **F11** What two of Cosmo may write at once (an index, a database) is looked up again inside the transaction, never taken from what was read before it.
 
 ## G · Git, worktrees, trust
 
@@ -28,7 +29,7 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **G5** Deleting: "git could not tell" is not "nothing to lose". Refuse without force and ask. In a folder of several repositories check every member before touching the first. (023cb67, af57de8)
 - **G6** Two branches whose folder names collide get two worktrees; an existing folder is used again only for the same branch; cancelling deletes only what this job made. (8aafd6d, 023cb67, 24bc057)
 - **G7** Discard never deletes a nested repository. (8aafd6d)
-- **G8** Rewind with files: only the session's folder; refuse, with names, while another session works there; keep the present files under a ref first and say how to get them back; "partly" when one file fails; a second click does nothing. (24bc057, 52f11e7, 31bca2c)
+- **G8** Rewind with files: only the session's folder; refuse, with names, while another session works there; keep the present files under a ref first and say how to get them back; "partly" when one file fails; a second click does nothing. A copy of git's index keeps its time: with a newer one git takes a file for unchanged that was written with the same size in the second it looked last, and the snapshot misses it. (24bc057, 52f11e7, 31bca2c)
 - **G9** Accepting a conflict writes only if the file is still the one shown. Two clicks start one job. (24bc057)
 - **G10** Counts are read again only for worktrees that changed, have a live agent or terminal, or are 60 s old; at most every 3 s; an untracked folder counts as one; ahead/behind only when a ref moved. (906a3c5, 373289e, 023cb67)
 - **G11** The watcher reports within 1 s even under constant change, skips ignored folders at every depth, spares inotify, and does not tell about files Cosmo itself draws (thumbnails). (023cb67)
@@ -37,6 +38,7 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **G14** A PR's branch is moved forward to its present head. (8aafd6d)
 - **G15** Searching refs starts no git per key; cancelling a search stops ripgrep. (13070d2)
 - **G16** Conflict radar: compare hunks against one merge-base as git would, in the background; say a new conflict once. (8f3759d)
+- **G17** Only the very same request is one with the one that runs: its commit, branch or stash belongs to the key. Others wait for their turn. Before, the second of two quick cherry-picks was told as done, and was not. (git_quick)
 
 ## T · Terminals and the background core
 
@@ -83,6 +85,7 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **A19** A session started from a page stays on that page when the page asks for it. (9506c2d)
 - **A20** Old results never replace those of a newer choice (session, file, account, search). (386de20)
 - **A21** What is asked again because something changed is asked again also while the old question is under way: its answer comes from before the change. (An account chosen while the models were being listed kept the models of the other one.)
+- **A22** A command that is written out goes with the first Enter; the list of suggestions does not take that key. (chat_menus: "gives back what could not be sent…")
 
 ## R · Driving agents
 
@@ -98,15 +101,16 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **R8** An agent cut off in a turn is told to look first, three times in ten minutes at most, and only when the caller wants it. (turn_cut: "is told to look before it repeats…", "is told three times in ten minutes at most…")
 - **R9** A hand-over names the changed files, how much it left out and where the whole is. (lifecycle: "that take over know the plan, the changed files…")
 - **R10** After a limit one session of an account goes first; the next follows when its turn went well. (limits: "wakes the sessions of an account one after the other")
-- **R12** `ended` says whether the agent reported. (reports: "that comes without a report is no word that the work is done…")
+- **R12** Work that went wrong is told as that, with why, and never as done. (delegation: "that went wrong says so, with why")
+- **R14** A stop also ends the command that was running, where the agent itself does not. (link: "ends what a turn still runs when the user stops it…")
 
-## P · Processes, control socket, MCP, plugins, skills
+## P · Processes, control socket, MCP
 
 - **P1** Every program Cosmo starts has a time limit, bounded output and no window on Windows, and is collected when it ends (no zombies). (ff55bb1, 8aafd6d, d1951fd)
 - **P2** Control socket: a request line of 8 MiB at most, 64 connections, read and write limits; what a gone client asked for or subscribed to is dropped; every wait ends within an hour. It wakes the app at once. (023cb67, 038e538)
 - **P3** A command on another machine reads the same in every shell there; ControlPath fits macOS's limit; forwards do not hang on the main connection. (8aafd6d, 023cb67)
-- **P4** A skill's name is checked as a path: empty or `../..` can never delete a folder. (ff55bb1) So is every word of others that names a folder, like the version of an agent in the registry.
-- **P5** Syncing never rewrites the user's own skills or MCP servers; "Move to Cosmo" keeps links and permissions. Links in a project are relative. Front matter is valid YAML. (ff55bb1)
+- **P4** A word of others that names a folder is checked as a path: empty or `../..` can never delete one, like the version of an agent in the registry. (ff55bb1)
+- **P5** Nothing rewrites the user's own MCP servers; their files stay links and keep their permissions. (ff55bb1)
 - **P6** Header secrets are named by the server's id. A failing keychain is not "no token" for ever. (ff55bb1, 8aafd6d)
 - **P7** On Windows the PATH entry keeps `%VARIABLES%` and REG_EXPAND_SZ, and reading it starts no PowerShell. (d1951fd, e50cafb)
 - **P8** A `.cmd` on Windows sees at most 8191 characters of PATH. (2ef9bbc) `pathForCmd`
@@ -115,6 +119,8 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **P11** Keep-awake ends with Cosmo, and a failed start is not tried again each tick. (d1951fd, c77bbe9)
 - **P12** The CLI works without the app where files are enough, and says when it needs the app. (89a190f)
 - **P13** The folder on the command line may be relative or start with `~`; one that is no folder is reported. (ddf6630)
+- **P14** `certificate-error` is answered after the event, not in it: for a request a page makes behind its back, Electron still reads what the answer frees, and the whole app ends without a word. (browser_edges: "shows a certificate that is not valid…")
+- **P15** What the window can do and an agent has no way of its own for (unlike files and git) has a `cosmo` command, and with it agents can do it over MCP (`app`); not so accounts, and settings that would give an agent more rights. A command that only looks is entered in `LOOKS` (`src/cmd/agent_tool.ts`); without that a session that only plans cannot use it. (agent_tool.test)
 
 ## U · Updates, start, quit, packages
 
@@ -142,7 +148,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **E9** The diff draws only visible lines, colours the whole width, and marks notes only when they change; a card in the chat shows 60 lines and then "more". (386de20, 96f2c19)
 - **E10** Restarting a notebook's kernel does not add a polling loop. (13070d2)
 
-## D · Diagrams, screens, plan
+## D · Diagrams, screens, contracts
 
 - **D1** Replies of agents are read leniently: flags, numbers, lists and `{table, column}` where text was expected; one bad field never loses the diagram. (aecb598)
 - **D2** Finding JSON or HTML in a reply survives closing marks before opening ones; new ids never collide; control characters do not reach SVG. (ab3c225, 7893326)
@@ -153,10 +159,9 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **D7** Pages read again only when their own folder changed, off the window's thread, and never over what was opened meanwhile. (d94bc14, 13070d2)
 - **D8** Only the app's own pages talk to the app; an embedded site cannot. Links in a screen open in the system browser, and only after a click; never `file:`, `data:`, `javascript:`. (c1642d8, fac5e5d, fc5e8a5)
 - **D9** Shortcuts work while a page inside the window has the keyboard, and the keyboard always comes back. (b9a3622, cebb1d5, c23c988, f4535e8)
-- **D10** Prompts follow the manifest's platform. A new screen never overwrites one. Turkish letters in names become ASCII. (de5283e, 6c942af)
+- **D10** A new screen never overwrites one. Turkish letters in names become ASCII. (de5283e, 6c942af)
 - **D11** Mermaid with non-ASCII text, and an unfinished block while it streams, break nothing. (d1951fd, 386de20)
 - **D12** YAML contracts with the usual mistakes are repaired, and the page says which lines. (2f5cfc4)
-- **D13** Enter twice adds one requirement. (c77bbe9)
 
 ## K · Keys, focus, hover labels
 
@@ -168,6 +173,10 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **K6** Recording a shortcut does not run it. (a0ee4ad)
 - **K7** The new-terminal key inside Tabs opens a tab. (875bc87)
 - **K8** The palette ranks: the name itself, starts with it, a word starts with it, contains it, letters in order, then details. (76f04f0)
+- **K9** The key that opens a field does not go on into it: an Enter that opens a note would else be its first line. (menu_keys: "steps from change to change…")
+- **K10** Going from task to task keeps the order it began with, though a task that was looked at moves to another group. (window_menus: "walks through finished tasks and back…")
+- **K11** After Escape ends a drag, the click still comes when the button is let go: it opens nothing. (board: "shows the worktrees…")
+- **K12** After a change of tabs the keyboard is somewhere: in the page, or in the address of an empty tab. Which tab is next is worked out where the tabs are, not in the window, which hears of them later. (browser_tabs: "opens several pages in tabs…")
 
 ## L · Layout and looks
 
@@ -180,7 +189,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **L7** Hiding the sidebar neither rebuilds it nor moves the title; the logo keeps clear of the macOS buttons. (ce8781f, aaed7d0)
 - **L8** Singular and plural, in both languages; no English in Turkish ("5 dk", not "5m"); a language change reaches texts already on screen. (648e4e2, b055d4b, f861a7e, 6ff4cf0)
 - **L9** A title stands once on a page. Buttons do not jump between steps. (e4c01ed, 4388fd1)
-- **L10** Animations can be turned off, come to an end by themselves unless an agent works, stop out of sight, and never move the whole window at the screen's rate. (dceb063, c77bbe9; they were off by default until the user asked for them on 2026-12-23)
+- **L10** Animations can be turned off, come to an end by themselves unless an agent works, stop out of sight, and never move the whole window at the screen's rate. Those that go on while an agent works change only `transform` and `opacity`, of boxes and not of an `svg`, and go in steps: the pet alone took 17 % of a core. Seconds of the processor mislead here, an idle Mac runs slowly: count how often the page is made anew. (dceb063, c77bbe9; they were off by default until the user asked for them on 2026-12-23)
 - **L11** Italics slant on Linux: ship the italic face. (3e37707)
 - **L12** An empty state offers what to do and no useless controls. (7c4d254)
 

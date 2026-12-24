@@ -11,7 +11,6 @@ import { usePrefs } from '../../lib/prefs'
 import { useWorkspaces } from '../workspaces/workspaces'
 import { answerByKey, AskButtons } from './asks'
 import { inGroup, isDecision, openNext, openWork, saying, speaker, useMinutes, useWork } from './work'
-import { MissionMenu } from '../missions/mission_menu'
 import { useWorkQuestion, WorkMenu, type WorkQuestion } from './work_menu'
 import styles from './work_list.module.css'
 
@@ -33,7 +32,7 @@ export function WorkList() {
   const work = useWork()
   const page = usePage()
   const { question, ask } = useWorkQuestion()
-  const [menu, onContextMenu] = useContextMenu<Work>((target) => (target.mission ? <MissionMenu mission={{ ...target, ...target.mission }} open /> : <WorkMenu work={target} ask={ask} open />))
+  const [menu, onContextMenu] = useContextMenu<Work>((target) => <WorkMenu work={target} ask={ask} open />)
   const [all, setAll] = useState(false)
   const open = useWorkspaces()?.open ?? []
   useMinutes()
@@ -47,7 +46,7 @@ export function WorkList() {
   if (!work) return null
   if (work.length === 0) return <div className={styles.none}><b>{t('work.none')}</b>{t('work.none_hint')}</div>
 
-  const shown = page.place === 'task' ? page.run : page.place === 'mission' ? page.id : null
+  const shown = page.place === 'task' ? page.run : null
   const group = ([name, list]: [Group, Work[]]) => {
     if (list.length === 0) return null
     const rows = name === 'earlier' && !all ? list.slice(0, EARLIER) : list
@@ -100,12 +99,12 @@ const Row = memo(function Row({ work, on, project, ask, onContextMenu }: RowProp
         <StatusDot status={who.status} symbols={symbols} label={t(`work.status.${who.status}`)} />
         <span className={styles.text}>
           <span className={styles.title}><b className="cut" data-tip={work.title} data-tip-when="cut">{work.title}</b><small>{ago(who.since)}</small></span>
-          <span className={styles.now}><AgentGlyph agent={who.agent} size={13} /><span className="cut">{project && `${project} · `}{who !== work && who.role && `${who.role}: `}{saying(who)}</span>{helpers > 0 && <span className={styles.helpers} data-tip={t('work.helpers', { n: helpers })}>+{helpers}</span>}</span>
+          <span className={styles.now}><AgentGlyph agent={who.agent} size={13} /><span className="cut">{project && `${project} · `}{who !== work && `${who.title}: `}{saying(who)}</span>{helpers > 0 && <span className={styles.helpers} data-tip={t('work.helpers', { n: helpers })}>+{helpers}</span>}</span>
         </span>
       </button>
       <span className={styles.actions}>
         {question && isDecision(question) && <AskButtons work={who} ask={question} />}
-        <Menu align="end" trigger={<IconButton icon="ellipsis" size={22} tip={t('work.actions')} />}>{work.mission ? <MissionMenu mission={{ ...work, ...work.mission }} /> : <WorkMenu work={work} ask={ask} />}</Menu>
+        <Menu align="end" trigger={<IconButton icon="ellipsis" size={22} tip={t('work.actions')} />}><WorkMenu work={work} ask={ask} /></Menu>
       </span>
     </div>
   )

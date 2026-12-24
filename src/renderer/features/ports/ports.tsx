@@ -53,8 +53,8 @@ export default function Ports({ onClose }: OverlayProps<'ports'>) {
   const row = (one: Row): ReactNode => <PortRow key={one.key} row={one} busy={busy.includes(one.key)} onStop={askToStop} />
 
   return (
-    <Dialog name={t('ports.title')} width={680} top={96} onClose={onClose}>
-      <div className={frame.frame} data-testid="ports" onKeyDown={moveThroughRows}>
+    <Dialog name={t('ports.title')} width={680} top={96} onClose={onClose} onKeys={moveThroughRows}>
+      <div className={frame.frame} data-testid="ports">
         <header>
           <h2>{t('ports.title')}</h2>
           <span className="grow" />

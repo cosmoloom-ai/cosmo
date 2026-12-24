@@ -1,3 +1,4 @@
+import type { AgentKind } from '../providers'
 import type { SlashItem } from './composer_text'
 import type { UsageLimit } from './limit_text'
 
@@ -101,8 +102,8 @@ export type ChatItem =
   /** A short line from Cosmo ("Resumed the session"). */
   | { type: 'status'; text: string }
   | { type: 'error'; text: string }
-  /** The run reported (`cosmo done`) or ended. */
-  | { type: 'done'; summary: string; ok: boolean }
+  /** The agent handed work to another one: session `id`. */
+  | { type: 'task'; id: string; title: string; agent: AgentKind }
 
 /** A chat item with its place in the session. */
 export interface ChatEntry {
@@ -172,6 +173,22 @@ export function clip(text: string, max: number): string {
   const split = /[\uD800-\uDBFF]/.test(text[max - 1] ?? '')
   return `${text.slice(0, split ? max - 1 : max)}…`
 }
+
+/** `text` cut to about `max` characters in its middle: what a program prints says at its end how it went. */
+export function clipMiddle(text: string, max: number): string {
+  if (text.length <= max) return text
+  const start = Math.floor(max / 4)
+  const end = text.slice(text.length - (max - start)).replace(/^[\uDC00-\uDFFF]/, '')
+  return `${clip(text, start)}\n…${end}`
+}
+
+/** A line of Markdown as it reads, for places that show no more than a line; empty for a rule or the edge of a code block. A link that is still being written counts too. */
+export const plainLine = (line: string): string =>
+  /^\s*(?:(?:[-*_]\s*){3,}|(?:```|~~~).*)$/.test(line) ? '' : line
+    .replace(/^\s*(?:(?:>|#{1,6}|[-*+])\s+)*/, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)?/g, '$1')
+    .replace(/\*\*|`/g, '')
+    .trim()
 
 /** The first line of `text` that has something in it, for titles and rows. */
 export function oneLine(text: string, max: number): string {

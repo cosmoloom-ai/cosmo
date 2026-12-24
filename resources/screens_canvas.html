@@ -46,15 +46,6 @@
   .browser .url { flex: 1; min-width: 0; height: 24px; border-radius: 7px; background: #fff; border: 1px solid #d9dde3; display: flex;
     align-items: center; gap: 6px; padding: 0 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .browser .url svg { width: 12px; height: 12px; flex: none; color: #989693; }
-  /* A screen being designed or changed. */
-  .frame.ghost .body { background: transparent; border: 2px dashed var(--accent); box-shadow: none; }
-  .working { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.35); color: #fff;
-    font-size: 22px; font-weight: 600; pointer-events: none; }
-  .frame.ghost .working { background: transparent; color: var(--muted); }
-  .working span { display: flex; align-items: center; gap: 12px; }
-  .spin { width: 22px; height: 22px; border-radius: 50%; border: 3px solid currentColor; border-right-color: transparent;
-    animation: spin .8s linear infinite; }
-  @keyframes spin { to { transform: rotate(360deg); } }
   .bar { position: absolute; display: flex; align-items: center; gap: 2px; padding: 4px;
     background: var(--chrome); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
   #bar { left: 16px; bottom: 16px; }
@@ -166,14 +157,14 @@ const svg = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor
 const DEFAULT_LABELS = {
   zoomIn: "Zoom in", zoomOut: "Zoom out", fit: "Fit to view", actual: "Actual size (100%)", fullscreen: "Full screen",
   close: "Close full screen (Esc)", hotspots: "Show clickable areas", hotNav: "Opens a screen", hotAction: "Interactive",
-  back: "Back", forward: "Forward", reload: "Reload", missing: "There is no screen “{name}” yet", generating: "Designing…", revising: "Changing…",
+  back: "Back", forward: "Forward", reload: "Reload", missing: "There is no screen “{name}” yet",
 };
 const stage = document.getElementById("stage"), world = document.getElementById("world");
 const $ = (id) => document.getElementById(id);
 let data = { screens: [] }, view = { x: 40, y: 80, z: 0.5 }, selected = null;
 // Fitted to the screens until the user pans or zooms (a resize refits then).
 let auto = true;
-const frames = new Map(), ghosts = new Map();
+const frames = new Map();
 
 const send = (msg) => { if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(JSON.stringify(msg)); };
 const clampZ = (z) => Math.min(MAX_Z, Math.max(MIN_Z, z));
@@ -189,7 +180,7 @@ function docOf(frame) {
 function apply() {
   world.style.transform = `translate(${view.x}px, ${view.y}px) scale(${view.z})`;
   // Titles keep their size on screen at any zoom, no wider than their screen.
-  for (const f of [...frames.values(), ...ghosts.values()]) {
+  for (const f of frames.values()) {
     if (!f.s) continue;
     const width = f.s.w * view.z;
     f.head.style.transform = `scale(${1 / view.z})`;
@@ -239,7 +230,7 @@ function browserBar(withNav) {
   return bar;
 }
 
-function build(s, ghost) {
+function build() {
   const el = document.createElement("div");
   el.className = "frame";
   const head = document.createElement("div");
@@ -249,11 +240,7 @@ function build(s, ghost) {
   body.className = "body";
   el.append(head, body);
   world.appendChild(el);
-  const f = { el, head, body, frame: null, bar: null, s: null, ghost };
-  if (ghost) {
-    body.innerHTML = `<div class="working"><span><i class="spin"></i><b></b></span></div>`;
-    return f;
-  }
+  const f = { el, head, body, frame: null, bar: null, s: null };
   const open = document.createElement("button");
   open.className = "open";
   open.innerHTML = svg("expand");
@@ -293,7 +280,7 @@ function render() {
   if (given.length) send({ type: "layout", places: given });
   for (const s of data.screens) {
     seen.add(s.name);
-    const f = frames.get(s.name) || build(s, false);
+    const f = frames.get(s.name) || build();
     frames.set(s.name, f);
     const src = `${encodeURIComponent(s.name)}.html?v=${s.v}`;
     if (f.frame.getAttribute("src") !== src) f.frame.setAttribute("src", src);
@@ -308,23 +295,10 @@ function render() {
     f.frame.style.height = s.h + "px";
     f.el.classList.toggle("selected", s.name === selected);
     f.el.classList.toggle("variant", !!s.variantOf);
-    // A screen an agent is changing right now.
-    let working = f.body.querySelector(".working");
-    const isBusy = data.busy === s.name || (Array.isArray(data.busy) && data.busy.includes(s.name));
-    if (isBusy && !working) {
-      working = document.createElement("div");
-      working.className = "working";
-      working.innerHTML = `<span><i class="spin"></i><b></b></span>`;
-      f.body.appendChild(working);
-    }
-    if (!isBusy && working) working.remove();
-    if (working) working.querySelector("b").textContent = label("revising");
   }
   for (const [name, f] of frames) if (!seen.has(name)) { f.el.remove(); frames.delete(name); }
-  renderGhosts();
   const empty = $("empty");
-  const none = !data.screens.length && !(data.pending || []).length;
-  empty.style.display = none ? "grid" : "none";
+  empty.style.display = data.screens.length ? "none" : "grid";
   empty.textContent = label("empty");
   $("hint").textContent = label("hint");
   $("out").title = label("zoomOut");
@@ -338,29 +312,6 @@ function render() {
     if (!byName(full.name)) fullscreen(null);
     else showFull(false);
   }
-}
-
-/** Screens being designed: dashed frames where they will land. */
-function renderGhosts() {
-  const pending = data.pending || [];
-  const taken = [...data.screens];
-  const seen = new Set();
-  for (const p of pending) {
-    seen.add(p.key);
-    const f = ghosts.get(p.key) || build(p, true);
-    ghosts.set(p.key, f);
-    f.s = { ...p, ...freeSpot(p, taken, taken.length + 1) };
-    taken.push(f.s);
-    f.el.classList.add("ghost");
-    f.head.querySelector(".title").textContent = p.title;
-    f.head.querySelector(".device").textContent = p.deviceLabel || "";
-    f.el.style.left = f.s.x + "px";
-    f.el.style.top = f.s.y + "px";
-    f.body.style.width = p.w + "px";
-    f.body.style.height = p.h + extraH(p) + "px";
-    f.body.querySelector("b").textContent = label("generating");
-  }
-  for (const [key, f] of ghosts) if (!seen.has(key)) { f.el.remove(); ghosts.delete(key); }
 }
 
 function bounds(list) {
@@ -379,8 +330,7 @@ function frameTo(list, maxZ) {
   view.y = pad + (h - (b.y1 - b.y0) * view.z) / 2 - b.y0 * view.z;
   apply();
 }
-const everything = () => [...data.screens, ...[...ghosts.values()].map((g) => g.s)];
-const fit = () => frameTo(everything(), 1);
+const fit = () => frameTo(data.screens, 1);
 const focusOn = (s) => { if (s) { auto = false; frameTo([s], 1); } };
 
 function zoomAt(z, cx, cy) {

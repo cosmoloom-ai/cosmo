@@ -140,6 +140,9 @@ describe('stats', () => {
   it('cost more when they are kept in the cache for an hour, or are long for a model that charges for it', async () => {
     const written = { input: 0, output: 0, cache_read: 0, cache_write: 1_000_000 }
     expect([0, 500_000, 1_000_000].map((hour) => estimateCost('claude', 'claude-opus-5-6', written, hour))).toEqual([5, 6.5, 8])
+    // OpenAI's cost twice as much from 272,000 tokens on, and their answers half as much again.
+    const astra = (input: number): number => estimateCost('codex', 'gpt-6.3-astra', { input, output: 100_000, cache_read: 0, cache_write: 0 })!
+    expect([200_000, 300_000].map(astra)).toEqual([expect.closeTo(5.6), expect.closeTo(10.8)])
     const haiku = (cache_read: number): number => estimateCost('claude', 'claude-haiku-5-5', { input: 0, output: 10_000, cache_read, cache_write: 0 })!
     expect(haiku(100_000)).toBeCloseTo(0.006, 6)
     expect(haiku(200_000)).toBeCloseTo(0.035, 6)

@@ -1,6 +1,6 @@
 import type { Permission } from '../providers'
 
-/** What a session may do through Cosmo's own server. `plan`: only the tools that read, ask or tell. */
+/** What a session may do through Cosmo's own server. `plan`: it reads, and changes nothing. */
 export type Access = 'full' | 'plan'
 
 export const Access = {

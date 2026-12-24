@@ -79,7 +79,7 @@ export function DeviceView({ device, attached, folder, task, onDone }: ViewProps
 /** Puts the screen as it is now into the message box of a task: the one on screen, or one the user picks. */
 function IntoMessage({ device, task, onDone }: Pick<ViewProps, 'device' | 'task' | 'onDone'>) {
   const root = useRoot()
-  const tasks = flat(useWork() ?? []).filter((one) => one.root === root && !one.mission)
+  const tasks = flat(useWork() ?? []).filter((one) => one.root === root)
   const put = (to: Work): Promise<unknown> => attempt(async () => {
     const path = await api.files.keepPicture(to.root, await api.emulator.picture(device.key))
     addFiles({ root: to.root, id: to.id }, [path])

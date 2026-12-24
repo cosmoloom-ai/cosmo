@@ -13,7 +13,7 @@ export interface Deed {
   agent: string
   kind: DeedKind
   text: string
-  /** Who sent it (a role), for a message between agents. */
+  /** Who sent it, for a message between agents. */
   from: string | null
   /** How a request was answered. */
   state: PermissionState | null
@@ -22,13 +22,13 @@ export interface Deed {
   /** So many of the same kind in a row, told as one. */
   count: number
 }
-export type DeedKind = 'started' | 'message' | 'received' | 'replied' | 'tool' | 'edit' | 'permission' | 'asked' | 'reported' | 'error' | 'done' | 'failed' | 'stopped'
+export type DeedKind = 'started' | 'message' | 'received' | 'replied' | 'tool' | 'edit' | 'permission' | 'asked' | 'handed_over' | 'error' | 'done' | 'failed' | 'stopped'
 
 export const DEEDS: Record<ActivityShow, readonly DeedKind[] | null> = {
   all: null,
   talk: ['message', 'received', 'replied', 'asked', 'permission'],
   work: ['tool', 'edit'],
-  results: ['started', 'reported', 'error', 'done', 'failed', 'stopped']
+  results: ['started', 'handed_over', 'error', 'done', 'failed', 'stopped']
 }
 
 export interface ActivityQuery {

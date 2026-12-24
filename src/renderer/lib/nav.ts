@@ -3,16 +3,17 @@ import type { LaunchPlace } from '../../shared/launch'
 import type { Page, Place } from '../../shared/page'
 import { popKey } from '../../shared/pop_outs'
 import type { NewTree } from '../../shared/worktrees'
+import type { DraftCard } from '../features/chat/cards'
 import { ALONE } from './alone'
 import { api } from './ipc'
 
-export type { GitView, HomeView, Page, Place, PlanView } from '../../shared/page'
+export type { DesignView, GitView, HomeView, Page, Place } from '../../shared/page'
 
 /** What a task was made from; it is shown until it is taken away. */
 export interface LaunchSource {
-  kind: 'task' | 'issue' | 'pull'
+  kind: 'issue' | 'pull'
   id: string
-  /** `#42`; empty for a task of the plan. */
+  /** `#42`. */
   label: string
   title: string
   url: string | null
@@ -25,12 +26,11 @@ export interface LaunchSource {
 /** What the New task window opens with. */
 export interface LaunchOptions {
   prefill?: string
+  /** What was marked in the browser. */
+  card?: DraftCard
   /** An issue or a pull request it is for: its text is the brief, and its address stays with the task. */
   source?: LaunchSource
-  /** A plain session: no task brief, the text may be empty. */
-  session?: boolean
   agent?: string
-  crew?: string
   /** In another project than the one on screen. */
   root?: string
   /** Run in this folder (a worktree) instead of choosing one. */
@@ -45,7 +45,6 @@ export interface Overlays {
   launcher: LaunchOptions
   /** At a page, and at one of its rows (its `name`). */
   settings: { section?: string; row?: string }
-  crew: { id: string | null }
   /** With the form for a new one, and what it starts with. `root`: of another project than the one on screen. */
   worktree: { root?: string; /** The page for its sparse checkout, by the worktree's folder. */ sparse?: string; create?: { status?: string; name?: string; from?: string; pr?: number; issue?: NewTree['issue'] } }
   keymap: object
@@ -71,8 +70,8 @@ interface Nav {
   notices: boolean
 }
 
-const FIRST: Record<Exclude<Place, 'task' | 'mission'>, Page> = {
-  home: { place: 'home', view: 'now' }, plan: { place: 'plan', view: 'overview' }, code: { place: 'code' }, git: { place: 'git', view: 'changes' }, terminals: { place: 'terminals', shell: null }
+const FIRST: Record<Exclude<Place, 'task'>, Page> = {
+  home: { place: 'home', view: 'now' }, design: { place: 'design', view: 'diagrams' }, code: { place: 'code' }, git: { place: 'git', view: 'changes' }, terminals: { place: 'terminals', shell: null }, browser: { place: 'browser' }
 }
 export type MainPlace = keyof typeof FIRST
 

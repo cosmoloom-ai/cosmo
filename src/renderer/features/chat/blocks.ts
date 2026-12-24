@@ -25,10 +25,13 @@ export type Block =
   | { kind: 'ask'; key: string; entry: Entry<'ask'> }
   | { kind: 'message'; key: string; entry: Entry<'message'> }
   | { kind: 'error'; key: string; entry: Entry<'error'> }
-  | { kind: 'done'; key: string; entry: Entry<'done'> }
+  /** Work the agent handed to others. */
+  | { kind: 'tasks'; key: string; tasks: Entry<'task'>[] }
 
 const STEPS: ReadonlySet<ChatItem['type']> = new Set(['tool_call', 'thinking', 'diff', 'plan', 'permission_request', 'status'])
 const isStep = (entry: ChatEntry): entry is Step => STEPS.has(entry.item.type)
+/** Handing work over: the card of the task says it. */
+const handsOver = ({ item }: ChatEntry): boolean => item.type === 'tool_call' && item.status !== 'error' && item.name.includes('delegate_task')
 const is = <Type extends ChatItem['type']>(entry: ChatEntry, type: Type): entry is ChatEntry & { item: Item<Type> } => entry.item.type === type
 
 /** The blocks of a chat. `working`: its last turn goes on. */
@@ -55,6 +58,7 @@ export function sameBlocks(before: readonly Block[], next: readonly Block[]): Bl
 function isSame(a: Block, b: Block): boolean {
   if (a.kind === 'steps') return b.kind === 'steps' && a.ms === b.ms && a.steps.length === b.steps.length && a.steps.every((step, i) => step === b.steps[i])
   if (a.kind === 'notes') return b.kind === 'notes' && a.notes.length === b.notes.length && a.notes.every((note, i) => note === b.notes[i])
+  if (a.kind === 'tasks') return b.kind === 'tasks' && a.tasks.length === b.tasks.length && a.tasks.every((task, i) => task === b.tasks[i])
   if (a.kind === 'edited') return b.kind === 'edited' && a.files.length === b.files.length && a.files.every((file, i) => file.file === b.files[i]!.file && file.added === b.files[i]!.added && file.removed === b.files[i]!.removed)
   return a.kind === b.kind && a.entry === (b as typeof a).entry
 }
@@ -78,11 +82,14 @@ function turn(entries: readonly ChatEntry[], open: boolean, blocks: Block[]): vo
   }
   entries.forEach((entry, i) => {
     const key = String(entry.seq)
+    if (handsOver(entry)) return
     if (isStep(entry)) return void (isWaiting(entry) || steps.push(entry))
     if (is(entry, 'agent_text') && !open && i < answer && isRemark(entry.item.text)) return void steps.push(entry)
     // The answer to a question is on its card already.
     if (is(entry, 'message') && entry.item.from === 'you' && isAnswer(entries, i, entry.item.text)) return
     if (is(entry, 'ask') && entry.item.state === 'pending') return
+    const before = blocks.at(-1)
+    if (is(entry, 'task') && steps.length === 0 && before?.kind === 'tasks') return void before.tasks.push(entry)
     fold()
     began = entry.ts
     if (is(entry, 'user_message')) blocks.push({ kind: 'user', key, entry })
@@ -90,7 +97,7 @@ function turn(entries: readonly ChatEntry[], open: boolean, blocks: Block[]): vo
     else if (is(entry, 'ask')) blocks.push({ kind: 'ask', key, entry })
     else if (is(entry, 'message')) blocks.push({ kind: 'message', key, entry })
     else if (is(entry, 'error')) blocks.push({ kind: 'error', key, entry })
-    else if (is(entry, 'done')) blocks.push({ kind: 'done', key, entry })
+    else if (is(entry, 'task')) blocks.push({ kind: 'tasks', key, tasks: [entry] })
   })
   fold(open)
   const files = open ? [] : editedIn(entries)
@@ -136,7 +143,7 @@ export function textOf(block: Block): string {
   switch (block.kind) {
     case 'user': case 'text': case 'message': case 'error': return block.entry.item.text
     case 'ask': return [block.entry.item.text, block.entry.item.reply ?? ''].join('\n')
-    case 'done': return block.entry.item.summary
+    case 'tasks': return block.tasks.map(({ item }) => item.title).join('\n')
     case 'edited': return block.files.map(({ file }) => file).join('\n')
     case 'notes': return block.notes.map(({ item }) => item.text).join('\n')
     case 'steps': return block.steps.map(({ item }) => {

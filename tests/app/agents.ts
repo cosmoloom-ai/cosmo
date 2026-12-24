@@ -39,7 +39,7 @@ const heard = async (act, isLost = () => false) => {
   const turn = async (text) => {
     record('user', text)
     await hook({ hook_event_name: 'UserPromptSubmit', prompt: text })
-    const brief = /^Read the Cosmo task brief at (.+) and follow it/.exec(text)
+    const brief = /^Read the (?:Cosmo task brief|message from the user) at (.+) and follow it/.exec(text)
     await act(brief ? fs.readFileSync(brief[1], 'utf8') : text)
   }
   process.stdin.setRawMode?.(true)

@@ -1,5 +1,0 @@
-id = "standards-guard"
-name = "Quality & Security"
-version = "0.2.1"
-description = "Reviewing a change, design review against the Manifest, standards, and security analysis."
-skills = ["cosmo-code-review", "cosmo-design-review", "cosmo-standards", "cosmo-security"]

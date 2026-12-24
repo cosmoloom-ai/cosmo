@@ -9,6 +9,7 @@ import { t } from '../../../lib/i18n'
 import { api, live, useLive } from '../../../lib/ipc'
 import { closeOverlay } from '../../../lib/nav'
 import { usePrefs } from '../../../lib/prefs'
+import { TokenLimit } from '../../teams/token_limit'
 import { Doctor } from '../doctor'
 import { Guide } from '../guide'
 import { SettingsPage } from '../page'
@@ -46,6 +47,9 @@ export default function General() {
           <Segments label={t('settings.new_tasks_run_in')} value={prefs.new_worktree ? 'worktree' : 'branch'} onChange={(where) => setPref({ new_worktree: where === 'worktree' })} items={[{ value: 'worktree', label: t('task.new_worktree'), icon: 'git-branch' }, { value: 'branch', label: t('task.current_branch') }]} />
         </Setting>
         <WorktreeFolder own={settings.worktree_dir !== null} />
+        <SwitchSetting name="settings.project_context" hint={t('settings.project_context_hint')} on={settings.project_context} onChange={(project_context) => setApp({ project_context })} />
+        <SwitchSetting name="settings.run_checks" hint={t('settings.run_checks_hint')} on={settings.run_checks} onChange={(run_checks) => setApp({ run_checks })} />
+        <SwitchSetting name="settings.lean_start" hint={t('settings.lean_start_hint')} on={settings.lean_start} onChange={(lean_start) => setApp({ lean_start })} />
       </SettingGroup>
 
       <SettingGroup title={t('settings.background')}>
@@ -55,13 +59,16 @@ export default function General() {
         <SwitchSetting name="settings.resume_agents" on={settings.resume_agents_on_restore} onChange={(resume_agents_on_restore) => setApp({ resume_agents_on_restore })} />
         {settings.resume_agents_on_restore && <SwitchSetting name="settings.continue_cut" hint={t('settings.continue_cut_hint')} on={settings.continue_cut_turns} onChange={(continue_cut_turns) => setApp({ continue_cut_turns })} />}
         <SwitchSetting name="settings.auto_continue" on={settings.auto_continue_after_limit} onChange={(auto_continue_after_limit) => setApp({ auto_continue_after_limit })} />
+        <SwitchSetting name="settings.pass_on" hint={t('settings.pass_on_hint')} on={settings.pass_on_after_limit} onChange={(pass_on_after_limit) => setApp({ pass_on_after_limit })} />
+        <Setting name="settings.helper_tokens" hint={t('settings.helper_tokens_hint')}>
+          <TokenLimit name={t('settings.helper_tokens')} none={t('settings.no_limit')} value={settings.helper_max_tokens} onChange={(helper_max_tokens) => setApp({ helper_max_tokens })} />
+        </Setting>
         <Setting name="settings.hibernate" hint={t('settings.hibernate_hint')}>
           <Select
             name={t('settings.hibernate')} value={String(settings.hibernate_after_mins)} onChange={(mins) => setApp({ hibernate_after_mins: Number(mins) })}
             options={[...new Set([...SLEEP_AFTER, settings.hibernate_after_mins])].sort((a, b) => a - b).map((mins) => ({ value: String(mins), label: mins ? t('settings.after_minutes', { n: mins }) : t('settings.never') }))}
           />
         </Setting>
-        <SwitchSetting name="settings.coordinators_approve" hint={t('settings.coordinators_hint')} on={settings.coordinators_approve} onChange={(coordinators_approve) => setApp({ coordinators_approve })} />
         <SwitchSetting name="settings.terminal_history" hint={t('settings.terminal_history_hint')} on={settings.terminal_history} onChange={(terminal_history) => setApp({ terminal_history })} />
       </SettingGroup>
 

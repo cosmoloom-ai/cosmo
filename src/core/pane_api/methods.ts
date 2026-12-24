@@ -6,6 +6,8 @@ const TERM: Param = ['terminal', 'string', true, 'terminal handle (ws1.term2), a
 const TERM_OPT: Param = ['terminal', 'string', false, 'terminal handle; default: the calling terminal, else the active one']
 const WS_OPT: Param = ['workspace', 'string', false, "workspace handle (ws1) or folder; default: the caller's"]
 const AGENT: Param = ['agent', 'string', true, 'agent name, its terminal (ws1.agent1) or its session id']
+const FROM: Param = ['from', 'string', true, 'session id of the one that handed it over']
+const TASK: Param = ['id', 'string', true, 'its session id']
 const TIMEOUT: Param = ['timeout_ms', 'integer', false, 'give up with `timeout` after this long; default: no limit']
 const DIRECTION: Param = ['direction', 'string', true, 'left | right | up | down']
 
@@ -198,6 +200,22 @@ export const METHODS: readonly Method[] = [
     ],
     returns: '{tab, workspace, active, tree}'
   },
+  {
+    name: 'task.start',
+    summary: 'The agent of a session hands work to another one, whose answer goes there by itself.',
+    params: [
+      ['from', 'string', true, 'session id of the one that asks'], ['task', 'string', true, 'all it has to know'], ['title', 'string', false, 'a few words'], ['to', 'string', false, 'a member of its team'],
+      ['agent', 'string', false, 'default: the same'], ['model', 'string', false, 'default: the same'], ['effort', 'string', false, 'how hard it thinks'],
+      ['worktree', 'boolean', false, 'in a git worktree of its own, from the last commit'], ['after', 'array', false, 'ids or titles of tasks that have to be done first']
+    ],
+    returns: '{id, title, agent, model, state, folder, branch, after}'
+  },
+  { name: 'task.list', summary: 'The work a session handed over.', params: [FROM], returns: '{tasks}' },
+  { name: 'task.read', summary: 'One of them, with its answer once there is one.', params: [FROM, TASK], returns: 'task + {answer}' },
+  { name: 'task.send', summary: 'Say something to its agent.', params: [FROM, TASK, ['message', 'string', true, 'the message']], returns: '{}' },
+  { name: 'task.stop', summary: 'Stop it.', params: [FROM, TASK], returns: '{}' },
+  { name: 'project.look_up', summary: 'Where things are in the project of a session, and what was decided and done there.', params: [FROM, ['find', 'string', true, 'a path, a name in the code, or words']], returns: 'text' },
+  { name: 'project.decide', summary: 'Keep a decision about the project of a session.', params: [FROM, ['title', 'string', true, 'what was decided'], ['why', 'string', false, 'the reason'], ['files', 'array', false, 'paths it is about']], returns: '{}' },
   { name: 'agent.list', summary: 'Agent sessions (of one workspace, or of all).', params: [WS_OPT], returns: '{agents}' },
   { name: 'agent.get', summary: 'One agent session.', params: [AGENT], returns: 'agent' },
   {
@@ -209,6 +227,7 @@ export const METHODS: readonly Method[] = [
       ['terminal', 'string', false, "start in this terminal's folder"],
       ['cwd', 'string', false, 'folder'],
       ['prompt', 'string', false, 'first message'],
+      ['team', 'string', false, 'whom it may divide its work among: the name of a team, or any'],
       ['args', 'array', false, 'extra arguments'],
       ['timeout_ms', 'integer', false, 'default 30000']
     ],

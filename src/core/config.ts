@@ -5,11 +5,12 @@ import { ProviderSettings } from './config/provider_settings'
 import * as secrets from './config/secrets'
 import { lenient, noteWarnings, type Readers } from './config/settings_file'
 import * as home from './home'
-import { SYSTEM, t } from './i18n'
-import type { Seat } from './crew'
+import { SYSTEM } from './i18n'
 import * as keybindings from './keybindings'
 import { agentKinds, isAgent, isGone, specOf } from './providers/specs'
 import type { AgentKind } from './providers/types'
+import type { Seat } from './seat'
+import { Team } from './teams'
 import { isCommand } from '../shared/shortcuts'
 import { updateJsonFields } from './store'
 import { bool, list, num, oneOf, str } from './util/fields'
@@ -33,7 +34,7 @@ export interface AppConfig {
   recent: string[]
   /** Every known agent. */
   providers: ProviderSettings[]
-  /** Used whenever nothing else is chosen: tasks, worktree runs, the design flow, diagrams. */
+  /** Used whenever nothing else is chosen: new chats, worktree runs. */
   default_agent: AgentKind
   /** The user picked it. Until then one-shot jobs ask instead of taking the initial one. */
   default_agent_chosen: boolean
@@ -43,12 +44,14 @@ export interface AppConfig {
   permission_hold_secs: number
   /** Tell an agent that the folder it starts in is trusted (only in workspaces the user trusted), so its question about that cannot take a message as its answer. */
   trust_workspaces: boolean
-  /** A worker's permission prompt also goes to the session that started it, which may answer. */
-  coordinators_approve: boolean
   /** Minutes a finished agent nobody looks at stays before it is stopped (opening it resumes it). 0: never. */
   hibernate_after_mins: number
   /** Go on by itself when a usage limit an agent stopped on resets. */
   auto_continue_after_limit: boolean
+  /** Tokens an agent may use for a piece of work it was handed; 0: no limit. */
+  helper_max_tokens: number
+  /** Work of a helper that stopped on a usage limit goes on with another installed agent. */
+  pass_on_after_limit: boolean
   /** Agents and terminals live in the background core and outlast the window. */
   keep_running_in_background: boolean
   /** Agents that were running when Cosmo stopped resume on the next start. */
@@ -59,6 +62,14 @@ export interface AppConfig {
   terminal_history: boolean
   /** Give every agent session Cosmo's own MCP server. */
   cosmo_mcp_server: boolean
+  /** Read the code of a project and tell new sessions where to begin, and what was done and decided before. */
+  project_context: boolean
+  /** When all parts of a divided task are done, Cosmo runs the tests of the project itself and tells the lead only what fails. */
+  run_checks: boolean
+  /** Start agents without the built-in tools that Cosmo has its own way for, or that do nothing here: every request pays for them. */
+  lean_start: boolean
+  /** Whom a task can be divided among. */
+  teams: Team[]
 }
 
 const flag = (raw: unknown): boolean => bool(raw)
@@ -80,14 +91,19 @@ const READERS: Readers<AppConfig> = {
   worktree_dir: (raw) => (raw === null ? null : str(raw)),
   permission_hold_secs: count,
   trust_workspaces: flag,
-  coordinators_approve: flag,
   hibernate_after_mins: count,
   auto_continue_after_limit: flag,
+  helper_max_tokens: count,
+  pass_on_after_limit: flag,
   keep_running_in_background: flag,
   resume_agents_on_restore: flag,
   continue_cut_turns: flag,
   terminal_history: flag,
-  cosmo_mcp_server: flag
+  cosmo_mcp_server: flag,
+  project_context: flag,
+  run_checks: flag,
+  lean_start: flag,
+  teams: (raw) => list(raw, Team.from)
 }
 
 /** The saved agents, then the ones they do not name. */
@@ -122,14 +138,19 @@ export const AppConfig = {
     worktree_dir: null,
     permission_hold_secs: 90,
     trust_workspaces: true,
-    coordinators_approve: false,
     hibernate_after_mins: 30,
     auto_continue_after_limit: true,
+    helper_max_tokens: 0,
+    pass_on_after_limit: true,
     keep_running_in_background: true,
     resume_agents_on_restore: true,
     continue_cut_turns: false,
     terminal_history: false,
-    cosmo_mcp_server: true
+    cosmo_mcp_server: true,
+    project_context: true,
+    run_checks: true,
+    lean_start: true,
+    teams: []
   }),
 
   /** The saved settings; what is wrong in them is noted for `takeWarnings`. */
@@ -185,12 +206,12 @@ export const AppConfig = {
   },
 
   /** The default agent on its default model, effort and permission. */
-  defaultSeat: (cfg: AppConfig, role: string): Seat => AppConfig.seatOf(cfg, cfg.default_agent, role),
+  defaultSeat: (cfg: AppConfig): Seat => AppConfig.seatOf(cfg, cfg.default_agent),
 
   /** An agent on its default model, effort and permission. */
-  seatOf(cfg: AppConfig, agent: AgentKind, role: string): Seat {
+  seatOf(cfg: AppConfig, agent: AgentKind): Seat {
     const p = AppConfig.provider(cfg, agent)
-    return { role, agent: p.kind, model: p.default_model, effort: p.default_effort, permission: p.default_permission, instructions: '' }
+    return { agent: p.kind, model: p.default_model, effort: p.default_effort, permission: p.default_permission }
   },
 
   /** The seat with what it leaves open filled in from its agent's defaults. */
@@ -204,17 +225,13 @@ export const AppConfig = {
     }
   },
 
-  /** The agent of one-shot jobs (requirements, diagrams, commit messages): the default one, never another in its place. */
-  oneshotProvider: (cfg: AppConfig): ProviderSettings => AppConfig.provider(cfg, cfg.default_agent),
-
-  /** `oneshotProvider`, or null while the user never picked a default agent: then ask. */
-  oneshot: (cfg: AppConfig): ProviderSettings | null => (cfg.default_agent_chosen ? AppConfig.oneshotProvider(cfg) : null),
-
-  /** `oneshot`, throwing what to tell the user. */
-  oneshotReady(cfg: AppConfig): ProviderSettings {
-    const settings = AppConfig.oneshot(cfg)
-    if (!settings) throw new Error(t('oneshot.not_chosen'))
-    return settings
+  /**
+   * The agent of one-shot jobs (commit messages, the words of a pull request): the default one, as the settings show it. One the user
+   * chose is never replaced; while none was chosen, the first that is on this computer (`here`) and in use stands in for one that is not.
+   */
+  oneshotAgent(cfg: AppConfig, here: readonly AgentKind[]): AgentKind {
+    const usable = here.filter((kind) => !AppConfig.providerMut(cfg, kind).disabled)
+    return cfg.default_agent_chosen || usable.includes(cfg.default_agent) ? cfg.default_agent : (usable[0] ?? cfg.default_agent)
   },
 
   /** The agent answers through its vendor's API with a key the user gave: no CLI needed. */

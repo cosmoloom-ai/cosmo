@@ -3,6 +3,7 @@
  * the UI shows as one quiet line (`gh` missing, signed out, no GitHub remote, too slow). What changes something on GitHub is in
  * `gh_actions`, except opening a pull request (`createPr`).
  */
+import { stripVTControlCharacters } from 'node:util'
 import { gh, GhError, ghJson } from './run'
 import { list } from './shape'
 import { Issue, IssueDetail, PullDetail, PullRequest, Run } from './types'
@@ -80,11 +81,27 @@ export async function prForBranch(cwd: string, branch: string): Promise<PullDeta
 const LOG_BYTES = 512 * 1024
 const LOG_LINES = 200
 
-/** The last lines of what a `gh run view … --log` prints. */
+/** After the last error a job only cleans up; so many lines more still belong to the error. */
+const AFTER_ERROR = 5
+/** Before every line stand its job, its step (`UNKNOWN STEP` for most) and when it was written. */
+const LINE = /^([^\t]*)\t([^\t]*)\t\ufeff?(?:\d{4}-\d\d-\d\dT[\d:.]+Z ?)?(.*)$/
+
+/** The last lines of what a `gh run view … --log` prints, as the job wrote them: what stands before each is said once, where it changes. */
 export async function logTail(cwd: string, args: string[]): Promise<string> {
-  const lines = (await gh(cwd, args, { tail: LOG_BYTES })).split(/\r?\n/)
+  const lines = stripVTControlCharacters(await gh(cwd, args, { tail: LOG_BYTES })).split(/\r?\n/)
   if (lines.at(-1) === '') lines.pop()
-  return lines.slice(-LOG_LINES).join('\n')
+  const error = lines.findLastIndex((line) => line.includes('##[error]'))
+  const end = error < 0 ? lines.length : error + 1 + AFTER_ERROR
+  let of = ''
+  const shown = lines.slice(Math.max(0, end - LOG_LINES), end).flatMap((line) => {
+    const [, job, step, text] = LINE.exec(line) ?? []
+    if (text === undefined) return [line]
+    if (text === '##[endgroup]') return []
+    const head = step === 'UNKNOWN STEP' ? job! : `${job} › ${step}`
+    const words = text.replace(/^(?:##)?\[(?:group|command|section)\]/, '').replace(/^##\[(error|warning|notice)\]/, '$1: ')
+    return head === of ? [words] : [`── ${(of = head)}`, words]
+  })
+  return shown.join('\n')
 }
 
 /** The last lines of a run's failed steps, to hand to an agent. */

@@ -1,5 +1,4 @@
 import { execFileSync } from 'node:child_process'
-import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { claude } from './agents'
@@ -85,35 +84,8 @@ it('finds commands, files, places, settings, branches and worktrees, and what wa
   expect(t.errors).toEqual([])
 })
 
-const TEAM = `id = "example.team"
-name = "Team"
-version = "1.0.0"
-description = "Tells the team."
-platforms = ["linux", "macos", "windows"]
-
-[[actions]]
-id = "send"
-title = "Tell the team"
-command = ["node", "send.cjs"]
-
-[[actions]]
-id = "quote"
-title = "Quote this to the team"
-contexts = ["selection"]
-command = ["node", "send.cjs"]
-
-[[panes]]
-id = "board"
-title = "Team board"
-command = ["node", "board.cjs"]
-`
-
-it('goes to the views of a place and to terminals, and runs what plugins of the user can do', async () => {
-  await using t = await launch({
-    trusted: true, programs: { claude: claude(`heard(async () => { say('Done.'); await endTurn() })`) }, projects: {
-      shop: {}, team: { 'cosmo-plugin.toml': TEAM, 'send.cjs': "require('fs').writeFileSync('told.json', process.env.COSMO_PLUGIN_CONTEXT_JSON)", 'board.cjs': "console.log('the board of the team'); setInterval(() => {}, 1000)" }
-    }
-  })
+it('goes to the views of a place and to terminals', async () => {
+  await using t = await launch({ trusted: true, projects: { shop: {} } })
   const { page } = t
   const palette = page.getByRole('dialog', { name: 'Search' })
   const pick = async (text: string, name: RegExp): Promise<void> => {
@@ -125,48 +97,18 @@ it('goes to the views of a place and to terminals, and runs what plugins of the 
     await palette.waitFor({ state: 'detached' })
   }
   await page.getByTestId('project').waitFor()
-  await page.evaluate(async (folder) => {
-    const found = await window.cosmo.call('plugins.prepare', [folder])
-    if ('error' in found) throw new Error(found.error.message)
-    await window.cosmo.call('plugins.install', [(found.ok as { id: number }).id])
-  }, path.join(t.home, 'team'))
-
-  await pick('diagr', /^Diagrams/)
+  await pick('diagr', /^Diagrams Diagrams & Screens/)
   await page.getByRole('radio', { name: 'Diagrams', checked: true }).waitFor()
   await pick('pull req', /^Pull requests/)
   await page.getByRole('radio', { name: 'Pull requests', checked: true }).waitFor()
 
-  await pick('board', /^Open Team board/)
-  const said = (): Promise<string> => page.evaluate(async () => {
-    const shells = (await window.cosmo.call('palette.shells', [])) as { ok: { root: string; shell: { id: string } }[] }
-    const lines = await Promise.all(shells.ok.map(({ root, shell }) => window.cosmo.call('terminals.lines', [{ root, id: shell.id }, 50])))
-    return JSON.stringify(lines)
-  })
-  await expect.poll(said, { timeout: 8000 }).toContain('the board of the team')
+  const root = path.join(t.home, 'shop')
+  await page.evaluate(async (root) => {
+    const id = ((await window.cosmo.call('terminals.open', [root, { folder: root }])) as { ok: string }).ok
+    await window.cosmo.call('terminals.rename', [root, id, 'Stock count'])
+  }, root)
+  await pick('stock', /^Stock count/)
   await page.locator('[data-testid=terminal]').waitFor()
-  await page.getByTestId('place-home').click()
-  await page.locator('[data-testid=terminal]').waitFor({ state: 'detached' })
-  await pick('team board', /^Team board/)
-  await page.locator('[data-testid=terminal]').waitFor()
-
-  await pick('tell', /^Tell the team/)
-  await page.getByText('Started: Tell the team').waitFor()
-  const told = path.join(t.home, 'team/told.json')
-  await expect.poll(() => fs.existsSync(told) && JSON.parse(fs.readFileSync(told, 'utf8'))).toMatchObject({ source: 'palette', workspace: { path: path.join(t.home, 'shop') }, terminal: { cwd: path.join(t.home, 'team') } })
-  // The same in the menu of a session, and then it knows which one.
-  fs.rmSync(told)
-  await page.evaluate((root) => window.cosmo.call('sessions.start', [root, { title: 'Tidy up', prompt: 'Say hello.', placement: 'main' }]), path.join(t.home, 'shop'))
-  await page.locator('[data-row]').filter({ hasText: 'Tidy up' }).click({ button: 'right' })
-  await page.getByRole('menuitem', { name: 'Plugins' }).click()
-  await page.getByRole('menuitem', { name: /^Tell the team/ }).waitFor()
-  await t.shot('session-plugins')
-  await page.getByRole('menuitem', { name: /^Tell the team/ }).click()
-  await expect.poll(() => fs.existsSync(told) && JSON.parse(fs.readFileSync(told, 'utf8')), { timeout: 8000 }).toMatchObject({ source: 'menu', workspace: { path: path.join(t.home, 'shop') }, terminal: { agent: 'claude_code' } })
-  // One that is about selected text is in the menu of the text.
-  await page.keyboard.press(`${MOD}+k`)
-  await page.getByTestId('palette-search').fill('quote this')
-  await palette.getByText('No results').waitFor()
-  await page.keyboard.press('Escape')
   expect(t.errors).toEqual([])
 })
 
@@ -227,7 +169,7 @@ it('looks through one project with Tab, and gives it back with Backspace', async
   expect(t.errors).toEqual([])
 })
 
-it('makes a crew and a diagram, and removes the session on screen after it asked', async () => {
+it('makes a diagram, and removes the session on screen after it asked', async () => {
   await using t = await launch({ trusted: true, projects: { shop: {} }, programs: { claude: claude(`heard(async () => { say('Done.'); await endTurn() })`) } })
   const { page } = t
   const palette = page.getByRole('dialog', { name: 'Search' })
@@ -236,12 +178,6 @@ it('makes a crew and a diagram, and removes the session on screen after it asked
     await page.getByTestId('palette-search').fill(`>${text}`)
   }
   await page.getByTestId('project').waitFor()
-  await find('new crew')
-  await palette.getByRole('option', { name: /^New crew/ }).click()
-  await page.getByRole('dialog', { name: 'New crew' }).waitFor()
-  await page.keyboard.press('Escape')
-  await page.getByRole('dialog', { name: 'New crew' }).waitFor({ state: 'detached' })
-
   await find('new diagram')
   await palette.getByRole('option', { name: /^New diagram/ }).click()
   await page.getByRole('dialog', { name: 'New diagram' }).waitFor()

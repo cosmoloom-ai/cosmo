@@ -38,16 +38,16 @@ describe('help', () => {
   })
 
   test('help for one command or group', async () => {
-    expect((await cosmo(['help', 'gate', 'wait'])).out).toBe('usage: cosmo gate wait <id> [--timeout SECS]\n')
-    expect((await cosmo(['gate', 'help'])).out).toMatch(/^ {2}cosmo gate create --question TEXT/)
+    expect((await cosmo(['help', 'task', 'read'])).out).toMatch(/^usage: cosmo task read <id> +where it is, and its answer\n$/)
+    expect((await cosmo(['task', 'help'])).out).toMatch(/^ {2}cosmo task start /)
     expect((await cosmo(['computer'])).out).toContain('cosmo computer list-apps')
   })
 
   test('what is wrong with the line goes to standard error, with exit code 2', async () => {
     expect(await cosmo(['frobnicate'])).toEqual({ code: 2, out: '', err: 'cosmo: unknown command `frobnicate`. Run `cosmo help`.\n' })
-    const answer = await cosmo(['gate', 'wait', '--json'])
+    const answer = await cosmo(['task', 'read', '--json'])
     expect(answer.code).toBe(2)
-    expect(JSON.parse(answer.err)).toEqual({ error: { code: 'usage', message: 'usage: cosmo gate wait <id> [--timeout SECS]' } })
+    expect(JSON.parse(answer.err)).toEqual({ error: { code: 'usage', message: 'usage: cosmo task read <id>' } })
   })
 })
 

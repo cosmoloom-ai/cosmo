@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright'
-import { inject } from 'vitest'
+import { expect, inject } from 'vitest'
 import { AgentKind } from '../../src/core/providers'
 
 const electron = createRequire(import.meta.url)('electron') as string
@@ -22,6 +22,8 @@ export interface TestApp extends AsyncDisposable {
   shotOther(name: string): Promise<void>
   /** Ends the app and waits until it is gone; its home stays, to start in it again. */
   quit(): Promise<void>
+  /** What was copied last: the test has a clipboard of its own. */
+  copied(): Promise<string>
   /** Errors the window logged; a test ends with none. */
   errors: string[]
 }
@@ -91,6 +93,21 @@ function environment(home: string, programs: Record<string, string>): Record<str
   }
 }
 
+/** What is copied stays in the window: the clipboard belongs to whoever runs the tests, and to every test beside this one. */
+function ownClipboard(): void {
+  const kept = window as unknown as { copied: string }
+  kept.copied = ''
+  Object.assign(navigator.clipboard, { writeText: async (text: string) => void (kept.copied = text), readText: async () => kept.copied })
+  const usual = document.execCommand.bind(document)
+  document.execCommand = (command, ...more) => {
+    if (command !== 'copy' && command !== 'cut') return usual(command, ...more)
+    const clipboardData = new DataTransfer()
+    document.activeElement!.dispatchEvent(new ClipboardEvent(command, { clipboardData, bubbles: true, cancelable: true }))
+    kept.copied = clipboardData.getData('text/plain')
+    return true
+  }
+}
+
 /** `await using it = await launch()`: closed and cleaned up when the test ends. */
 export async function launch({ prefs = {}, config = {}, projects = {}, programs = {}, size = [1440, 900], args = [], trusted = false, connected = false, prepare, home: left }: LaunchOptions = {}): Promise<TestApp> {
   const home = left ?? fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-app-')))
@@ -142,6 +159,12 @@ export async function launch({ prefs = {}, config = {}, projects = {}, programs 
     Object.assign(globalThis, { cosmoNotices: told })
     Notification.prototype.show = function () { told.push(this.title) }
   })
+  await app.evaluate(({ clipboard, BrowserWindow }) => {
+    const keep = (text: string): Promise<unknown> => Promise.all(BrowserWindow.getAllWindows().map((window) => window.webContents.executeJavaScript(`window.copied = ${JSON.stringify(text)}`)))
+    Object.assign(clipboard, { writeText: keep })
+  })
+  await page.addInitScript(ownClipboard)
+  await page.evaluate(ownClipboard)
   const errors: string[] = []
   page.on('console', (message) => void (message.type() === 'error' && errors.push(message.text())))
   page.on('pageerror', (error) => void errors.push(error.message))
@@ -166,6 +189,7 @@ export async function launch({ prefs = {}, config = {}, projects = {}, programs 
   }
   return {
     app, page, home, errors, shot, quit,
+    copied: () => page.evaluate(() => (window as unknown as { copied: string }).copied),
     async shotOther(name) {
       if (!process.env.COSMO_SHOTS) return
       const look = async (theme: string, locale: string, [width, height]: [number, number]): Promise<void> => {
@@ -179,6 +203,8 @@ export async function launch({ prefs = {}, config = {}, projects = {}, programs 
       await look((config.theme as string | undefined) ?? 'dark', (config.locale as string | undefined) ?? 'en', size)
     },
     async [Symbol.asyncDispose]() {
+      // What was on screen when the test ended: of one that failed, why.
+      await shot(`last-${(expect.getState().currentTestName ?? 'test').replace(/[^\w]+/g, '-').slice(0, 60)}`).catch(() => {})
       await quit()
       fs.rmSync(home, { recursive: true, force: true, maxRetries: 5 })
       // The system shows a window of its own for each of these.

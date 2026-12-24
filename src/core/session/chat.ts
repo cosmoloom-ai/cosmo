@@ -3,7 +3,7 @@ import { Emitter } from '../util/emitter'
 import { bool, fields, list, num, oneOf, optStr, str, strs } from '../util/fields'
 import { itemFrom, itemJson, queueFrom, usageFrom } from './chat_saved'
 import { Echoes } from './echoes'
-import { clip, isOpen, oneLine, toolKey } from './types'
+import { clipMiddle, isOpen, oneLine, toolKey } from './types'
 import type { ChatEntry, ChatItem, ChatOp, ContextUsage, Delivery, PermissionState, PlanStep } from './types'
 
 const DELIVERIES = ['typed', 'accepted', 'unconfirmed'] as const
@@ -28,6 +28,20 @@ export interface ChatChange {
   first_seq: number
   /** The entries added or changed, in order. */
   entries: ChatEntry[]
+}
+
+/** The revision a chat has when it was read from its saved form, and one before every chat. */
+export const SAVED_REVISION = 1
+export const NOTHING_SAVED = -1
+
+/** An entry as it is saved. */
+export type SavedEntry = Pick<ChatEntry, 'seq' | 'ts' | 'delivery'> & { key?: string | null; item: unknown }
+
+/** What a saved copy of a chat lacks. */
+export interface SavedChat extends Omit<ChatChange, 'revision' | 'entries'> {
+  entries: SavedEntry[]
+  /** All but the entries. */
+  rest: object
 }
 
 interface Stored extends ChatEntry {
@@ -64,13 +78,13 @@ export class Chat extends Emitter<{ change: number }> {
       const item = itemFrom(fields(e.item))
       if (!item) continue
       const delivery = e.delivery === undefined ? undefined : oneOf(e.delivery, DELIVERIES, 'accepted')
-      const entry: Stored = { seq: num(e.seq, chat.nextSeq), ts: num(e.ts, 0), key: optStr(e.key), ...(delivery && { delivery }), item, rev: 1 }
+      const entry: Stored = { seq: num(e.seq, chat.nextSeq), ts: num(e.ts, 0), key: optStr(e.key), ...(delivery && { delivery }), item, rev: SAVED_REVISION }
       chat.add(entry)
       // The agent's record may still show it.
       if (delivery && entry.key === null) chat.echoes.expect(textOf(item), entry)
     }
     chat.nextSeq = Math.max(chat.nextSeq, num(f.next_seq, 0))
-    chat.rev = 1
+    chat.rev = SAVED_REVISION
     chat.skipped = new Set(strs(f.skipped))
     chat.waiting = queueFrom(f.queued)
     chat.queuedSeq = Math.max(num(f.queued_seq, 0), ...chat.waiting.map((q) => q.id))
@@ -81,10 +95,17 @@ export class Chat extends Emitter<{ change: number }> {
   }
 
   toJSON(): object {
+    return { entries: this.list.map(savedEntry), ...this.rest() }
+  }
+
+  /** What a copy that was saved at `revision` lacks. */
+  savedSince(revision: number): SavedChat {
+    const { reset, first_seq, entries } = this.changesSince(revision)
+    return { reset, first_seq, entries: entries.map(savedEntry), rest: this.rest() }
+  }
+
+  private rest(): object {
     return {
-      entries: this.list.map(({ seq, ts, key, delivery, item }) => (
-        { seq, ts, ...(key !== null && { key }), ...(delivery && { delivery }), item: itemJson(item) }
-      )),
       next_seq: this.nextSeq,
       skipped: [...this.skipped],
       ...(this.waiting.length > 0 && { queued: this.waiting }),
@@ -239,7 +260,7 @@ export class Chat extends Emitter<{ change: number }> {
       case 'tool_result': {
         const entry = this.byKey.get(toolKey(op.id))
         if (entry?.item.type !== 'tool_call') return
-        return this.replace(entry, { ...entry.item, output: clip(op.output, MAX_OUTPUT), status: op.ok ? 'ok' : 'error' })
+        return this.replace(entry, { ...entry.item, output: clipMiddle(op.output, MAX_OUTPUT), status: op.ok ? 'ok' : 'error' })
       }
       case 'rekey': {
         const entry = this.byKey.get(op.from)
@@ -369,6 +390,11 @@ export class Chat extends Emitter<{ change: number }> {
     return this.paused && this.waiting.length > 0
   }
 
+  /** The last turn failed or was interrupted, and nothing was said since. */
+  cutShort(): boolean {
+    return this.paused
+  }
+
   setQueuePaused(paused: boolean): void {
     if (this.paused === paused) return
     this.paused = paused
@@ -456,7 +482,7 @@ export class Chat extends Emitter<{ change: number }> {
   forked(ix: number, rekey: (key: string) => string | null): Chat {
     const chat = new Chat()
     for (const { key, item } of this.list.slice(0, ix)) {
-      if (item.type === 'status' || item.type === 'error' || item.type === 'done') continue
+      if (item.type === 'status' || item.type === 'error') continue
       chat.append(key === null ? null : rekey(key), item)
     }
     chat.title = this.title
@@ -532,6 +558,10 @@ export class Chat extends Emitter<{ change: number }> {
     this.mark(entry)
   }
 }
+
+const savedEntry = ({ seq, ts, key, delivery, item }: ChatEntry): SavedEntry => (
+  { seq, ts, ...(key !== null && { key }), ...(delivery && { delivery }), item: itemJson(item) }
+)
 
 /** What a message says; nothing for another item. */
 const textOf = (item: ChatItem): string => (item.type === 'user_message' || item.type === 'message' ? item.text : '')

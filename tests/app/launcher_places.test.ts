@@ -21,11 +21,6 @@ const PULL = { number: 7, title: 'Pay later', body: 'Lets people pay in 30 days.
 const GH = `
 if (args[0] === 'pr') console.log(${JSON.stringify(JSON.stringify([PULL]))}.slice(...(args[1] === 'list' ? [0] : [1, -1])))
 else console.log('[]')`
-const CREW = JSON.stringify([{
-  id: 'c1', name: 'Night shift', leader: { role: 'lead', agent: 'claude_code', model: 'default', effort: 'default', permission: 'inherit', instructions: '' },
-  members: [{ role: 'reviewer', agent: 'claude_code', model: 'default', effort: 'default', permission: 'plan', instructions: 'Review it.' }], workplace: 'shared'
-}])
-
 const git = (folder: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.name=Ada', '-c', 'user.email=ada@example.com', ...args], { cwd: folder, encoding: 'utf8' })
 const told = (t: TestApp): { cwd: string; args: string[]; text: string | null }[] => {
   const file = path.join(t.home, 'heard.txt')
@@ -61,7 +56,6 @@ it('works on a pull request in a worktree of its branch, in one that is there, a
   await page.getByRole('menuitem', { name: /Pay later/ }).click()
   await window.getByRole('button', { name: /^Where it runs: / }).getByText('#7').waitFor()
   await t.shot('launcher-pull')
-  expect(await window.getByTestId('plan-first').count()).toBe(0)
   await window.getByTestId('start').click()
   await gone(t)
   await expect.poll(() => told(t).at(-1)?.text, { timeout: 20_000 }).toContain('GitHub pull request #7: Pay later')
@@ -95,44 +89,28 @@ it('works on a pull request in a worktree of its branch, in one that is there, a
   expect(t.errors).toEqual([])
 })
 
-it('starts a crew by its leader, a plain session without a brief, and keeps what was written when a start fails', async () => {
-  await using t = await launch({ trusted: true, projects: { shop: { '.cosmo/teams.json': CREW } }, programs: { claude: AGENT, gh: GH }, prepare: (home) => repository(path.join(home, 'shop')) })
+it('keeps what was written when a start fails', async () => {
+  await using t = await launch({ trusted: true, projects: { shop: {} }, programs: { claude: AGENT, gh: GH }, prepare: (home) => repository(path.join(home, 'shop')) })
   const { page, home } = t
-  let window = await open(t)
-  await window.getByRole('button', { name: /^Night shift, / }).click()
-  await window.getByTestId('brief').fill('Sell gift cards')
-  await t.shot('launcher-crew')
-  await t.shotOther('launcher-crew')
-  expect(await window.getByRole('button', { name: 'Plain session' }).count()).toBe(0)
-
-  // The crew goes while the window is open: nothing starts, and nothing written is lost.
-  fs.writeFileSync(path.join(home, 'shop/.cosmo/teams.json'), '[]')
+  const window = await open(t)
+  // The branch of the pull request is nowhere to be fetched from.
+  await window.getByRole('button', { name: 'From an issue' }).click()
+  await page.getByRole('menuitem', { name: /Pay later/ }).click()
+  await window.getByRole('button', { name: /^Where it runs: / }).getByText('#7').waitFor()
+  const brief = window.getByTestId('brief')
+  const written = `${await brief.inputValue()}\n\nIn 30 days, not more.`
+  await brief.fill(written)
   await window.getByTestId('start').click()
-  const failure = page.getByText('This crew is no longer there')
-  await failure.or(window.getByRole('button', { name: /^Claude Code/, pressed: true })).first().waitFor()
+  await page.getByRole('alert').first().waitFor({ timeout: 15_000 })
   await t.shot('launcher-failed')
-  expect(await window.getByTestId('brief').inputValue()).toBe('Sell gift cards')
+  expect(await brief.inputValue()).toBe(written)
   expect(told(t)).toEqual([])
-  fs.writeFileSync(path.join(home, 'shop/.cosmo/teams.json'), CREW)
-  await window.getByRole('button', { name: /^Night shift, / }).click()
-  await window.getByTestId('start').click()
-  await gone(t)
-  await expect.poll(() => told(t).at(-1)?.text, { timeout: 20_000 }).toContain('Sell gift cards')
-  const runs = fs.readdirSync(path.join(home, 'shop/.cosmo/runs')).filter((name) => name.endsWith('.json')).map((name) => JSON.parse(fs.readFileSync(path.join(home, 'shop/.cosmo/runs', name), 'utf8')) as { spec?: { crew_id: string | null } }).flatMap(({ spec }) => spec ?? [])
-  expect(runs).toMatchObject([{ crew_id: 'c1' }])
 
-  // It opens with the crew again; an agent in its place, at its prompt.
-  window = await open(t)
-  expect(await window.getByRole('button', { name: /^Night shift, / }).getAttribute('aria-pressed')).toBe('true')
-  await window.getByRole('button', { name: /^Claude Code, / }).click()
-  await window.getByRole('button', { name: 'Plain session' }).click()
-  await t.shot('launcher-plain')
-  const before = told(t).length
+  await window.getByRole('button', { name: /^Where it runs: / }).click()
+  await page.getByRole('menuitemradio', { name: /This folder/ }).or(page.getByRole('menuitem', { name: /This folder/ })).click()
   await window.getByTestId('start').click()
   await gone(t)
-  await expect.poll(() => told(t).length, { timeout: 20_000 }).toBe(before + 1)
-  expect(told(t).at(-1)!.text).toBeNull()
-  expect(t.errors).toEqual([])
+  await expect.poll(() => told(t).find(({ text }) => text !== null), { timeout: 20_000 }).toMatchObject({ cwd: path.join(home, 'shop'), text: expect.stringContaining('In 30 days, not more.') as string })
 })
 
 it('works without git, and says what to do when there is no agent', async () => {
@@ -146,6 +124,5 @@ it('works without git, and says what to do when there is no agent', async () => 
   await t.shotOther('launcher-no-agent')
   expect(await window.getByTestId('start').isDisabled()).toBe(true)
   expect(await window.getByTestId('launch-base').count()).toBe(0)
-  expect(await window.getByTestId('plan-first').count()).toBe(0)
   expect(t.errors).toEqual([])
 })

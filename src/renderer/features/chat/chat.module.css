@@ -91,9 +91,6 @@
 .error { display: flex; gap: 10px; padding: 10px 14px; border-radius: 12px; background: color-mix(in srgb, var(--err) 9%, transparent) }
 .error svg { flex: none; margin-top: 3px; color: var(--err) }
 .error pre { font: 400 var(--base) / 20px var(--ui); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow-y: auto; user-select: text; cursor: text }
-.done { display: flex; gap: 8px; font-size: var(--base); color: var(--fg2) }
-.done svg { flex: none; margin-top: 4px; color: var(--done) }
-.done[data-ok='false'] svg { color: var(--err) }
 .working { display: flex; align-items: center; gap: 10px; min-height: 24px; font-size: var(--base); color: var(--fg3) }
 .working small { flex: none; font-size: var(--small); font-variant-numeric: tabular-nums }
 

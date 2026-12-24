@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach } from 'vitest'
-import { run } from '../../src/cmd/main'
+import { run } from '../../src/cmd/run'
 
 /** What a command answered. */
 export interface Answer {

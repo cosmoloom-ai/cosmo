@@ -15,6 +15,12 @@ import type { Desk, Methods } from '../method'
 import { missing } from '../rooms'
 
 const PROTOCOL = 2
+const PAGES: Record<string, Page> = {
+  home: { place: 'home', view: 'now' }, board: { place: 'home', view: 'board' }, activity: { place: 'home', view: 'activity' }, history: { place: 'home', view: 'history' },
+  automations: { place: 'home', view: 'automations' }, diagrams: { place: 'design', view: 'diagrams' }, screens: { place: 'design', view: 'screens' },
+  contracts: { place: 'design', view: 'contracts' }, code: { place: 'code' }, changes: { place: 'git', view: 'changes' }, commits: { place: 'git', view: 'history' },
+  pulls: { place: 'git', view: 'pulls' }, issues: { place: 'git', view: 'issues' }, ci: { place: 'git', view: 'ci' }, terminals: { place: 'terminals', shell: null }, browser: { place: 'browser' }
+}
 const SOUNDS = ['none', 'done', 'request'] as const
 
 /** The app as a whole, what it shows, and what it tells the user. */
@@ -67,6 +73,19 @@ export function appMethods({ app, rooms, records }: Desk): Methods {
       }))
     }),
 
+    'page.show'(params, { workspace }) {
+      const [name, item] = [params.need('page'), params.text('item')]
+      const page = PAGES[name]
+      if (!page) throw invalid(`no page is called ${name}: ${Object.keys(PAGES).join(', ')}`)
+      if (item === null) rooms.show(rooms.workspace(null, workspace), page)
+      else if (page.place === 'design') rooms.show(rooms.workspace(null, workspace), { ...page, item })
+      else {
+        if (name !== 'code' && name !== 'changes') throw invalid(`the page ${name} has no item to show`)
+        const { root, rel } = fileIn(item, workspace)
+        rooms.show(root, name === 'code' ? { place: 'code', file: rel } : { place: 'git', view: 'changes', item: rel })
+      }
+      return {}
+    },
     'file.open'(params, { workspace }) {
       const { root, rel } = fileIn(params.need('path'), workspace)
       const line = params.number('line')

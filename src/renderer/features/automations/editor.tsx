@@ -170,6 +170,17 @@ function WhoAndWhere({ draft, set }: PartProps) {
 
 const Pick = ({ label, children }: { label: string; children: ReactNode }) => <div className={styles.field}><span>{label}</span>{children}</div>
 
+/** From one minute to a week. Empty while another number is written; left empty it is what it was. */
+function Minutes({ value, onChange }: { value: number; onChange: (value: number) => void }) {
+  const [text, setText] = useState(String(value))
+  const write = (next: string): void => {
+    const digits = next.replace(/\D/g, '')
+    setText(digits)
+    if (digits) onChange(Math.max(1, Math.min(10_080, Number(digits))))
+  }
+  return <Field value={text} inputMode="numeric" onChange={write} onBlur={() => setText(String(value))} />
+}
+
 /** Open from the start when something in it is set. */
 function More({ draft, set, zoneError }: PartProps & { zoneError: string | null }) {
   const [open, setOpen] = useState(Boolean(draft.timezone || draft.precheck || draft.reuse_session || draft.extra_args))
@@ -184,7 +195,7 @@ function More({ draft, set, zoneError }: PartProps & { zoneError: string | null 
         </Labelled>
         <div className={styles.pairs}>
           <Labelled label={t('automations.timezone')} error={zoneError}><Field value={draft.timezone} onChange={(timezone) => set({ timezone })} placeholder={Intl.DateTimeFormat().resolvedOptions().timeZone} /></Labelled>
-          <Labelled label={t('automations.grace_minutes')} hint={t('automations.grace_hint')}><Field value={String(draft.missed_run_grace_minutes)} inputMode="numeric" onChange={(text) => set({ missed_run_grace_minutes: Math.max(1, Math.min(10_080, Number(text.replace(/\D/g, '')) || 1)) })} /></Labelled>
+          <Labelled label={t('automations.grace_minutes')} hint={t('automations.grace_hint')}><Minutes value={draft.missed_run_grace_minutes} onChange={(missed_run_grace_minutes) => set({ missed_run_grace_minutes })} /></Labelled>
         </div>
         {!draft.reuse_session && <Labelled label={t('automations.extra_args')} hint={t('automations.extra_args_hint')}><Field value={draft.extra_args} onChange={(extra_args) => set({ extra_args })} placeholder="--effort high" /></Labelled>}
       </Fold>

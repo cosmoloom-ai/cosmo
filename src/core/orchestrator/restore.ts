@@ -7,7 +7,7 @@ import { readerWithSettings } from '../session'
 import * as term from '../term'
 import type { TermSession } from '../term'
 import type { Permissions } from './permissions'
-import { hooksFile, loadRuns } from './records'
+import { hooksFile } from './records'
 import { Run } from './run'
 import type { Sessions } from './sessions'
 import { canOf, RunState } from './types'
@@ -18,9 +18,9 @@ import { canOf, RunState } from './types'
  * interrupted, and resumes when this installation started it. Returns the ones that still run, with when their records were written.
  */
 export async function restore(sessions: Sessions, permissions: Permissions): Promise<Map<string, number>> {
-  const { root, store } = sessions.ws
+  const { root } = sessions.ws
   const known = liveRuns.get(root)
-  const saved = await loadRuns(store, known)
+  const saved = await sessions.records.load(known)
   const wereLive = saved.filter(({ record }) => RunState.isLive(record.state) && sessions.belongs(record.cwd))
   const kept = new Map((wereLive.length > 0 ? await term.keptSessions() : []).map((one) => [one.key, one]))
   const running = new Map<string, number>()

@@ -1,6 +1,7 @@
 import { app as electron, BrowserWindow, nativeImage, Notification } from 'electron'
 import * as inbox from '../core/inbox'
 import { APPROVE, DENY } from '../core/session/messages'
+import { plainLine } from '../core/session/types'
 import { AgentKind } from '../core/providers'
 import { logWarn } from '../core/store'
 import { reason } from '../core/util/paths'
@@ -8,9 +9,8 @@ import { coalesce } from '../core/util/timing'
 import { mutedAt } from '../core/worktree_meta'
 import type { Notice } from '../shared/notices'
 import { type Ask, flat, whoWaits } from '../shared/work'
-import { askLine, missionLine } from './asking'
+import { askLine } from './asking'
 import type { MainWindow } from './main_window'
-import type { Missions } from './missions'
 import { NoticeHistory } from './notice_history'
 import { Notices } from './notices'
 import type { PrefsFile } from './prefs_file'
@@ -28,10 +28,10 @@ function sentence({ kind, agent, text: said }: Notice): string {
   return text(`toast.${kind}`, { agent: AgentKind.label(agent as AgentKind) })
 }
 
-const firstLine = (words: string): string => words.trimStart().split('\n', 1)[0]!.replace(/^[#>*\s-]+|\*\*|`/g, '')
+const firstLine = (words: string): string => words.split('\n').map(plainLine).find(Boolean) ?? ''
 
 /** Tells the user about the sessions of all open workspaces, and shows on the app's icon how many wait. */
-export function createNotices(prefs: PrefsFile, sessions: Sessions, missions: Missions, workspaces: () => Workspaces, window: MainWindow): Notices {
+export function createNotices(prefs: PrefsFile, sessions: Sessions, workspaces: () => Workspaces, window: MainWindow): Notices {
   const store = (root: string) => workspaces().find(root)?.ws.store ?? null
   const notices: Notices = new Notices(new NoticeHistory(sentence), {
     prefs: () => prefs.get(),
@@ -40,11 +40,8 @@ export function createNotices(prefs: PrefsFile, sessions: Sessions, missions: Mi
       const work = flat(sessions.work()).find((one) => one.root === root && one.id === id)
       const ask = work?.asks[0] ?? null
       if (work?.status === 'waiting' || work?.status === 'error') return { text: ask ? askLine(ask) : work.now, ask }
-      const last = sessions.of(root).chat(id)?.entries.findLast(({ item }) => item.type === 'agent_text')?.item
-      return { text: firstLine(sessions.of(root).reportOf(id)?.text ?? (last?.type === 'agent_text' ? last.text : '')), ask: null }
+      return { text: firstLine(sessions.of(root).lastWords(id) ?? ''), ask: null }
     },
-    mission: (root, id) => (missions.all(root).some((one) => one.id === id) ? missions.view({ root, id }) : null),
-    missionSays: (mission, question) => (question ? missionLine(question, mission.trouble) : text('notices.mission_done')),
     asks(root) {
       const at = store(root)
       return at ? inbox.load(at).filter(({ state, kind }) => state === 'open' && (kind === 'question' || kind === 'approval')) : []
@@ -62,10 +59,6 @@ export function createNotices(prefs: PrefsFile, sessions: Sessions, missions: Mi
   sessions.on('inbox', ({ root }) => notices.asked(root))
   sessions.on('run', ({ root, id }) => notices.moved(root, id))
   sessions.on('look', ({ root, id }) => notices.looked(root, id))
-  sessions.on('front', () => queueMicrotask(() => notices.look()))
-  missions.on('asks', ({ root, id, kind, step }) => notices.missionHappened(root, id, { kind, step }))
-  missions.on('over', ({ root, id }) => notices.missionHappened(root, id, null))
-  missions.on('change', ({ root, id }) => notices.missionMoved(root, id))
   return notices
 }
 
@@ -118,7 +111,7 @@ function tellSystem(notice: Notice, ask: Ask | null, sessions: Sessions, window:
   }
 }
 
-/** The number of agents and missions that wait for the user on the app's icon; on Windows, where there is none, a dot on its button in the taskbar. */
+/** The number of agents that wait for the user on the app's icon; on Windows, where there is none, a dot on its button in the taskbar. */
 export function showBadge(sessions: Sessions, workspaces: Workspaces): void {
   let shown = 0
   const update = coalesce(() => {

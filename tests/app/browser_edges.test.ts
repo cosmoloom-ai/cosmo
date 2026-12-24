@@ -70,6 +70,11 @@ it.skipIf(!hasOpenssl)('shows a certificate that is not valid, and opens the pag
     await using t = await launch(shop())
     const view = await openShop(t)
     const panel = t.page.getByRole('region', { name: 'Browser' })
+    // What a page asks for behind its back is refused without a word, as often as it asks, and Cosmo stays.
+    const asks = `fetch("https://localhost:${(server.address() as AddressInfo).port}/").then(() => "came", (e) => e.name)`
+    for (let n = 0; n < 3; n++) expect(await view.evaluate(asks)).toBe('TypeError')
+    expect(await panel.getByText('cannot prove who it is').count()).toBe(0)
+
     const address = panel.getByRole('textbox', { name: 'Address' })
     await address.click()
     await address.fill(`https://localhost:${(server.address() as AddressInfo).port}/`)

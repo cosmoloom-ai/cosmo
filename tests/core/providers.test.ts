@@ -65,10 +65,6 @@ describe('the catalogue', () => {
   })
 })
 
-it('never gives a member more than its leader', () => {
-  expect([Permission.clampTo('full', 'plan'), Permission.clampTo('inherit', 'auto'), Permission.clampTo('plan', 'full'), Permission.clampTo('full', 'cli')]).toEqual(['plan', 'auto', 'plan', 'cli'])
-})
-
 describe('a launch', () => {
   const claude = settings('claude_code')
 

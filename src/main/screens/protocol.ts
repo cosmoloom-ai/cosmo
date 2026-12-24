@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { BrowserWindow, protocol } from 'electron'
-import { digest } from '../../core/pipeline'
+import { digest } from '../../core/util/digest'
 import * as screens from '../../core/screens'
 import type { App } from '../app'
 import { SCREEN_SCHEME } from '../../shared/screens'

@@ -22,12 +22,19 @@ export const BROWSER: Section = {
         }),
         ...(['back', 'forward', 'reload'] as const).map((go) => command({ name: go, run: async (c) => (await browser()).browser(c, 'open', { go }) })),
         command({
+          name: 'close',
+          usage: '[<tab>]',
+          about: 'the tab on screen, or the one of this id',
+          takes: [0, 1],
+          run: async (c, { words: [tab = null] }) => (await browser()).browser(c, 'open', { go: 'close', tab })
+        }),
+        command({
           name: 'snapshot',
-          usage: '[<ref> | --selector CSS]',
+          usage: '[<ref> | --selector CSS] [--controls]',
           about: 'the page as an outline; [e12] names an element for the other commands',
           takes: [0, 1],
-          flags: on,
-          run: async (c, a) => (await browser()).about(c, 'snapshot', a)
+          flags: { ...on, controls: 'switch' },
+          run: async (c, { controls, ...a }) => (await browser()).about(c, 'snapshot', a, { controls })
         }),
         command({
           name: 'click',
@@ -71,10 +78,10 @@ export const BROWSER: Section = {
         }),
         command({
           name: 'console',
-          usage: '[--all] [--clear]',
-          about: 'errors, warnings and failed requests',
-          flags: { all: 'switch', clear: 'switch' },
-          run: async (c, { all, clear }) => (await browser()).browser(c, 'console', { all, clear })
+          usage: '[--all | --requests] [--clear]',
+          about: 'errors, warnings and failed requests; or what the scripts asked for',
+          flags: { all: 'switch', requests: 'switch', clear: 'switch' },
+          run: async (c, { all, requests, clear }) => (await browser()).browser(c, 'console', { all, requests, clear })
         }),
         command({ name: 'evaluate|eval', usage: '<javascript…> | --stdin', takes: [0, MANY], flags: { stdin: 'switch' }, run: async (c, a) => (await browser()).evaluate(c, a) })
       ]

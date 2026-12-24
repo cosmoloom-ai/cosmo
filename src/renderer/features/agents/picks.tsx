@@ -3,7 +3,7 @@ import { type AgentInfo, effortsOf } from '../../../shared/agents'
 import { Select } from '../../kit/menu'
 import { AgentGlyph } from '../../kit/status'
 import { t } from '../../lib/i18n'
-import { effortChoiceText, modelText, PERMISSION_ICONS, permissionHint, permissionsFor, permissionText } from './agents'
+import { effortChoiceText, modelText, PERMISSION_ICONS, PERMISSIONS, permissionHint, permissionText } from './agents'
 
 /** One choice of an agent each, for where the agent itself is settled: under a chat, in the settings. All of `AgentPicker` in single menus. */
 interface PickProps<T> {
@@ -32,6 +32,6 @@ export function EffortPick({ agent, model, value, onChange, ...rest }: PickProps
   return efforts.length > 0 && <Select {...rest} name={t('picker.effort')} value={value} onChange={onChange} options={efforts.map((effort) => ({ value: effort, label: effortChoiceText(agent, model, effort) }))} />
 }
 
-export const PermissionPick = ({ agent, value, onChange, member = false, ...rest }: PickProps<Permission> & { member?: boolean }) => (
-  <Select {...rest} name={t('picker.permission')} value={value} onChange={onChange} options={permissionsFor(member).map((permission) => ({ value: permission, label: permissionText(permission), hint: permissionHint(agent, permission), icon: PERMISSION_ICONS[permission] }))} />
+export const PermissionPick = ({ agent, value, onChange, ...rest }: PickProps<Permission>) => (
+  <Select {...rest} name={t('picker.permission')} value={value} onChange={onChange} options={PERMISSIONS.map((permission) => ({ value: permission, label: permissionText(permission), hint: permissionHint(agent, permission), icon: PERMISSION_ICONS[permission] }))} />
 )

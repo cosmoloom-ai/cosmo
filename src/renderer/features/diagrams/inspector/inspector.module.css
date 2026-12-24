@@ -23,9 +23,16 @@
 .aligns button { width: 100% !important; background: var(--hover) }
 .aligns button:hover { background: var(--active) }
 .rows { display: flex; flex-direction: column; margin: 0 -8px }
+.fields + .rows, .more + .rows, .ends + .rows { margin-top: 16px }
+.row:disabled { cursor: default }
+.same { display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 8px; font-size: var(--small); color: var(--fg3) }
+.rows + .rows { margin-top: 16px }
 .rows h3 { padding: 0 8px 4px; font-size: var(--small); color: var(--fg3) }
 .row { display: flex; align-items: flex-start; gap: 8px; width: 100%; padding: 6px 8px; border-radius: 8px; font-size: var(--small); line-height: 18px; color: var(--fg2) }
 .row:hover { background: var(--hover); color: var(--fg) }
+.difference { display: flex; align-items: flex-start; gap: 2px }
+.difference > .row { flex: 1; min-width: 0 }
+.difference > :last-child:not(.row) { flex: none; margin-top: 2px }
 .row > svg { flex: none; margin-top: 2px; color: var(--fg3) }
 .row[data-tone='wait'] > svg { color: var(--wait) }
 .row > :global(.grow) { overflow-wrap: anywhere }

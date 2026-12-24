@@ -30,11 +30,10 @@ const place = usePlace()
 const run = (...args: string[]): Promise<{ stdout: string; stderr: string }> => promisify(execFile)(process.execPath, [program, ...args])
 
 test('runs by itself, with its exit codes', async () => {
-  expect((await run()).stdout).toContain('cosmo task list')
-  expect((await run('task', 'add', 'Build it')).stdout).toContain('todo  Build it')
-  expect((await run('task', 'list')).stdout).toContain('todo  Build it')
+  expect((await run()).stdout).toContain('cosmo task start')
+  expect((await run('config', 'path')).stdout).toContain(place.config)
   await expect(run('frobnicate')).rejects.toMatchObject({ code: 2, stderr: 'cosmo: unknown command `frobnicate`. Run `cosmo help`.\n' })
-  await expect(run('task', 'done', 'nope')).rejects.toMatchObject({ code: 1 })
+  await expect(run('guide', 'song')).rejects.toMatchObject({ code: 1 })
   // Its log is its own: the app writes to another.
   fs.writeFileSync(path.join(place.config, 'config.json'), '{"theme": 5}')
   await run('automation', 'add', '--name', 'N', '--prompt', 'P', '--trigger', 'daily')
@@ -48,13 +47,13 @@ test('contains nothing of Electron or the window, and loads only what a command 
     import { registerHooks } from 'node:module'
     const loaded = []
     registerHooks({ load: (url, context, next) => (loaded.push(url), next(url, context)) })
-    process.argv = [process.argv[0], ${JSON.stringify(program)}, 'task', 'list']
+    process.argv = [process.argv[0], ${JSON.stringify(program)}, 'config', 'path']
     process.on('exit', () => console.error(loaded.join('\\n')))
     await import(${JSON.stringify(`file://${program}`)})`
   const { stderr } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', script])
   const names = stderr.split('\n').map((url) => path.basename(url))
   expect(names).toContain('cosmo.mjs')
-  for (const other of ['terminals', 'plugins', 'machines', 'linear', 'help', 'mcp']) {
+  for (const other of ['terminals', 'guide', 'machines', 'linear', 'help', 'mcp']) {
     expect(names.filter((name) => name.startsWith(`${other}-`)), other).toEqual([])
   }
 })

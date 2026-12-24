@@ -2,20 +2,14 @@ import { HistoryAgent } from '../../core/session/history'
 import * as limits from '../../core/session/limits'
 import { Roots } from '../../core/session/session_files'
 import * as stats from '../../core/session/stats'
-import type { AgentKind } from '../../core/providers'
 import { coalesce } from '../../core/util/timing'
-import type { UsageNow } from '../../shared/usage'
+import type { AgentLimits, UsageNow } from '../../shared/usage'
 import type { App } from '../app'
 import { snapshot } from '../ipc/live'
 
 /** A turn that ends writes what it used; the records are read again when it is quiet for so long, at the latest after a minute. */
 const QUIET_MS = 5_000
 const LATEST_MS = 60_000
-
-/** An agent's limits as it said them last. */
-export interface AgentLimits extends Omit<limits.RateLimits, 'provider'> {
-  agent: AgentKind
-}
 
 const limitsNow = async (): Promise<AgentLimits[]> => (await limits.collect(Roots.user())).map(({ provider, ...rest }) => ({ ...rest, agent: HistoryAgent.kind(HistoryAgent.parse(provider)!) }))
 

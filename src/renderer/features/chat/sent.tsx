@@ -25,7 +25,7 @@ function Picture({ session, file }: { session: SessionKey; file: string }) {
   const [large, setLarge] = useState(false)
   return (
     <>
-      <button type="button" className={styles.picture} disabled={!url} aria-label={nameOf(file)} onClick={() => setLarge(true)}>{url ? <img src={url} alt="" /> : <Icon name={url === null ? 'image-off' : 'image'} />}</button>
+      <button type="button" data-wave className={styles.picture} disabled={!url} aria-label={nameOf(file)} onClick={() => setLarge(true)}>{url ? <img src={url} alt="" /> : <Icon name={url === null ? 'image-off' : 'image'} />}</button>
       {large && url && <Dialog title={nameOf(file)} width={960} onClose={() => setLarge(false)}><img className={styles.large} src={url} alt={nameOf(file)} /></Dialog>}
     </>
   )

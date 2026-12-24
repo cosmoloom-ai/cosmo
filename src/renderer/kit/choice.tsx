@@ -47,7 +47,7 @@ function useSliding(value: string, label?: string) {
     last.current = on && place ? { at, mark: was && was.mark.top === place.top ? slideTo(on, was.mark, place) : place } : null
     if (!on || !was) return
     if (before?.hadFocus) on.focus({ preventScroll: true })
-    if (was.at !== at) comeFrom(box.current!.closest('main > header')?.parentElement, { x: Math.sign(at - was.at) })
+    if (was.at !== at) comeFrom(box.current!.closest('main > header')?.parentElement, Math.sign(at - was.at))
   }, [value, label])
   useLayoutEffect(() => {
     const element = box.current!

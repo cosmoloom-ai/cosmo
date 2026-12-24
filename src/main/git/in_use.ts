@@ -11,8 +11,6 @@ export function inUse(root: string, runs: readonly RunInfo[], isOnScreen: (run: 
     agents: runs.filter(({ state }) => RunState.isLive(state)).map(folder),
     // The project's own terminals the core reads itself.
     terminals: [],
-    // Also those that ended: the mission's books decide when their work has served.
-    missions: runs.filter(({ mission }) => mission !== null).map(folder),
     active: onScreen ? worktreeOf(folder(onScreen)) : null,
     activity: runs.map((run) => [folder(run), run.ended ?? run.started]),
     open_prs: new Map([...open].map(([branch, { number }]) => [branch, number])),

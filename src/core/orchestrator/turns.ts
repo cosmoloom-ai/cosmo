@@ -1,14 +1,21 @@
 import type { ChatEntry, ChatItem } from '../session'
 import type { Turn } from '../session/history'
-import type { Report } from './types'
 
 /** Whether an item is something the user said. */
 export const isUsers = (item: ChatItem): boolean => item.type === 'user_message' || (item.type === 'message' && item.from === 'you')
 
-/** What the agent said last about its work (`cosmo done`), unless the user has said something since. */
-export function lastReport(entries: readonly ChatEntry[]): Report | null {
-  const item = entries.findLast(({ item }) => isUsers(item) || (item.type === 'done' && item.summary !== ''))?.item
-  return item?.type === 'done' ? { ok: item.ok, text: item.summary } : null
+/** What is in the chat since the user, or the one that asked, spoke last; the newest first. */
+export function* sinceAsked(run: { chat: { entries(): readonly ChatEntry[] } }): Generator<ChatItem> {
+  for (const { item } of entriesSinceAsked(run)) yield item
+}
+
+export function* entriesSinceAsked({ chat }: { chat: { entries(): readonly ChatEntry[] } }): Generator<ChatEntry> {
+  const entries = chat.entries()
+  for (let at = entries.length - 1; at >= 0; at--) {
+    const entry = entries[at]!
+    if (isUsers(entry.item)) return
+    yield entry
+  }
 }
 
 /** What the user and the agent said, oldest first. */

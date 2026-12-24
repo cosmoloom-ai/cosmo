@@ -8,7 +8,6 @@ import { logWarn } from '../store'
 import * as taskFolders from '../task_folders'
 import { canonical, reason, samePath } from '../util/paths'
 import { runScripts, type WorktreeConfig } from '../worktree_setup'
-import { fireWorktree } from './hooks'
 import { list, type WorktreeInfo } from './list'
 import { projectIn } from './project'
 
@@ -69,7 +68,6 @@ export async function remove(root: string, folder: string, cfg: WorktreeConfig, 
   }
   await run(root, ['worktree', 'prune']).catch(() => {})
   const branch = entry?.branch ?? null
-  fireWorktree(root, 'worktree.removed', folder, branch)
   const gone = !deleteBranch || branch === null || (await deleteIfMerged(root, branch))
   return { branch_kept: gone ? null : branch }
 }

@@ -75,6 +75,8 @@ describe('the lists', () => {
     const prompt = gh.Run.fixPrompt(run!, `${'setup line\n'.repeat(5000)}error: the cause\n`)
     expect(prompt).toContain('error: the cause\n```')
     expect(prompt.length).toBeLessThan(13_000)
+    // One that started no job has none.
+    expect(gh.Run.fixPrompt(run!, '')).toMatch(/There is no failing log[^`]*$/)
   })
 
   // G1

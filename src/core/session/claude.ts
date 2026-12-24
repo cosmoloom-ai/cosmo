@@ -42,7 +42,39 @@ const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', ...TOOL_EVENTS, 'Stop',
 const slashes = (p: string): string => p.replaceAll('\\', '/')
 
 /** What Claude may do in every run without asking, and the folders besides its own. The user's own settings and hooks still apply. */
-export const permissions = (extraDirs: readonly string[]): object => ({ permissions: { allow: ['Bash(cosmo:*)'], additionalDirectories: extraDirs.map(slashes) } })
+export const permissions = (extraDirs: readonly string[]): object => ({ permissions: { allow: ['Bash(cosmo:*)', 'mcp__cosmo'], additionalDirectories: extraDirs.map(slashes) } })
+
+/** Claude's tools that do nothing in Cosmo or that Cosmo has its own way for: showing findings, waking itself up, scripts that start agents. */
+const SPARE = ['Workflow', 'ScheduleWakeup', 'ReportFindings', 'SavePlugin']
+/** What one that was handed a piece of work does not do besides: hand it on, move to another folder, plan for later. */
+const SPARE_FOR_HELPERS = ['Agent', 'SendMessage', 'ListAgents', 'EnterWorktree', 'ExitWorktree', 'CronCreate', 'CronDelete', 'CronList', 'RemoteTrigger', 'PushNotification']
+
+/** And what one does not do that is only to look. */
+const SPARE_FOR_LOOKING = ['Edit', 'Write', 'NotebookEdit']
+
+/** The arguments that leave these tools out: every request of a session pays for the description of each. Not when the user chose the tools. */
+export function withoutSpareTools(does: 'leads' | 'helps' | 'looks', given: readonly string[]): string[] {
+  if (given.some((arg) => /^--(allowed-?tools|disallowed-?tools|tools)(=|$)/i.test(arg))) return []
+  return [`--disallowedTools=${[...SPARE, ...(does === 'leads' ? [] : SPARE_FOR_HELPERS), ...(does === 'looks' ? SPARE_FOR_LOOKING : [])].join(',')}`]
+}
+
+const CACHE_TIME = 'CLAUDE_CODE_PROMPT_CACHE_TTL'
+
+/**
+ * For one that was handed a piece of work: what it said is kept for five minutes between its requests and not for an hour, as Claude does it
+ * for agents it starts itself. It works without a pause, and an hour costs 60 % more to write. Not when the user chose a time. `home`: the
+ * folder of its account; null: Claude's own.
+ */
+export function shortCache(env: readonly (readonly [string, string])[], home: string | null): [string, string][] {
+  const given = [CACHE_TIME, 'FORCE_PROMPT_CACHING_5M', 'ENABLE_PROMPT_CACHING_1H'].some((name) => env.some(([known]) => known === name) || process.env[name])
+  if (given) return []
+  try {
+    if ((JSON.parse(fs.readFileSync(path.join(home ?? configDir(), 'settings.json'), 'utf8')) as { promptCacheTtl?: unknown }).promptCacheTtl !== undefined) return []
+  } catch {
+    // No settings.
+  }
+  return [[CACHE_TIME, '5m']]
+}
 
 /** The settings file Claude gets for one run in its terminal: with the hooks by which it tells what it does. */
 export function settings(cosmoExe: string, holdSecs: number, extraDirs: readonly string[]): object {

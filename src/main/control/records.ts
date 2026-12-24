@@ -117,8 +117,8 @@ export class Records {
     return {
       handle: this.agentHandle({ root, run }), id: run.id, workspace: this.workspaceHandle(root), kind: AgentKind.id(run.agent), kind_label: AgentKind.label(run.agent), title: run.title,
       status: now, state: run.state, live, needs_you: RunState.needsYou(run.state), unseen: run.unseen, starting: run.starting, ready: live && run.state !== 'queued' && !run.starting,
-      status_seq: seq, active: this.app.sessions.isOnScreen(root, run.id), cwd: run.cwd, role: run.role, model: run.model, branch: run.branch, task: run.task_id, crew: run.crew_id,
-      parent: run.parent, mission: run.mission?.id ?? null, started: run.started, last_line: run.last_line, ...(name && { name }), ...((now === 'idle' || now === 'done') && { finished_seq: seq }), ...this.book.notesField(run.id)
+      status_seq: seq, active: this.app.sessions.isOnScreen(root, run.id), cwd: run.cwd, model: run.model, branch: run.branch,
+      parent: run.parent, started: run.started, last_line: run.last_line, ...(name && { name }), ...((now === 'idle' || now === 'done') && { finished_seq: seq }), ...this.book.notesField(run.id)
     }
   }
 

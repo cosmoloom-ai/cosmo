@@ -1,6 +1,5 @@
 import { agentName } from '../../lib/agent_names'
-import type { AgentLimits } from '../../../main/features/usage'
-import type { UsageNow } from '../../../shared/usage'
+import type { AgentLimits, UsageNow } from '../../../shared/usage'
 import { Button } from '../../kit/button'
 import { Icon } from '../../kit/icon'
 import { Menu, useCloseMenu } from '../../kit/menu'

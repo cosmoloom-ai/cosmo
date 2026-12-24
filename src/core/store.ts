@@ -33,10 +33,6 @@ export class Store {
     return path.join(this.folder, rel)
   }
 
-  memoryDir(): string {
-    return this.path('memory')
-  }
-
   /** The user's own notes (Project › Notes); agents do not read them. */
   notesDir(): string {
     return this.path('notes')
@@ -58,17 +54,9 @@ export class Store {
     return this.path('diagrams')
   }
 
-  skillsDir(): string {
-    return this.path('skills')
-  }
-
-  pluginsDir(): string {
-    return this.path('plugins')
-  }
-
   /** Create the folders, and a `.gitignore` for what is only of use on this computer. It names itself: opening a project changes nothing in git. */
   ensure(): void {
-    for (const dir of [this.memoryDir(), this.busDir(), this.runsDir(), this.diagramsDir(), this.skillsDir(), this.pluginsDir()]) {
+    for (const dir of [this.busDir(), this.runsDir(), this.diagramsDir()]) {
       try {
         fs.mkdirSync(dir, { recursive: true })
       } catch (e) {
@@ -76,7 +64,7 @@ export class Store {
       }
     }
     try {
-      fs.writeFileSync(this.path('.gitignore'), '.gitignore\nbus/\nruns/\nworktrees/\nmissions/\ninbox.json\n*.lock\n*.tmp~\n*.corrupt-*\n', { flag: 'wx' })
+      fs.writeFileSync(this.path('.gitignore'), '.gitignore\nbus/\nruns/\nworktrees/\ninbox.json\n*.lock\n*.tmp~\n*.corrupt-*\n', { flag: 'wx' })
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
     }
@@ -136,14 +124,14 @@ function load<T>(file: string, read: Reader<T>): { value: T; text: string | null
     const bytes = readIfThere(file)
     if (!bytes) return { value: read(undefined), text: null }
     const text = decodeUtf8(bytes)
-    if (text === null) throw new Error(`${file} is not UTF-8 text; kept as ${quarantine(file)}`)
+    if (text === null) throw new Error(`${file} is not UTF-8 text; kept as ${keepAside(file)}`)
     // Windows' Notepad and PowerShell put a byte-order mark before the text.
     const json = text.startsWith('\uFEFF') ? text.slice(1) : text
     if (!json.trim()) return { value: read(undefined), text }
     try {
       return { value: read(JSON.parse(json)), text }
     } catch (e) {
-      throw new Error(`${file} is not valid JSON (${reason(e)}); kept as ${quarantine(file)}`, { cause: e })
+      throw new Error(`${file} is not valid JSON (${reason(e)}); kept as ${keepAside(file)}`, { cause: e })
     }
   })
 }
@@ -155,7 +143,7 @@ const RECOVERY_COPIES = 3
 export const damaged = new Emitter<{ file: { file: string; kept: string } }>()
 
 /** Move a damaged file aside. The newest copies stay; none is ever restored by itself. */
-function quarantine(file: string): string {
+export function keepAside(file: string): string {
   let time = now()
   while (fs.existsSync(`${file}.corrupt-${time}`)) time++
   const target = `${file}.corrupt-${time}`

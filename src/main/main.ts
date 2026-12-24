@@ -17,7 +17,6 @@ import { registerFileScheme, serveFiles } from './file_protocol'
 import { serveIpc } from './ipc/server'
 import { installMenus } from './menus'
 import { serveOneShots } from './one_shots'
-import { tellPlugins } from './plugin_events'
 import { drawThumbs, serveScreens } from './screens/protocol'
 import { text, why } from './text'
 import { keepTray } from './tray'
@@ -61,7 +60,6 @@ async function start(): Promise<void> {
   })
   void programs.then(() => app.agents.start())
   void ready.then(() => app.automations.start())
-  tellPlugins(app, ready)
   serveIpc(createFeatures(app, ready), isOurs)
 
   const { window } = app

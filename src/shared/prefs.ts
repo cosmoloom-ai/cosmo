@@ -11,8 +11,9 @@ export interface Prefs {
   /** What the launcher was left at. */
   access: 'inherit' | 'cli' | 'plan' | 'auto' | 'full'
   new_worktree: boolean
-  /** The agents that worked side by side, or the crew (`crew <id>`); empty: the default agent alone. */
+  /** The agents that worked side by side; empty: the default agent alone. */
   launch_with: string[]
+  /** One agent for all of it, or several at the same time. */
   changes_open: boolean
   /** The changes beside a task, in percent of its page. */
   changes_width: number

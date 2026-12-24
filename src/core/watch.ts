@@ -19,13 +19,13 @@ const MOST_IDS = 500
 
 /** Build output and dependencies, at any depth. */
 const IGNORED = new Set(['target', 'node_modules', '.venv', 'dist', 'build', '.next'])
-/** What the design pages show besides `.cosmo/`: the design skills' diagrams and the plan's files. */
+/** What Diagrams & Screens shows besides `.cosmo/`. */
 const DESIGN_DIRS = new Set(['diagrams', 'ux', 'docs', 'contracts'])
 /** Cosmo's own temporary files. */
 const PASSING = /(\.lock|\.tmp~|\.corrupt-[^/]*)$/
 
 const COSMO: Record<string, Domain | null> = {
-  'tasks.json': 'tasks', 'inbox.json': 'inbox', 'gates.json': 'inbox', 'teams.json': 'crews', 'worktree.json': 'worktrees', memory: 'memory', missions: 'missions',
+  'inbox.json': 'inbox', 'worktree.json': 'worktrees',
   // Agents post messages there: the orchestrator should look now.
   bus: 'runs',
   // Written by the orchestrator itself.
@@ -102,7 +102,7 @@ export class WorkspaceWatcher {
       if (moved.length > 0) this.report()
     }
     const lost = (): void => {
-      for (const domain of ['git', 'design', 'tasks', 'inbox', 'memory', 'crews', 'missions', 'worktrees', 'runs'] as const) this.moved.set(domain, new Set())
+      for (const domain of ['git', 'design', 'inbox', 'worktrees', 'runs'] as const) this.moved.set(domain, new Set())
       this.report()
     }
     this.ends.push(watchTree(dir, { changed, lost, skip }))

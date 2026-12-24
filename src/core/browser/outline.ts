@@ -20,6 +20,8 @@ const USABLE = new Set([
 /** Boxes that say nothing themselves: what is in them moves up. */
 const PLAIN = new Set(['none', 'generic', 'presentation', 'rootwebarea', 'webarea', 'ignored', 'group', 'section', 'div', 'labeltext', 'legend', 'menulistpopup', 'listmarker'])
 const SKIPPED = new Set(['inlinetextbox', 'linebreak'])
+/** What stands between the things that can be used and says where one is. */
+const SIGNS = new Set(['heading', 'dialog', 'alertdialog', 'alert', 'status', 'form', 'navigation', 'main', 'table'])
 const STATES = ['disabled', 'checked', 'pressed', 'expanded', 'selected', 'required', 'readonly', 'focused', 'modal'] as const
 /** A name longer than this is cut: it is text to read, not to find something by. */
 const LONGEST = 300
@@ -34,6 +36,8 @@ interface Options {
   site: string
   /** Only this node and what is in it. */
   within?: number
+  /** Only what can be used, and the headings between. */
+  controls?: boolean
   /** The most characters. */
   most: number
 }
@@ -42,10 +46,12 @@ export interface Outline {
   text: string
   /** Lines that were left out at the end. */
   left: number
+  /** All of them. */
+  lines: string[]
 }
 
 /** `trees`: the page, then the pages in its frames. */
-export function outline(trees: readonly (readonly AxNode[])[], { ref, site, within, most }: Options): Outline {
+export function outline(trees: readonly (readonly AxNode[])[], { ref, site, within, controls = false, most }: Options): Outline {
   const lines: string[] = []
   for (const nodes of trees) {
     const byId = new Map(nodes.map((node) => [node.nodeId, node]))
@@ -58,12 +64,13 @@ export function outline(trees: readonly (readonly AxNode[])[], { ref, site, with
       let next = depth
       if (!node.ignored && role === 'statictext') {
         // The words of a button are its name already.
-        if (name && !above.includes(name)) lines.push(`${'  '.repeat(depth)}- ${name}`)
+        if (name && !controls && !above.includes(name)) lines.push(`${'  '.repeat(depth)}- ${name}`)
         return
       }
       const isPlain = node.ignored || (PLAIN.has(role) && !(role === 'group' && name))
-      if (!isPlain) {
-        lines.push('  '.repeat(depth) + line(node, role, name))
+      const shown = isPlain ? null : line(node, role, name)
+      if (shown !== null && (!controls || SIGNS.has(role) || shown.includes(' ['))) {
+        lines.push('  '.repeat(depth) + shown)
         next++
       }
       for (const id of node.childIds ?? []) {
@@ -93,14 +100,38 @@ export function outline(trees: readonly (readonly AxNode[])[], { ref, site, with
     return said.join(' ')
   }
 
+  return { ...upTo(lines, most), lines }
+}
+
+/** As many lines as fit into `most` characters. */
+export function upTo(lines: readonly string[], most: number): { text: string; left: number } {
   let length = 0
   let shown = 0
   while (shown < lines.length && (length += lines[shown]!.length + 1) <= most) shown++
   return { text: lines.slice(0, shown).join('\n'), left: lines.length - shown }
 }
 
+/** Who has the keyboard is no news to the one that just pressed something. */
+const plain = (line: string): string => line.trim().replace(/ focused\b/, '')
+
+/** The lines that are new in a page, after `+`, and those that are gone, after `-`. */
+export function changes(before: readonly string[], after: readonly string[]): string[] {
+  const missing = (from: readonly string[], than: readonly string[]): string[] => {
+    const left = new Map<string, number>()
+    for (const line of than) left.set(plain(line), (left.get(plain(line)) ?? 0) + 1)
+    return from.map(plain).filter((line) => {
+      const count = left.get(line) ?? 0
+      if (count > 0) left.set(line, count - 1)
+      return count === 0
+    })
+  }
+  return [...missing(after, before).map((line) => `+ ${line.replace(/^- /, '')}`), ...missing(before, after).map((line) => `- ${line.replace(/^- /, '')}`)]
+}
+
 /** The references of one page: `e1`, `e2`… A node keeps its own for as long as the page is there. */
 export class Refs {
+  /** Counts the pages: what was read of the one before says nothing about this one. */
+  page = 0
   private readonly byNode = new Map<number, string>()
   private readonly byRef = new Map<string, number>()
 
@@ -119,6 +150,7 @@ export class Refs {
   }
 
   clear(): void {
+    this.page++
     this.byNode.clear()
     this.byRef.clear()
   }

@@ -5,7 +5,7 @@ import { Icon } from '../../kit/icon'
 import { AgentGlyph, StatusDot } from '../../kit/status'
 import { attempt } from '../../kit/toasts'
 import { clashTip } from '../../lib/clashes'
-import { t, useLocale } from '../../lib/i18n'
+import { counted, t, useLocale } from '../../lib/i18n'
 import { api } from '../../lib/ipc'
 import { AskButtons } from '../work/asks'
 import { isDecision, saying, speaker } from '../work/work'
@@ -74,6 +74,6 @@ export function pullTip({ pull }: Pick<Tree, 'pull'>): string {
   const { number, draft, review, failed, pending } = pull
   return [
     t('board.pull', { n: number }), draft && t('side.pr_draft'), review === 'APPROVED' && t('side.pr_approved'), review === 'CHANGES_REQUESTED' && t('side.pr_changes'),
-    failed > 0 && t('side.pr_failed', { n: failed }), pending > 0 && t('side.pr_pending', { n: pending })
+    failed > 0 && counted('side.pr_failed', failed), pending > 0 && counted('side.pr_pending', pending)
   ].filter(Boolean).join(' · ')
 }

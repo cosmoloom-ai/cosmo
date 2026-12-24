@@ -49,10 +49,10 @@ export function jobId(url: string): number | null {
   return id ? Number(id) : null
 }
 
-/** The last lines of a job's log: of its failed steps when it failed, otherwise of the whole log. */
-export async function jobLog(cwd: string, job: number): Promise<string> {
+/** The last lines of a job's log: of its failed steps when it failed, otherwise of the whole log. `isFine`: it is known that none failed. */
+export async function jobLog(cwd: string, job: number, isFine = false): Promise<string> {
   const view = ['run', 'view', '--job', String(job)]
-  const failed = await logTail(cwd, [...view, '--log-failed']).catch(() => '')
+  const failed = isFine ? '' : await logTail(cwd, [...view, '--log-failed']).catch(() => '')
   return failed.trim() ? failed : logTail(cwd, [...view, '--log'])
 }
 

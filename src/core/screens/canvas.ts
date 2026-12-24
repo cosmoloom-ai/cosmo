@@ -11,8 +11,7 @@ import { type Screen, htmlPath, list, validName } from './files'
 /** The words of the page → their keys. */
 const LABELS = {
   hint: 'canvas_hint', empty: 'empty', zoomIn: 'zoom_in', zoomOut: 'zoom_out', fit: 'zoom_fit', actual: 'zoom_actual', fullscreen: 'fullscreen', close: 'fullscreen_close',
-  hotspots: 'hotspots', hotNav: 'hotspots_nav', hotAction: 'hotspots_action', back: 'back', forward: 'forward', reload: 'reload', missing: 'missing_screen',
-  generating: 'generating', revising: 'revising', variant: 'variant',
+  hotspots: 'hotspots', hotNav: 'hotspots_nav', hotAction: 'hotspots_action', back: 'back', forward: 'forward', reload: 'reload', missing: 'missing_screen', variant: 'variant',
 }
 
 /** What the page shows (`cosmo.update(data)` in it): the screens, the choice of devices, its words and what `extra` adds (colours, the selection…). */

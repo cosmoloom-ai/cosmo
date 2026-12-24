@@ -47,7 +47,7 @@ export function Keys({ name, chord, empty, onChange, onRemove, recording: starte
   })
   return (
     <span className={styles.keys} data-recording={recording || undefined}>
-      <button type="button" autoFocus={started} aria-label={`${name}: ${chord ? showChord(chord, MAC) : (empty ?? '')}`} onClick={() => setRecording(true)} onBlur={() => recording && end()}>
+      <button type="button" data-wave autoFocus={started} aria-label={`${name}: ${chord ? showChord(chord, MAC) : (empty ?? '')}`} onClick={() => setRecording(true)} onBlur={() => recording && end()}>
         {recording ? <em role="status">{refused ? t('keys.need_modifier', { keys: MAC ? '⌘, ⌃, ⌥' : 'Ctrl, Alt' }) : t('keys.press')}</em> : chord ? <Kbd>{showChord(chord, MAC)}</Kbd> : <span className="dim">{empty}</span>}
       </button>
       {onRemove && !recording && <IconButton icon="x" size={16} iconSize={10} tip={t('keys.remove')} onClick={onRemove} />}

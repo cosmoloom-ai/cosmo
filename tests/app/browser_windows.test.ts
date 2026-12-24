@@ -1,17 +1,17 @@
 import path from 'node:path'
 import { expect, it } from 'vitest'
-import { openShop, pageView, shop, shotBoth, start } from './browser_kit'
+import { openShop, ownWindow, pageView, shop, shotBoth, start } from './browser_kit'
 import { launch, MOD } from './harness'
 
 it('goes with a task into a window of its own and comes back, without loading again', async () => {
   await using t = await launch(shop())
-  const { page, app } = t
+  const { page } = t
   const inMain = await openShop(t)
   expect(await inMain.evaluate('window.loads')).toBe(1)
 
   // The page is a child of the new window, at its place there; the main one has none.
   const palette = page.getByRole('combobox')
-  const [window] = await Promise.all([app.waitForEvent('window'), (async () => {
+  const [window] = await Promise.all([ownWindow(t), (async () => {
     await page.keyboard.press(`${MOD}+k`)
     await palette.fill('>Open this page in its own')
     await palette.press('Enter')
@@ -55,12 +55,12 @@ it('goes with a task into a window of its own and comes back, without loading ag
 
 it('shows the browser of one folder in one window at a time', async () => {
   await using t = await launch(shop())
-  const { page, app } = t
+  const { page } = t
   const inMain = await openShop(t)
   // Another task of the same folder shows the same browser.
   const id = await start(t, 'Second task', 'Look around')
   await expect.poll(async () => (await inMain.place()).visible).toBe(true)
-  const [window] = await Promise.all([app.waitForEvent('window'), page.evaluate(([root, run]) => globalThis.window.cosmo.call('popOuts.open', [root, { place: 'task', run }]), [path.join(t.home, 'shop'), id] as const)])
+  const [window] = await Promise.all([ownWindow(t), page.evaluate(([root, run]) => globalThis.window.cosmo.call('popOuts.open', [root, { place: 'task', run }]), [path.join(t.home, 'shop'), id] as const)])
   const inPage = pageView(t, 'page')
   await window.getByTestId('browser-stage').or(window.getByRole('button', { name: 'Browser', exact: true })).first().waitFor()
   if (!(await window.getByTestId('browser-stage').isVisible().catch(() => false))) await window.getByRole('button', { name: 'Browser', exact: true }).click()

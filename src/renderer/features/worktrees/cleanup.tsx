@@ -12,7 +12,7 @@ import { Busy } from '../../kit/status'
 import { Cut, Muted } from '../../kit/text'
 import { attempt, toast } from '../../kit/toasts'
 import { bytes, moment } from '../../lib/format'
-import { t } from '../../lib/i18n'
+import { counted, t } from '../../lib/i18n'
 import { api } from '../../lib/ipc'
 import styles from './worktrees.module.css'
 
@@ -57,7 +57,7 @@ export function Cleanup({ root }: { root: string }) {
     setRunning(true)
     try {
       const report = await api.worktrees.cleanNow(root)
-      toast({ title: t('cleanup.run_done', { n: report.removed, size: bytes(report.freed) }), tone: report.failed > 0 ? 'err' : 'ok' })
+      toast({ title: counted('cleanup.run_done', report.removed, { size: bytes(report.freed) }), tone: report.failed > 0 ? 'err' : 'ok' })
       await read()
     } finally {
       setRunning(false)
@@ -65,7 +65,7 @@ export function Cleanup({ root }: { root: string }) {
   }
   const going = rows?.filter(({ goes }) => goes) ?? []
   const days = (rule: 'unchanged' | 'inactive') => (
-    <Stepper name={t('worktrees.days_of', { rule: t(`cleanup.rule_${rule}`) })} value={rules[rule].after_days} min={MIN_DAYS} max={MAX_DAYS} show={(n) => t('cleanup.days', { n })} onChange={(after_days) => change({ ...rules, [rule]: { ...rules[rule], after_days } })} />
+    <Stepper name={t('worktrees.days_of', { rule: t(`cleanup.rule_${rule}`) })} value={rules[rule].after_days} min={MIN_DAYS} max={MAX_DAYS} show={(n) => counted('cleanup.days', n)} onChange={(after_days) => change({ ...rules, [rule]: { ...rules[rule], after_days } })} />
   )
   const turn = (rule: RuleName, enabled: boolean): Promise<void | undefined> => change({ ...rules, [rule]: { ...rules[rule], enabled } })
   return (
@@ -86,7 +86,7 @@ export function Cleanup({ root }: { root: string }) {
       </SettingGroup>
       {runs.length > 0 && <SettingGroup title={t('cleanup.activity')}>{runs.slice(0, 10).map((one) => <Past key={one.id} run={one} />)}</SettingGroup>}
       {asking && (
-        <Confirm title={t('cleanup.enable_title')} text={t('cleanup.enable_body', { n: asking.rows.length })} action={t('cleanup.enable_action')} danger onConfirm={() => save(asking.rules)} onClose={() => setAsking(null)}>
+        <Confirm title={t('cleanup.enable_title')} text={counted('cleanup.enable_body', asking.rows.length)} action={t('cleanup.enable_action')} danger onConfirm={() => save(asking.rules)} onClose={() => setAsking(null)}>
           <div className={styles.previewBox}><Preview rows={asking.rows} /></div>
         </Confirm>
       )}
@@ -99,7 +99,7 @@ function RunNow({ n, busy, onRun }: { n: number; busy: boolean; onRun: () => Pro
   return (
     <>
       <Button small icon="eraser" disabled={busy} onClick={() => setAsking(true)}>{t(busy ? 'cleanup.running' : 'cleanup.run_now')}</Button>
-      {asking && <Confirm title={t('cleanup.run_title')} text={t('cleanup.run_body', { n })} action={t('worktrees.delete_n', { n })} danger onConfirm={onRun} onClose={() => setAsking(false)} />}
+      {asking && <Confirm title={t('cleanup.run_title')} text={counted('cleanup.run_body', n)} action={t('worktrees.delete_n', { n })} danger onConfirm={onRun} onClose={() => setAsking(false)} />}
     </>
   )
 }

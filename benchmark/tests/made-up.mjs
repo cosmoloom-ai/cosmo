@@ -44,5 +44,5 @@ write({
 
 Object.assign(process.env, {
   BENCH_TASKS: join(root, 'tasks'), BENCH_WORK: join(root, 'work'), BENCH_COPIES: join(root, 'copies'),
-  BENCH_CLAUDE: join(here, 'stand-ins', 'claude.mjs'), BENCH_COSMO: join(here, 'stand-ins', 'cosmo.mjs'),
+  BENCH_CLAUDE: join(here, 'stand-ins', 'claude.mjs'), BENCH_COSMO: join(here, 'stand-ins', 'cosmo.mjs'), BENCH_APP: join(here, 'stand-ins', 'app.mjs'), BENCH_LOOK_MS: '50',
 })

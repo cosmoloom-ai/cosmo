@@ -5,6 +5,7 @@ import { isLocal, readAddress, siteOf } from '../../core/browser/address'
 import { MethodError } from '../../core/control'
 import { invalid } from '../../core/pane_api/errors'
 import { type Limiter, limiter, sleep } from '../../core/util/async'
+import { type AxNode, changes, type Outline, outline, upTo } from '../../core/browser/outline'
 import { inside } from '../../core/util/paths'
 import type { Ask, Deed, DeedKind, Starts } from '../../shared/browser'
 import type { Params } from '../control/method'
@@ -24,6 +25,8 @@ export interface Caller {
   mayAct: boolean
 }
 
+/** The most characters of what changed after an action, and of a page that is new to the agent. */
+const [CHANGES, FIRST_LOOK] = [2000, 3000]
 /** An agent counts as using the browser this long after its last command. */
 const USES_MS = 20_000
 /** How long an agent waits for the user to allow a site. */
@@ -33,6 +36,8 @@ const ASKED_MS = 45_000
 export class AgentUse {
   private readonly turn: Limiter = limiter(1)
   private timer: NodeJS.Timeout | null = null
+  /** What an agent read last, of which page. */
+  seen: { session: string; tab: Tab; page: number; lines: string[] } | null = null
 
   constructor(readonly browser: TaskBrowser, readonly starts: () => Promise<Starts>, readonly filesDir: (session: string) => string) {}
 
@@ -90,7 +95,7 @@ export class Use {
   }
   get tab(): Tab {
     const tab = this.browser.active
-    if (!tab?.url) throw new MethodError('no_page', 'no page is open in the browser of this task (open one: `cosmo browser open`, or the tool browser_open)')
+    if (!tab?.url) throw new MethodError('no_page', 'no page is open in the browser of this task (open one: `cosmo browser open`, or `open` of the tool browser)')
     return tab
   }
   get cdp() {
@@ -115,9 +120,11 @@ export class Use {
     if (tab.failure) throw new MethodError('page_failed', `${tab.failure.url} could not be opened (${tab.failure.code})`)
   }
 
+  private isOpenTo = (url: string): boolean => isLocal(url) || url.startsWith('file:') || url === 'about:blank' || this.browser.sites.has(siteOf(url))
+
   /** Sites that are not of this computer belong to the user: they went there themselves, or are asked. */
   async maySee(url: string): Promise<void> {
-    if (isLocal(url) || url.startsWith('file:') || url === 'about:blank' || this.browser.sites.has(siteOf(url))) return
+    if (this.isOpenTo(url)) return
     const site = siteOf(url)
     const { asks } = this.browser
     const answer = asks.current?.kind === 'site' ? null : await Promise.race([asks.put({ kind: 'site', site, url, agent: this.caller.name }, null), sleep(ASKED_MS, this.gone).then(() => undefined)])
@@ -137,8 +144,8 @@ export class Use {
     this.browser.setActing({ session, agent, name, did, paused: false })
   }
 
-  /** The element a command is about: a reference of the snapshot, a CSS selector, or a text it shows. */
-  async target(): Promise<number | null> {
+  /** The element a command is about: a reference of the snapshot, a CSS selector, or a text it shows; `isField` when something is typed there. */
+  async target(isField = false): Promise<number | null> {
     const { params, tab, cdp } = this
     const [ref, selector, words] = [params.text('ref'), params.text('selector'), params.text('text_of')]
     if (ref !== null) {
@@ -154,7 +161,7 @@ export class Use {
       return node
     }
     if (words === null) return null
-    const node = await cdp.node(`(${byText.toString()})(${JSON.stringify(words)})`)
+    const node = await cdp.node(`(${byText.toString()})(${JSON.stringify(words)}, ${isField})`)
     if (node === null) throw new MethodError('not_found', `nothing on the page shows ${JSON.stringify(words)}`)
     return node
   }
@@ -193,6 +200,34 @@ export class Use {
     })
   }
 
+  /** The page as an outline. All of it counts as read, whatever part of it is told. */
+  async read(options: { within?: number; controls?: boolean; most: number }): Promise<Outline> {
+    const { cdp, tab } = this
+    const { frameTree } = await cdp.send<{ frameTree: FrameTree }>('Page.getFrameTree')
+    // A frame of another site is another process and is not read.
+    const trees = await Promise.all(framesOf(frameTree).map((frameId) => cdp.send<{ nodes: AxNode[] }>('Accessibility.getFullAXTree', { frameId }).then(({ nodes }) => nodes, () => [])))
+    const about = { ref: (node: number) => tab.refs.of(node), site: siteOf(tab.url) }
+    const all = outline(trees, { ...about, most: options.most })
+    this.desk.seen = { session: this.caller.session, tab, page: tab.refs.page, lines: all.lines }
+    return options.within === undefined && !options.controls ? all : outline(trees, { ...about, ...options })
+  }
+
+  /**
+   * The answer to an action, with what came of it: what changed on a page the agent has read, the beginning of one that is new to it. Else it
+   * would ask for the whole page after every press.
+   */
+  async outcome(more: object = {}): Promise<object> {
+    const { browser, desk } = this
+    const tab = browser.active
+    if (!tab?.contents || tab.failure || browser.asks.dialogOf(tab) || !this.isOpenTo(tab.url)) return this.answer(more)
+    const { seen } = desk
+    const isKnown = seen?.session === this.caller.session && seen.tab === tab && seen.page === tab.refs.page
+    const now = await this.orDialog(this.read({ most: FIRST_LOOK })).catch(() => undefined)
+    if (!now) return this.answer(more)
+    const { text, left } = isKnown ? upTo(changes(seen.lines, now.lines), CHANGES) : now
+    return this.answer({ ...more, [isKnown ? 'changed' : 'page']: text, ...(left > 0 && { left_out: left }) })
+  }
+
   /** What every command says at the end: where the page is, and what came up. */
   answer(more: object = {}): object {
     const { browser } = this
@@ -223,3 +258,9 @@ export class Use {
     return url
   }
 }
+
+interface FrameTree {
+  frame: { id: string }
+  childFrames?: FrameTree[]
+}
+const framesOf = ({ frame, childFrames = [] }: FrameTree): string[] => [frame.id, ...childFrames.flatMap(framesOf)]

@@ -10,15 +10,18 @@
 .dot[data-status='idle']::before { background: none; border: 1.5px solid var(--idle) }
 .dot[data-status='error']::before { border-radius: 1.5px; background: var(--err); transform: rotate(45deg) scale(0.9) }
 .dot[data-status='working']::before { width: 11px; height: 11px; background: none; border: 2px solid var(--run-track); border-top-color: var(--run); border-right-color: var(--run) }
-:global([data-motion='on']) .dot[data-status='working']::before { animation: turn 1.1s linear infinite }
+:global([data-motion='on']) .dot[data-status='working']::before { animation: turn 1.2s steps(12) infinite }
 @keyframes turn { to { transform: rotate(1turn) } }
 
 .dots { display: inline-flex; align-items: center; flex: none; gap: 3px; height: 8px }
 .dots i { width: 4px; height: 4px; border-radius: 2px; background: var(--run); opacity: 0.9 }
-:global([data-motion='on']) .dots i { animation: wave 1.2s ease-in-out infinite }
-.dots i:nth-child(2) { opacity: 0.6; animation-delay: 0.2s }
-.dots i:nth-child(3) { opacity: 0.3; animation-delay: 0.4s }
-@keyframes wave { 0%, 60%, 100% { opacity: 0.3; transform: none } 30% { opacity: 1; transform: translateY(-2px) } }
+:global([data-motion='on']) .dots i { animation: first 1.2s step-end infinite }
+.dots i:nth-child(2) { opacity: 0.6; animation-name: second }
+.dots i:nth-child(3) { opacity: 0.3; animation-name: third }
+/* One after the other: three changes in 1.2 s, for they stand there as long as an agent works. With one movement and delays they took more. */
+@keyframes first { 0% { opacity: 1 } 33.3% { opacity: 0.55 } 66.7%, 100% { opacity: 0.3 } }
+@keyframes second { 0% { opacity: 0.3 } 33.3% { opacity: 1 } 66.7%, 100% { opacity: 0.55 } }
+@keyframes third { 0% { opacity: 0.55 } 33.3% { opacity: 0.3 } 66.7%, 100% { opacity: 1 } }
 .busy { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; color: var(--fg2) }
 
 .avatar { position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none; background: var(--bubble) }

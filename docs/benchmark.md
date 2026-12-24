@@ -29,7 +29,7 @@ Six in the final set, in real open-source projects with a licence that allows it
 | --- | --- |
 | Does it work | share of hidden tests that pass; existing tests that broke |
 | Is it good | two reviewers who do not know which side made a diff score correctness, completeness, clarity and unneeded change, 1 to 5 |
-| Tokens | input, output, cache written and cache read, each apart, from the agents' own records; all agents of a run together, planning, review and failed attempts included |
+| Tokens | input, output, cache written and cache read, each apart, from the agents' own records; all agents of a run together, failed attempts included |
 | Cost | from those four numbers and the list prices of the day |
 | Time | from the prompt to the last commit |
 | Help needed | questions and permission prompts |
@@ -44,4 +44,23 @@ If it is not better, the report says so and where, that is fixed, and a new fina
 
 ## Where the advantage should come from
 
-Cosmo runs the same Claude Code, so it can only win by what is around it: checks that are really run, failures sent back with their output, a second pair of eyes, briefs without ballast, fresh context for each step, and a cheaper model for simple steps. Several agents usually need more tokens than one, so small work stays with one agent and pays nothing extra.
+Cosmo runs the same Claude Code, so it can only win by what is around it: parts of large work done side by side, by the agent and the model that suit each, in contexts that hold only their part; answers that come back in one message; and nothing sent along that the work does not need. Several agents usually need more tokens than one, so small work stays with one agent and pays nothing extra.
+
+## Measured on 2026-12-24
+
+Four of the practice tasks, Claude Opus 5.6 at high effort, the same Claude Code for all. Next to plain Claude Code ran two other desktop apps that work with the same agents. The numbers are means; the percentages say how much more than Cosmo the others took.
+
+| Task | Rounds | Cosmo | Claude Code | First app | Second app |
+| --- | --- | --- | --- | --- | --- |
+| S, one agent | 6, 5, 5, 3 | $0.56, 90 s | +14 %, +9 % | +36 %, +17 % | +11 %, +19 % |
+| M, one agent | 4, 4, 4, 3 | $1.33, 175 s | +11 %, +6 % | +10 %, +2 % | +4 %, same |
+| L, one agent | 2, 4, 4, 2 | $2.78, 534 s | +4 %, +5 % | +13 %, +21 % | +6 %, +2 % |
+| L in six parts, one agent | 1, 3, 3, 1 | $4.10, 1,032 s | +7 %, +10 % | +18 %, +22 % | +6 %, +23 % |
+| The same, divided | 2, 2, 2, 2 | $6.32, 456 s | +28 %, +51 % | +52 %, +148 % | +35 %, +161 % |
+
+All passed every hidden test, but for one that the first app missed in both rounds of the divided work. No side broke an existing test.
+
+* **With one agent the difference is small**, about what one round differs from the next. That is as it should be: Cosmo runs the same agent and must not add to it.
+* **Divided, Cosmo is ahead**: the agent that divides the work does a part itself, so five agents do what the others need six for, and with a third fewer answers.
+* **Dividing costs more than one agent**, here 54 % for less than half the time. That is why one agent is the default.
+* **It is no final set.** Cosmo was corrected on these tasks, there were few rounds, and nobody scored how the code reads.

@@ -157,6 +157,8 @@ export class Gestures {
     const { doc, tool, nodes, edges } = editor.state
     const nothing = { start: () => null, click: () => {} }
     if (!doc) return nothing
+    // A line was started with a click, a key or the menu: the next press ends it, whatever the tool.
+    if (this.from) return this.ending(this.from, this.hit(p))
     const reach = HANDLE_REACH / board.stage.view.zoom
     const note = this.notes.filter(({ on }) => on && board.placeOf(on))[nearestOf(this.notePlaces().map(({ at }) => at), p, 10 / board.stage.view.zoom)]
     if (note) return { start: () => null, click: () => this.host.openNote(note.id) }
@@ -206,11 +208,22 @@ export class Gestures {
   private connecting(hit: Hit, p: Pos): { start: () => Drag | null; click: () => void } {
     const socket: Socket | null = hit?.kind === 'pin' ? { id: hit.id, pin: hit.pin } : hit?.kind === 'node' ? { id: hit.id } : null
     if (!socket) return { start: () => dragMarquee(this.board, p, false), click: () => this.startLink(null) }
-    return { start: () => this.pullLine(socket), click: () => (this.from ? this.choose(socket) : this.startLink(socket)) }
+    return { start: () => this.pullLine(socket), click: () => this.startLink(socket) }
+  }
+  /** On a box the line ends there, also when the hand moved a little; anywhere else it is given up. */
+  private ending(from: Socket, hit: Hit): { start: () => null; click: () => void } {
+    const to: Socket | null = hit?.kind === 'pin' ? { id: hit.id, pin: hit.pin } : hit?.kind === 'node' && hit.id !== from.id ? { id: hit.id } : null
+    const end = (): null => {
+      if (to) this.choose(to)
+      else this.startLink(null)
+      return null
+    }
+    return { start: end, click: end }
   }
 
   startLink(from: Socket | null): void {
     this.from = from
+    if (!from) this.board.setOverlay({ link: null, target: null })
     this.refresh()
   }
   /** The other end of the line that was started. */

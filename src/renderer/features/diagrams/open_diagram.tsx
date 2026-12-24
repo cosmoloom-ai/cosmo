@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { Difference } from '../../../core/diagrams/drift'
 import { Diagram, type Pos } from '../../../core/diagrams/model'
 import type { DiagramNote } from '../../../shared/diagrams'
 import { PageHead } from '../../app/page_head'
@@ -28,6 +29,7 @@ import * as actions from './editor/actions'
 import { type Editor, editorOf } from './editor/editor'
 import { PopOutItem } from '../pop_outs/elsewhere'
 import { deleteDiagram, duplicateDiagram } from './files'
+import { buildIt, compareIt } from './inspector/code_part'
 import { Inspector } from './inspector/inspector'
 import { kindIcon } from './looks'
 import { problemsOf } from './model/problems'
@@ -36,9 +38,11 @@ import own from './open_diagram.module.css'
 import { useIconPacks } from './packs'
 
 const NO_NOTES: readonly DiagramNote[] = []
-const toGallery = (): void => goTo({ place: 'plan', view: 'diagrams' })
+const toGallery = (): void => goTo({ place: 'design', view: 'diagrams' })
 
 type Asked = { kind: 'source' } | { kind: 'keys' } | { kind: 'note'; on: string | null; note: DiagramNote | null }
+
+const NONE: readonly Difference[] = []
 
 /** Canvases narrower than this show the panel only for what is selected, or when it is asked for. */
 const WIDE = 860
@@ -61,7 +65,7 @@ export function OpenDiagram({ root, item }: { root: string; item: string }) {
   const state = editor.use()
   const { doc, status, error, nodes, edges, key } = state
   useEffect(() => {
-    if (key !== item) goTo({ place: 'plan', view: 'diagrams', item: key })
+    if (key !== item) goTo({ place: 'design', view: 'diagrams', item: key })
   }, [key, item])
   const notes = useLive(live.diagrams.notes, editor.ref) ?? NO_NOTES
   const [tools, setTools] = useState<Tools | null>(null)
@@ -89,6 +93,7 @@ export function OpenDiagram({ root, item }: { root: string; item: string }) {
   const [menu, openMenu] = useContextMenu<Pos>((at) => tools && <CanvasMenu tools={tools} state={editor.state} at={at} onNote={(on) => setAsked({ kind: 'note', on, note: null })} />)
   const packs = useIconPacks()
   const problems = useMemo(() => (doc ? problemsOf(doc).length : 0), [doc])
+  const drift = useLive(live.diagrams.drift, editor.ref) ?? NONE
 
   const back = <IconButton icon="arrow-left" tip={t('diagrams.all')} data-testid="diagram-back" onClick={toGallery} />
   if (!doc) {
@@ -112,7 +117,7 @@ export function OpenDiagram({ root, item }: { root: string; item: string }) {
         <>
           <Menu align="end" trigger={<Button kind="ghost" icon="share" data-testid="diagram-export">{t('diagrams.export')}</Button>}>{tools && <ExportMenu tools={tools} doc={doc} hasSelection={nodes.length > 0} />}</Menu>
           <IconButton icon="panel-right" tip={t('diagrams.with_key', { name: t('diagrams.inspector'), key: 'I' })} pressed={details} data-testid="diagram-details" onClick={toggleDetails} />
-          <Menu align="end" trigger={<IconButton icon="ellipsis" tip={t('diagrams.more')} data-testid="diagram-more" />}>{tools && <More tools={tools} editor={editor} doc={doc} packs={packs.menu} onAsk={setAsked} />}</Menu>
+          <Menu align="end" trigger={<IconButton icon="ellipsis" tip={t('diagrams.more')} data-testid="diagram-more" />}>{tools && <More tools={tools} editor={editor} doc={doc} drift={drift} packs={packs.menu} onAsk={setAsked} />}</Menu>
         </>
       }>
         {back}
@@ -120,6 +125,9 @@ export function OpenDiagram({ root, item }: { root: string; item: string }) {
         <span className={own.kind}><Icon name={kindIcon(doc.kind)} size={13} /><span className="cut">{t(`dkind.${Diagram.kind(doc)}`)}</span></span>
         {problems > 0 && (
           <button type="button" className={own.problems} data-testid="diagram-problem-count" onClick={() => { editor.select([]); if (!details) toggleDetails() }}><Icon name="circle-alert" size={13} />{t(problems === 1 ? 'diagrams.problem_one' : 'diagrams.problems', { n: problems })}</button>
+        )}
+        {drift.length > 0 && (
+          <button type="button" className={own.problems} data-testid="diagram-drift-count" onClick={() => { editor.select([]); if (!details) toggleDetails() }}><Icon name="git-compare" size={13} />{t(drift.length === 1 ? 'diagrams.drift_one' : 'diagrams.drift_n', { n: drift.length })}</button>
         )}
       </PageHead>
       <div ref={stage} className={styles.stage} style={{ ['--right' as string]: `${right}px`, ['--left' as string]: `${left}px` }}>
@@ -184,11 +192,11 @@ function Title({ value, onChange }: { value: string; onChange: (title: string) =
   return <Field autoFocus small className={own.titleField} value={draft} onChange={setDraft} onFocus={(event) => event.currentTarget.select()} onEnter={finish} onEscape={() => setDraft(null)} onBlur={finish} aria-label={t('diagrams.f_title')} />
 }
 
-function More({ tools: { board }, editor, doc, packs, onAsk }: { tools: Tools; editor: Editor; doc: Diagram; packs: ReactNode; onAsk: (asked: Asked) => void }) {
+function More({ tools: { board }, editor, doc, drift, packs, onAsk }: { drift: readonly Difference[]; tools: Tools; editor: Editor; doc: Diagram; packs: ReactNode; onAsk: (asked: Asked) => void }) {
   const duplicate = async (): Promise<void> => {
     await editor.flush()
     const made = await duplicateDiagram(editor.ref)
-    if (made) goTo({ place: 'plan', view: 'diagrams', item: made })
+    if (made) goTo({ place: 'design', view: 'diagrams', item: made })
   }
   const remove = async (): Promise<void> => {
     await editor.flush()
@@ -197,13 +205,15 @@ function More({ tools: { board }, editor, doc, packs, onAsk }: { tools: Tools; e
   return (
     <>
       {doc.kind !== 'uml-sequence' && <MenuItem icon="wand-sparkles" disabled={doc.nodes.length < 2} onClick={() => actions.arranged(board)}>{t('diagrams.auto_layout')}</MenuItem>}
+      <MenuItem icon="sparkles" disabled={doc.nodes.length === 0} onClick={() => buildIt(editor.ref, [])}>{t('diagrams.build_all')}</MenuItem>
+      <MenuItem icon="git-compare" disabled={doc.nodes.length === 0} onClick={() => compareIt(editor.ref, doc, [], drift)}>{t(drift.length > 0 ? 'diagrams.drift_fix' : 'diagrams.compare')}</MenuItem>
       <MenuItem icon="message-square-plus" onClick={() => onAsk({ kind: 'note', on: null, note: null })}>{t('diagrams.add_note')}</MenuItem>
       <MenuItem icon="braces" onClick={() => onAsk({ kind: 'source' })}>{t('diagrams.source')}</MenuItem>
       <MenuItem icon="keyboard" trail="?" onClick={() => onAsk({ kind: 'keys' })}>{t('diagrams.keys')}</MenuItem>
       {packs}
       <MenuLine />
       <MenuItem icon="copy" onClick={() => void duplicate()}>{t('diagrams.duplicate')}</MenuItem>
-      <PopOutItem root={editor.ref.root} page={{ place: 'plan', view: 'diagrams', item: editor.ref.key }} />
+      <PopOutItem root={editor.ref.root} page={{ place: 'design', view: 'diagrams', item: editor.ref.key }} />
       <MenuItem icon="folder-open" onClick={() => void attempt(() => api.diagrams.reveal(editor.ref))}>{t('diagrams.show_file')}</MenuItem>
       <MenuItem icon="trash" danger onClick={() => void remove()}>{t('diagrams.delete')}</MenuItem>
     </>

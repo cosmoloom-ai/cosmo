@@ -23,7 +23,7 @@ export function tokenize(command: string, platform = process.platform): string[]
       word = (word ?? '') + (single ?? (escapes ? double?.replace(/\\(["\\])/g, '$1') : double) ?? plain.find((p) => p !== undefined) ?? '')
       at = part.lastIndex
     } else {
-      if (!/\s/.test(command[at]!)) throw new Error(t('editor.formatter_quote'))
+      if (!/\s/.test(command[at]!)) throw new Error(t('command.open_quote'))
       if (word !== null) words.push(word)
       word = null
       at++

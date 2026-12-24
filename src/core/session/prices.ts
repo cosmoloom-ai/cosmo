@@ -51,7 +51,7 @@ const PRICES: Record<HistoryAgent, Record<string, Rates>> = {
     'gpt-5.4': [2.5, 15, 0.25, 0],
     'gpt-5.5-pro': [30, 180, 30, 0],
     'gpt-5.5': [5, 30, 0.5, 0],
-    'gpt-5.6-sol': [4, 20, 0.4, 0],
+    'gpt-5.6-sol': [5, 30, 0.5, 0],
     'gpt-5.6-terra': [2, 12, 0.2, 0],
     'gpt-5.6-luna': [0.2, 1.2, 0.02, 0],
     'gpt-6-astra': [10, 50, 1, 0],
@@ -59,6 +59,7 @@ const PRICES: Record<HistoryAgent, Record<string, Rates>> = {
     'gpt-6.1-sol': [2, 10, 0.1, 0],
     'gpt-6.1-terra': [1, 5, 0.05, 0],
     'gpt-6.2-astra': [8, 40, 0.4, 0],
+    'gpt-6.3-astra': [8, 40, 0.4, 0],
     'gpt-6.2-sol': [2, 10, 0.1, 0],
     'gpt-6-luna': [0.1, 0.5, 0.01, 0]
   }
@@ -66,18 +67,21 @@ const PRICES: Record<HistoryAgent, Record<string, Rates>> = {
 
 /** What is written to Claude's cache for an hour costs this many times fresh input. */
 const FOR_AN_HOUR = 2
-/** Models that cost more, `times` as much, when a request sends more than `above` tokens. */
-const LONG: Partial<Record<string, { above: number; times: number }>> = { 'claude-haiku-5-5': { above: 100_000, times: 5 } }
+/** Models that cost more when a request sends more than `above` tokens: `sent` times as much for what it sends, `answered` for the answer. */
+const LONG: Partial<Record<string, { above: number; sent: number; answered: number }>> = { 'claude-haiku-5-5': { above: 100_000, sent: 5, answered: 5 } }
+/** The same for every model of OpenAI since GPT-5.5. */
+const LONG_CODEX = { above: 272_000, sent: 2, answered: 1.5 }
+const hasLongPrice = (key: string): boolean => /^gpt-(5\.[56]|6)/.test(key)
 
 /** Estimated USD for one request to `model`; `hour`: how much of `cache_write` is kept for an hour. Null when its price is not known. */
 export function estimateCost(agent: HistoryAgent, model: string, t: Tokens, hour = 0): number | null {
   const key = agent === 'claude' ? claudePriceKey(model) : codexPriceKey(model)
   if (key === null) return null
   const [input, output, cacheRead, cacheWrite] = PRICES[agent][key]!
-  const long = LONG[key]
-  const times = long && t.input + t.cache_read + t.cache_write > long.above ? long.times : 1
+  const long = LONG[key] ?? (hasLongPrice(key) ? LONG_CODEX : null)
+  const { sent, answered } = long && t.input + t.cache_read + t.cache_write > long.above ? long : { sent: 1, answered: 1 }
   const written = (t.cache_write - hour) * cacheWrite + hour * input * FOR_AN_HOUR
-  return ((t.input * input + t.output * output + t.cache_read * cacheRead + written) * times) / 1_000_000
+  return ((t.input * input + t.cache_read * cacheRead + written) * sent + t.output * output * answered) / 1_000_000
 }
 
 const FAMILY = '(fable|mythos|opus|sonnet|haiku)'

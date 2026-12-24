@@ -9,7 +9,7 @@ import { Field, Labelled, TextArea } from '../../src/renderer/kit/field'
 import { Markdown } from '../../src/renderer/kit/markdown'
 import { Menu, MenuItem, MenuLine, MenuTitle, Select, SubMenu, useContextMenu } from '../../src/renderer/kit/menu'
 import { SavedArea, SavedField, Setting, SettingGroup, Slider, Stepper, SwitchSetting } from '../../src/renderer/kit/setting'
-import { AgentGlyph, Avatar, Busy, CrewGlyph, Mark, Person, type Status, StatusDot } from '../../src/renderer/kit/status'
+import { AgentGlyph, Avatar, Busy, Mark, Person, type Status, StatusDot } from '../../src/renderer/kit/status'
 import { Chip, Code, Count, Empty, Kbd, Muted, Note, SectionLabel, Tag } from '../../src/renderer/kit/text'
 import { toast, Toasts } from '../../src/renderer/kit/toasts'
 import { installTooltips } from '../../src/renderer/kit/tooltip'
@@ -69,7 +69,7 @@ function Gallery() {
         <Part title="Status">{STATUSES.map((status) => <StatusDot key={status} status={status} />)}{STATUSES.map((status) => <StatusDot key={status} status={status} symbols />)}<Busy>Working…</Busy></Part>
         <Part title="Logos">
           {['claude_code', 'codex', 'antigravity', 'cursor', 'opencode', 'aider', 'unknown_agent'].map((agent) => <AgentGlyph key={agent} agent={agent} name={agent === 'unknown_agent' ? 'My Agent' : agent} size={22} />)}
-          <Avatar status="working"><AgentGlyph agent="claude_code" /></Avatar><CrewGlyph badge={{ icon: 1, tone: 4 }} size={24} /><Person name="Ada Lovelace" /><Mark />
+          <Avatar status="working"><AgentGlyph agent="claude_code" /></Avatar><Person name="Ada Lovelace" /><Mark />
         </Part>
         <Part title="Text"><Tag>Draft</Tag><Tag tone="accent">New</Tag><Tag tone="ok">Passed</Tag><Tag tone="err">Failed</Tag><Tag tone="wait">Waiting</Tag><Tag tone="info">Info</Tag><Code>v1.2.0</Code><Kbd>Cmd K</Kbd><Count n={3} /><Note tone="wait">Something to know.</Note><Muted>Small grey text.</Muted></Part>
         <Part title="Dialogs">

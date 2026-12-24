@@ -160,7 +160,8 @@ it('offers commands and files, takes a model of the user, marks a picture, and f
   await t.shot('chat-commands')
   await t.shotOther('chat-commands')
   await page.keyboard.press('Tab')
-  expect(await box.inputValue()).toMatch(/^\/ship /)
+  // Pressed before the list has followed, it is taken when it has.
+  await expect.poll(() => box.inputValue()).toMatch(/^\/ship /)
   await box.fill('')
   await page.keyboard.type('Look at @cart')
   await page.getByRole('listbox', { name: 'Files' }).getByRole('option', { name: /cart\.ts/ }).click()

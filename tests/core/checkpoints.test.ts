@@ -53,6 +53,22 @@ describe('a rewind', () => {
     expect(read(dir, 'draft.txt')).toBe('draft\n')
   })
 
+  it('sees a change of the same size within the second in which git looked last', async () => {
+    const dir = repo()
+    git(dir, 'config', 'core.trustctime', 'false')
+    const then = new Date(Math.floor(Date.now() / 1000) * 1000 - 60_000)
+    const file = path.join(dir, 'x.txt')
+    write(dir, { 'x.txt': 'one\n' })
+    fs.utimesSync(file, then, then)
+    commit(dir, 'files', {})
+    fs.utimesSync(path.join(dir, '.git/index'), then, then)
+    write(dir, { 'x.txt': 'two\n' })
+    fs.utimesSync(file, then, then)
+    const ref = refName('r', 1)
+    await capture(dir, ref)
+    expect(git(dir, 'show', `${ref}:x.txt`)).toBe('two')
+  })
+
   it('stays in the folder of the session', async () => {
     const dir = repo()
     commit(dir, 'files', { 'app/x.txt': 'one\n', 'docs/x.txt': 'one\n' })

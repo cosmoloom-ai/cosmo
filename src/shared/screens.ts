@@ -1,4 +1,3 @@
-import type { AgentKind } from '../core/providers'
 import type { Device, Screen } from '../core/screens'
 
 export type { Device, Screen } from '../core/screens'
@@ -22,36 +21,13 @@ export interface ScreensState {
   /** What that page is given (`cosmo.update`), without colours and selection. */
   canvas: Record<string, unknown>
   devices: { id: Device; w: number; h: number }[]
-  /** What a new screen is for when nothing else is chosen. */
-  usual: Device
-  /** Those of the platforms in the manifest; none when it names none. */
-  fixed: Device[]
-  /** The screens whose last change by an agent can be taken back. */
-  changed: string[]
 }
 
-/** What an agent is asked to design in the background. */
+/** What an agent is asked about a screen. */
 export type ScreenAsk =
-  /** A new screen, one for each device. */
-  | { do: 'new'; request: string; devices: Device[] }
   | { do: 'change'; name: string; request: string; notes: string[] }
   /** Another design to compare it with. */
   | { do: 'variant'; name: string; request: string }
-
-export interface ScreenJob {
-  id: string
-  does: ScreenAsk['do']
-  /** The screen it is about; of a new one null until it is there. */
-  screen: string | null
-  /** What was asked. */
-  text: string
-  device: Device
-  agent: AgentKind
-  state: 'queued' | 'working' | 'failed'
-  /** Unix seconds. */
-  since: number
-  error: string | null
-}
 
 /** What the user wants an agent to know about a place in a screen. */
 export interface ScreenNote {

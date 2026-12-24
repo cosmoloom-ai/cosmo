@@ -91,7 +91,6 @@ describe('other designs of a screen', () => {
     const other = screens.save(store, { ...Screen.default(), title: 'Cart', prompt: 'cards', variant_of: 'cart' }, '<html>cards</html>')
     expect(other).toMatchObject({ name: 'cart-2', variant_of: 'cart' })
     expect(screens.chosen(screens.list(store)).map((s) => s.name)).toEqual(['cart'])
-    expect(screens.tasksNote(store)).not.toContain('cart-2')
     expect(screens.choose(store, 'cart-2')).toMatchObject({ name: 'cart', prompt: 'cards' })
     expect([html('cart'), html('cart-2')]).toEqual(['<html>cards</html>', PAGE])
     expect(screens.list(store).find((s) => s.name === 'cart-2')).toMatchObject({ prompt: 'a table', variant_of: 'cart' })
@@ -124,16 +123,6 @@ describe('names', () => {
 })
 
 describe('devices', () => {
-  it('follow the manifest', () => {
-    const first = (json: string): Device => {
-      fs.writeFileSync(store.path('manifest.json'), json)
-      return screens.defaultDevice(store)
-    }
-    expect(screens.defaultDevice(store)).toBe('web')
-    expect(first('{"presets":["desktop"]}')).toBe('desktop')
-    expect(first('{"presets":["library"],"projects":[{"id":"a","presets":["cli","mobile"]}]}')).toBe('mobile')
-  })
-
   it('have a name each', () => {
     for (const d of Device.all()) expect(i18n.t(Device.key(d))).not.toBe(Device.key(d))
     expect([Device.fromId('web'), Device.fromId('watch')]).toEqual(['web', null])
@@ -161,46 +150,22 @@ describe('replies', () => {
   ])('%s is titled %s', (html, title) => expect(screens.htmlTitle(html)).toBe(title))
 })
 
-describe('prompts', () => {
-  it('make the screens the specification of tasks about UI', () => {
-    expect(screens.agentBrief(store, 'Build the login page')).toBeNull()
-    expect(screens.tasksNote(store)).toBe('')
-    add('Login', { device: 'web' })
-    add('Orders')
-    const brief = screens.agentBrief(store, 'Implement the screen. The approved design is `.cosmo/ui/login.html`')!
-    const [mine, others] = brief.split('Other screens')
-    expect(mine).toContain('1:1')
-    expect(mine).toContain('- `.cosmo/ui/login.html` — Login (web, 1440×900)')
-    expect(others).toContain('orders.html')
-    expect(screens.tasksNote(store)).toContain('`.cosmo/ui/orders.html`')
-  })
-
-  it.each([
-    ['Add a dashboard page', true], ['Giriş ekranını yap', true], ['The UI is slow', true], ['add a form', true],
-    ['Fix the database migration', false], ['Format the build output of docker compose', false], ['Tune the reactor', false],
-  ])('"%s" is about UI: %s', (task, ui) => {
-    add('Zebra')
-    expect(screens.agentBrief(store, task) !== null).toBe(ui)
-  })
-
-  it('name only the screens a task names', () => {
-    for (const t of ['Cart', 'Shopping cart', 'Login']) add(t)
+describe('what an agent is told', () => {
+  it('names every device, and the screens there are without the designs that were only tried', () => {
+    expect(screens.guide(store)).not.toContain('The screens there are')
     add('Cart')
-    const mine = (task: string): string[] => [...(screens.agentBrief(store, task)?.split('this task implements:')[1]?.split('\nOther')[0] ?? '').matchAll(/ui\/([\w-]+)\.html/g)].map((m) => m[1]!).sort()
-    expect(mine('see ui/cart-2')).toEqual(['cart-2'])
-    expect(mine('build shopping-cart.html')).toEqual(['shopping-cart'])
-    expect(mine('the login, .cosmo/ui/cart.html')).toEqual(['cart', 'login'])
+    add('Cart', { variant_of: 'cart' })
+    const guide = screens.guide(store)
+    for (const device of Device.all()) expect(guide).toContain(`- \`${device}\` (${Device.size(device).join('×')})`)
+    expect(guide).toContain('cart.html')
+    expect(guide).not.toContain('cart-2')
   })
 
-  it('design for the device and link the others', () => {
-    const pay = { ...Screen.default(), name: 'pay', title: 'Pay' }
-    const p = screens.prompt('A cart', 'web', 'ctx', null, [pay, { ...pay, name: '../x' }])
-    expect(p).toMatch(/^Design this screen: A cart\n\nReturn ONE complete/)
-    expect(p).toContain('viewport 1440×900 (web)')
-    expect(p).toMatch(/like one product:\n {2}- `pay\.html` — Pay \(desktop\)\n\n## Project context\nctx\n$/)
-    expect(screens.prompt('Bigger', 'mobile', '', PAGE, [])).toContain(`Request: Bigger\n\nCurrent HTML:\n${PAGE}`)
-    expect(screens.agentRequestNew('A cart', ['web', 'mobile'], [pay])).toMatch(/- `web` \(1440×900\): .*\n- `mobile` \(390×844\): .*\n\nEach screen/)
-    expect(screens.agentRequestRevise(pay, 'Bigger')).toContain('`.cosmo/ui/pay.html` ("Pay", desktop 1280×800) as requested: Bigger')
+  it('leads to the file of the screen, also from a worktree', () => {
+    const cart = add('Cart', { device: 'mobile' })
+    const change = screens.agentRequestRevise(store, cart, 'Larger buttons')
+    expect(change).toContain(`\`${screens.htmlPath(store, 'cart')}\`: Larger buttons`)
+    expect(screens.agentRequestVariant(store, cart, 'Darker')).toMatch(/compare the two[^]* Darker\n[^]*`variant_of: "cart"`/)
   })
 })
 

@@ -14,7 +14,7 @@ import { type AgentKey, agentKey, type McpServer, McpStore, vault } from './inde
  * settings.
  *
  * Cosmo's own server (`cosmo mcp serve`) comes first, unless it is turned off or the workspace is on another machine (where the
- * `cosmo` path here means nothing). Its workspace, run and role are arguments, since an agent may start servers with few of its own
+ * `cosmo` path here means nothing). Its workspace and run are arguments, since an agent may start servers with few of its own
  * variables. A server of the user's with the same name takes its place.
  *
  * Saved values never appear on a command line or in a file. A command server with saved environment starts through `cosmo mcp run <id>`
@@ -54,6 +54,10 @@ export interface Launch {
   acp: boolean
   /** Whether Cosmo's own server goes too (Settings → MCP servers). */
   cosmoServer: boolean
+  /** With it the agent may hand work to others; `first`: it is to, so it has the tool for that from the start. */
+  delegates: 'yes' | 'first' | 'no'
+  /** There is an index of the project to ask. */
+  knowsProject: boolean
   root: string
   /** The folder for the run's files. */
   filesDir: string
@@ -71,7 +75,8 @@ interface HeaderVariable {
   value: string
 }
 
-type Program = { program: string; args: string[] }
+/** `needs`: the variables of Cosmo's environment without which it does not find Cosmo. */
+type Program = { program: string; args: string[]; needs?: string[] }
 type Remote = { url: string; headers: HeaderVariable[]; bridge: Program }
 
 /** A server as it is handed to an agent. */
@@ -109,17 +114,19 @@ export async function forLaunch(launch: Launch): Promise<Delivery> {
 /** The name Cosmo's own server has in the agents. */
 export const OWN_NAME = 'cosmo'
 
-function ownServer({ cli, root, runId, env, permission }: Launch): Reachable {
-  const role = env.findLast(([name]) => name === 'COSMO_ROLE')?.[1].trim()
+/** Codex starts servers with a few variables of its own choice only. */
+const whereCosmoIs = (): string[] => ['COSMO_CONFIG_DIR', 'COSMO_SOCKET_PATH', 'XDG_CONFIG_HOME'].filter((name) => process.env[name])
+
+function ownServer({ cli, root, runId, delegates, knowsProject, permission }: Launch): Reachable {
   const access = Access.of(permission)
-  const args = ['mcp', 'serve', '--workspace', root, '--run', runId, ...(role ? ['--role', role] : []), ...(access === 'full' ? [] : ['--access', access])]
-  return { name: OWN_NAME, program: cli, args }
+  const args = ['mcp', 'serve', '--workspace', root, '--run', runId, ...(delegates === 'yes' ? [] : [delegates === 'no' ? '--no-tasks' : '--leads']), ...(knowsProject ? [] : ['--no-project']), ...(access === 'full' ? [] : ['--access', access])]
+  return { name: OWN_NAME, program: cli, args, needs: whereCosmoIs() }
 }
 
 /** How the agent reaches `server`; throws the reason why it cannot. */
 async function reachable(server: McpServer, { cli, root }: Launch, namesVariables: boolean): Promise<Reachable> {
   const { name } = server
-  const bridge: Program = { program: cli, args: ['mcp', 'run', server.id] }
+  const bridge: Program = { program: cli, args: ['mcp', 'run', server.id], needs: whereCosmoIs() }
   if (server.transport === 'command' && !server.env_keys.length) return { name, program: server.command, args: server.args }
   if (server.transport === 'http' && !server.header_keys.length) return { name, url: server.url, headers: [], bridge }
   if (server.transport === 'command' || !namesVariables) {
@@ -202,6 +209,7 @@ const codex: Recipient = {
       } else {
         set('command', tomlArgument(s.program))
         set('args', `[${s.args.map(tomlArgument).join(',')}]`)
+        if (s.needs?.length) set('env_vars', `[${s.needs.map(tomlArgument).join(',')}]`)
       }
     }
     delivery.env.push(...headerEnv(servers))

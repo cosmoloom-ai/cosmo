@@ -1,6 +1,6 @@
 import type { ChatOp, Signal } from '../session'
 import { Places, slashItems } from '../session/composer'
-import { oneLine } from '../session/types'
+import { oneLine, plainLine } from '../session/types'
 import { logWarn } from '../store'
 import { reason } from '../util/paths'
 import type { Exits } from './exits'
@@ -68,7 +68,7 @@ export class Follower {
     const last = ops.findLast((op) => op.kind === 'upsert' && (op.item.type === 'tool_call' || op.item.type === 'agent_text'))
     if (last?.kind !== 'upsert') return
     const { item } = last
-    const text = item.type === 'tool_call' ? `${item.name} ${item.input}` : item.type === 'agent_text' ? (item.text.split('\n').findLast((line) => line.trim()) ?? '') : ''
+    const text = item.type === 'tool_call' ? `${item.name} ${item.input}` : item.type === 'agent_text' ? (item.text.split('\n').map(plainLine).findLast(Boolean) ?? '') : ''
     const line = oneLine(text, LINE_CHARS)
     if (!line || line === run.info.last_line) return
     run.info.last_line = line

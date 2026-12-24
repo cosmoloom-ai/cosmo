@@ -16,25 +16,25 @@ export const BROWSER_METHODS: readonly Method[] = [
     name: 'browser.open',
     summary: "Open an address in the task's browser; without one, the page the task serves.",
     params: [
-      ['url', 'string', false, 'address, port, or a file of the task'], ['go', 'string', false, 'back | forward | reload'], ['tab', 'string', false, 'new, or the id of a tab'],
+      ['url', 'string', false, 'address, port, or a file of the task'], ['go', 'string', false, 'back | forward | reload | close (a tab: the one on screen, or `tab`)'], ['tab', 'string', false, 'new, or the id of a tab'],
       ['device', 'string', false, 'full | tablet | phone'], ['colors', 'string', false, 'system | light | dark'], session
     ],
     returns: `{${PAGE}}`
   },
-  { name: 'browser.snapshot', summary: 'The page as an outline with references.', params: [...target, session], returns: `{page, left_out, ${PAGE}}` },
+  { name: 'browser.snapshot', summary: 'The page as an outline with references.', params: [...target, ['controls', 'boolean', false, 'only what can be used'], session], returns: `{page, left_out, ${PAGE}}` },
   {
     name: 'browser.click',
     summary: 'Click an element.',
     params: [...target, ['double', 'boolean', false, 'twice'], ['right', 'boolean', false, 'the right button'], ['hover', 'boolean', false, 'only point at it'], session],
-    returns: `{clicked, ${PAGE}}`
+    returns: `{clicked, changed, ${PAGE}}`
   },
   {
     name: 'browser.type',
     summary: 'Replace the text of a field (the focused one, if none is named), or choose in a list.',
     params: [['text', 'string', true, 'the text'], ...target, ['append', 'boolean', false, 'keep what is there'], ['enter', 'boolean', false, 'press Enter after'], session],
-    returns: `{typed_into, ${PAGE}}`
+    returns: `{typed_into, changed, ${PAGE}}`
   },
-  { name: 'browser.press', summary: 'Press a key.', params: [['key', 'string', true, 'Enter, Escape, ArrowDown, Ctrl+A…'], ...target, session], returns: `{pressed, ${PAGE}}` },
+  { name: 'browser.press', summary: 'Press a key.', params: [['key', 'string', true, 'Enter, Escape, ArrowDown, Ctrl+A…'], ...target, session], returns: `{pressed, changed, ${PAGE}}` },
   { name: 'browser.scroll', summary: 'Scroll the page, a box in it, or to an element.', params: [['to', 'string', false, 'up | down | top | bottom'], ...target, session], returns: `{scrolled_to, ${PAGE}}` },
   {
     name: 'browser.wait',
@@ -43,7 +43,7 @@ export const BROWSER_METHODS: readonly Method[] = [
       ['text', 'string', false, 'this text is there'], ['gone', 'string', false, 'this text is gone'], ['selector', 'string', false, 'an element matches'], ['url', 'string', false, 'the address has this in it'],
       ['timeout_ms', 'integer', false, 'at most 120000 (default 10000)'], session
     ],
-    returns: `{waited_ms, ${PAGE}}`
+    returns: `{waited_ms, changed, ${PAGE}}`
   },
   {
     name: 'browser.screenshot',
@@ -54,7 +54,7 @@ export const BROWSER_METHODS: readonly Method[] = [
   {
     name: 'browser.console',
     summary: 'Errors, warnings and failed requests of the page.',
-    params: [['all', 'boolean', false, 'other messages too'], ['clear', 'boolean', false, 'forget them after'], session],
+    params: [['all', 'boolean', false, 'other messages too'], ['requests', 'boolean', false, 'what its scripts asked for instead'], ['clear', 'boolean', false, 'forget them after'], session],
     returns: `{page, ${PAGE}}`
   },
   { name: 'browser.evaluate', summary: 'Run JavaScript in the page.', params: [['code', 'string', true, 'an expression; a promise is waited for'], session], returns: `{page, ${PAGE}}` }

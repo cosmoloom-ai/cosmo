@@ -1,30 +1,49 @@
 import { type FormEvent, type KeyboardEvent, useEffect, useRef, useState } from 'react'
 import { shownAddress } from '../../../core/browser/address'
-import type { Acting, Ask, BrowserKey, BrowserState, Found } from '../../../shared/browser'
+import { type Acting, type Ask, type BrowserKey, type BrowserState, type Found, MOST_TABS } from '../../../shared/browser'
 import { Button, IconButton } from '../../kit/button'
 import { Field } from '../../kit/field'
 import { Icon, type IconName } from '../../kit/icon'
 import { Leaving, useLeave } from '../../kit/leave'
 import { AgentGlyph } from '../../kit/status'
 import { attempt } from '../../kit/toasts'
+import { useKeys } from '../../lib/commands'
 import { t } from '../../lib/i18n'
 import { api } from '../../lib/ipc'
 import styles from './browser.module.css'
 
-/** The tabs, only where there is more than one. */
-export function Tabs({ at, state: { tabs, active } }: { at: BrowserKey; state: BrowserState }) {
-  if (tabs.length < 2) return null
+interface TabsProps {
+  state: BrowserState
+  onNew: () => void
+  onSelect: (id: string) => void
+  onClose: (id: string) => void
+}
+
+/** The tabs, and one more. Before the first page there is one without a name, as in every browser. */
+export function Tabs({ state: { tabs, active }, onNew, onSelect, onClose }: TabsProps) {
+  const list = useRef<HTMLDivElement>(null)
+  const keys = useKeys('browser.newTab')
+  const isFull = tabs.length >= MOST_TABS
+  const tip = isFull ? t('browser.tabs_full', { n: MOST_TABS }) : t('browser.new_tab')
+  useEffect(() => void list.current?.querySelector('[data-active]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' }), [active, tabs.length])
   return (
-    <div className={styles.tabs} role="tablist" aria-label={t('browser.tabs')}>
-      {tabs.map(({ id, title, url, icon }) => (
-        <span key={id} className={styles.tab} data-active={id === active || undefined}>
-          <button type="button" role="tab" aria-selected={id === active} onClick={() => void attempt(() => api.browser.select(at, id))} onAuxClick={(event) => event.button === 1 && void attempt(() => api.browser.closeTab(at, id))}>
-            {icon ? <img src={icon} alt="" /> : <Icon name="globe" size={12} />}<span className="cut">{title || shownAddress(url) || t('browser.untitled')}</span>
-          </button>
-          <IconButton icon="x" size={20} iconSize={11} tip={t('browser.close_tab')} onClick={() => void attempt(() => api.browser.closeTab(at, id))} />
-        </span>
-      ))}
-      <IconButton icon="plus" size={24} tip={t('browser.new_tab')} onClick={() => void attempt(() => api.browser.newTab(at, ''))} />
+    <div className={styles.tabs} data-tips="above">
+      <div ref={list} className={styles.list} role="tablist" aria-label={t('browser.tabs')}>
+        {tabs.length === 0 && (
+          <span className={styles.tab} data-active>
+            <button type="button" role="tab" aria-selected><Icon name="globe" size={12} /><span className="cut">{t('browser.untitled')}</span></button>
+          </span>
+        )}
+        {tabs.map(({ id, title, url, icon }) => (
+          <span key={id} className={styles.tab} data-active={id === active || undefined}>
+            <button type="button" role="tab" aria-selected={id === active} onClick={() => onSelect(id)} onAuxClick={(event) => event.button === 1 && onClose(id)}>
+              {icon ? <img src={icon} alt="" /> : <Icon name="globe" size={12} />}<span className="cut">{title || shownAddress(url) || t('browser.untitled')}</span>
+            </button>
+            <IconButton icon="x" size={20} iconSize={11} tip={t('browser.close_tab')} onClick={() => onClose(id)} />
+          </span>
+        ))}
+      </div>
+      <IconButton icon="plus" size={24} tip={keys && !isFull ? `${tip} · ${keys}` : tip} disabled={isFull} onClick={onNew} />
     </div>
   )
 }

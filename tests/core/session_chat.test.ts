@@ -166,7 +166,7 @@ describe('saving', () => {
     chat.push(askItem('i1', 'Go?\n- yes\n- no', false))
     chat.push({ type: 'permission_request', id: 'p1', tool: 'Bash', detail: 'rm', state: 'denied' })
     chat.push({ type: 'message', from: 'tester', text: 'hello' })
-    chat.push({ type: 'done', summary: 'all', ok: false })
+    chat.push({ type: 'task', id: 'r-2', title: 'Write the tests', agent: 'codex' })
     chat.queue('later')
     chat.setQueuePaused(true)
     const back = reloaded(chat)

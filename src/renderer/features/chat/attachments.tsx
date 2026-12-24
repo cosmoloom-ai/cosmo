@@ -88,7 +88,7 @@ function Picture({ session, file, onOpen, onRemove }: { session: SessionKey; fil
   const url = usePicture(session, file)
   return (
     <span className={styles.picture}>
-      <button type="button" data-tip={t('chat.annotate')} aria-label={`${t('chat.annotate')}: ${nameOf(file)}`} disabled={!url} onClick={onOpen}>{url ? <img src={url} alt="" /> : <Icon name={url === null ? 'image-off' : 'image'} />}</button>
+      <button type="button" data-wave data-tip={t('chat.annotate')} aria-label={`${t('chat.annotate')}: ${nameOf(file)}`} disabled={!url} onClick={onOpen}>{url ? <img src={url} alt="" /> : <Icon name={url === null ? 'image-off' : 'image'} />}</button>
       <IconButton icon="x" size={20} tip={t('chat.remove_image')} onClick={onRemove} />
     </span>
   )

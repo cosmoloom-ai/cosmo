@@ -3,7 +3,6 @@ import path from 'node:path'
 import * as accounts from '../accounts'
 import { Accounts, Provider } from '../accounts'
 import { AppConfig } from '../config'
-import type { Seat } from '../crew'
 import { cosmoCli } from '../doctor'
 import { t, tf } from '../i18n'
 import { forLaunch } from '../mcp/launch'
@@ -12,6 +11,7 @@ import { batchArgSafe, resolve } from '../process'
 import * as projectEnv from '../project_env'
 import { AgentKind, type Connection, models, type Env, type Launch } from '../providers'
 import * as remote from '../remote'
+import type { Seat } from '../seat'
 import { ChatSource, newUuid, readerWithSettings, type ReaderContext } from '../session'
 import * as claude from '../session/claude'
 import { logWarn, writeJson } from '../store'
@@ -20,11 +20,14 @@ import * as trust from '../trust'
 import { sleep } from '../util/async'
 import { inside, reason } from '../util/paths'
 import { prepareWorktree, worktreeConfig } from '../worktree_setup'
-import { briefText, messageLine, writeBrief } from './brief'
+import { type Briefing, briefingFor } from './briefing'
 import { connect, connectedCommand } from './connect'
+import { messageLine } from './message_line'
 import { hooksFile } from './records'
-import { validSessionId, type NextStart, type Run } from './run'
+import { validSessionId, type Run } from './run'
 import type { Sessions } from './sessions'
+import { Team } from '../teams'
+import { howToWork } from './teamwork'
 import { canOf } from './types'
 import { carriedOver, connectionOf } from './ways'
 
@@ -48,18 +51,18 @@ export interface Plan {
   folders: string[]
 }
 
+/** The message the next start begins with, just as it was written; empty: the agent waits for one. */
+const firstMessage = ({ next, spec }: Pick<Run, 'next' | 'spec'>): string => (next.kind === 'fresh' ? spec.prompt : next.text).trim()
+
 /** Whether the next start begins with a message, and so with a turn. */
-export function opensTurn({ next, spec }: Run): boolean {
-  if (next.kind === 'resume') return next.text.trim() !== ''
-  return !spec.plain || (next.kind === 'restart' ? next.text : spec.prompt).trim() !== ''
-}
+export const opensTurn = (run: Run): boolean => firstMessage(run) !== ''
 
 /**
- * Start the agent of `run` in its folder: the brief, Cosmo's arguments and variables, project secrets, MCP servers, folder trust,
- * then the terminal. `setup`: the folder is a new worktree, whose setup comes first and may take minutes. When the run is stopped
+ * Start the agent of `run` in its folder: Cosmo's arguments and variables, project secrets, MCP servers, folder trust,
+ * then the terminal. `setup`: the folder is a new worktree, whose setup comes first and may take minutes. `earlier`: the answers its work builds on. When the run is stopped
  * meanwhile this goes no further. Throws what the log is told.
  */
-export async function startAgent(sessions: Sessions, run: Run, setup: boolean): Promise<void> {
+export async function startAgent(sessions: Sessions, run: Run, setup: boolean, earlier = ''): Promise<void> {
   const { config, ws } = sessions
   const { proc, info } = run
   const { root } = ws
@@ -67,12 +70,12 @@ export async function startAgent(sessions: Sessions, run: Run, setup: boolean): 
   const log = (line: string): void => sessions.log(run, line)
   const cancelled = (): void => proc.cancelled.signal.throwIfAborted()
 
-  // Cosmo's skills, which the brief points at, are written while a workspace opens.
-  await ws.ready
   if (setup) await setUp(sessions, run, log)
   cancelled()
 
-  const plan = planFor(sessions, run)
+  const known = { earlier, ...(run.next.kind === 'fresh' ? await briefingFor(sessions, run) : { design: '', project: '' }) }
+  cancelled()
+  const plan = planFor(sessions, run, known)
   const { seat, connection } = plan
   if (seat.agent === 'ollama' && !run.extra_args.some((arg) => arg === '--model' || arg === '-m')) {
     seat.model = await models.localDefault(AppConfig.provider(config, seat.agent), seat.model).catch((e: unknown) => {
@@ -87,13 +90,13 @@ export async function startAgent(sessions: Sessions, run: Run, setup: boolean): 
   env.push(
     ['COSMO_WORKSPACE', root],
     ['COSMO_RUN_ID', run.id],
-    ['COSMO_ROLE', seat.role],
     ['COSMO_PERMISSION_HOLD', String(config.permission_hold_secs)],
     ['COSMO_WAIT_SECS', String(waitSecs(seat.agent))],
     ...account.env,
     ...(info.parent === null ? [] : ([['COSMO_PARENT', info.parent]] as Env)),
     ...pathWithCosmo()
   )
+  if (seat.agent === 'claude_code' && info.parent !== null && config.lean_start) env.push(...claude.shortCache([...env, ...settings.env], account.home))
 
   // The servers join the inline configuration the agent already gets (OpenCode's), so that comes first.
   const base: Env = [...env, ...settings.env]
@@ -103,9 +106,10 @@ export async function startAgent(sessions: Sessions, run: Run, setup: boolean): 
     permission: seat.permission,
     acp: connection?.protocol === 'acp',
     opencodeV2: await AgentKind.opencodeV2(seat.agent, settings),
-    // Its tools cost every agent some 5000 tokens. One that works on a step of a mission has the `cosmo` command for what it needs; a
-    // review in plan mode may not be allowed to run commands.
-    cosmoServer: config.cosmo_mcp_server && (run.spec.mission === null || seat.permission === 'plan'),
+    cosmoServer: config.cosmo_mcp_server,
+    // Every tool costs its description, and one that was handed work does not hand it on.
+    delegates: info.parent !== null ? 'no' : Team.splits(config.teams, run.spec.team) ? 'first' : 'yes',
+    knowsProject: config.project_context,
     root,
     filesDir: ws.store.runsDir(),
     runId: run.id,
@@ -160,8 +164,8 @@ async function setUp({ ws }: Sessions, run: Run, log: (line: string) => void): P
   if (!(await prepareWorktree(ws.root, run.info.cwd, config, log))) throw new Error(t('session.worktree_unprepared'))
 }
 
-/** The seat, prompt and arguments of the start `run.next` says; `run.next` is used up. */
-function planFor(sessions: Sessions, run: Run): Plan {
+/** The seat, prompt and arguments of the start `run.next` says; `run.next` is used up. `known` goes with a first message. */
+function planFor(sessions: Sessions, run: Run, known: Briefing & { earlier: string }): Plan {
   const { config, ws } = sessions
   const { spec, info, extra_args } = run
 
@@ -194,24 +198,19 @@ function planFor(sessions: Sessions, run: Run): Plan {
     const file = path.join(ws.store.runsDir(), `${run.id}.claude.json`)
     writeJson(file, connection ? claude.permissions([cosmoDir]) : claude.settings(cosmoCli() ?? 'cosmo', config.permission_hold_secs, [cosmoDir]))
     args.push('--settings', file, ...(fresh === null ? [] : ['--session-id', fresh]))
+    if (connection && config.lean_start) args.push(...claude.withoutSpareTools(spec.looks ? 'looks' : info.parent !== null ? 'helps' : 'leads', [...AppConfig.provider(config, seat.agent).extra_args, ...extra_args]))
   } else if (seat.agent === 'codex' && folders.length > 0) {
     args.push('--add-dir', ...folders)
   }
-  return { seat, connection, prompt: (connection ? messageFor : promptFor)(sessions, run, next, seat), resume, fresh, args, folders }
-}
-
-/** The agent's first message, as one line. A plain session has no brief: its text goes as it is. */
-function promptFor(sessions: Sessions, run: Run, next: NextStart, seat: Seat): string {
-  if (next.kind === 'resume') return messageLine(sessions, run, next.text)
-  if (run.spec.plain) return messageLine(sessions, run, next.kind === 'restart' ? next.text : run.spec.prompt.trim())
-  return writeBrief(sessions, run, { ...run.spec, seat }, next.kind === 'restart' ? next.text.trim() || null : null)
-}
-
-/** The same whole, for an agent Cosmo is connected to. */
-function messageFor(sessions: Sessions, run: Run, next: NextStart, seat: Seat): string {
-  if (next.kind === 'resume') return next.text.trim()
-  if (run.spec.plain) return (next.kind === 'restart' ? next.text : run.spec.prompt).trim()
-  return briefText(sessions, run, { ...run.spec, seat }, next.kind === 'restart' ? next.text.trim() || null : null)
+  const words = firstMessage({ next, spec })
+  const opens = words !== '' && run.proc.began.kind === 'fresh' && !run.isCommand(words)
+  if (opens) run.told_how = howToWork(config, run)
+  const role = opens ? spec.part + (run.told_how && `\n\n${run.told_how}`) : ''
+  const asked = words && words + role + known.design + known.earlier
+  // In its terminal a message of one line stays one: a file to read first costs more than it saves.
+  const message = connection || asked.includes('\n') ? asked + known.project : asked
+  // A terminal takes it as one line.
+  return { seat, connection, prompt: connection ? message : messageLine(sessions, run, message), resume, fresh, args, folders }
 }
 
 /** Read the agent's own record of the conversation from now on. */

@@ -9,7 +9,6 @@ import { browserFeature } from './browser'
 import { chatFeature } from './chat'
 import { contractsFeature } from './contracts'
 import { crashFeature } from './crash'
-import { crewsFeature } from './crews'
 import { computerFeature } from './computer'
 import { diagramsFeature } from './diagrams'
 import { emulatorFeature } from './emulator'
@@ -25,15 +24,10 @@ import { integrationsFeature } from './integrations'
 import { keysFeature } from './keys'
 import { launchFeature } from './launch'
 import { machinesFeature } from './machines'
-import { manifestFeature } from './manifest'
 import { mcpFeature } from './mcp'
-import { missionsFeature } from './missions'
 import { notebooksFeature } from './notebooks'
-import { notesFeature } from './notes'
 import { noticesFeature } from './notices'
 import { paletteFeature } from './palette'
-import { planFeature } from './plan'
-import { pluginsFeature } from './plugins'
 import { popOutsFeature } from './pop_outs'
 import { portsFeature } from './ports'
 import { projectSettingsFeature } from './project_settings'
@@ -43,7 +37,6 @@ import { reviewFeature } from './review'
 import { screensFeature } from './screens'
 import { sessionsFeature } from './sessions'
 import { settingsFeature } from './settings'
-import { tasksFeature } from './tasks'
 import { terminalsFeature } from './terminals'
 import { terminalSettingsFeature } from './terminal_settings'
 import { treesFeature } from './trees'
@@ -64,7 +57,6 @@ export const createFeatures = (app: App, ready: Promise<void>) => ({
   chat: chatFeature(app),
   contracts: contractsFeature(app),
   crash: crashFeature(),
-  crews: crewsFeature(app),
   computer: computerFeature(app),
   diagrams: diagramsFeature(app),
   emulator: emulatorFeature(app),
@@ -80,15 +72,10 @@ export const createFeatures = (app: App, ready: Promise<void>) => ({
   keys: keysFeature(app),
   launch: launchFeature(app),
   machines: machinesFeature(app),
-  manifest: manifestFeature(app),
   mcp: mcpFeature(app),
-  missions: missionsFeature(app),
   notebooks: notebooksFeature(app),
-  notes: notesFeature(app),
   notices: noticesFeature(app),
   palette: paletteFeature(app),
-  plan: planFeature(app),
-  plugins: pluginsFeature(app),
   popOuts: popOutsFeature(app),
   ports: portsFeature(app),
   projectSettings: projectSettingsFeature(app),
@@ -98,7 +85,6 @@ export const createFeatures = (app: App, ready: Promise<void>) => ({
   screens: screensFeature(app),
   sessions: sessionsFeature(app),
   settings: settingsFeature(app),
-  tasks: tasksFeature(app),
   terminals: terminalsFeature(app),
   terminalSettings: terminalSettingsFeature(app),
   trees: treesFeature(app),

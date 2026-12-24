@@ -3,20 +3,16 @@ import type { RefChoice } from '../../../core/worktree_create'
 import type { WorkspaceList } from '../../../shared/app'
 import type { QuickOpenList } from '../../../shared/files'
 import type { JumpShell, JumpTree } from '../../../shared/palette'
-import type { PluginAbout, PluginOffers } from '../../../shared/plugins'
 import { type CommandId, SHORTCUTS } from '../../../shared/shortcuts'
 import { flat, type Work, WORK_GROUPS } from '../../../shared/work'
 import { showChord } from '../../../shared/chord'
 import type { IconName } from '../../kit/icon'
 import { StatusDot } from '../../kit/status'
-import { attempt } from '../../kit/toasts'
 import { chordsOf, currentOverrides, isOffered, MAC, runCommand } from '../../lib/commands'
 import { inEnglish, t } from '../../lib/i18n'
-import { api } from '../../lib/ipc'
-import { currentPage, type GitView, goTo, goToPlace, type HomeView, type MainPlace, openOverlay, type Page, useNav } from '../../lib/nav'
+import { type GitView, goTo, goToPlace, type HomeView, type MainPlace, openOverlay, type Page, useNav } from '../../lib/nav'
 import { openFile } from '../code/code_state'
-import { VIEWS as PLAN_VIEWS } from '../plan/views'
-import { startAction } from '../plugins/plugin_menu'
+import { VIEWS as DESIGN_VIEWS } from '../design/views'
 import { findSettings } from '../settings/search'
 import { SECTIONS } from '../settings/sections'
 import { nameOf as shellName } from '../terminals/leaves'
@@ -26,7 +22,7 @@ import { openFolder, switchTo } from '../workspaces/workspaces'
 import { openTree } from '../worktrees/open_tree'
 import { fit, type Ranked } from './rank'
 
-export type Group = 'sessions' | 'terminals' | 'recent' | 'suggested' | 'places' | 'commands' | 'plugins' | 'files' | 'trees' | 'branches' | 'new' | 'projects' | 'settings' | 'help'
+export type Group = 'sessions' | 'terminals' | 'recent' | 'suggested' | 'places' | 'commands' | 'files' | 'trees' | 'branches' | 'new' | 'projects' | 'settings' | 'help'
 
 export interface Item extends Ranked {
   group: Group
@@ -59,11 +55,11 @@ export const helpItems = (): Item[] => PREFIXES.map(({ sign, what }) => ({ id: `
 /** The most urgent session first. */
 export const sessionItems = (work: readonly Work[], projectOf: (root: string) => string): Item[] =>
   flat(work).toSorted((a, b) => WORK_GROUPS.indexOf(a.group) - WORK_GROUPS.indexOf(b.group) || b.since - a.since).map((one) => ({
-    id: `session ${one.root} ${one.id}`, group: 'sessions', root: one.root, name: one.title, about: [projectOf(one.root), one.branch, one.agent, one.role].filter(Boolean).join(' '),
+    id: `session ${one.root} ${one.id}`, group: 'sessions', root: one.root, name: one.title, about: [projectOf(one.root), one.branch, one.agent].filter(Boolean).join(' '),
     detail: [projectOf(one.root), saying(speaker(one))].filter(Boolean).join(' · '), lead: <StatusDot status={one.status} />, run: () => openWork(one)
   }))
 
-const PLACES: Record<MainPlace, IconName> = { home: 'house', plan: 'list-checks', code: 'code', git: 'git-branch', terminals: 'square-terminal' }
+const PLACES: Record<MainPlace, IconName> = { home: 'house', design: 'shapes', code: 'code', git: 'git-branch', terminals: 'square-terminal', browser: 'globe' }
 export const placeItems = (): Item[] => (Object.keys(PLACES) as MainPlace[]).map((place) => ({
   id: `place ${place}`, group: 'places', icon: PLACES[place], name: t(`place.${place}`), about: inEnglish(`place.${place}`), run: () => goToPlace(place)
 }))
@@ -76,10 +72,10 @@ const GIT_VIEWS: readonly { id: GitView; icon: IconName; label: string }[] = [
 /** The views of the places, for somebody who types "diagrams". */
 export function viewItems(): Item[] {
   const item = (page: Page & { view: string }, icon: IconName, label: string): Item => ({
-    id: `place ${page.place}/${page.view}`, group: 'places', icon, name: t(label), detail: t(`place.${page.place}`), about: `${inEnglish(label)} ${inEnglish(`place.${page.place}`)}`, run: () => goTo(page)
+    id: `place ${page.place}/${page.view}${'item' in page ? `/${page.item}` : ''}`, group: 'places', icon, name: t(label), detail: t(`place.${page.place}`), about: `${inEnglish(label)} ${inEnglish(`place.${page.place}`)}`, run: () => goTo(page)
   })
   return [
-    ...HOME_VIEWS.map(({ id, icon }) => item({ place: 'home', view: id }, icon, `home.view.${id}`)), ...PLAN_VIEWS.map(({ id, icon }) => item({ place: 'plan', view: id }, icon, `plan.view.${id}`)),
+    ...HOME_VIEWS.map(({ id, icon }) => item({ place: 'home', view: id }, icon, `home.view.${id}`)), ...DESIGN_VIEWS.map(({ id, icon }) => item({ place: 'design', view: id }, icon, `design.view.${id}`)),
     ...GIT_VIEWS.map(({ id, icon, label }) => item({ place: 'git', view: id }, icon, label))
   ]
 }
@@ -92,24 +88,9 @@ export const shellItems = (shells: readonly JumpShell[], projectOf: (root: strin
   id: `terminal ${root} ${shell.id}`, group: 'terminals', root, icon: 'terminal', name: shellName(shell), about: `${projectOf(root)} ${shell.folder}`, detail: shell.folder, run: () => showShell(root, shell.id)
 }))
 
-/** What the user looks at, for a plugin that is called now. */
-function shownNow(root: string | null): PluginAbout {
-  const page = currentPage()
-  return { root, run: page.place === 'task' ? page.run : null, shell: page.place === 'terminals' ? page.shell : null }
-}
-/** What plugins of the user can do. An action that wants selected text is offered where text is selected. */
-export const pluginItems = ({ actions, panes }: PluginOffers, root: string | null): Item[] => [
-  ...actions.filter(({ contexts }) => contexts.length === 0 || contexts.some((where) => where !== 'selection')).map((action): Item => ({
-    id: `plugin ${action.id}`, group: 'plugins', icon: 'puzzle', name: action.title, about: action.plugin, detail: action.plugin, run: () => void startAction(action, shownNow(root), 'palette')
-  })),
-  ...(root === null ? [] : panes.map(({ plugin_id, id, title, plugin }): Item => ({
-    id: `plugin pane ${plugin_id} ${id}`, group: 'plugins', icon: 'square-terminal', name: t('palette.plugin_pane', { title }), about: plugin, detail: plugin, run: () => attempt(async () => showShell(root, (await api.plugins.openPane(plugin_id, id, shownNow(root))).id))
-  })))
-]
-
 /** Symbols of the commands that are used most; the others stand without one. */
 const ICONS: Partial<Record<CommandId, IconName>> = {
-  'task.new': 'plus', 'session.new': 'square-terminal', 'worktree.new': 'folder-git-2', 'terminal.new': 'terminal', 'app.openFolder': 'folder-open', 'app.settings': 'settings', 'app.keymap': 'keyboard', 'editor.quickOpen': 'file', 'editor.findInFiles': 'folder-search',
+  'task.new': 'plus', 'worktree.new': 'folder-git-2', 'terminal.new': 'terminal', 'app.openFolder': 'folder-open', 'app.settings': 'settings', 'app.keymap': 'keyboard', 'editor.quickOpen': 'file', 'editor.findInFiles': 'folder-search',
   'app.theme': 'moon', 'app.ports': 'plug', 'app.resources': 'activity', 'app.checkForUpdates': 'download', 'app.whatsNew': 'sparkles', 'inbox.toggle': 'inbox', 'notifications.toggle': 'bell',
   'voice.dictate': 'mic', 'app.emulator': 'smartphone', 'computer.allow': 'monitor-check', 'computer.stop': 'monitor-off', 'page.popOut': 'app-window', 'tabs.popOut': 'app-window', 'agents.popOut': 'app-window'
 }

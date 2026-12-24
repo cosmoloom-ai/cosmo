@@ -15,9 +15,9 @@ export const hostingFeature = (app: App) => {
   const { git: repo } = app
   const topOf = ({ root, cwd }: Checkout): string => (app.workspaces.get(root), repo.checkouts.top(cwd))
   /** What the user asked for on the host; what is known of the branch is asked again after it. */
-  const doing = <T>(at: Checkout, what: string, work: (top: string) => Promise<T>): Promise<T> => {
+  const doing = <T>(at: Checkout, job: readonly unknown[], work: (top: string) => Promise<T>): Promise<T> => {
     const top = topOf(at)
-    return repo.once(`${top} ${what}`, () => userAsked(async () => {
+    return repo.once([top, ...job], () => repo.inTurn(`${top} pull`, () => userAsked(async () => {
       try {
         return await work(top)
       } finally {
@@ -26,7 +26,7 @@ export const hostingFeature = (app: App) => {
         const { state } = await repo.changes.fresh(at)
         if (state.branch !== null) await repo.pulls.refresh(at.root, top, state.branch)
       }
-    }))
+    })))
   }
 
   return {
@@ -61,7 +61,7 @@ export const hostingFeature = (app: App) => {
         return parsePrFields(await draft(app.settings, at.root, top, 'pullRequest', await prFieldsPrompt(top, base, now)), now)
       },
       /** Opens it, after pushing what is not on the remote yet, and stacks it above the pull request `below`. `unstacked`: why that did not work; it is open all the same. */
-      open: (at: Checkout, { title, body, base, draft: isDraft }: NewPull, below: number | null): Promise<{ number: number; url: string; unstacked: string | null }> => doing(at, 'open pull', async (top) => {
+      open: (at: Checkout, { title, body, base, draft: isDraft }: NewPull, below: number | null): Promise<{ number: number; url: string; unstacked: string | null }> => doing(at, ['open', title, body, base, isDraft, below], async (top) => {
         const { state } = await repo.changes.fresh(at)
         if (state.branch === null || state.remote === null) throw new Error(text('git.nowhere_to_publish'))
         if (!state.upstream) await publish(top, state.remote, state.branch)
@@ -76,9 +76,9 @@ export const hostingFeature = (app: App) => {
       }),
       /** `auto`: as soon as its checks pass. */
       merge: (at: Checkout, number: number, method: Method, auto: boolean): Promise<void> =>
-        doing(at, 'merge pull', (top) => (auto ? enableAutoMerge(top, number, method) : merge(top, number, method))),
-      markReady: (at: Checkout, number: number): Promise<void> => doing(at, 'merge pull', (top) => markReady(top, number)),
-      stopWaiting: (at: Checkout, number: number, base: string): Promise<void> => doing(at, 'merge pull', async (top) => {
+        doing(at, ['merge', number, method, auto], (top) => (auto ? enableAutoMerge(top, number, method) : merge(top, number, method))),
+      markReady: (at: Checkout, number: number): Promise<void> => doing(at, ['ready', number], (top) => markReady(top, number)),
+      stopWaiting: (at: Checkout, number: number, base: string): Promise<void> => doing(at, ['stop waiting', number], async (top) => {
         const { in_queue, id } = await mergeOptions(top, number, base)
         await (in_queue ? leaveQueue(top, id) : disableAutoMerge(top, number))
       }),

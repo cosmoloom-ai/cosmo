@@ -2,6 +2,7 @@ import extFont from '../../../../resources/assets/fonts/Geist-latin-ext-normal.w
 import font from '../../../../resources/assets/fonts/Geist-latin-normal.woff2?url'
 import mono from '../../../../resources/assets/fonts/JetBrainsMono-400.ttf?url'
 import { Rect } from '../../../core/diagrams/geometry'
+import { membersOf } from '../../../core/diagrams/graph'
 import { toMermaid } from '../../../core/diagrams/mermaid'
 import type { Diagram } from '../../../core/diagrams/model'
 import type { Icon, Prim } from '../../../core/diagrams/scene/types'
@@ -10,6 +11,7 @@ import { toast } from '../../kit/toasts'
 import { t } from '../../lib/i18n'
 import { api } from '../../lib/ipc'
 import type { Board } from './editor/board'
+import { around } from './engine/drawn'
 import { iconPath, loadIcons, pictureUrl } from './paint/icons'
 import { logoColor, type Look, paletteOf } from './paint/look'
 import { paint } from './paint/paint'
@@ -28,10 +30,20 @@ interface Picture {
 function pictureOf(board: Board, onlySelection: boolean): Picture | null {
   const { shown, editor } = board
   if (!shown) return null
-  const items = shown.parts.flatMap((part) => part.items as Prim[])
-  const { nodes, edges } = editor.state
-  const area = onlySelection ? board.areaOf(nodes, edges) : shown.extent
+  const { doc } = editor.state
+  if (!doc || !onlySelection) return { items: shown.parts.flatMap((part) => part.items as Prim[]), area: shown.extent }
+  const { nodes, edges } = chosen(doc, editor.state)
+  const area = board.areaOf([...nodes], [...edges])
+  // A sequence is drawn as a whole.
+  const items = shown.parts.filter(({ what, of }) => what === 'all' || nodes.has(of) || edges.has(of)).flatMap((part) => part.items as Prim[])
   return area && { items, area }
+}
+
+/** What belongs to a selection: with a frame all that is in it, and the lines between two of its boxes. */
+function chosen(doc: Diagram, { nodes: ids, edges: lines }: { nodes: readonly string[]; edges: readonly string[] }): { nodes: Set<string>; edges: Set<string> } {
+  const nodes = new Set(ids.flatMap((id) => [id, ...membersOf(doc, id)]))
+  const picked = new Set(lines)
+  return { nodes, edges: new Set(doc.edges.filter((e) => picked.has(e.id) || (nodes.has(e.source) && nodes.has(e.target))).map(({ id }) => id)) }
 }
 
 async function pngOf({ items, area: drawn }: Picture, look: Look): Promise<Uint8Array> {
@@ -114,6 +126,7 @@ export async function copyMermaid(board: Board, onlySelection: boolean): Promise
 
 function partOf({ editor }: Board, doc: Diagram, onlySelection: boolean): Diagram {
   if (!onlySelection) return doc
-  const chosen = new Set(editor.state.nodes)
-  return { ...doc, nodes: doc.nodes.filter((n) => chosen.has(n.id)), edges: doc.edges.filter((e) => chosen.has(e.source) && chosen.has(e.target)) }
+  const { nodes, edges } = chosen(doc, editor.state)
+  // In words a line cannot be without its ends.
+  return around(doc, nodes, edges)
 }

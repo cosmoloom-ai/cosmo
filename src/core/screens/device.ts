@@ -1,6 +1,3 @@
-import { Platform, load } from '../manifest'
-import type { Store } from '../store'
-
 interface Info {
   /** What the page is laid out at (for the web what the browser shows of it). */
   size: readonly [width: number, height: number]
@@ -37,10 +34,4 @@ export const Device = {
   brief: (d: Device): string => DEVICES[d].brief,
   /** `web, 1440×900`. */
   text: (d: Device): string => `${d}, ${DEVICES[d].size.join('×')}`,
-}
-
-/** The device new screens start with: the first platform the manifest names, else the web. */
-export function defaultDevice(store: Store): Device {
-  const m = load(store)
-  return [m, ...m.projects].flatMap((scope) => scope.presets).map(Platform.of).find((p) => p !== null) ?? 'web'
 }

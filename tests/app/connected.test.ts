@@ -6,8 +6,8 @@ import { launch, MOD, type TestApp } from './harness'
 
 const start = (t: TestApp, agent: string, title: string, prompt: string) =>
   t.page.evaluate(async ([root, agent, title, prompt]) => {
-    const seat = { role: 'lead', agent, model: 'default', effort: 'default', permission: 'cli', instructions: '' }
-    const result = await window.cosmo.call('sessions.start', [root, { title, prompt, placement: 'main', plain: true, seat }])
+    const seat = { agent, model: 'default', effort: 'default', permission: 'cli' }
+    const result = await window.cosmo.call('sessions.start', [root, { title, prompt, placement: 'main', seat }])
     if ('error' in result) throw new Error(result.error.message)
     return result.ok as string
   }, [path.join(t.home, 'shop'), agent, title, prompt] as const)

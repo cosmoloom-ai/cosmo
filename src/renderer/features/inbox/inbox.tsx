@@ -50,8 +50,8 @@ export default function Inbox({ onClose }: OverlayProps<'inbox'>) {
   }
 
   return (
-    <Dialog name={t('inbox.title')} width={920} className={styles.inbox} onClose={onClose}>
-      <div className={styles.frame} onKeyDown={move}>
+    <Dialog name={t('inbox.title')} width={920} className={styles.inbox} onClose={onClose} onKeys={move}>
+      <div className={styles.frame}>
         <header>
           <h2>{t('inbox.title')}</h2>
           <Segments label={t('inbox.show')} value={show} onChange={setShow} items={[
@@ -67,7 +67,7 @@ export default function Inbox({ onClose }: OverlayProps<'inbox'>) {
                 {inbox.groups.map((group) => <Group key={group.root} root={group.root} letters={group.letters} alone={inbox.groups.length === 1} picked={letter} onPick={(one) => setPicked(keyOf(one))} />)}
                 {inbox.more > 0 && <p className={styles.more}>{t('inbox.more', { n: inbox.more })}</p>}
                 {show === 'all' && letters.some(({ waits }) => !waits) && <Button small kind="ghost" icon="archive" onClick={() => attempt(() => api.inbox.archiveRead())}>{t('inbox.archive_read')}</Button>}
-                {show !== 'open' && !query && letters.some(({ waits, kind }) => !waits && kind !== 'decision') && <Button small kind="ghost" icon="trash" onClick={() => void askDeleteAll(show === 'archived')}>{t('inbox.delete_all')}</Button>}
+                {show !== 'open' && !query && letters.some(({ waits }) => !waits) && <Button small kind="ghost" icon="trash" onClick={() => void askDeleteAll(show === 'archived')}>{t('inbox.delete_all')}</Button>}
               </div>
               <LetterView key={keyOf(letter)} letter={letter} onClose={onClose} />
             </div>

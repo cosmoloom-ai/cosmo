@@ -1,5 +1,3 @@
-import { Gate } from '../../core/gates'
-import * as gates from '../../core/gates'
 import * as inbox from '../../core/inbox'
 import type { InboxItem } from '../../core/inbox'
 import { LOCALES, table } from '../../core/i18n'
@@ -7,7 +5,6 @@ import type { RunInfo } from '../../core/orchestrator'
 import { APPROVE, DENY } from '../../core/session'
 import type { Store } from '../../core/store'
 import type { Inbox, InboxQuery, Letter, LetterKind, LetterText } from '../../shared/inbox'
-import type { Ask } from '../../shared/work'
 import type { App } from '../app'
 import { askLine } from '../asking'
 import { snapshot } from '../ipc/live'
@@ -32,10 +29,10 @@ function verdictOf(reply: string | null): Pick<Letter, 'reply' | 'verdict'> {
 
 const kindOf = (item: InboxItem): LetterKind => (item.permission ? 'permission' : item.kind)
 
-/** Who wrote it: the session by its title, of a crew the member too. */
+/** Who wrote it: the session by its title. */
 function senderOf(run_id: string | null, from: string, runOf: RunOf): Pick<Letter, 'from' | 'agent' | 'run_id'> {
   const run = run_id === null ? null : runOf(run_id)
-  return { run_id, agent: run?.agent ?? null, from: run ? [run.crew_id && run.role, run.title].filter(Boolean).join(' · ') : from }
+  return { run_id, agent: run?.agent ?? null, from: run?.title ?? from }
 }
 
 export function letterOf(root: string, item: InboxItem, runOf: RunOf): Letter {
@@ -45,12 +42,6 @@ export function letterOf(root: string, item: InboxItem, runOf: RunOf): Letter {
     title: item.permission && ask ? askLine(ask) : item.title || item.body.split('\n', 1)[0]!, created: item.created, ...verdictOf(item.reply)
   }
 }
-
-const decisionOf = (root: string, gate: Gate, runOf: RunOf): Letter => ({
-  root, id: gate.id, kind: 'decision', waits: Gate.isOpen(gate), archived: !Gate.isOpen(gate),
-  ...senderOf(gate.run_id, [gate.from, gate.task && text('gates.task', { task: gate.task })].filter(Boolean).join(' · '), runOf), title: gate.question, created: gate.created, reply: gate.answer, verdict: null
-})
-const askOfGate = (gate: Gate): Ask | null => (Gate.isOpen(gate) ? { item: gate.id, kind: 'question', tool: null, text: gate.question, command: null, options: gate.options } : null)
 
 /** Whether every word of the search is in it. */
 function finds(words: readonly string[], ...texts: string[]): boolean {
@@ -62,9 +53,7 @@ function finds(words: readonly string[], ...texts: string[]): boolean {
 export function lettersOf(root: string, store: Store, { show, search }: InboxQuery, runOf: RunOf): Letter[] {
   const words = search.toLocaleLowerCase().split(/\s+/).filter(Boolean)
   const found = (letter: Letter, ...more: string[]): Letter[] => (finds(words, letter.title, letter.from, letter.reply ?? '', ...more) ? [letter] : [])
-  const items = inbox.load(store).flatMap((item) => found(letterOf(root, item, runOf), item.body))
-  const decisions = gates.load(store).flatMap((gate) => found(decisionOf(root, gate, runOf)))
-  return [...items, ...decisions]
+  return inbox.load(store).flatMap((item) => found(letterOf(root, item, runOf), item.body))
     .filter((letter) => (show === 'archived' ? letter.archived : !letter.archived && (show === 'all' || letter.waits)))
     .sort((a, b) => Number(b.waits) - Number(a.waits) || b.created - a.created)
 }
@@ -79,11 +68,7 @@ export const inboxFeature = (app: App) => {
 
   return {
     call: {
-      /** Answers it: an agent's question goes to the agent, a decision to the plan. */
-      answer(root: string, id: string, kind: LetterKind, reply: string): void {
-        if (kind === 'decision') gates.resolve(storeOf(root), id, reply, 'user')
-        else app.sessions.of(root).answer(id, reply)
-      },
+      answer: (root: string, id: string, reply: string): void => app.sessions.of(root).answer(id, reply),
       archive: (root: string, id: string, archived: boolean): void => void inbox.update(storeOf(root), id, (item) => {
         item.state = archived ? 'archived' : item.reply === null && (item.kind === 'question' || item.kind === 'approval') ? 'open' : 'answered'
       }),
@@ -116,9 +101,7 @@ export const inboxFeature = (app: App) => {
       /** All of one; null when it is gone. */
       letter: snapshot<{ root: string; id: string }, LetterText | null>(({ root, id }) => {
         const item = inbox.load(storeOf(root)).find((one) => one.id === id)
-        if (item) return { ...letterOf(root, item, runOf(root)), body: item.body, ask: item.state === 'open' ? askOf(item) : null }
-        const gate = gates.load(storeOf(root)).find((one) => one.id === id)
-        return gate ? { ...decisionOf(root, gate, runOf(root)), body: '', ask: askOfGate(gate) } : null
+        return item ? { ...letterOf(root, item, runOf(root)), body: item.body, ask: item.state === 'open' ? askOf(item) : null } : null
       }, ({ root }, changed) => app.sessions.on('inbox', (at) => {
         if (at.root === root) changed()
       }))

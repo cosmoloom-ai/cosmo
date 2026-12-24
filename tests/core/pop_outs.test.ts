@@ -22,7 +22,9 @@ describe('where a window of its own goes', () => {
 it('knows which pages can have a window', () => {
   expect(popKey('/a', { place: 'code' })).toBeNull()
   expect(popKey('/a', { place: 'git' } as never)).toBeNull()
-  expect(popKey('/a', { place: 'plan', view: 'tasks' })).toBeNull()
+  expect(popKey('/a', { place: 'design', view: 'screens' })).toBeNull()
+  // Saved by a version that had other pages.
+  expect(popKey('/a', { place: 'plan', view: 'diagrams', item: 'x' } as never)).toBeNull()
   expect(popKey('/a', { place: 'terminals', shell: null })).not.toBe(popKey('/a', { place: 'terminals', shell: 't1' }))
   // The line in a file is no other page.
   expect(popKey('/a', { place: 'code', file: 'x.ts', line: 4 })).toBe(popKey('/a', { place: 'code', file: 'x.ts' }))

@@ -35,7 +35,7 @@ export function AskText({ work, ask }: { work: Pick<Work, 'agent'>; ask: Ask }) 
 }
 
 /** What the user can say to it: yes and no, the answers it offers, or words of their own. */
-export function AskAnswers({ work, ask, small, keys, send = (text) => answer(work, ask, text) }: { work: Pick<Work, 'root'>; ask: Ask; small?: boolean; keys?: boolean; send?: (text: string) => Promise<unknown> }) {
+export function AskAnswers({ work, ask, small, keys }: { work: Pick<Work, 'root'>; ask: Ask; small?: boolean; keys?: boolean }) {
   const [text, setText] = useState('')
   const [sent, setSent] = useState(false)
   // The first answer counts; the card goes as soon as the agent has it.
@@ -52,11 +52,11 @@ export function AskAnswers({ work, ask, small, keys, send = (text) => answer(wor
     )
   }
   const write = (): void => {
-    if (text.trim() && !sent) once(() => send(text.trim()))
+    if (text.trim() && !sent) once(() => answer(work, ask, text.trim()))
   }
   return (
     <div className={styles.answers}>
-      {ask.options.length > 0 && <div className={styles.options}>{ask.options.map((option, i) => <Button key={option} disabled={sent} onClick={() => once(() => send(option))}>{option}{keys && i < 9 && <kbd>{i + 1}</kbd>}</Button>)}</div>}
+      {ask.options.length > 0 && <div className={styles.options}>{ask.options.map((option, i) => <Button key={option} disabled={sent} onClick={() => once(() => answer(work, ask, option))}>{option}{keys && i < 9 && <kbd>{i + 1}</kbd>}</Button>)}</div>}
       <Field
         value={text} onChange={setText} onEnter={write} disabled={sent} placeholder={t(ask.options.length ? 'ask.reply_other' : 'ask.reply')} aria-label={t('ask.reply')}
         end={text.trim() && <IconButton icon="arrow-up" size={24} tip={t('ask.send')} onClick={write} />}

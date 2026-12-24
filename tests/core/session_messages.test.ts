@@ -9,7 +9,7 @@ import { noteMessage, numberedLines, Quote, quotedCommand } from '../../src/core
 import { ChatSource } from '../../src/core/session/source'
 import { permissionDetail, planSteps, summarizeTool, toolDiff } from '../../src/core/session/tools'
 import type { Json } from '../../src/core/session/json'
-import { clip, ContextUsage, oneLine } from '../../src/core/session/types'
+import { clip, clipMiddle, ContextUsage, oneLine, plainLine } from '../../src/core/session/types'
 import { newUuid } from '../../src/core/session/uuid'
 
 const json = (v: unknown): Json => v as Json
@@ -145,8 +145,22 @@ describe('small things', () => {
 
   it('cuts text between characters', () => {
     expect([clip('abc', 3), clip('abcd', 3), clip('a😀b', 2)]).toEqual(['abc', 'abc…', 'a…'])
+    expect([clipMiddle('abcd', 4), clipMiddle('abcdefghi', 4), clipMiddle('abcde😀fgh', 5)]).toEqual(['abcd', 'a…\n…ghi', 'a…\n…fgh'])
     expect(oneLine('\n\n  first \nsecond', 20)).toBe('first')
     expect(linesOf('a\r\nb\n')).toEqual(['a', 'b'])
+  })
+
+  it.each([
+    ['Added `double(n)` in [src/a.js](file:///w/src/a.js), **tested**.', 'Added double(n) in src/a.js, tested.'],
+    ['See [the page](https://exam', 'See the page'],
+    ['> ## Done', 'Done'],
+    ['- -5 is less than --max', '-5 is less than --max'],
+    ['2 * 3 * 4 and a_b_c', '2 * 3 * 4 and a_b_c'],
+    ['[x] stays', '[x] stays'],
+    ['```js', ''],
+    ['* * *', '']
+  ])('reads %s as a plain line', (line, plain) => {
+    expect(plainLine(line)).toBe(plain)
   })
 
   it('never gives an id twice', () => {

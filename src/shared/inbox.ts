@@ -1,7 +1,7 @@
 import type { Ask } from './work'
 
-/** What an agent wrote to the user. `decision`: a question that holds up a task of the plan. */
-export type LetterKind = 'question' | 'approval' | 'permission' | 'decision' | 'report' | 'error'
+/** What an agent wrote to the user. */
+export type LetterKind = 'question' | 'approval' | 'permission' | 'report' | 'error'
 
 /** One line of the Inbox. */
 export interface Letter {
@@ -11,7 +11,7 @@ export interface Letter {
   /** It waits for an answer; reports and failures wait for nothing. */
   waits: boolean
   archived: boolean
-  /** `Lead · Claude Code`. */
+  /** The title of the session, or who else asks. */
   from: string
   agent: string | null
   run_id: string | null

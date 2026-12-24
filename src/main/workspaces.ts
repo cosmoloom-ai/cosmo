@@ -204,7 +204,7 @@ export class Workspaces extends Emitter<Events> {
     const code = ws.repoCode()
     const git = ws.isGit() || (await isMultiRepo(root))
     const agents = this.settings.get().trust_workspaces
-    if (code.setup.length + code.archive.length + code.hooks.length === 0 && !git && !agents) return null
+    if (code.setup.length + code.archive.length === 0 && !git && !agents) return null
     return { root, name: ws.name(), shown: home.short(root), code, git, agents, resumes: live_runs.get(root).length }
   }
 }

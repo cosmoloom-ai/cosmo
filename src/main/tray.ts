@@ -5,7 +5,6 @@ import template from '../../build/tray-template.png?asset'
 import { coalesce } from '../core/util/timing'
 import { flat, whoWaits, type Work } from '../shared/work'
 import type { App } from './app'
-import { missionLine } from './asking'
 import { text } from './text'
 import type { Quitting } from './quitting'
 
@@ -27,17 +26,15 @@ interface Actions {
   quit(completely: boolean): void
 }
 
-const saying = ({ mission, now }: Work): string => (mission?.asks ? missionLine(mission.asks) : now)
-
 /** Who waits, what goes on, and the way to it. */
 export function trayMenu(work: readonly Work[], { open, run, quit }: Actions): MenuItemConstructorOptions[] {
   const waiting = whoWaits(work)
-  // A mission works through its sessions; before it has any, it is the one at work.
-  const working = flat(work).filter(({ status, mission, helpers }) => status === 'working' && (!mission || helpers.length === 0)).length
+  const working = flat(work).filter(({ status }) => status === 'working').length
   const line: MenuItemConstructorOptions = { type: 'separator' }
   return [
     { label: waiting.length ? counted('home.turn', waiting.length) : text('tray.nobody'), enabled: false },
-    ...waiting.slice(0, MOST).map((one) => ({ label: label(one.title), ...(MAC && saying(one) && { sublabel: label(saying(one)) }), click: () => open(one) })),
+    // The `id` makes two of the same name two entries: a menu is drawn anew only when something in it is different.
+    ...waiting.slice(0, MOST).map((one) => ({ id: `${one.root} ${one.id}`, label: label(one.title), ...(MAC && one.now && { sublabel: label(one.now) }), click: () => open(one) })),
     ...(waiting.length > MOST ? [{ label: text('tray.more', { n: waiting.length - MOST }), click: () => open(null) }] : []),
     ...(working ? [{ label: counted('home.working', working), enabled: false }] : []),
     line, { label: text('tray.open'), click: () => open(null) }, { label: text('tray.new_task'), click: () => run('task.new') },
@@ -69,7 +66,7 @@ export function keepTray(app: App, quitting: Quitting): void {
     const work = app.sessions.work()
     const waiting = whoWaits(work).length
     const menu = trayMenu(work, {
-      open: (one) => (one ? app.window.run('session.show', { root: one.root, id: one.id, mission: one.mission }) : app.window.show()), run: (command) => app.window.run(command), quit: (completely) => void quitting.request(completely)
+      open: (one) => (one ? app.window.run('session.show', { root: one.root, id: one.id, title: one.title }) : app.window.show()), run: (command) => app.window.run(command), quit: (completely) => void quitting.request(completely)
     })
     // Sessions change all the time, and a menu that is open would close.
     const says = JSON.stringify(menu)

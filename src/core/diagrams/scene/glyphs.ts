@@ -43,6 +43,10 @@ const CATEGORY_ICONS: Record<string, string> = {
   management: 'settings-2',
 }
 
+/** The words for `data.mlRole` and `data.category`. */
+export const ROLES: readonly string[] = Object.keys(ROLE_ICONS)
+export const CATEGORIES: readonly string[] = Object.keys(CATEGORY_ICONS)
+
 export const roleIcon = (role: string): string => ROLE_ICONS[role] ?? 'box'
 export const categoryIcon = (category: string): string => CATEGORY_ICONS[category] ?? 'cloud'
 

@@ -11,12 +11,12 @@ import { reason } from './util/paths'
  * byte in `<run>.cursor`, and `<run>.decisions/` has the user's answers to permission requests a hook holds.
  */
 
-const KINDS = ['ask', 'send', 'spawn', 'done', 'status', 'reply'] as const
+const KINDS = ['ask', 'send', 'done', 'status', 'reply'] as const
 
 /**
- * `ask`: a question or approval for the user · `send`: a message to another agent (`to`: a role or run id) or to `user` ·
- * `spawn`: start a helper with `body` as its task · `done`: the final report to whoever started the run · `status`: `body` is
- * working or waiting · `reply`: the user's answer to the `ask` in `reply_to`.
+ * `ask`: a question or approval for the user · `send`: a message to another session (`to`: its id or title) or to `user` ·
+ * `done`: the answer of one that was handed work, from Cosmo · `status`: `body` is working or waiting · `reply`: the user's answer to the
+ * `ask` in `reply_to`.
  */
 export type Kind = (typeof KINDS)[number]
 
@@ -25,18 +25,19 @@ export interface Envelope {
   ts: number
   kind: Kind
   from_run: string | null
-  from_role: string
+  /** The title of that session; Cosmo knows it better than who posts. */
+  from: string
   to: string | null
   body: string
   approval: boolean
-  /** Of a `done`: the agent could not do its work; `body` says why. */
+  /** Of a `done`: the work was not done; `body` says why. */
   failed: boolean
   reply_to: string | null
 }
 
 export const Envelope = {
-  new_: (kind: Kind, fromRole: string, body: string): Envelope => ({
-    id: newId('m'), ts: now(), kind, from_run: null, from_role: fromRole, to: null, body, approval: false, failed: false, reply_to: null
+  new_: (kind: Kind, from: string, body: string): Envelope => ({
+    id: newId('m'), ts: now(), kind, from_run: null, from, to: null, body, approval: false, failed: false, reply_to: null
   }),
 
   /** Throws for a message this version cannot read. */
@@ -47,7 +48,7 @@ export const Envelope = {
       ts: num(f.ts, 0),
       kind: f.kind === undefined ? 'send' : oneOf(f.kind, KINDS),
       from_run: optStr(f.from_run),
-      from_role: str(f.from_role, ''),
+      from: str(f.from, ''),
       to: optStr(f.to),
       body: str(f.body, ''),
       approval: bool(f.approval, false),
@@ -57,8 +58,10 @@ export const Envelope = {
   },
 
   /** How the receiving agent sees it. */
-  render: ({ kind, from_role, body, failed }: Envelope): string =>
-    `<cosmo from="${kind === 'reply' ? 'user' : from_role}" kind="${kind}"${failed ? ' failed="true"' : ''}>\n${body.trim()}\n</cosmo>`
+  render({ kind, from, from_run, body, failed }: Envelope): string {
+    const who = kind === 'reply' ? 'from="user"' : `from="${from.replaceAll('"', "'")}"${from_run ? ` id="${from_run}"` : ''}`
+    return `<cosmo ${who} kind="${kind}"${failed ? ' failed="true"' : ''}>\n${body.trim()}\n</cosmo>`
+  }
 }
 
 /** A file larger than this is emptied once everything in it has been read. */

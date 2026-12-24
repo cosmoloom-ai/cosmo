@@ -58,7 +58,7 @@ interface Saved {
 /** How long a saved text stays while its value comes back; one that was not taken gives way to the value then. */
 const BACK_MS = 1000
 
-/** A text that is saved when the keyboard leaves it and when its page closes. */
+/** A text that is saved when the keyboard leaves it, when a button is pressed and when its page closes. */
 function useSaved({ value, onSave }: Saved): { shown: string; changed: boolean; write: (text: string) => void; save: () => void; undo: () => void } {
   /** What was written and is not saved. */
   const [draft, setDraft] = useState<string | null>(null)
@@ -83,6 +83,14 @@ function useSaved({ value, onSave }: Saved): { shown: string; changed: boolean; 
     latest.current = save
   })
   useEffect(() => () => latest.current(), [])
+  // A press on a button leaves the keyboard here (`window.tsx`): without this the button would work with the text before.
+  const isWaiting = draft !== null
+  useEffect(() => {
+    if (!isWaiting) return
+    const pressed = (event: MouseEvent): void => void ((event.target as Element).closest('button') && latest.current())
+    document.addEventListener('mousedown', pressed, true)
+    return () => document.removeEventListener('mousedown', pressed, true)
+  }, [isWaiting])
   return { shown: draft ?? sent?.text ?? value, changed: draft !== null, write: setDraft, save, undo: () => setDraft(null) }
 }
 

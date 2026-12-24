@@ -12,7 +12,7 @@ Tools and tasks for `docs/benchmark.md`: the same work given to Claude Code alon
 
 ## Before the first run
 
-1. **Programs**: Node 26, git, [uv](https://docs.astral.sh/uv/), bash and zsh, `claude`, and `cosmo` (it comes with the app). pnpm and Python are fetched into the work folder when a task needs them.
+1. **Programs**: Node 26, git, [uv](https://docs.astral.sh/uv/), bash and zsh, `claude`, and Cosmo with its command `cosmo`. `settings.json` says where the app is; `BENCH_APP` names another. pnpm and Python are fetched into the work folder when a task needs them.
 2. **Folders**: all that is made goes to `~/cosmo-bench` (`BENCH_WORK`), the working copies of the sides to `~/checkouts` (`BENCH_COPIES`). They must not lie in each other. A project's clone, caches and results need about 5 GB.
 3. **Sign-in**: `claude setup-token` prints a token for one year that uses your subscription. Give it to the runner in the environment: `export CLAUDE_CODE_OAUTH_TOKEN=…`. The runner writes it nowhere, Claude Code does not hand it on to the commands it runs, and with it no skills of your account are loaded. With `ANTHROPIC_API_KEY` instead, the runs are billed to the API, and the commands of the agents can read the key.
 4. **Claude Code's first questions** (theme, trust, the warning about permissions). `claude -p` does not ask them, but Cosmo may drive Claude Code in a terminal. Answer them once, in a folder of the benchmark's own, then leave again:
@@ -21,7 +21,7 @@ Tools and tasks for `docs/benchmark.md`: the same work given to Claude Code alon
    mkdir -p ~/checkouts && cd ~/checkouts
    CLAUDE_CONFIG_DIR=~/cosmo-bench/home/claude claude --model claude-opus-5-6 --permission-mode bypassPermissions
    ```
-5. **Cosmo's settings**: none are needed. The runner names model, effort and permissions on the command line, and writes down what Cosmo made of them (`seat` in `run.json`). `bypassPermissions` is called `full` there.
+5. **Cosmo's settings**: none are needed. The runner writes model, effort and permissions into them, as a user would choose them, and stops when Cosmo took another model. `bypassPermissions` is called `full` there. Quit your own Cosmo first.
 
 Each run gets a copy of the settings folder, so nothing goes over from one run to the next.
 
@@ -47,16 +47,17 @@ The same with `--set final`, once, after the last change to Cosmo. Begin with on
 
 ## What the tools do
 
-**prepare** fetches only the start commit and makes it the one commit of a new repository. The name of the folder says nothing. **run** gives both sides the same environment and prompt, keeps the change, Claude Code's records, all output, versions and times, and then deletes the working copy. Time is counted to the last commit; what a side did not commit counts as committed when it ends.
+**prepare** fetches only the start commit and makes it the one commit of a new repository. The name of the folder says nothing. **run** gives both sides the same environment and prompt, keeps the change, Claude Code's records, all output, versions and times, and then deletes the working copy. Time is counted to the last commit; what a side did not commit counts as committed when it ends. Cosmo's window opens during its runs: leave it alone.
 
 | | Claude Code | Cosmo |
 | --- | --- | --- |
-| start | `claude -p`, prompt on standard input | `cosmo mission new`, then `cosmo mission run --yes --trust --unattended` |
-| result | the working copy as it is at the end | the branch of the mission |
-| a question is | an end without any change; each `AskUserQuestion`; each refused permission | each end with code 3 ("the user is needed") |
-| answer | the prepared text, with `--resume` | the command Cosmo names; `retry` gets the prepared text |
+| start | `claude -p`, prompt on standard input | the app is opened on the working copy, then `cosmo agent start` with the prompt |
+| result | the working copy as it is at the end | the same; what helpers did elsewhere counts only once the agent brought it there |
+| the end | the program ends | no agent works any more, twice in a row |
+| a question is | an end without any change; each `AskUserQuestion`; each refused permission | an end without any change; an agent that waits for the user |
+| answer | the prepared text, with `--resume` | the prepared text, with `cosmo agent send` |
 
-A side is answered three times at most. `--yes` agrees to Cosmo's plan beforehand and is not counted as a question.
+A side is answered three times at most. A question Cosmo shows can only be answered in the app: it ends the run (`waits` in `run.json`).
 
 **score** puts the change over a new copy, installs again, puts back all tests and test settings of the start commit, adds the hidden tests and runs everything. A test that fails is run a second time and counts as failed only if it fails twice. **tokens** counts each answer once, although it stands in the records several times, and adds calls inside an answer (compaction, an adviser). **report** follows the rule in the plan: hidden tests and broken tests as sums over all runs (the mean share by task stands beside it, and the report says if the two disagree: `commander-completion` has 57 of the 136 hidden tests), tokens on the small tasks as the sum of the medians. Tokens there are all four kinds together. Nine of ten are usually cache reads, which cost a twentieth of new input, so look at the cost beside them.
 
@@ -65,7 +66,7 @@ A side is answered three times at most. `--yes` agrees to Cosmo's plan beforehan
 | | by itself | in a run |
 | --- | --- | --- |
 | Claude Code | `~/.claude` (settings, records of all sessions, memory), `~/.claude.json`, sign-in in the macOS Keychain | all of it in the folder `CLAUDE_CONFIG_DIR` names |
-| Cosmo | its settings and list of trusted folders; `mission run` also puts the `cosmo` command into the home folder | `COSMO_CONFIG_DIR` and `COSMO_HOME_DIR`, which its own tests use as well |
+| Cosmo | its settings and list of trusted folders, worktrees in the home folder | `COSMO_CONFIG_DIR` and `COSMO_HOME_DIR`, which its own tests use as well |
 | git | reads `~/.gitconfig` | `GIT_CONFIG_GLOBAL` with a neutral name |
 | npm, pnpm, uv | caches in the home folder | caches in the work folder |
 
@@ -77,9 +78,7 @@ About `CLAUDE_CONFIG_DIR`, from the documentation of Claude Code: each such fold
 
 ## Tried, and not yet
 
-With the real `cosmo` and a stand-in for `claude` a whole run went through: a project Cosmo had never opened, the plan, two steps, their reviews, the merges, and the count of the tokens. The agents got `CLAUDE_CONFIG_DIR` and the token, and their records lay where the runner looks.
-
-The real `claude` was never started. The first cheap pair has to show that none of its questions about theme, trust or permissions holds an agent up. A question that can only be answered in the app ends the run (`waits` in `run.json`); from the command line there is no answer to it.
+The tools were tried with stand-ins for both sides. No real run was made with this version: the first cheap pair has to show that none of Claude Code's questions about theme, trust or permissions holds an agent up.
 
 ## The tasks
 

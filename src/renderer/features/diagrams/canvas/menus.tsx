@@ -9,6 +9,7 @@ import { currentTheme } from '../../../lib/theme'
 import * as actions from '../editor/actions'
 import type { EditorState } from '../editor/editor'
 import { copyMermaid, exportDiagram } from '../export'
+import { buildIt } from '../inspector/code_part'
 import { typeIcon } from '../looks'
 import { frameType, typeName } from '../model/edits'
 import { lookOf } from '../paint/look'
@@ -50,6 +51,7 @@ export function CanvasMenu({ tools: { board, gestures }, state: { doc, nodes, ed
       {only && <MenuItem icon="text-cursor" trail={MAC ? '↩' : 'Enter'} onClick={() => editor.edit(only)}>{t('diagrams.edit_label')}</MenuItem>}
       {node && !isContainer(node) && <MenuItem icon="spline" trail="C" onClick={() => gestures.startLink({ id: node.id })}>{t('diagrams.connect_from_here')}</MenuItem>}
       {only && <MenuItem icon="message-square-plus" onClick={() => onNote(only)}>{t('diagrams.add_note')}</MenuItem>}
+      {nodes.length > 0 && <MenuItem icon="sparkles" onClick={() => buildIt(editor.ref, doc.nodes.filter(({ id }) => nodes.includes(id)))}>{t('diagrams.build')}</MenuItem>}
       {nodes.length > 0 && (
         <>
           <MenuLine />

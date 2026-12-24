@@ -16,7 +16,7 @@ it('tells what every session did, newest first', () => {
     { type: 'thinking', text: 'hm' },
     { type: 'tool_call', id: '1', name: 'Bash', input: 'npm test\n--all', output: null, status: 'ok' },
     { type: 'diff', file: 'src/a.ts', hunks: [] },
-    { type: 'done', summary: ' ', ok: true }
+    { type: 'task', id: 'b', title: 'Write the tests', agent: 'codex' }
   ], { state: 'done', ended: 104 })
   const b = session('b', 101, [
     { type: 'message', from: 'Lead', text: 'Look here' },
@@ -25,13 +25,13 @@ it('tells what every session did, newest first', () => {
   ])
   const entries = collect([a, b])
   expect(shown(entries)).toEqual([
-    'a done', 'a edit src/a.ts', 'b permission Bash: rm -rf dist', 'a tool Bash npm test', 'b message Go on', 'b received Look here',
+    'a done', 'a handed_over Write the tests', 'a edit src/a.ts', 'b permission Bash: rm -rf dist', 'a tool Bash npm test', 'b message Go on', 'b received Look here',
     'a message Fix the login', 'b started', 'a started'
   ])
   // The end is no earlier than the last thing said, though it is counted in whole seconds.
   expect(entries[0]!.ts).toBe(105_000)
-  expect(entries[5]).toMatchObject({ from: 'Lead', state: null })
-  expect(entries[2]).toMatchObject({ from: null, state: 'allowed' })
+  expect(entries[6]).toMatchObject({ from: 'Lead', state: null })
+  expect(entries[3]).toMatchObject({ from: null, state: 'allowed' })
   expect(new Set(entries.map((e) => `${e.run} ${e.seq}`)).size).toBe(entries.length)
 })
 

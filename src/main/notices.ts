@@ -2,8 +2,7 @@ import type { InboxItem } from '../core/inbox'
 import { now } from '../core/model'
 import { type RunInfo, RunState } from '../core/orchestrator'
 import { Emitter } from '../core/util/emitter'
-import type { MissionView } from '../shared/missions'
-import { type MissionQuestion, MOST_SHOWN, type Notice, type NoticeKind, type NoticeUpdate } from '../shared/notices'
+import { MOST_SHOWN, type Notice, type NoticeKind, type NoticeUpdate } from '../shared/notices'
 import type { NoticePrefs } from '../shared/prefs'
 import type { SoundKind } from '../shared/settings'
 import type { Ask } from '../shared/work'
@@ -19,11 +18,8 @@ interface Events {
 export interface Surroundings {
   prefs(): { notify: boolean; sound: boolean; notices: NoticePrefs }
   run(root: string, id: string): RunInfo | null
-  /** What the lists say about a session now: what it asks, reported, or why it failed. */
+  /** What the lists say about a session now: what it asks, said last, or why it failed. */
   saying(root: string, id: string): { text: string; ask: Ask | null }
-  mission(root: string, id: string): MissionView | null
-  /** What a mission waits for, in a sentence; for null, that it is over. */
-  missionSays(mission: MissionView, question: MissionQuestion | null): string
   /** What agents wait for in a workspace: open questions and approvals. */
   asks(root: string): InboxItem[]
   isMuted(root: string, cwd: string): boolean
@@ -37,14 +33,11 @@ export interface Surroundings {
 interface Held {
   kind: Exclude<NoticeKind, 'info'>
   root: string
-  /** Null for a mission, and when something outside of Cosmo's sessions asks. */
+  /** Null when something outside of Cosmo's sessions asks. */
   run_id: string | null
   item: InboxItem | null
-  mission: { id: string; question: MissionQuestion | null } | null
   due: number
 }
-
-const isSame = (a: MissionQuestion | null | undefined, b: MissionQuestion | null | undefined): boolean => a?.kind === b?.kind && a?.step === b?.step
 
 /** Notices whose time comes within this are told together, with one sound. */
 const BATCH_MS = 150
@@ -63,8 +56,6 @@ export class Notices extends Emitter<Events> {
   private readonly told = new Map<string, Set<string>>()
   /** What is on screen now, the newest last. */
   private shown: { notice: Notice; takeBack: () => void }[] = []
-  /** The mission whose page is on screen. */
-  private page: { root: string; id: string } | null = null
   /** Whether a turn that ended was looked at is known only of those since then. */
   private readonly started = now()
 
@@ -82,42 +73,15 @@ export class Notices extends Emitter<Events> {
 
   // ---- what happens ----
 
-  /** A session began to wait for the user, ended its turn, or failed. How one ends that works on a mission is the mission's business. */
+  /** A session began to wait for the user, ended its turn, or failed. */
   happened(kind: Held['kind'], root: string, run_id: string): void {
-    if (kind !== 'needs_you' && this.around.run(root, run_id)?.mission) return
-    this.hold({ kind, root, run_id, item: null, mission: null })
-  }
-
-  /** A mission waits for the user with something new; without a question all of it is done. */
-  missionHappened(root: string, id: string, question: MissionQuestion | null): void {
-    this.hold({ kind: question ? 'needs_you' : 'finished', root, run_id: null, item: null, mission: { id, question } })
-  }
-
-  /** A mission changed, or with '' any of the workspace: what was told of it may be settled. */
-  missionMoved(root: string, id: string): void {
-    this.settle((notice) => {
-      if (notice.root !== root || notice.mission_id === null || (id !== '' && notice.mission_id !== id)) return false
-      return this.isMissionOver(this.around.mission(root, notice.mission_id), notice.question)
-    })
-  }
-
-  /** The page of a mission is on screen, or no longer. */
-  showsMission(mission: { root: string; id: string } | null): void {
-    this.page = mission
-    this.look()
-  }
-
-  /** Cosmo is in front: the user sees what is on screen. */
-  look(): void {
-    const { page } = this
-    if (page && this.around.inFront()) this.settle((notice) => notice.root === page.root && notice.mission_id === page.id)
+    this.hold({ kind, root, run_id, item: null })
   }
 
   /** What was asked before this workspace opened is no news. Nobody waits any more for an answer an earlier Cosmo told of. */
   opened(root: string): void {
     for (const item of this.around.asks(root)) this.toldOf(root, item.run_id).add(item.id)
     this.settle((notice) => notice.kind === 'needs_you' && notice.root === root && notice.run_id !== null && !this.waits(root, notice.run_id))
-    this.missionMoved(root, '')
   }
 
   /** The Inbox of a workspace changed: somebody may ask something new, and what was asked may be answered. */
@@ -125,11 +89,11 @@ export class Notices extends Emitter<Events> {
     const open = this.around.asks(root)
     for (const item of open) {
       if (this.toldOf(root, item.run_id).has(item.id)) continue
-      if (item.run_id === null || this.waits(root, item.run_id)) this.hold({ kind: 'needs_you', root, run_id: item.run_id, item: item.run_id === null ? item : null, mission: null })
+      if (item.run_id === null || this.waits(root, item.run_id)) this.hold({ kind: 'needs_you', root, run_id: item.run_id, item: item.run_id === null ? item : null })
     }
     const orphans = this.told.get(keyOf(root, null))
     for (const id of orphans ?? []) if (!open.some((item) => item.id === id)) orphans!.delete(id)
-    this.settle((notice) => notice.root === root && notice.run_id === null && notice.mission_id === null && notice.kind === 'needs_you' && !open.some((item) => item.run_id === null))
+    this.settle((notice) => notice.root === root && notice.run_id === null && notice.kind === 'needs_you' && !open.some((item) => item.run_id === null))
   }
 
   /** A session changed: what was told about it may be dealt with. */
@@ -146,7 +110,6 @@ export class Notices extends Emitter<Events> {
   }
 
   closed(root: string): void {
-    if (this.page?.root === root) this.page = null
     this.held = this.held.filter((held) => held.root !== root)
     for (const key of this.told.keys()) if (key.startsWith(`${root}\n`)) this.told.delete(key)
     for (const { notice } of this.shown.filter(({ notice }) => notice.root === root)) this.drop(notice.id)
@@ -154,16 +117,16 @@ export class Notices extends Emitter<Events> {
 
   // ---- telling ----
 
-  /** Tells something at once: from the `cosmo` command, a plugin, or Cosmo itself. It may lead to a session. */
+  /** Tells something at once: from the `cosmo` command or Cosmo itself. It may lead to a session. */
   say(notice: { title: string; text?: string; kind?: 'info' | 'failed'; root?: string | null; run_id?: string | null; agent?: string | null }, sound: SoundKind | null = null): void {
     const { title, text = '', kind = 'info', root = null, run_id = null, agent = null } = notice
-    this.tell(this.history.push({ kind, title, text, agent, root, run_id, mission_id: null, question: null }), null)
+    this.tell(this.history.push({ kind, title, text, agent, root, run_id }), null)
     if (sound && this.around.prefs().sound) this.emit('update', { kind: 'ring', sound })
     this.emit('change')
   }
 
   private hold(held: Omit<Held, 'due'>): void {
-    if (this.held.some((other) => other.kind === held.kind && other.root === held.root && other.run_id === held.run_id && other.item?.id === held.item?.id && other.mission?.id === held.mission?.id && isSame(other.mission?.question, held.mission?.question))) return
+    if (this.held.some((other) => other.kind === held.kind && other.root === held.root && other.run_id === held.run_id && other.item?.id === held.item?.id)) return
     this.held.push({ ...held, due: performance.now() + this.around.prefs().notices.delay_ms })
     this.arm()
   }
@@ -188,8 +151,7 @@ export class Notices extends Emitter<Events> {
   }
 
   /** Tells what is still so; the sound it makes. */
-  private deliver({ kind, root, run_id, item, mission }: Held): SoundKind | null {
-    if (mission) return this.deliverMission(root, mission)
+  private deliver({ kind, root, run_id, item }: Held): SoundKind | null {
     const { sound, notices } = this.around.prefs()
     const run = run_id === null ? null : this.around.run(root, run_id)
     if (run_id !== null && (!run || isOver(kind, run))) return null
@@ -198,28 +160,9 @@ export class Notices extends Emitter<Events> {
     if (!notices[kind === 'failed' ? 'errors' : kind] || (run && this.around.isMuted(root, run.cwd))) return null
     const { text, ask } = run ? this.around.saying(root, run.id) : { text: item!.title || item!.body, ask: null }
     this.settle((notice) => run !== null && notice.root === root && notice.run_id === run.id)
-    this.tell(this.history.push({ kind, title: run?.title ?? item!.from, text, agent: run?.agent ?? null, root, run_id, mission_id: null, question: null }), ask)
+    this.tell(this.history.push({ kind, title: run?.title ?? item!.from, text, agent: run?.agent ?? null, root, run_id }), ask)
     if (!sound || (run && notices.agent_sounds[run.agent] === 'off')) return null
     return kind === 'needs_you' ? 'request' : 'done'
-  }
-
-  private deliverMission(root: string, { id, question }: NonNullable<Held['mission']>): SoundKind | null {
-    const { sound, notices } = this.around.prefs()
-    const mission = this.around.mission(root, id)
-    if (!mission || this.isMissionOver(mission, question)) return null
-    if (this.around.inFront() && this.page?.root === root && this.page.id === id) return null
-    if (!notices[question ? 'needs_you' : 'finished'] || this.around.isMuted(root, root)) return null
-    // Other questions of it stay: each is about something else.
-    this.tell(this.history.push({ kind: question ? 'needs_you' : 'finished', title: mission.title, text: this.around.missionSays(mission, question), agent: null, root, run_id: null, mission_id: id, question }), null)
-    if (!sound || notices.agent_sounds[mission.seat.agent] === 'off') return null
-    return question ? 'request' : 'done'
-  }
-
-  /** Whether a mission waits no more for this; without a question, whether what it made was taken over. */
-  private isMissionOver(mission: MissionView | null, question: MissionQuestion | null): boolean {
-    if (!mission) return true
-    if (!question) return mission.state !== 'done' || mission.delivered
-    return !mission.questions.some(({ kind, step }) => isSame(question, { kind, step: mission.steps.find(({ id }) => id === step)?.title ?? null }))
   }
 
   /** Whether a waiting session asks something that was not told. One that only shows a prompt on its screen has nothing to tell apart. */

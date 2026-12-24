@@ -1,88 +1,50 @@
-import fs from 'node:fs'
-import * as tasks from '../core/tasks'
-import { commaList, type Context, type Words } from './context'
-import { Usage } from './command'
-import { pathOf } from './paths'
+import type { HandedOver } from '../core/orchestrator'
+import { call } from './app'
+import type { Context, Words } from './context'
 
-interface TaskText extends Words {
+// Work that the agent of this session hands to others.
+
+function session(c: Context): string {
+  if (c.run === null) throw new Error('only the agent of a session hands work to others (COSMO_RUN_ID is not set): use `cosmo agent start`')
+  return c.run
+}
+
+const line = ({ id, state, agent, title }: HandedOver): string => `${id}  ${state}  ${agent}  ${title}`
+
+interface Start extends Words {
   title: string | null
-  detail: string | null
-  detailFile: string | null
-  req: string[]
-  /** What has to be true when it is done. */
-  accept: string[]
-  /** Ids of the tasks that come before it. */
-  needs: string[]
+  to: string | null
+  agent: string | null
+  model: string | null
+  effort: string | null
+  worktree: boolean
+  after: string | null
 }
 
-const STATUSES: tasks.TaskStatus[] = ['todo', 'doing', 'review', 'done']
-
-export function list(c: Context): void {
-  const all = tasks.load(c.store)
-  if (all.length === 0) c.say('No tasks.')
-  for (const task of all) print(c, task)
+export async function start(c: Context, { words, title, to, agent, model, effort, worktree, after }: Start): Promise<void> {
+  const task: HandedOver = await call(c, 'task.start', { from: session(c), task: words.join(' '), title, to, agent, model, effort, worktree, after: after?.split(',').map((id) => id.trim()).filter(Boolean) ?? [] })
+  c.answer(task, () => c.say(`${line(task)}\nIts answer comes to you by itself: end your turn, or use \`cosmo wait\`.`))
 }
 
-export async function add(c: Context, a: TaskText & { main: boolean }): Promise<void> {
-  const title = (a.title ?? a.words.join(' ')).trim()
-  if (!title) throw new Usage()
-  const task = tasks.Task.new_(title, (await detailOf(c, a)) ?? '')
-  print(c, tasks.add(c.store, {
-    ...task, requirements: a.req.flatMap(commaList), criteria: a.accept.map((text) => ({ text, met: false })), needs: needsOf(c, a, task.id), placement: a.main ? 'main' : 'worktree'
-  }))
-}
-
-export async function update(c: Context, a: TaskText): Promise<void> {
-  const title = a.title?.trim()
-  const detail = await detailOf(c, a)
-  const requirements = a.req.flatMap(commaList)
-  if (title === '') throw new Error('the title is empty')
-  const needs = needsOf(c, a, a.words[0]!)
-  if (title === undefined && detail === null && [requirements, a.accept, needs].every(({ length }) => length === 0)) {
-    throw new Usage('nothing to change: give --title, --detail, --accept, --needs or --req')
-  }
-  edit(c, a.words[0]!, (task) => {
-    if (title) task.title = title
-    if (detail !== null) task.detail = detail
-    task.criteria.push(...a.accept.filter((text) => !task.criteria.some((known) => known.text === text)).map((text) => ({ text, met: false })))
-    task.needs = [...new Set([...task.needs, ...needs])]
-    task.requirements = [...new Set([...task.requirements, ...requirements])]
+export async function list(c: Context): Promise<void> {
+  const answer: { tasks: HandedOver[] } = await call(c, 'task.list', { from: session(c) })
+  c.answer(answer, () => {
+    if (answer.tasks.length === 0) c.say('No tasks.')
+    for (const task of answer.tasks) c.say(line(task))
   })
 }
 
-export function setStatus(c: Context, { words: [id, name] }: Words): void {
-  const status = STATUSES.find((s) => s === name!.trim().toLowerCase())
-  if (!status) throw new Usage(`unknown status \`${name}\`: use todo, doing, review or done`)
-  edit(c, id!, (task) => (task.status = status))
+export async function read(c: Context, { words: [id] }: Words): Promise<void> {
+  const task: HandedOver & { answer: string | null } = await call(c, 'task.read', { from: session(c), id })
+  c.answer(task, () => c.say(task.answer === null ? line(task) : `${line(task)}\n\n${task.answer}`))
 }
 
-export const done = (c: Context, { words: [id] }: Words): void => edit(c, id!, (task) => (task.status = 'done'))
-
-/** The tasks of `--needs`; two tasks never wait for each other. */
-function needsOf(c: Context, { needs }: TaskText, id: string): string[] {
-  const all = needs.length ? tasks.load(c.store) : []
-  return needs.flatMap(commaList).map((need) => {
-    if (!all.some((task) => task.id === need)) throw new Error(`no task with id \`${need}\` in .cosmo/tasks.json`)
-    if (tasks.comesAfter(need, id, all)) throw new Error(`\`${need}\` waits for \`${id}\` already`)
-    return need
-  })
+export async function send(c: Context, { words: [id, ...message] }: Words): Promise<void> {
+  await call(c, 'task.send', { from: session(c), id, message: message.join(' ') })
+  c.done()
 }
 
-const edit = (c: Context, id: string, change: (task: tasks.Task) => void): void => print(c, tasks.edit(c.store, id, change))
-
-/** `--detail`, or the text of `--detail-file` (`-`: standard input). */
-async function detailOf(c: Context, { detail, detailFile }: TaskText): Promise<string | null> {
-  if (detailFile === null) return detail
-  if (detailFile === '-') return c.io.stdin()
-  try {
-    return fs.readFileSync(pathOf(detailFile), 'utf8')
-  } catch (e) {
-    throw new Error(`could not read ${detailFile}`, { cause: e })
-  }
-}
-
-function print(c: Context, task: tasks.Task): void {
-  const requirements = task.requirements.length ? `  [${task.requirements.join(', ')}]` : ''
-  const needs = task.needs.length ? `  (after ${task.needs.join(', ')})` : ''
-  c.say(`${task.id}  ${task.status}  ${task.title}${requirements}${needs}`)
+export async function stop(c: Context, { words: [id] }: Words): Promise<void> {
+  await call(c, 'task.stop', { from: session(c), id })
+  c.done()
 }

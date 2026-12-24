@@ -17,7 +17,7 @@ const LEVEL_NAME = /^[a-z0-9][\w.-]{0,40}$/i
 
 /**
  * How much an agent may do without asking, from least to most.
- * `inherit` (members only): the leader's. `plan`: reads and plans. `cli`: no flag, the agent's own settings.
+ * `inherit`: what the settings say for the agent (automations). `plan`: reads and plans. `cli`: no flag, the agent's own settings.
  * `auto`: edits files, asks before anything risky. `full`: everything, no prompts.
  */
 const PERMISSIONS = ['inherit', 'plan', 'cli', 'auto', 'full'] as const
@@ -52,16 +52,9 @@ export const Effort = {
 }
 
 export const Permission = {
-  LEADER: ['cli', 'plan', 'auto', 'full'] as readonly Permission[],
-  MEMBER: ['inherit', 'cli', 'plan', 'auto', 'full'] as readonly Permission[],
   default: (): Permission => 'cli',
   /** A saved value; one from a newer Cosmo reads as the default, which grants no more than the agent's own settings. */
   from: (raw: unknown): Permission => (isPermission(raw) ? raw : 'cli'),
   /** Its text's key in the locales. */
-  key: (permission: Permission): string => `perm.${permission}`,
-  /** A member never gets more than the session that started it. */
-  clampTo(permission: Permission, leader: Permission): Permission {
-    if (permission === 'inherit') return leader
-    return PERMISSIONS.indexOf(permission) > PERMISSIONS.indexOf(leader) ? leader : permission
-  }
+  key: (permission: Permission): string => `perm.${permission}`
 }

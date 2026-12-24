@@ -88,6 +88,7 @@ function RunView({ of, at, onClose }: { of: ForgeKey; at: Asked; onClose: () => 
           <IconButton icon="x" tip={t('common.close')} onClick={onClose} />
         </div>
       </header>
+      {jobs.length === 0 && state !== 'running' && <Empty icon="circle-play" title={t('forge.no_jobs')} hint={t('forge.no_jobs_hint', { service: at.name })}><Button icon="external-link" onClick={() => void attempt(() => api.app.openLink(url))}>{t('git.open_browser')}</Button></Empty>}
       <div className={styles.checks}>{jobs.map((job) => <OneJob key={job.id} of={of} job={job} />)}</div>
     </>
   )

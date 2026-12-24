@@ -79,8 +79,6 @@ export async function open(root = folder('ws'), config = settings()): Promise<Or
   onTestFinished(async () => {
     clearInterval(clock)
     await orchestrator.shutdown()
-    // It writes its skills beside; the folder is removed after this.
-    await workspace.ready
   })
   return orchestrator
 }
@@ -98,20 +96,19 @@ export interface Agent {
   writes(...ops: ChatOp[]): void
 }
 
-export interface Seat extends Partial<Pick<RunSpec, 'parent' | 'plain' | 'crew_id' | 'task_id' | 'is_leader' | 'title'>> {
+export interface Seat extends Partial<Pick<RunSpec, 'parent' | 'title'>> {
   state?: RunState
   agent?: AgentKind
-  role?: string
+  /** Work of its parent, which waits for the answer. */
+  owes?: boolean
   chat?: Chat
 }
 
 /** A session whose agent is up, with a terminal and records in the test's hands. */
-export function addAgent(o: Orchestrator, { state = 'idle', agent = 'claude_code', role, chat = new Chat(), ...more }: Seat = {}): Agent {
-  const { parent = null } = more
+export function addAgent(o: Orchestrator, { state = 'idle', agent = 'claude_code', owes = false, chat = new Chat(), ...more }: Seat = {}): Agent {
   const base = RunSpec.default()
-  const seat = { ...base.seat, agent, role: role ?? (parent === null ? 'lead' : 'claude') }
-  const spec: RunSpec = { ...base, title: 't', plain: parent === null, ...more, seat }
-  const run = Run.create(newId('r'), spec, o.workspace.root, chat)
+  const spec: RunSpec = { ...base, title: 't', ...more, seat: { ...base.seat, agent } }
+  const run = Object.assign(Run.create(newId('r'), spec, o.workspace.root, chat), { owes })
   const screen = new Screen()
   const { proc } = run
   let heard: Parameters<SourceReader['start']>[0] = () => {}

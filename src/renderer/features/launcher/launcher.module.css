@@ -8,6 +8,7 @@
 /* The suggestions hang under the brief: over it there is no room. */
 .brief > [data-suggest] { inset: calc(100% - 8px) 16px auto; max-height: 256px }
 
+.cards { padding: 4px 24px 0 28px }
 .tools { flex: none; display: flex; align-items: center; gap: 2px; padding: 8px 16px 14px }
 .option { flex: 0 1 auto; display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 8px; font-size: var(--small); color: var(--fg2); white-space: nowrap }
 .option > svg { flex: none; color: var(--fg3) }

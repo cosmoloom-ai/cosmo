@@ -2,10 +2,10 @@ import { Emitter } from './util/emitter'
 
 /**
  * What can change in a workspace:
- * `runs` run list and states · `chat` items of a session · `design` requirements, plan, diagrams, screens, skills, plugins
- * · `missions` · `git` working tree, index, HEAD, branches · `worktrees` the worktree list or its settings.
+ * `runs` run list and states · `chat` items of a session · `design` diagrams, screens, contracts
+ * · `git` working tree, index, HEAD, branches · `worktrees` the worktree list or its settings.
  */
-export type Domain = 'runs' | 'chat' | 'tasks' | 'inbox' | 'memory' | 'crews' | 'missions' | 'design' | 'git' | 'worktrees'
+export type Domain = 'runs' | 'chat' | 'inbox' | 'design' | 'git' | 'worktrees'
 
 export interface Change {
   domain: Domain

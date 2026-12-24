@@ -38,7 +38,7 @@ const answerFile = (): string => files().find((file) => file.endsWith('.request.
 it('asks an agent without a headless mode in a session, and ends the session with its answer', async () => {
   const answer = ask('antigravity', '', 'Write the intent.', root)
   await vi.waitFor(() => expect(spec).not.toBeNull())
-  expect(spec).toMatchObject({ placement: 'main', plain: true, cwd: root, seat: { agent: 'antigravity' } })
+  expect(spec).toMatchObject({ placement: 'main', cwd: root, seat: { agent: 'antigravity' } })
   expect(fs.readFileSync(files()[0]!, 'utf8')).toContain('Write the intent.')
   fs.writeFileSync(answerFile(), 'A booking app.')
   expect(await answer).toBe('A booking app.')

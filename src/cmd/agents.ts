@@ -97,6 +97,11 @@ export async function focus(c: Context, { words: [id] }: Words): Promise<void> {
   c.done()
 }
 
+export async function stop(c: Context, { words: [id] }: Words): Promise<void> {
+  await call(c, 'agent.stop', { id })
+  c.done()
+}
+
 interface Start extends Words {
   tail: string[]
   kind: string | null
@@ -104,6 +109,7 @@ interface Start extends Words {
   pane: string | null
   cwd: string | null
   prompt: string | null
+  team: string | null
   timeout: number | null
 }
 
@@ -118,6 +124,7 @@ export async function start(c: Context, a: Start): Promise<void> {
     terminal: a.pane,
     cwd: a.cwd === null ? null : folderOf(a.cwd),
     prompt: a.prompt,
+    team: a.team,
     args: a.tail,
     timeout_ms: a.timeout
   }

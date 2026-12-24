@@ -14,36 +14,40 @@ import { attempt } from '../../kit/toasts'
 import { t } from '../../lib/i18n'
 import { api } from '../../lib/ipc'
 import { openOverlay } from '../../lib/nav'
-import { agentOf, choiceText, effortChoiceText, modelText, offered, permissionHint, permissionsFor, permissionText, startChoice, useAgents, withModel } from './agents'
+import { agentOf, choiceText, effortChoiceText, modelText, offered, permissionHint, PERMISSIONS, permissionText, startChoice, useAgents, withModel } from './agents'
 import styles from './picker.module.css'
 
 interface PickerProps {
   value: AgentChoice
   onChange: (choice: AgentChoice) => void
-  /** For a member of a crew: it can do what its leader may. */
-  member?: boolean
   /** What opens it; without one, a field that shows the choice. */
   trigger?: ReactElement<{ popoverTarget?: string }>
+  /** For someone who may work like another: that choice, before the agents. What it may do is not chosen here then. */
+  like?: { on: boolean; label: string; hint: string; onPick: () => void }
 }
 
 /** Chooses who works and how: agent, model, effort, permission and account, in one small window. Every pick counts at once. */
-export function AgentPicker({ value, onChange, member = false, trigger }: PickerProps) {
+export function AgentPicker({ value, onChange, trigger, like }: PickerProps) {
   const list = useAgents()
   const agent = agentOf(list, value.agent)
-  const says = agent && [choiceText(agent, value), permissionText(value.permission)].join(' · ')
+  const says = agent && [choiceText(agent, value), ...(like ? [] : [permissionText(value.permission)])].join(' · ')
   return (
     <Menu
       role="dialog" className={styles.picker}
       trigger={trigger ?? (
-        <button type="button" className={styles.trigger} data-testid="agent-picker" aria-label={t('picker.title', { agent: agent?.name ?? value.agent, choice: says ?? '' })}>
-          <AgentGlyph agent={value.agent} name={agent?.name} />
-          <span className={cx(styles.name, 'cut')}>{agent?.name ?? value.agent}</span>
-          <span className={cx(styles.says, 'cut')}>{says}</span>
+        <button type="button" className={styles.trigger} data-testid="agent-picker" aria-label={like?.on ? like.label : t('picker.title', { agent: agent?.name ?? value.agent, choice: says ?? '' })}>
+          {like?.on ? <><Icon name="user" size={16} /><span className={cx(styles.name, 'cut')}>{like.label}</span><span className="grow" /></> : (
+            <>
+              <AgentGlyph agent={value.agent} name={agent?.name} />
+              <span className={cx(styles.name, 'cut')}>{agent?.name ?? value.agent}</span>
+              <span className={cx(styles.says, 'cut')}>{says}</span>
+            </>
+          )}
           <Icon name="chevron-down" size={12} />
         </button>
       )}
     >
-      {list && <Panel list={list} value={value} onChange={onChange} member={member} />}
+      {list && <Panel list={list} value={value} onChange={onChange} like={like} />}
     </Menu>
   )
 }
@@ -74,9 +78,9 @@ function walk(event: KeyboardEvent<HTMLElement>): void {
   } else if (event.key.length === 1 && event.key !== ' ' && !event.metaKey && !event.ctrlKey && !event.altKey) panel.querySelector<HTMLElement>('input')?.focus()
 }
 
-type PanelProps = Required<Pick<PickerProps, 'value' | 'onChange' | 'member'>> & { list: AgentList }
+type PanelProps = Required<Pick<PickerProps, 'value' | 'onChange'>> & Pick<PickerProps, 'like'> & { list: AgentList }
 
-function Panel({ list, value, onChange, member }: PanelProps) {
+function Panel({ list, value, onChange, like }: PanelProps) {
   const [query, setQuery] = useState('')
   const wanted = useDeferredValue(query.trim())
   const field = useRef<HTMLInputElement>(null)
@@ -102,10 +106,11 @@ function Panel({ list, value, onChange, member }: PanelProps) {
       {wanted && agent ? <Found query={wanted} list={list} agent={agent} value={value} onPick={take} /> : (
         <div className={styles.columns}>
           <div className={styles.agents} data-column role="radiogroup" aria-label={t('picker.agent')}>
-            {agents.map((each) => <AgentRow key={each.id} agent={each} on={each.id === kind} onPick={() => each.id !== kind && onChange({ ...startChoice(each), ...(member && { permission: value.permission }) })} />)}
+            {like && <button type="button" role="radio" aria-checked={like.on} data-row tabIndex={like.on ? 0 : -1} className={styles.row} onClick={like.onPick}><Icon name="user" size={16} /><Cut>{like.label}</Cut></button>}
+            {agents.map((each) => <AgentRow key={each.id} agent={each} on={!like?.on && each.id === kind} onPick={() => (like?.on || each.id !== kind) && onChange(startChoice(each))} />)}
             <button type="button" data-row className={cx(styles.row, styles.more)} onClick={() => openOverlay('settings', { section: 'agents' })}><Icon name="plus" size={14} />{t('picker.more_agents')}</button>
           </div>
-          {agent && <Details agent={agent} value={value} onChange={onChange} member={member} />}
+          {like?.on ? <div className={styles.details}><p className={styles.hint}>{like.hint}</p></div> : agent && <Details agent={agent} value={value} onChange={onChange} like={like} />}
         </div>
       )}
     </div>
@@ -123,10 +128,9 @@ function AgentRow({ agent, on, onPick }: { agent: AgentInfo; on: boolean; onPick
   )
 }
 
-function Details({ agent, value, onChange, member }: Omit<PanelProps, 'list'> & { agent: AgentInfo }) {
+function Details({ agent, value, onChange, like }: Omit<PanelProps, 'list'> & { agent: AgentInfo }) {
   const efforts = effortsOf(agent, value.model)
   const signedOut = agent.accounts.find(({ active }) => active)?.status?.state === 'signed_out'
-  const permissions = permissionsFor(member)
   return (
     <div className={styles.details}>
       {signedOut && <p className={styles.notice}>{t('picker.signed_out', { agent: agent.name })}<Button small onClick={() => openOverlay('settings', { section: 'agents', row: `agent.${agent.id}` })}>{t('login.sign_in')}…</Button></p>}
@@ -141,9 +145,13 @@ function Details({ agent, value, onChange, member }: Omit<PanelProps, 'list'> & 
           <Segments className={styles.choice} label={t('picker.effort')} value={value.effort} onChange={(effort) => onChange({ ...value, effort })} items={efforts.map((effort) => ({ value: effort, label: effortChoiceText(agent, value.model, effort) }))} />
         </>
       )}
-      <div className={styles.head}><h4>{t('picker.permission')}</h4></div>
-      <Segments<Permission> className={styles.choice} label={t('picker.permission')} value={value.permission} onChange={(permission) => onChange({ ...value, permission })} items={permissions.map((permission) => ({ value: permission, label: permissionText(permission) }))} />
-      <p className={styles.hint}>{permissionHint(agent, value.permission)}</p>
+      {!like && (
+        <>
+          <div className={styles.head}><h4>{t('picker.permission')}</h4></div>
+          <Segments<Permission> className={styles.choice} label={t('picker.permission')} value={value.permission} onChange={(permission) => onChange({ ...value, permission })} items={PERMISSIONS.map((permission) => ({ value: permission, label: permissionText(permission) }))} />
+          <p className={styles.hint}>{permissionHint(agent, value.permission)}</p>
+        </>
+      )}
       {agent.accounts.length > 1 && <Accounts agent={agent} />}
     </div>
   )

@@ -16,9 +16,9 @@ import styles from './activity.module.css'
 
 const ICONS: Record<DeedKind, IconName> = {
   started: 'play', message: 'message-square', received: 'message-square', replied: 'message-square', tool: 'square-terminal', edit: 'pencil', permission: 'hand', asked: 'circle-question-mark',
-  reported: 'flag', error: 'circle-alert', done: 'circle-check', failed: 'circle-x', stopped: 'circle-stop'
+  handed_over: 'users', error: 'circle-alert', done: 'circle-check', failed: 'circle-x', stopped: 'circle-stop'
 }
-const TONES: Partial<Record<DeedKind, 'ok' | 'err'>> = { reported: 'ok', done: 'ok', error: 'err', failed: 'err' }
+const TONES: Partial<Record<DeedKind, 'ok' | 'err'>> = { done: 'ok', error: 'err', failed: 'err' }
 const ALL = ''
 
 /** The log, kept up to date while it is on screen; undefined until it is there. */

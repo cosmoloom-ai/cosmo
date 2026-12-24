@@ -26,7 +26,7 @@ export function installMenus(run: (command: CommandId) => void, chordsOf: (comma
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { label: 'Cosmo', submenu: [{ role: 'about' }, line, item('menu.settings', 'app.settings'), item('menu.check_updates', 'app.checkForUpdates'), line, { role: 'services', label: text('menu.services') }, line,
       { role: 'hide' }, { role: 'hideOthers' }, { role: 'unhide' }, line, item('menu.quit', 'app.quit')] },
-    { label: text('menu.file'), submenu: [item('shortcut.new_task', 'task.new'), item('shortcut.new_session', 'session.new'), item('shortcut.new_worktree', 'worktree.new'), item('shortcut.new_terminal', 'terminal.new'),
+    { label: text('menu.file'), submenu: [item('shortcut.new_task', 'task.new'), item('shortcut.new_worktree', 'worktree.new'), item('shortcut.new_terminal', 'terminal.new'),
       line, item('shortcut.open', 'app.openFolder'), item('shortcut.reload_config', 'app.reloadConfig'), line, { label: text('menu.close_window'), role: 'close', accelerator: '' }] },
     { label: text('menu.edit'), submenu: [{ role: 'undo', label: text('menu.undo') }, { role: 'redo', label: text('menu.redo') }, line, { role: 'cut', label: text('menu.cut') }, { role: 'copy', label: text('menu.copy') },
       { role: 'paste', label: text('menu.paste') }, { role: 'selectAll', label: text('menu.select_all') }, line, item('shortcut.dictate', 'voice.dictate')] },

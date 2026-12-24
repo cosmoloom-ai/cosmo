@@ -35,7 +35,7 @@ async function addFour(): Promise<{ db: string; tracker: string }> {
 
 const launch = (agent: string, more: Partial<Launch> = {}): Promise<Delivery> =>
   forLaunch({
-    ...{ agent: AgentKind.fromId(agent)!, permission: 'auto', opencodeV2: false, acp: false, cosmoServer: false, root: at('project') },
+    ...{ agent: AgentKind.fromId(agent)!, permission: 'auto', opencodeV2: false, acp: false, cosmoServer: false, delegates: 'yes', knowsProject: true, root: at('project') },
     ...{ filesDir: at('runs'), runId: 'run7', cli: CLI, env: [], ...more },
   })
 
@@ -78,12 +78,21 @@ describe('each agent gets the servers in its own way, and no saved value in word
       "files.args=['-y','server-files','D:\\src']",
       `db.command='${CLI}'`,
       `db.args=['mcp','run','${db}']`,
+      "db.env_vars=['COSMO_CONFIG_DIR']",
       "tracker.url='https://tracker.example/mcp'",
       `tracker.env_http_headers={Authorization='${tokenVariable(delivery)}'}`,
       "docs.url='https://docs.example/mcp'",
     ]
     expect(delivery.args).toEqual(options.flatMap((option) => ['-c', `mcp_servers.${option}`]))
     expect(delivery.files).toEqual([])
+  })
+
+  it('Codex: Cosmo\'s own programs are told where Cosmo is, which it would keep from them', async () => {
+    await addFour()
+    vi.stubEnv('COSMO_SOCKET_PATH', '/run/cosmo.sock')
+    const { args } = await launch('codex', { cosmoServer: true })
+    const names = "env_vars=['COSMO_CONFIG_DIR','COSMO_SOCKET_PATH']"
+    expect(args.filter((one) => one.includes('env_vars'))).toEqual([`mcp_servers.cosmo.${names}`, `mcp_servers.db.${names}`])
   })
 
   it('Codex: what a plain TOML string cannot hold is escaped', async () => {
@@ -185,13 +194,17 @@ describe('Cosmo’s own server', () => {
     return serversOf(runFile('claude')).cosmo
   }
 
-  it('goes first, with its workspace, run and role as arguments', async () => {
+  it('goes first, with its workspace and run as arguments', async () => {
     await store.add(http('docs'))
-    expect(await own({ env: [['COSMO_ROLE', 'lead']] })).toEqual({ type: 'stdio', command: CLI, args: ['mcp', 'serve', '--workspace', at('project'), '--run', 'run7', '--role', 'lead'] })
+    expect(await own()).toEqual({ type: 'stdio', command: CLI, args: ['mcp', 'serve', '--workspace', at('project'), '--run', 'run7'] })
+    // One that was handed work hands none on.
+    expect((await own({ delegates: 'no' }))?.args).toEqual(['mcp', 'serve', '--workspace', at('project'), '--run', 'run7', '--no-tasks'])
+    // One that is to divide its work has the tool for that at hand.
+    expect((await own({ delegates: 'first' }))?.args).toEqual(['mcp', 'serve', '--workspace', at('project'), '--run', 'run7', '--leads'])
     expect(Object.keys(serversOf(runFile('claude')))).toEqual(['cosmo', 'docs'])
   })
 
-  it('in Plan mode only reads, asks and tells', async () => {
+  it('in Plan mode writes nothing', async () => {
     expect((await own({ permission: 'plan' }))?.args).toEqual(['mcp', 'serve', '--workspace', at('project'), '--run', 'run7', '--access', 'plan'])
     expect((await own())?.args).not.toContain('--access')
     expect(['plan', ' Read-Only', 'Full', 'root'].map(Access.parse)).toEqual(['plan', 'plan', 'full', null])

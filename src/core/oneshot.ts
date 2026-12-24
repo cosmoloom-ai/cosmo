@@ -2,7 +2,7 @@ import { newId } from './model'
 import { AgentKind } from './providers'
 
 /**
- * One-shot jobs (task generation, the intent interview, analysis, commit text, …) for an agent with no headless mode: it answers
+ * One-shot jobs (commit text, the words of a pull request, …) for an agent with no headless mode: it answers
  * in a session the user can see. `ask` hands the job to the app (`serve`), which writes the request to a file in the workspace,
  * starts a session that reads it and writes its answer to another file, and settles the job with that answer or with why there is
  * none. Where no app serves jobs, `ask` fails at once.

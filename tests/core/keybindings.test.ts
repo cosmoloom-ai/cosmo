@@ -45,13 +45,13 @@ describe('reading', () => {
       ]
     })
     expect(commands.map(({ chord, ...rest }) => ({ key: chordToFile(chord), ...rest }))).toEqual([
-      { key: 'Ctrl+Alt+T', command: 'npm test', description: 'npm test', in_terminal: false, plugin_action: false },
-      { key: 'Ctrl+Alt+L', command: 'npm run lint', description: 'Lint', in_terminal: true, plugin_action: false }
+      { key: 'Ctrl+Alt+T', command: 'npm test', description: 'npm test', in_terminal: false },
+      { key: 'Ctrl+Alt+L', command: 'npm run lint', description: 'Lint', in_terminal: true }
     ])
     expect(diagnostics.map((d) => d.message)).toEqual(['commands[2] has no command', 'commands[3]: empty shortcut', 'commands[4] has no command'])
   })
 
-  it('binds actions of plugins, by their name or as commands', () => {
+  it('leaves out what an older version bound to plugins', () => {
     const { commands, diagnostics } = read({
       keybindings: { 'plugin:example.layout.apply': 'Ctrl+Alt+X', 'plugin:': 'Ctrl+Alt+Q' },
       platforms: { [platform]: { 'plugin:example.layout.apply': ['Ctrl+Alt+L', 'F9'] } },
@@ -59,12 +59,8 @@ describe('reading', () => {
         { key: 'Ctrl+Alt+K', command: 'example.layout.board', type: 'plugin_action', description: 'Board' }, { key: 'Ctrl+Alt+J', command: 'plugin:example.layout.apply' }
       ]
     })
-    expect(commands.map((c) => [c.command, chordToFile(c.chord), c.description])).toEqual([
-      ['example.layout.apply', 'Ctrl+Alt+L', 'example.layout.apply'], ['example.layout.apply', 'F9', 'example.layout.apply'], ['example.layout.board', 'Ctrl+Alt+K', 'Board'],
-      ['example.layout.apply', 'Ctrl+Alt+J', 'example.layout.apply']
-    ])
-    expect(commands.every((c) => c.plugin_action && !c.in_terminal)).toBe(true)
-    expect(diagnostics.map((d) => d.message)).toEqual(['unknown action `plugin:` in `keybindings`'])
+    expect(commands).toEqual([])
+    expect(diagnostics.map((d) => d.message)).toEqual([])
   })
 
   it('means the defaults without a file, and with one that is damaged, which stays where it is', () => {
@@ -126,7 +122,7 @@ describe('changing', () => {
 })
 
 describe('the commands of the user', () => {
-  const command = (key: string, line: string, more: Partial<keybindings.CustomCommand> = {}): keybindings.CustomCommand => ({ chord: parseChord(key), command: line, description: '', in_terminal: true, plugin_action: false, ...more })
+  const command = (key: string, line: string, more: Partial<keybindings.CustomCommand> = {}): keybindings.CustomCommand => ({ chord: parseChord(key), command: line, description: '', in_terminal: true, ...more })
 
   it('are added, changed in place and removed; the rest of the file stays', () => {
     write(JSON.stringify({ note: 'mine', keybindings: { 'app.palette': 'Mod+P' }, commands: [{ key: 'F7', command: 'make', type: 'pane', color: 'red' }, { key: 'F8', command: 'top' }] }))
@@ -140,14 +136,6 @@ describe('the commands of the user', () => {
     expect(diagnostics).toEqual([])
     keybindings.setCommand(commands[1]!, null)
     expect(keybindings.load(known).commands.map((found) => found.command)).toEqual(['make all', 'npm run lint'])
-  })
-
-  it('of a plugin leave the place they were written in', () => {
-    write(JSON.stringify({ keybindings: { 'plugin:board.open': ['F7', 'F8'] }, commands: [] }))
-    const [first] = keybindings.load(known).commands
-    expect(first).toMatchObject({ command: 'board.open', plugin_action: true })
-    keybindings.setCommand(first!, { ...first!, chord: parseChord('F9') })
-    expect(onDisk()).toEqual({ version: 1, keybindings: { 'plugin:board.open': ['F8'] }, commands: [{ key: 'F9', command: 'board.open', type: 'plugin_action' }] })
   })
 
   it('are not written over a list that cannot be read', () => {

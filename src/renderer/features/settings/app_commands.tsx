@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Button } from '../../kit/button'
 import { Dialog } from '../../kit/dialog'
 import { Markdown } from '../../kit/markdown'
@@ -25,15 +25,6 @@ export function AppCommands() {
     toast({ id: 'updated', title: t('whats_new.updated', { version: updated }), tone: 'ok', stay: 15_000, actions: [{ label: t('whats_new.open'), run: () => setOpen('notes') }] })
     void api.updates.notesSeen().catch(() => {})
   }, [updated])
-
-  // Once a start: agents outside of Cosmo go on with the older ones until the user has looked at the change.
-  const newer = (useLive(live.plugins.everywhere, 'all')?.updates ?? 0) > 0
-  const told = useRef(false)
-  useEffect(() => {
-    if (!newer || told.current) return
-    told.current = true
-    toast({ id: 'skill-updates', title: t('skills.newer'), detail: t('skills.newer_hint'), stay: 15_000, actions: [{ label: t('common.open'), run: () => openOverlay('settings', { section: 'skills' }) }] })
-  }, [newer])
 
   useCommand('app.theme', () => void attempt(() => api.app.toggleTheme()))
   useCommand('app.checkForUpdates', () => {

@@ -1,17 +1,16 @@
 import { AppConfig } from '../../core/config'
-import * as crews from '../../core/crew'
 import { currentBranch, isInRepository, userAsked } from '../../core/git'
 import * as integrations from '../../core/integrations'
 import { RunSpec } from '../../core/orchestrator'
 import { MachineStore, standIn } from '../../core/remote'
-import * as tasks from '../../core/tasks'
 import { samePath } from '../../core/util/paths'
 import * as workItems from '../../core/work_items'
 import * as create from '../../core/worktree_create'
 import { worktreeOf } from '../../core/worktree_meta'
 import { worktreeConfig } from '../../core/worktree_setup'
 import { projectIn } from '../../core/worktrees'
-import { type IssueRow, type IssueSource, type LaunchFacts, type LaunchOrder, type LaunchPlace, leaderMay, type PlannedTask } from '../../shared/launch'
+import type { AgentChoice } from '../../shared/agents'
+import { type IssueRow, type IssueSource, type LaunchFacts, type LaunchOrder, type LaunchPlace } from '../../shared/launch'
 import type { App } from '../app'
 import { isTracker, placesOf } from '../git/places'
 import { stream } from '../ipc/live'
@@ -60,22 +59,17 @@ export const launchFeature = (app: App) => {
   }
 
   /** Everything keeps what was chosen last: the agent, its model, what it may do, and whether it gets a worktree of its own. */
-  function remember(root: string, { agents, crew, access, place }: LaunchOrder): void {
+  function remember(root: string, { agents, access, place }: LaunchOrder): void {
     const [first] = agents
+    // What the settings say of these agents was not chosen here: other agents do not get it.
+    const isSet = access !== 'cli' && agents.every(({ agent }) => AppConfig.provider(app.settings.get(), agent).default_permission === access)
     if (first && agents.length === 1) app.agents.setDefault(first.agent)
     for (const { agent, model, effort } of agents) void app.agents.change(agent, { defaults: { model, effort } })
     app.prefs.set({
-      access, launch_with: crew !== null ? [`crew ${crew}`] : agents.length > 1 ? agents.map(({ agent }) => agent) : [],
+      ...(!isSet && { access }), launch_with: agents.length > 1 ? agents.map(({ agent }) => agent) : [],
       // Without git there was nothing to choose.
       ...((place.kind === 'new' || place.kind === 'here') && app.workspaces.get(root).ws.isGit() && { new_worktree: place.kind === 'new' })
     })
-  }
-
-  function settle(root: string, order: LaunchOrder): void {
-    remember(root, order)
-    if (order.task === null) return
-    tasks.setStatus(storeOf(root), order.task, 'doing')
-    app.workspaces.get(root).ws.events.bump('tasks')
   }
 
   /** The issue goes with the worktree once that is there. */
@@ -106,31 +100,24 @@ export const launchFeature = (app: App) => {
         const git = app.workspaces.get(root).ws.isGit() && (await isInRepository(root))
         return { git, branch: git ? await currentBranch(root) : null, machines: MachineStore.user().list().filter(({ enabled }) => enabled).map(({ id, label }) => ({ id, name: label })) }
       },
-      /** Tasks of the plan that wait for somebody. */
-      planned: (root: string): PlannedTask[] => tasks.load(storeOf(root)).filter(({ status }) => status === 'todo').map(({ id, title, detail, crew, agent: seat }) => ({
-        id, title, detail, crew, agent: seat && { agent: seat.agent, model: seat.model, effort: seat.effort, permission: seat.permission }
-      })),
 
       /** Starts what the window asks for: the project it runs in, and its sessions in the order of the agents. */
       start: (root: string, order: LaunchOrder): Promise<{ root: string; runs: string[] }> => userAsked(async () => {
-        const { title, prompt, plain, agents, access, place, link } = order
-        const crew = order.crew === null ? null : crews.load(storeOf(root)).find(({ id }) => id === order.crew)
-        if (crew === undefined) throw new Error(text('launch.no_crew'))
-        if (!crew && agents.length === 0) throw new Error(text('task.no_agents'))
+        const { title, prompt, agents, access, team, place, link } = order
+        if (agents.length === 0) throw new Error(text('task.no_agents'))
         // Two agents in one folder would write over each other.
         if (agents.length > 1 && place.kind !== 'new') throw new Error(text('launch.own_worktrees'))
         const where = await placeOf(root, place)
         const orchestrator = app.sessions.of(where.root)
-        const spec: RunSpec = { ...RunSpec.default(), title, prompt, placement: where.placement, base: where.base, cwd: where.cwd, is_leader: true, task_id: order.task }
-        const runs = crew
-          ? [orchestrator.start({ ...spec, crew_id: crew.id, seat: { ...crew.leader, permission: leaderMay(crew.leader.permission, access) } })]
-          : agents.map(({ agent, model, effort }) => orchestrator.start({ ...spec, plain, seat: { role: 'lead', agent, model, effort, permission: access, instructions: '' } }))
-        settle(root, order)
+        const spec: RunSpec = { ...RunSpec.default(), title, prompt, team, placement: where.placement, base: where.base, cwd: where.cwd }
+        const runs = agents.map(({ agent, model, effort }) => orchestrator.start({ ...spec, seat: { agent, model, effort, permission: access } }))
+        remember(root, order)
         if (link !== null) for (const run of runs) void linkTo(where.root, run, link)
         return { root: where.root, runs }
       }),
-      /** The brief went to a mission instead: what was chosen for it is kept, and its task is taken. */
-      handedOver: settle
+      /** A chat for a request from another page: the usual agent, in the project's own folder. It is no choice of the user, so none is kept. */
+      ask: (root: string, title: string, prompt: string, agent: AgentChoice): string =>
+        app.sessions.of(root).start({ ...RunSpec.default(), title, prompt, placement: 'main', seat: agent })
     },
     live: {
       /** Open issues and pull requests of every service the project has, each as soon as it answers. */

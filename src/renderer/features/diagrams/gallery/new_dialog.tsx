@@ -3,7 +3,6 @@ import { blank, emptyCanvas } from '../../../../core/diagrams/blank'
 import { Format } from '../../../../core/diagrams/import'
 import { Group, Kind } from '../../../../core/diagrams/kinds'
 import { Diagram } from '../../../../core/diagrams/model'
-import type { DiagramAsk } from '../../../../shared/diagrams'
 import { Button } from '../../../kit/button'
 import { Dialog } from '../../../kit/dialog'
 import { Icon } from '../../../kit/icon'
@@ -11,7 +10,8 @@ import { Select } from '../../../kit/menu'
 import { toast } from '../../../kit/toasts'
 import { t } from '../../../lib/i18n'
 import { api } from '../../../lib/ipc'
-import { goTo, openOverlay } from '../../../lib/nav'
+import { goTo } from '../../../lib/nav'
+import { ChatPicker, showChat, useChat } from '../../design/chat'
 import { engine } from '../engine/client'
 import { kindIcon } from '../looks'
 import styles from './new_dialog.module.css'
@@ -59,7 +59,7 @@ export function NewDialog({ root, options, onClose }: { root: string; options: N
   const [kinds, setKinds] = useState(draft.kinds)
   const [source, setSource] = useState<Source>(null)
   const [format, setFormat] = useState<Format | null>(null)
-  const [target, setTarget] = useState<'here' | 'task'>('here')
+  const chat = useChat(root)
   const [isBusy, setIsBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const file = useRef<HTMLInputElement>(null)
@@ -88,14 +88,14 @@ export function NewDialog({ root, options, onClose }: { root: string; options: N
     setKinds(next)
     draft = { ...draft, kinds: next }
   }
-  const run = async (work: () => Promise<string | null>, keepsText = false): Promise<void> => {
+  const run = async (work: () => Promise<() => void>): Promise<void> => {
     setIsBusy(true)
     setError(null)
     try {
-      const made = await work()
-      if (!keepsText) draft = { text: '', kinds }
+      const show = await work()
+      draft = { text: '', kinds }
       onClose()
-      if (made) goTo({ place: 'plan', view: 'diagrams', item: made }, root)
+      show()
     } catch (reason) {
       setError((reason as Error).message)
     } finally {
@@ -104,13 +104,13 @@ export function NewDialog({ root, options, onClose }: { root: string; options: N
   }
 
   const subject = text.trim()
+  const toDiagram = (item: string): void => goTo({ place: 'design', view: 'diagrams', item }, root)
+  /** An agent draws in a chat, which then shows; what it draws is here as soon as it is saved. */
   const draw = (): Promise<void> => run(async () => {
-    const ask: DiagramAsk = { do: 'draw', kinds: [...kinds], subject }
-    if (target === 'here') await api.diagrams.ask(root, ask)
-    else openOverlay('launcher', { prefill: await api.diagrams.agentText(root, ask), stay: true })
-    return null
-    // Whether the task is started is decided in the launcher: until then what was written stays.
-  }, target !== 'here')
+    const about = { kinds: kinds.map((kind) => `${t(Kind.key(kind))} (\`${kind}\`)`).join(', '), subject: subject || t('diagrams.this_project') }
+    const id = await chat.send(t(kinds.length ? 'diagrams.ask_draw' : 'diagrams.ask_draw_any', about), subject || about.kinds.replaceAll('`', ''))
+    return () => showChat(root, id)
+  })
   /** One of each chosen kind; without a choice an empty canvas. */
   const startBlank = (): Promise<void> => run(async () => {
     const title = subject.split('\n')[0]!.slice(0, 80)
@@ -120,14 +120,15 @@ export function NewDialog({ root, options, onClose }: { root: string; options: N
       const made = await api.diagrams.create(root, `${kind} ${title}`.trim(), kind === 'freeform' ? emptyCanvas(label) : blank(kind, label))
       first ??= made
     }
-    return first
+    return () => first && toDiagram(first)
   })
   const take = (): Promise<void> => run(async () => {
     const stem = name?.replace(/\.[^.]+$/, '') ?? ''
     if (source?.as === 'mermaid' || source?.as === 'cosmo') {
       const { diagram } = source
       const title = diagram.title || stem || t(Kind.key(Diagram.kind(diagram)))
-      return api.diagrams.create(root, title, { ...diagram, title })
+      const taken = await api.diagrams.create(root, title, { ...diagram, title })
+      return () => toDiagram(taken)
     }
     if (!chosen) throw new Error(t('diagrams.import_unknown'))
     const made = await api.diagrams.import(text, chosen)
@@ -137,7 +138,7 @@ export function NewDialog({ root, options, onClose }: { root: string; options: N
     const notes = made.warnings.map(({ code, n, name: about }) => t(`diagrams.warn_${code}`, { n: n ?? '', name: about ?? '' }))
     if (made.omitted) notes.unshift(t('diagrams.omitted', { n: made.omitted }))
     toast({ title: t('diagrams.imported', { items: made.items, links: made.links }), detail: notes.join(' · ') || undefined, tone: 'ok', ...(notes.length > 0 && { stay: 15_000 }) })
-    return key
+    return () => toDiagram(key)
   })
 
   const takesFile = async (picked: File | undefined): Promise<void> => {
@@ -146,7 +147,7 @@ export function NewDialog({ root, options, onClose }: { root: string; options: N
     setName(picked.name)
   }
   const canTake = source?.as === 'mermaid' || source?.as === 'cosmo' || chosen !== null
-  const canDraw = kinds.length > 0
+  const canDraw = kinds.length > 0 || subject !== ''
   return (
     <Dialog name={t('diagrams.new')} width={680} onClose={onClose}>
       <textarea
@@ -164,10 +165,10 @@ export function NewDialog({ root, options, onClose }: { root: string; options: N
       <footer className={styles.footer}>
         <input ref={file} type="file" hidden data-testid="diagram-file" onChange={(event) => { void takesFile(event.target.files?.[0]); event.target.value = '' }} />
         <Button kind="ghost" icon="file-text" onClick={() => file.current!.click()}>{t('diagrams.open_file')}</Button>
-        {!isSource && <Select bare name={t('diagrams.ask_to')} value={target} onChange={setTarget} options={[{ value: 'here', label: t('diagrams.to_here'), icon: 'sparkles' }, { value: 'task', label: t('diagrams.to_task'), icon: 'square-pen' }]} />}
         <span className="grow" />
-        {!isSource && canDraw === !subject && <small className={styles.hint}>{t(canDraw ? 'diagrams.draws_project' : 'diagrams.pick_kind')}</small>}
+        {!isSource && kinds.length > 0 && !subject && <small className={styles.hint}>{t('diagrams.draws_project')}</small>}
         {!isSource && <Button disabled={isBusy} data-testid="diagram-blank" onClick={() => void startBlank()}>{t(kinds.length > 1 ? 'diagrams.blank_n' : 'diagrams.start_blank', { n: kinds.length })}</Button>}
+        {!isSource && <ChatPicker chat={chat} />}
         {isSource
           ? <Button kind="primary" disabled={!canTake || isBusy} data-testid="diagram-take" onClick={() => void take()}>{t(isBusy ? 'diagrams.importing' : 'diagrams.make')}</Button>
           : <Button kind="primary" disabled={!canDraw || isBusy} data-testid="diagram-draw" onClick={() => void draw()}>{t(kinds.length > 1 ? 'diagrams.draw_n' : 'diagrams.draw', { n: kinds.length })}</Button>}

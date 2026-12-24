@@ -20,6 +20,9 @@ export interface Rect {
   height: number
 }
 
+/** Every page of a browser on screen is awake. */
+export const MOST_TABS = 12
+
 export interface TabInfo {
   id: string
   url: string

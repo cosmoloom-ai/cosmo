@@ -1,6 +1,7 @@
 import { addAgent, addEnded, eventually, itemsOf, open, runOf, settle, stateOf, withTranscript } from './bench'
 import { describe, expect, it } from 'vitest'
 import * as bus from '../../../src/core/bus'
+import * as inbox from '../../../src/core/inbox'
 
 describe('the composer', () => {
   it('queues while the agent works; what is queued can be changed until it is sent', async () => {
@@ -60,6 +61,16 @@ describe('the queue', () => {
     expect(stateOf(o, id)).toBe('working')
   })
 
+  it('goes before what is written the moment the agent rests', async () => {
+    const o = await open()
+    const { id, run, screen } = addAgent(o)
+    // The turn is over, and what waited for its end was not handed over yet.
+    run.chat.queue('one')
+    o.sendFromChat(id, 'two', false)
+    expect(screen.typed).toEqual(['one\n\ntwo'])
+    expect(o.chat(id)!.queued).toEqual([])
+  })
+
   it('that a failure holds waits for the user, also when the agent ends', async () => {
     const o = await open()
     const { id, screen, says } = addAgent(o, { state: 'working' })
@@ -82,7 +93,7 @@ describe('the queue', () => {
 describe('messages between agents', () => {
   it('are typed into one at rest, several as one prompt', async () => {
     const o = await open()
-    const { id, screen, says } = addAgent(o, { state: 'working', crew_id: 'c' })
+    const { id, screen, says } = addAgent(o, { state: 'working' })
     const { store } = o.workspace
     for (const body of ['tests pass', 'lint, too']) bus.deliver(store, id, { ...bus.Envelope.new_('send', 'tester', body), to: id })
     says({ kind: 'turn_ended' })
@@ -94,31 +105,33 @@ describe('messages between agents', () => {
     ])
   })
 
-  it('reach a role in the sender’s crew, or a group; the user hears when nobody is there', async () => {
+  it('reach a session by its title or id, or a group; the user hears when nobody is there', async () => {
     const o = await open()
     const { store } = o.workspace
-    const lead = addAgent(o, { crew_id: 'c', state: 'working' })
-    const tester = addAgent(o, { crew_id: 'c', state: 'working', role: 'tester' })
-    const other = addAgent(o, { crew_id: 'd', state: 'working', role: 'tester' })
-    const send = (to: string, body: string): void => bus.post(store, { ...bus.Envelope.new_('send', 'lead', body), from_run: lead.id, to })
-    send('Tester', 'look')
-    send('@nobody-here', 'hello')
-    await eventually(() => bus.hasUnread(store, tester.id)).toBe(true)
-    expect(bus.hasUnread(store, other.id)).toBe(false)
-    const { load } = await import('../../../src/core/inbox')
-    await eventually(() => load(store).map((item) => [item.kind, item.title])).toEqual([['error', 'Nobody matches @nobody-here']])
+    const [from, tester, codex, ended] = [
+      addAgent(o, { title: 'Cart', state: 'working' }), addAgent(o, { title: 'Tests', state: 'working' }), addAgent(o, { agent: 'codex', state: 'working' }), addEnded(o, 'done', { title: 'Old' })
+    ]
+    const send = (to: string, body: string): void => bus.post(store, { ...bus.Envelope.new_('send', 'x', body), from_run: from.id, to })
+    for (const to of ['tests', tester.id, '@codex', '@nobody-here', 'Old', 'nobody']) send(to, `for ${to}`)
+    await eventually(() => inbox.load(store)).toHaveLength(3)
+    expect(bus.takeMailbox(store, tester.id)).toMatchObject([{ from: 'Cart', body: 'for tests' }, { body: `for ${tester.id}` }])
+    expect(bus.takeMailbox(store, codex.id)).toMatchObject([{ body: 'for @codex' }])
+    expect([from, ended].map(({ id }) => bus.hasUnread(store, id))).toEqual([false, false])
+    expect(inbox.load(store).map((item) => [item.kind, item.title]).sort()).toEqual([
+      ['error', 'Nobody matches @nobody-here'], ['error', 'Unknown recipient: Old'], ['error', 'Unknown recipient: nobody']
+    ])
   })
 })
 
 describe('a message for many', () => {
   it('reaches every live session and no ended one', async () => {
     const o = await open()
-    const [a, b] = [addAgent(o), addAgent(o, { state: 'working', crew_id: 'c' })]
-    addEnded(o, 'done')
-    expect(o.broadcastTargets(null).sort()).toEqual([a.id, b.id].sort())
-    expect(o.broadcastTargets('c')).toEqual([b.id])
-    expect(o.broadcast([...o.broadcastTargets(null), 'gone'], 'stop at noon')).toBe(2)
-    expect(a.screen.typed).toEqual(['stop at noon'])
+    const [a, b] = [addAgent(o), addAgent(o, { state: 'working' })]
+    const ended = addEnded(o, 'done')
+    expect(o.broadcast([a.id, b.id, ended.id, 'gone'], 'stop at noon')).toBe(2)
+    expect([a, b].map(({ screen }) => screen.typed)).toEqual([['stop at noon'], []])
+    expect(o.chat(b.id)!.queued).toEqual(['stop at noon'])
+    expect(stateOf(o, ended.id)).toBe('done')
     expect(() => o.broadcast(['gone'], 'x')).toThrow('No sessions are running')
     expect(() => o.broadcast([a.id], ' ')).toThrow('message is empty')
   })
@@ -153,7 +166,7 @@ describe('an ended session', () => {
     run.info.hibernated = true
     o.sendToSession(run.id, 'and this')
     expect(run.next).toEqual({ kind: 'resume', session: run.info.session, text: 'waiting\n\nand this' })
-    expect(o.run(run.id)).toMatchObject({ hibernated: false, reported: false })
+    expect(o.run(run.id)).toMatchObject({ hibernated: false })
     expect(itemsOf(o, run.id).filter((item) => item.type === 'user_message')).toEqual([{ type: 'user_message', text: 'waiting\n\nand this' }])
     o.stop(run.id)
   })

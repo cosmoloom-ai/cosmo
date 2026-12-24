@@ -4,16 +4,9 @@
 .text { flex: 1; min-height: 32px; max-height: 154px; padding: 5px 0; border: 0; outline: 0; background: none; font: 400 var(--base) / 22px var(--ui); color: var(--fg); resize: none; field-sizing: content }
 .text:focus-visible { box-shadow: none }
 .focus { flex: 0 1 auto; align-self: center; max-width: 38%; height: 24px; margin-right: 6px; padding: 0 9px; border-radius: 8px; background: var(--active); font-size: var(--small); line-height: 24px; color: var(--fg2) }
-.to { flex: none; display: flex; align-items: center; gap: 4px; max-width: 170px; height: 32px; padding: 0 8px; border-radius: 9px; font-size: var(--small); color: var(--fg3) }
-.to:hover, .to[aria-expanded='true'] { background: var(--hover); color: var(--fg) }
-.to > svg { flex: none }
 .send { flex: none; display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; margin: 1px 0 1px 4px; border-radius: 15px; background: var(--fg); color: var(--sheet); transition: opacity var(--quick) }
 .send:disabled { opacity: 0.25 }
-.strip { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 5px 0 14px; border-radius: 12px; background: var(--raised); box-shadow: var(--shadow-pop); font-size: var(--small); color: var(--fg2) }
-.strip > :global(.cut) { flex: 1 }
-.strip[data-tone='err'] > svg { flex: none; color: var(--err) }
 
 @container (max-width: 860px) {
-  .to > span { display: none }
   .focus { max-width: 30% }
 }

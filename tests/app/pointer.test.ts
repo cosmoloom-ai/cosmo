@@ -5,7 +5,7 @@ import { claude } from './agents'
 import { FILES as CODE, prepareShop } from './code_project'
 import { GH, hub } from './gh'
 import { launch, MOD, type TestApp } from './harness'
-import { AGENT, FILES, planned } from './plan_project'
+import { AGENT, FILES, designed } from './design_project'
 import { repository } from './repository'
 
 // What the pointer looks like says what a click does: a hand over what takes one, the text cursor where text is written or selected.
@@ -40,6 +40,21 @@ const wrong = (page: Page): Promise<string[]> => page.evaluate(() => {
     const { left, right, top, bottom } = node.getBoundingClientRect()
     return [[(left + right) / 2, (top + bottom) / 2], [left + 3, top + 3], [right - 3, bottom - 3]].some(([x, y]) => node.contains(document.elementFromPoint(x!, y!)) && movesWindow(x!, y!))
   }
+  /** Pressed, and let go before anything comes of it. Links in a text, fields and what is drawn have no wave. */
+  const stop = (event: Event): void => event.stopPropagation()
+  const showsPress = (node: Element): boolean => {
+    if (getComputedStyle(node).display === 'inline' || node.matches('input, label, canvas') || node.closest('canvas')) return true
+    document.documentElement.addEventListener('pointerdown', stop, true)
+    const { left, top, width, height } = node.getBoundingClientRect()
+    node.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, clientX: left + width / 2, clientY: top + height / 2 }))
+    document.documentElement.removeEventListener('pointerdown', stop, true)
+    const waves = node.getAnimations({ subtree: true }).filter(({ id }) => id === 'wave')
+    for (const wave of waves) wave.cancel()
+    // It lies under what is in the button: a picture there needs `data-wave`.
+    const size = (one: Element): number => one.getBoundingClientRect().width * one.getBoundingClientRect().height
+    const hides = (one: Element): boolean => size(one) > size(node) / 2 && (one.matches('img, canvas, iframe') || /^rgb\(/.test(getComputedStyle(one).backgroundColor))
+    return waves.length > 0 && (node.matches('[data-wave], :has([data-wave])') || ![...node.querySelectorAll('*')].some(hides))
+  }
   const top = [...document.querySelectorAll('dialog:modal')].at(-1)
   for (const node of (top ?? document.body).querySelectorAll('*')) {
     const { width, height } = node.getBoundingClientRect()
@@ -52,6 +67,7 @@ const wrong = (page: Page): Promise<string[]> => page.evaluate(() => {
     } else if (takesClick(node)) {
       if (isUnderStrip(node)) note(node, 'what moves the window', 'a click')
       if (cursor !== 'pointer') note(node, cursor, 'pointer')
+      if (!showsPress(node)) note(node, 'nothing', 'a wave when it is pressed')
     } else if (userSelect === 'text' && [...node.childNodes].some((child) => child.nodeType === Node.TEXT_NODE && child.textContent!.trim()) && !['text', 'pointer'].includes(cursor)) note(node, cursor, 'text')
   }
   return [...found]
@@ -64,6 +80,7 @@ function walk({ page }: TestApp) {
     await page.waitForTimeout(350)
     // Without a project there is only the welcome, on which everything is right.
     expect(await page.getByTestId('new-task').count(), name).toBe(1)
+    expect(await page.evaluate(() => document.documentElement.dataset.motion)).toBe('on')
     found.push(...(await wrong(page)).map((what) => `${name}: ${what}`))
   }
   return { found, look }
@@ -83,8 +100,8 @@ it.concurrent('shows on every page and in every dialog what takes a click and wh
   await page.getByRole('navigation').getByText('Empty the cart').first().click()
   await page.getByRole('log').getByText('All done').waitFor({ timeout: 20_000 })
   await look('task')
-  for (const kind of ['launcher', 'palette', 'worktree', 'inbox', 'ports', 'resources', 'quickOpen', 'keymap', 'recipes', 'crew']) {
-    await call(t, 'popOuts.openInMain', [{ kind, options: kind === 'crew' ? { id: null } : kind === 'worktree' ? { create: {} } : {} }])
+  for (const kind of ['launcher', 'palette', 'worktree', 'inbox', 'ports', 'resources', 'quickOpen', 'keymap', 'recipes']) {
+    await call(t, 'popOuts.openInMain', [{ kind, options: kind === 'worktree' ? { create: {} } : {} }])
     await page.locator('dialog:modal').waitFor()
     await look(`over ${kind}`)
     for (let n = 0; n < 3 && (await page.locator('dialog:modal').count()) > 0; n++) {
@@ -117,7 +134,7 @@ it.concurrent('shows it in the files, the editor, the search and the plan', asyn
   await using t = await launch({
     trusted: true, projects: { shop: CODE, klinik: FILES }, programs: { claude: AGENT }, prepare: (home) => {
       prepareShop(home)
-      planned(path.join(home, 'klinik'))
+      designed(path.join(home, 'klinik'))
     }
   })
   const { page } = t
@@ -132,20 +149,18 @@ it.concurrent('shows it in the files, the editor, the search and the plan', asyn
   await page.keyboard.press(`${MOD}+Shift+f`)
   await page.keyboard.type('listPrice')
   await look('search')
-  // With all of its list this dialog reaches up over the head of the page.
-  await call(t, 'popOuts.showInMain', [path.join(t.home, 'shop'), { place: 'plan', view: 'overview' }])
-  await page.getByRole('button', { name: 'Analyse…' }).click()
-  await page.getByRole('button', { name: /^\d+ more$/ }).click()
-  expect((await page.locator('dialog:modal').getByRole('button', { name: 'Close' }).boundingBox())!.y).toBeLessThan(52)
-  await look('analyse')
+  await call(t, 'popOuts.showInMain', [path.join(t.home, 'shop'), { place: 'design', view: 'diagrams' }])
+  await page.getByTestId('diagram-new').click()
+  await look('new diagram')
   await page.keyboard.press('Escape')
   await call(t, 'popOuts.showInMain', [path.join(t.home, 'shop'), { place: 'git', view: 'changes' }])
   await page.getByRole('option', { name: /cart\.ts/ }).first().click()
   await look('changes')
   await call(t, 'workspaces.open', [path.join(t.home, 'klinik')])
-  for (const view of ['overview', 'tasks', 'contracts', 'screens', 'manifest', 'memory', 'notes', 'diagrams']) {
-    await call(t, 'popOuts.showInMain', [path.join(t.home, 'klinik'), { place: 'plan', view }])
-    await look(`plan ${view}`)
+  for (const view of ['diagrams', 'diagrams/.cosmo/diagrams/klinik.json', 'contracts', 'screens', 'screens/free-times']) {
+    const [, name, item] = /^(\w+)\/?(.*)$/.exec(view)!
+    await call(t, 'popOuts.showInMain', [path.join(t.home, 'klinik'), { place: 'design', view: name, item: item || undefined }])
+    await look(`design ${view}`)
   }
   expect(found).toEqual([])
   expect(t.errors).toEqual([])

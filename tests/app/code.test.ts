@@ -121,7 +121,7 @@ it('has the project\'s files in a tree, to open, make, name, move and delete', a
   await until(() => expect(has(t, 'src/price copy.ts')).toBe(true))
   await row(t, 'src/price.ts').click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Copy relative path' }).click()
-  await soon(() => t.app.evaluate(({ clipboard }) => clipboard.readText())).toBe('src/price.ts')
+  await soon(() => t.copied()).toBe('src/price.ts')
 
   // What others make shows without asking, and what git ignores can be left out.
   put(t, 'src/refund.ts', 'export {}\n')

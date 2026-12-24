@@ -1,8 +1,8 @@
 import { AppConfig } from '../../core/config'
-import type { Seat } from '../../core/crew'
 import { samePath } from '../../core/git'
 import { RunSpec, RunState } from '../../core/orchestrator'
 import { type Action, recipePrompt, Recipes } from '../../core/sc_ai'
+import type { Seat } from '../../core/seat'
 import type { Checkout } from '../../shared/review'
 import type { Git } from './index'
 
@@ -28,10 +28,10 @@ export function tellAgent({ sessions, checkouts, settings }: Git, { root, cwd, r
   const there = anew ? undefined : run ?? orchestrator.runs().filter((one) => RunState.isLive(one.state) && samePath(one.cwd || root, top)).at(-1)?.id
   if (!there) {
     const config = settings.get()
-    const usual = AppConfig.defaultSeat(config, 'agent')
-    const chosen = recipe?.agent && recipe.agent !== usual.agent ? AppConfig.seatOf(config, recipe.agent, 'agent') : usual
+    const usual = AppConfig.defaultSeat(config)
+    const chosen = recipe?.agent && recipe.agent !== usual.agent ? AppConfig.seatOf(config, recipe.agent) : usual
     const seat: Seat = { ...chosen, model: recipe?.model ?? chosen.model, effort: recipe?.effort ?? chosen.effort }
-    return orchestrator.start({ ...RunSpec.default(), title, prompt: words, seat, cwd: top, plain: true })
+    return orchestrator.start({ ...RunSpec.default(), title, prompt: words, seat, cwd: top })
   }
   orchestrator.sendFromChat(there, words, false)
   return there

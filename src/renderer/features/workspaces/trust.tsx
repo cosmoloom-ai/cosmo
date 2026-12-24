@@ -33,8 +33,7 @@ export function TrustDialog() {
   const { name, shown, code, git, agents, resumes } = question
   const commands = [
     ...code.setup.map((cmd) => t('trust.setup', { cmd })),
-    ...code.archive.map((cmd) => t('trust.archive', { cmd })),
-    ...code.hooks.map(({ plugin, event, command }) => t('trust.hook', { plugin, event, cmd: command }))
+    ...code.archive.map((cmd) => t('trust.archive', { cmd }))
   ]
   return (
     <Confirm

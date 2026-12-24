@@ -21,7 +21,6 @@ it('hears an agent by its file, without a clock', async () => {
     return inbox.load(workspace.store).length
   }).toBeGreaterThan(0)
   await o.shutdown()
-  await workspace.ready
 })
 
 it('is told what agents said while it was closed, once, and nothing from before it closed', async () => {

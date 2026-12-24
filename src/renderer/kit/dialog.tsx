@@ -1,4 +1,4 @@
-import { type CSSProperties, type MouseEvent, type ReactNode, useEffect, useId, useRef, useState } from 'react'
+import { type CSSProperties, type KeyboardEvent, type MouseEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { create } from 'zustand'
 import { CommandLayer } from '../lib/commands'
 import { t } from '../lib/i18n'
@@ -24,8 +24,12 @@ interface DialogProps {
   keep?: boolean
   /** It wants an answer: no shortcut opens anything over it. */
   question?: boolean
+  /** Whether it goes by itself when something is asked for outside of the window; without it, when it holds no work and asks nothing. */
+  yields?: () => boolean
   /** The accessible name when there is no title. */
   name?: string
+  /** Keys for its content: heard from the start, while the dialog itself has the keyboard and nothing in it. */
+  onKeys?: (event: KeyboardEvent<HTMLElement>) => void
   bodyClass?: string
   className?: string
   children: ReactNode
@@ -34,6 +38,28 @@ interface DialogProps {
 /** The dialogs that are open, the one on top last. */
 const useOpen = create<{ dialogs: readonly HTMLDialogElement[] }>(() => ({ dialogs: [] }))
 export const useTopDialog = (): HTMLDialogElement | undefined => useOpen(({ dialogs }) => dialogs.at(-1))
+
+/** After this long nobody expects any more that it still happens. */
+const WAITS_MS = 60_000
+/** Whether each open dialog may go by itself. */
+const yielding = new WeakMap<HTMLDialogElement, { current: () => boolean }>()
+let wanted: { run: () => void; until: number } | null = null
+
+/** Does what somebody asked for outside of the window once no dialog lies over it: one that holds nothing makes way, any other is the user's to close. */
+export function whenFree(run: () => void): void {
+  wanted = { run, until: performance.now() + WAITS_MS }
+  makeWay()
+}
+function makeWay(): void {
+  if (!wanted) return
+  const top = useOpen.getState().dialogs.at(-1)
+  if (top) return void (yielding.get(top)!.current() && top.requestClose())
+  const { run, until } = wanted
+  wanted = null
+  if (performance.now() < until) run()
+}
+// The one that closes is still there at this moment. One that opens meanwhile is the user's, and stays.
+useOpen.subscribe(({ dialogs }, last) => void (dialogs.length < last.dialogs.length && setTimeout(makeWay)))
 
 /** Who had the keyboard before each dialog. */
 const before = new WeakMap<Element, Element | null>()
@@ -46,14 +72,19 @@ function giveBack(owner: Element | null | undefined): void {
 }
 
 /** A dialog over the window. The browser keeps the keyboard inside it; whoever had it before gets it back. */
-export function Dialog({ onClose, title, icon, extra, footer, width = 560, top, keep, question, name, bodyClass, className, children }: DialogProps) {
+export function Dialog({ onClose, title, icon, extra, footer, width = 560, top, keep, question, yields = () => !keep && !question, name, onKeys, bodyClass, className, children }: DialogProps) {
   const element = useLeave<HTMLDialogElement>()
   const label = useId()
+  const mayGo = useRef(yields)
+  useLayoutEffect(() => {
+    mayGo.current = yields
+  })
   // Read while it is first drawn: a field with `autoFocus` takes the keyboard before any effect runs.
   const [owner] = useState(() => document.activeElement)
   useEffect(() => {
     const dialog = element.current!
     before.set(dialog, owner)
+    yielding.set(dialog, mayGo)
     // The browser would focus the first button (Close). A field that asked for the keyboard keeps it, else the dialog has it.
     const wanted = dialog.contains(document.activeElement) ? (document.activeElement as HTMLElement) : dialog
     dialog.showModal()
@@ -81,7 +112,11 @@ export function Dialog({ onClose, title, icon, extra, footer, width = 560, top, 
         if (event.target === event.currentTarget) onClose()
       }}
       // Escape closes the dialog, and not also what lies under it.
-      onKeyDown={(event) => { if (event.key === 'Escape') event.stopPropagation() }}
+      onKeyDown={(event) => {
+        if (event.key === 'Escape') event.stopPropagation()
+        // What another dialog over this one hears comes here too: React follows its own tree.
+        if ((event.target as Element).closest('dialog') === element.current) onKeys?.(event)
+      }}
       onMouseDown={(event) => { pressed.current = beside(event) }}
       onClick={(event) => { if (!keep && pressed.current && beside(event)) onClose() }}
     >

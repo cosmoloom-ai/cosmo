@@ -21,10 +21,10 @@ interface Saved extends PopOut {
   open: boolean
 }
 
-const SIZES: Record<Place, [width: number, height: number]> = { home: [760, 820], task: [820, 860], mission: [900, 860], plan: [1180, 820], code: [900, 820], git: [1180, 820], terminals: [1180, 820] }
+const SIZES: Record<Place, [width: number, height: number]> = { home: [760, 820], task: [820, 860], design: [1180, 820], code: [900, 820], git: [1180, 820], terminals: [1180, 820], browser: [1180, 820] }
 const TERMINAL: [number, number] = [820, 560]
 /** So wide that the head of the page still fits, in every language. */
-const MIN_WIDTHS: Record<Place, number> = { home: 480, task: 640, mission: 640, plan: 700, code: 420, git: 700, terminals: 420 }
+const MIN_WIDTHS: Record<Place, number> = { home: 480, task: 640, design: 700, code: 420, git: 700, terminals: 420, browser: 420 }
 const [MIN_WIDTH, MIN_HEIGHT] = [420, 320]
 /** Places that are kept, those used last. */
 const MOST_KEPT = 60

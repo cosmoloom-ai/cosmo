@@ -8,7 +8,6 @@ import { attempt } from '../../kit/toasts'
 import { t } from '../../lib/i18n'
 import { api } from '../../lib/ipc'
 import { takeDraft } from '../chat/drafts'
-import { SessionPlugins } from '../plugins/plugin_menu'
 import { PopOutItem } from '../pop_outs/elsewhere'
 import { FolderItems } from '../worktrees/folder_items'
 import { PinItem, setPinned } from './pin_item'
@@ -24,7 +23,6 @@ export function WorkMenu({ work, ask, open }: { work: Work; ask: (question: Work
       <PinItem id={work.id} />
       {work.branch && <MenuItem icon="git-branch" onClick={() => void navigator.clipboard.writeText(work.branch!)}>{t('work.copy_branch')}</MenuItem>}
       <SubMenu icon="folder" label={t('work.folder')}><FolderItems root={work.root} folder={work.cwd} /></SubMenu>
-      <SessionPlugins work={work} />
       <MenuLine />
       {work.live
         ? <MenuItem icon="square" onClick={() => void attempt(() => api.sessions.stop(work))}>{t('work.stop')}</MenuItem>

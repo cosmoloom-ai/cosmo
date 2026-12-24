@@ -6,7 +6,6 @@ import { dir as home } from '../home'
 import { slug } from '../model'
 import { canonical, comparable, samePath } from '../util/paths'
 import { prepareWorktree, type WorktreeConfig } from '../worktree_setup'
-import { fireWorktree } from './hooks'
 import { findBranch } from './list'
 import { projectIn } from './project'
 
@@ -88,7 +87,6 @@ export function create(root: string, base: string, branch: string, startPoint: s
     await fsp.mkdir(path.dirname(folder), { recursive: true })
     if (!(await createWorktree(root, folder, branch, startPoint))) return folder
     if (!(await prepareWorktree(root, projectIn(root, folder), cfg, line))) throw new Error('worktree setup failed (.cosmo/worktree.json)')
-    fireWorktree(root, 'worktree.created', folder, branch)
     return folder
   })
 }

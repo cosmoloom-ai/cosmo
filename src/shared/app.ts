@@ -46,7 +46,7 @@ export interface TrustQuestion {
   /** The folder as the user would write it (`~/code/shop`). */
   shown: string
   /** Commands of the repository that would run. */
-  code: { setup: string[]; archive: string[]; hooks: { plugin: string; event: string; command: string }[] }
+  code: { setup: string[]; archive: string[] }
   git: boolean
   /** Agents would start without asking about the folder. */
   agents: boolean

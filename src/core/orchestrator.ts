@@ -9,7 +9,9 @@ import { isTrusted } from './config/workspace_trust'
 import { RunAccounts } from './orchestrator/account'
 import { AfterLimit } from './orchestrator/after_limit'
 import { Background } from './orchestrator/background'
+import { Budgets, spentBy } from './orchestrator/budget'
 import { Branching, type RewindCheck } from './orchestrator/branching'
+import { Delegation, type HandedOver, type Order } from './orchestrator/delegation'
 import { Exits } from './orchestrator/exits'
 import { Follower } from './orchestrator/follow'
 import { Launcher } from './orchestrator/launch'
@@ -21,22 +23,23 @@ import { Permissions } from './orchestrator/permissions'
 import { hooksFile } from './orchestrator/records'
 import { restore } from './orchestrator/restore'
 import { Router } from './orchestrator/router'
-import { recordOf, type Run } from './orchestrator/run'
+import type { Run } from './orchestrator/run'
 import { ScreenReader } from './orchestrator/screen'
 import { Sessions, type OrchestratorEvents } from './orchestrator/sessions'
 import { Signals } from './orchestrator/signals'
 import { Snapshots } from './orchestrator/snapshots'
 import { TimeRules } from './orchestrator/time_rules'
-import { lastReport, turnsOf } from './orchestrator/turns'
+import { turnsOf } from './orchestrator/turns'
 import { Ways } from './orchestrator/ways'
-import type { Applied, ChatView, LiveChange, MissionPart, Report, RunInfo, RunSpec } from './orchestrator/types'
+import { WorkLog } from './orchestrator/work_log'
+import type { Applied, ChatView, LiveChange, RunInfo, RunSpec } from './orchestrator/types'
 import { t } from './i18n'
 import type { AgentKind, Effort, Permission } from './providers'
 import type { ChatChange } from './session'
 import type { Connected } from './session/composer'
 import { latestTurns } from './session/turns'
 import type { Turn } from './session/history'
-import { type Spent, type Tokens, usageIn } from './session/usage_ledger'
+import type { Spent, Tokens } from './session/usage_ledger'
 import type { TermSession } from './term'
 import { sleep } from './util/async'
 import { coalesce } from './util/timing'
@@ -44,9 +47,9 @@ import type { Workspace } from './workspace'
 
 export { agentByName } from './orchestrator/agent_name'
 export type { RewindCheck } from './orchestrator/branching'
-export { type Standing, standing } from './orchestrator/brief'
+export type { HandedOver, Order } from './orchestrator/delegation'
 export type { OrchestratorEvents } from './orchestrator/sessions'
-export type { AgentCan, Applied, ChatView, LiveChange, MissionPart, Report } from './orchestrator/types'
+export type { AgentCan, Applied, ChatView, LiveChange } from './orchestrator/types'
 export { RunInfo, RunSpec, RunState, Stall } from './orchestrator/types'
 
 /** The most of a conversation that another agent reads at once. */
@@ -70,6 +73,9 @@ export class Orchestrator {
   private readonly snapshots = new Snapshots()
   private readonly accounts: RunAccounts
   private readonly lifecycle: Lifecycle
+  private readonly delegation: Delegation
+  private readonly budgets: Budgets
+  private readonly workLog: WorkLog
   private readonly branching: Branching
   private readonly background: Background
   private readonly rules: TimeRules
@@ -84,15 +90,18 @@ export class Orchestrator {
     const sessions = (this.sessions = new Sessions(workspace, config))
     const launcher = (this.launcher = new Launcher(sessions))
     const permissions = (this.permissions = new Permissions(sessions))
-    this.router = new Router(sessions, launcher, permissions)
     this.mail = new Mail(sessions, launcher)
     this.live = new LiveChanges(sessions)
     this.accounts = new RunAccounts(sessions, launcher)
     this.ways = new Ways(sessions, launcher, permissions)
     this.lifecycle = new Lifecycle(sessions, launcher, permissions, this.mail, this.snapshots)
-    this.branching = new Branching(sessions, launcher, this.mail, this.snapshots)
+    this.delegation = new Delegation(sessions, launcher, this.lifecycle, this.mail)
+    this.budgets = new Budgets(sessions, this.lifecycle, this.mail)
+    this.workLog = new WorkLog(sessions)
+    this.router = new Router(sessions, permissions)
+    this.branching = new Branching(sessions, launcher, this.snapshots)
     this.background = new Background(sessions, this.lifecycle)
-    this.rules = new TimeRules(sessions, this.lifecycle, this.background, new AfterLimit(sessions, this.mail))
+    this.rules = new TimeRules(sessions, this.background, new AfterLimit(sessions, this.mail))
     const exits = new Exits(sessions, permissions, this.router, this.mail, this.ways)
     this.follower = new Follower(
       sessions,
@@ -135,8 +144,12 @@ export class Orchestrator {
     this.launcher.pump()
     for (const run of runs) {
       this.snapshots.take(run)
+      this.workLog.look(run)
+      this.delegation.look(run)
       const parent = this.sessions.get(run.info.parent)
-      if (parent) this.follower.wake(parent)
+      if (!parent) continue
+      this.delegation.look(parent)
+      this.follower.wake(parent)
     }
     this.noteLive()
   }
@@ -153,8 +166,8 @@ export class Orchestrator {
     const run = this.sessions.get(id)
     if (!run) return
     this.snapshots.take(run)
-    // A plain session has the name its agent gave the conversation, until the user names it.
-    const title = run.spec.plain && !run.renamed ? run.chat.agentTitle()?.[0] : undefined
+    // A session has the name its agent gave the conversation, until somebody names it.
+    const title = !run.renamed ? run.chat.agentTitle()?.[0] : undefined
     if (title && title !== run.info.title) this.setTitle(run, title)
   }
 
@@ -242,10 +255,10 @@ export class Orchestrator {
     return run ? turnsOf(run.chat.entries()) : []
   }
 
-  /** What the agent reported last about its work, unless the user has said something since. For who was not there to hear `report`. */
-  reportOf(id: string): Report | null {
-    const run = this.sessions.get(id)
-    return run && lastReport(run.chat.entries())
+  /** What the agent said last; null: nothing yet. */
+  lastWords(id: string): string | null {
+    const item = this.sessions.get(id)?.chat.entries().findLast(({ item }) => item.type === 'agent_text')?.item
+    return item?.type === 'agent_text' ? item.text : null
   }
 
   /** The tokens a session's conversation used so far; see `spent`. */
@@ -253,17 +266,16 @@ export class Orchestrator {
     return (await this.spent(id))?.tokens ?? null
   }
 
-  /**
-   * What a session's conversation used so far, its subagents and, for a fork, what it was forked from included; null when there is no
-   * record of it that Cosmo can read.
-   */
+  /** What a session's conversation used so far (`spentBy`). */
   async spent(id: string): Promise<Spent | null> {
     const run = this.sessions.get(id)
-    if (!run) return null
-    const { chat_source } = run.info
-    const kind = chat_source === 'codex_rollout' ? 'codex' : chat_source === 'claude_transcript' ? 'claude' : null
-    const file = kind && (await recordOf(run, accounts.homeFor(kind, run.account)))
-    return kind && file ? usageIn(file, kind) : null
+    return run && spentBy(run)
+  }
+
+  /** The titles of the work a session waits for before it begins. */
+  waitsToBegin(id: string): string[] {
+    const run = this.sessions.get(id)
+    return run?.info.state === 'queued' ? run.spec.after.flatMap((one) => this.sessions.get(one)?.info.title ?? []) : []
   }
 
   /** Every session for the activity log; a chat is read only when the log gets to it. */
@@ -281,10 +293,6 @@ export class Orchestrator {
   /** `start` with more arguments for the agent, after Cosmo's own (an automation's). */
   startWithArgs(spec: RunSpec, extraArgs: string[]): string {
     return this.launcher.start(spec, (run) => void (run.extra_args = extraArgs)).id
-  }
-
-  startTask(taskId: string): string {
-    return this.lifecycle.startTask(taskId).id
   }
 
   /** A session that resumes a conversation the agent keeps on disk (`source`). */
@@ -360,20 +368,44 @@ export class Orchestrator {
     this.setTitle(run, name)
   }
 
-  /** A session of a mission goes on with another part of it: whoever wrote the plan does a step. Said twice it changes nothing more. */
-  assign(id: string, title: string, part: MissionPart): void {
+  /** Its worktree is on another branch now: Cosmo changed it, not its agent. */
+  isOn(id: string, branch: string): void {
     const run = this.sessions.need(id)
-    if (JSON.stringify(run.info.mission) === JSON.stringify(part)) return
-    run.spec.mission = part
-    run.info.mission = part
-    run.info.reported = false
-    this.setTitle(run, run.renamed ? run.info.title : title)
+    if (run.info.branch === branch) return
+    run.info.branch = branch
+    this.sessions.touch(run)
   }
 
   private setTitle(run: Run, title: string): void {
     run.spec.title = title
     run.info.title = title
     this.sessions.touch(run)
+  }
+
+  // ---- work an agent hands to others ----
+
+  /** The agent of session `from` hands work to another one. Its answer goes there by itself; see `Delegation`. */
+  async delegate(from: string, order: Order): Promise<HandedOver> {
+    const { id } = await this.delegation.start(this.sessions.need(from), order)
+    return this.delegation.read(this.sessions.need(from), id)
+  }
+
+  /** What `from` handed over, and to whom. */
+  delegated(from: string): HandedOver[] {
+    return this.delegation.list(this.sessions.need(from))
+  }
+
+  /** The state of one of them, and its answer once there is one. */
+  readDelegated(from: string, id: string): HandedOver & { answer: string | null } {
+    return this.delegation.read(this.sessions.need(from), id)
+  }
+
+  tellDelegated(from: string, id: string, text: string): void {
+    this.delegation.send(this.sessions.need(from), id, text)
+  }
+
+  stopDelegated(from: string, id: string): void {
+    this.delegation.stop(this.sessions.need(from), id)
   }
 
   // ---- messages ----
@@ -385,10 +417,6 @@ export class Orchestrator {
   /** From the chat's composer: queued while the agent works, unless it is to `steer` the running turn. */
   sendFromChat(id: string, text: string, steer: boolean): void {
     this.mail.compose(this.sessions.need(id), text, steer)
-  }
-
-  broadcastTargets(crewId: string | null): string[] {
-    return this.mail.broadcastTargets(crewId).map((run) => run.id)
   }
 
   /** To those of these sessions that run, each when its turn is over. Returns how many get it. */
@@ -475,6 +503,15 @@ export class Orchestrator {
     return this.live.setAccess(this.sessions.need(id), access)
   }
 
+  /** Whom its agent divides work among from its next message on; null: nobody. */
+  setTeam(id: string, team: string | null): void {
+    const run = this.sessions.need(id)
+    if (run.spec.team === team) return
+    run.spec.team = team
+    run.info.team = team
+    this.sessions.touch(run)
+  }
+
   /** The saved account a session runs under; null: the system's, or its agent has none. */
   accountId(id: string): string | null {
     return this.sessions.get(id)?.account ?? null
@@ -532,6 +569,8 @@ export class Orchestrator {
   tick(): void {
     if (this.sessions.closed) return
     this.router.look()
+    this.budgets.apply()
+    this.delegation.apply()
     this.rules.apply()
   }
 
@@ -560,6 +599,7 @@ export class Orchestrator {
     this.stopListening()
     this.inboxChanged.cancel()
     this.router.close()
+    this.delegation.close()
     const live = [...sessions.live()]
     const staying = keep ? live.filter(({ proc }) => proc.alive && proc.program!.isKept()) : []
     for (const run of live) if (!staying.includes(run)) run.proc.kill()
@@ -572,8 +612,9 @@ export class Orchestrator {
     for (const { proc } of sessions.runs.values()) proc.detach()
     // The background core forgets those that ended now: the next Cosmo would take them for agents that broke down while it was away.
     for (const { proc } of live) if (proc.program?.isKept()) proc.program[proc.alive && staying.some((run) => run.proc === proc) ? 'detach' : 'forget']()
-    await sessions.saver.flush()
+    sessions.records.flush()
     await this.lifecycle.settled()
+    await sessions.records.close()
     if (staying.length > 0) this.router.leave()
   }
 }

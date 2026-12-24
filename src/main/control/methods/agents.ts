@@ -1,5 +1,6 @@
 import { ReportState, Refused } from '../../../core/agent_report'
 import { AppConfig } from '../../../core/config'
+import { Team } from '../../../core/teams'
 import { MethodError } from '../../../core/control'
 import { catalogueLabel } from '../../../core/detect'
 import { RunSpec } from '../../../core/orchestrator'
@@ -74,6 +75,11 @@ export function agentMethods({ app, book, rooms, records }: Desk): Methods {
       rooms.show(root, { place: 'task', run: run.id })
       return {}
     },
+    'agent.stop'(params) {
+      const { root, run } = about(params)
+      sessions.of(root).stop(run.id)
+      return {}
+    },
     'agent.input'(params) {
       const { root, run } = about(params)
       const keys = parseKeys(keysParam(params.get('keys')))
@@ -143,9 +149,10 @@ export function agentMethods({ app, book, rooms, records }: Desk): Methods {
       const root = at?.root || rooms.workspace(params.text('workspace'), workspace)
       const { command, default_model: model, default_effort: effort, default_permission: permission } = AppConfig.provider(app.settings.get(), kind)
       const args = strs(params.get('args'))
+      const team = params.text('team')
       const id = sessions.of(root).startWithArgs({
-        ...RunSpec.default(), title: name, prompt: params.text('prompt') ?? '', seat: { role: 'agent', agent: kind, model, effort, permission, instructions: '' },
-        cwd: params.text('cwd') ?? (at && app.terminals.folder(at)), placement: 'main', is_leader: true, plain: true
+        ...RunSpec.default(), title: name, prompt: params.text('prompt') ?? '', seat: { agent: kind, model, effort, permission },
+        cwd: params.text('cwd') ?? (at && app.terminals.folder(at)), placement: 'main', team: team === null ? null : Team.named(app.settings.get().teams, team)
       }, args)
       book.names.set(id, name)
       const agent = rooms.agent(id)

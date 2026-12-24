@@ -1,4 +1,6 @@
+import type { ReactNode } from 'react'
 import { flat, whoWaits, type Work } from '../../../shared/work'
+import { cx } from '../../kit/cx'
 import { useTopDialog } from '../../kit/dialog'
 import { Icon, type IconName } from '../../kit/icon'
 import { AgentGlyph } from '../../kit/status'
@@ -53,29 +55,35 @@ export function Pet() {
   return (
     <button type="button" className={styles.pet} data-mood={mood} data-covered={covered || undefined} data-testid="pet" data-tip={t(`pet.${mood}`)} aria-label={t(`pet.${mood}`)} onClick={go}>
       {/* Each mood begins its movements anew. */}
-      <svg key={mood} width="60" height="60" viewBox="0 4 80 74" aria-hidden>
-        <ellipse className={styles.shadow} cx="40" cy="72" rx="15" ry="2.4" />
-        <g className={styles.body}>
-          <Layer name="ring-back" className={styles.ring} />
-          <circle r="3.2" className={styles.moonBack} />
-          <Layer name="body" className={styles.planet} />
-          <Layer name="shade" className={styles.shade} />
-          <Layer name="ring-front" className={styles.ring} />
-          <circle r="3.2" className={styles.moon} />
-          <Layer name="cheeks" className={styles.cheeks} />
-          <g className={styles.eyes}><Layer name={face} className={styles.ink} />{shine && <Layer name={shine} className={styles.shine} />}</g>
-          {mood === 'idle' && <Layer name="face-rest" className={styles.asleep} />}
-          <Layer name="face-happy" className={styles.happy} />
-          {mood === 'running' && <Layer name="speed" className={styles.speed} />}
-          {mood === 'waiting' && <Layer name="sweat" className={styles.sweat} />}
-          {mood === 'review' && <><Layer name="sparkles-a" className={styles.sparkle} /><Layer name="sparkles-b" className={styles.sparkleLate} /></>}
-        </g>
-        {mood === 'idle' && <g className={styles.dream}><path d="M62 22h6l-6 7h6" /><path d="M71 11h4.5l-4.5 5.4h4.5" /></g>}
-      </svg>
+      <span key={mood} className={styles.figure} aria-hidden>
+        <Drawing className={styles.shadow}><ellipse cx="40" cy="72" rx="15" ry="2.4" /></Drawing>
+        <span className={styles.body}>
+          <Drawing><Layer name="ring-back" className={styles.ring} /></Drawing>
+          <Drawing className={styles.moonBack}><Moon /></Drawing>
+          <Drawing>
+            <Layer name="body" className={styles.planet} />
+            <Layer name="shade" className={styles.shade} />
+            <Layer name="ring-front" className={styles.ring} />
+            <Layer name="cheeks" className={styles.cheeks} />
+          </Drawing>
+          <Drawing className={styles.moon}><Moon /></Drawing>
+          <Drawing className={styles.eyes}><Layer name={face} className={styles.ink} />{shine && <Layer name={shine} className={styles.shine} />}</Drawing>
+          {mood === 'idle' && <Drawing className={styles.asleep}><Layer name="face-rest" /></Drawing>}
+          <Drawing className={styles.happy}><Layer name="face-happy" /></Drawing>
+          {mood === 'running' && <Drawing className={styles.speed}><Layer name="speed" /></Drawing>}
+          {mood === 'waiting' && <Drawing className={styles.sweat}><Layer name="sweat" /></Drawing>}
+          {mood === 'review' && <><Drawing className={styles.sparkle}><Layer name="sparkles-a" /></Drawing><Drawing className={styles.sparkleLate}><Layer name="sparkles-b" /></Drawing></>}
+        </span>
+        {mood === 'idle' && <Drawing className={styles.dream}><path d="M62 22h6l-6 7h6" /><path d="M71 11h4.5l-4.5 5.4h4.5" /></Drawing>}
+      </span>
       {hat && <span className={styles.hat} data-testid="pet-hat">{hat === 'terminal' ? <Icon name="square-terminal" size={12} /> : <AgentGlyph agent={hat.agent} size={13} />}</span>}
       {sign && <span className={styles.sign}><Icon name={sign} size={11} /></span>}
     </button>
   )
 }
 
+/** A picture as large as the whole pet: what moves by itself needs one of its own, see the styles. The compositor moves boxes, but no `svg`. */
+const Drawing = ({ className, children }: { className?: string; children: ReactNode }) => <span className={cx(styles.drawing, className)}><svg width="60" height="60" viewBox="0 4 80 74">{children}</svg></span>
+/** In the middle of its way; the styles move it. */
+const Moon = () => <circle cx="40" cy="47" r="3.2" />
 const Layer = ({ name, className }: { name: string; className?: string }) => <g className={className} fill="currentColor" dangerouslySetInnerHTML={{ __html: LAYERS[name]! }} />

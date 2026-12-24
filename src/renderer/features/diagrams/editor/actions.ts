@@ -101,12 +101,12 @@ export function ungroup(board: Board): void {
 }
 
 export function align(board: Board, how: edits.Alignment): void {
-  const { nodes } = selected(board)
-  board.editor.change((d) => edits.align(d, nodes, how))
+  const { doc, nodes } = selected(board)
+  if (doc?.kind !== 'uml-sequence') board.editor.change((d) => edits.align(d, nodes, how))
 }
 export function distribute(board: Board, axis: 'x' | 'y'): void {
-  const { nodes } = selected(board)
-  board.editor.change((d) => edits.distribute(d, nodes, axis))
+  const { doc, nodes } = selected(board)
+  if (doc?.kind !== 'uml-sequence') board.editor.change((d) => edits.distribute(d, nodes, axis))
 }
 
 /** Moves the selection a little; in a sequence diagram to the next place. */

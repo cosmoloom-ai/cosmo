@@ -30,11 +30,9 @@ async function screens(page: Page, root: string): Promise<string[]> {
 const hasKeyboard = (page: Page): Promise<boolean> => page.evaluate(() => document.activeElement?.closest('[data-testid=terminal]') != null)
 const says = async (page: Page, root: string, words: string): Promise<void> => void (await poll(async () => (await screens(page, root)).join('\n'), { timeout: 8000 }).toContain(words))
 
-/** What is copied goes here, not to the clipboard of whoever runs the tests. */
+/** Forgets what was copied before. */
 const keepCopies = (page: Page): Promise<void> => page.evaluate(() => {
-  const kept = window as unknown as { copied: string | null }
-  kept.copied = null
-  navigator.clipboard.writeText = async (text) => void (kept.copied = text)
+  (window as unknown as { copied: string | null }).copied = null
 })
 const copied = (page: Page): Promise<string | null> => page.evaluate(() => (window as unknown as { copied: string | null }).copied)
 /** Everything the window's own terminal shows. */

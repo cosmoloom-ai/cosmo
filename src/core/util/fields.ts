@@ -56,3 +56,6 @@ function need<T>(fallback: T | undefined, what: string, found: unknown): T {
 }
 
 const kind = (v: unknown): string => (v === undefined ? 'nothing' : v === null ? 'null' : Array.isArray(v) ? 'a list' : typeof v === 'object' ? 'an object' : JSON.stringify(v))
+
+/** A number of things: whole, and not below zero. */
+export const count = (raw: unknown): number => Math.max(0, Math.round(num(raw, 0)))

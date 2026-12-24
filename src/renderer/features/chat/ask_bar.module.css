@@ -5,6 +5,9 @@
 .text > div { flex: 1; display: flex; flex-direction: column; gap: 6px; min-width: 0 }
 .text p:first-child { font-weight: 500; color: var(--fg) }
 .text small { flex: none; font-size: var(--micro); color: var(--fg3); font-variant-numeric: tabular-nums }
+.whose { display: flex; align-items: center; gap: 5px; align-self: flex-start; max-width: 100%; font-size: var(--small); color: var(--fg3) }
+.whose:hover { color: var(--fg) }
+.whose svg { flex: none }
 .answers { flex: none; display: flex; gap: 6px }
 .ask[data-kind='question'] .answers { padding-left: 21px }
 

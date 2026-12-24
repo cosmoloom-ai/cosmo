@@ -2,11 +2,9 @@ import { root as sandbox } from '../core/util/sandbox'
 import fs from 'node:fs'
 import path from 'node:path'
 import { beforeEach, expect, it, vi } from 'vitest'
-import { Diagram } from '../../src/core/diagrams/model'
 import { Store } from '../../src/core/store'
 import { Emitter } from '../../src/core/util/emitter'
 import type { App } from '../../src/main/app'
-import { DiagramJobs } from '../../src/main/diagram_jobs'
 import { diagramsFeature } from '../../src/main/features/diagrams'
 import type { DiagramFile, DiagramInfo } from '../../src/shared/diagrams'
 
@@ -59,7 +57,7 @@ it('lists files with what is wrong with them, and reads only those that changed'
   expect(updates[0]!.find(({ key }) => key === KEY)).toMatchObject({ title: 'Flow', kind: 'freeform', boxes: 2, links: 1, faults: 0, error: null })
   expect(updates[0]!.find(({ key }) => key.endsWith('broken.json'))?.error).toBeTruthy()
   expect(updates[0]!.find(({ key }) => key.endsWith('other.json'))?.error).toContain('not a Cosmo diagram')
-  events.emit('change', { domain: 'tasks', ids: ['.cosmo/tasks/x.json'] })
+  events.emit('change', { domain: 'git', ids: ['src/x.ts'] })
   fs.writeFileSync(path.join(root, KEY), JSON.stringify({ ...FLOW, title: 'Renamed by hand' }))
   events.emit('change', { domain: 'design', ids: [KEY] })
   await vi.waitFor(() => expect(updates.at(-1)!.find(({ key }) => key === KEY)?.title).toBe('Renamed by hand'))
@@ -92,34 +90,11 @@ it('keeps notes for an agent, and marks which it got', () => {
   expect(JSON.parse(fs.readFileSync(path.join(root, '.cosmo/worktrees/diagram-notes.json'), 'utf8'))[KEY]).toHaveLength(1)
 })
 
-it('puts an agent\'s answer on what the user did while it worked', async () => {
-  let answer = (_: string): void => {}
-  const asked: string[] = []
-  const jobs = new DiagramJobs(() => store, (_root, prompt) => new Promise((resolve) => { asked.push(prompt); answer = resolve }))
-  await jobs.add(root, { do: 'change', key: KEY, request: 'Name the boxes', focus: ['a'] })
-  await vi.waitFor(() => expect(asked).toHaveLength(1))
-  expect(asked[0]).toContain('Name the boxes')
-  expect(jobs.of(root)[0]!.state).toBe('working')
-  fs.writeFileSync(path.join(root, KEY), JSON.stringify({ ...FLOW, nodes: [{ ...FLOW.nodes[0], position: { x: 0, y: 480 } }, FLOW.nodes[1]] }))
-  answer(`\`\`\`json\n${JSON.stringify({ ...FLOW, nodes: [{ ...FLOW.nodes[0], label: 'Orders' }, FLOW.nodes[1], { id: 'c', type: 'box', label: 'C' }] })}\n\`\`\``)
-  await vi.waitFor(() => expect(jobs.of(root)[0]!.state).toBe('done'))
-  const { nodes } = Diagram.from(JSON.parse(text()))
-  expect(nodes.find(({ id }) => id === 'a')).toMatchObject({ label: 'Orders', position: { x: 0, y: 480 } })
-  expect(nodes.map(({ id }) => id)).toContain('c')
-})
-
-it('does not use the answer of a job that was stopped, and goes on after one that failed', async () => {
-  const answers: { resolve: (text: string) => void; reject: (error: Error) => void }[] = []
-  const jobs = new DiagramJobs(() => store, () => new Promise((resolve, reject) => answers.push({ resolve, reject })))
-  await jobs.add(root, { do: 'draw', kinds: ['erd', 'uml-class', 'freeform'], subject: 'Shop' })
-  await vi.waitFor(() => expect(answers).toHaveLength(1))
-  jobs.drop(root, [jobs.of(root)[0]!.id])
-  answers[0]!.resolve(JSON.stringify({ kind: 'erd', title: 'Shop', nodes: [{ id: 'x', type: 'entity', label: 'X' }], edges: [] }))
-  await vi.waitFor(() => expect(answers).toHaveLength(2))
-  answers[1]!.reject(new Error('no agent'))
-  await vi.waitFor(() => expect(answers).toHaveLength(3))
-  answers[2]!.resolve(JSON.stringify(FLOW))
-  await vi.waitFor(() => expect(jobs.of(root).map(({ state }) => state)).toEqual(['failed', 'done']))
-  expect(jobs.of(root)[0]!.error).toBe('no agent')
-  expect(fs.readdirSync(path.join(root, '.cosmo/diagrams')).filter((name) => name.includes('erd'))).toEqual([])
+it('asks for a change in words an agent can follow', async () => {
+  const words = await feature.call.changeText({ root, key: KEY }, 'Name the boxes', ['a', 'a-b', 'gone'])
+  expect(words).toContain(`Change the diagram "Flow" (\`${KEY}\`): Name the boxes`)
+  expect(words).toContain('- node `a` ("A")\n- edge `a-b` (a to b)\n')
+  expect(words).not.toContain('gone')
+  expect(await feature.call.changeText({ root, key: KEY }, 'All of it', [])).not.toContain('these elements')
+  await expect(feature.call.changeText({ root, key: '.cosmo/diagrams/none.json' }, 'x', [])).rejects.toThrow()
 })

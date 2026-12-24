@@ -16,7 +16,7 @@ const core = folder('core')
 useCli()
 useCore(core)
 
-const plain = (): RunSpec => ({ ...RunSpec.default(), title: 'kept', plain: true })
+const plain = (): RunSpec => ({ ...RunSpec.default(), title: 'kept' })
 const screenOf = (o: Orchestrator, id: string): string => o.terminal(id)?.lines().join('\n') ?? ''
 const kept = async (id: string): Promise<boolean> => (await term.keptSessions()).some((one) => one.key === id)
 
@@ -58,7 +58,7 @@ describe('an agent in the background core', () => {
       cosmo(['send', 'user', 'before'])
       note('sent', '')
       hold('closed')
-      cosmo(['done', 'built'])
+      cosmo(['send', 'user', 'built'])
       hook({ hook_event_name: 'PermissionRequest', session_id: 's-1', tool_name: 'Bash', tool_input: { command: 'ls' } })
       note('allowed', '')
       setInterval(() => {}, 1000)`)
@@ -70,11 +70,8 @@ describe('an agent in the background core', () => {
     await eventually(() => fs.existsSync(hooks) && fs.readFileSync(hooks, 'utf8').includes('PermissionRequest')).toBe(true)
 
     const next = await open(root, config)
-    expect(next.reportOf(id)).toEqual({ ok: true, text: 'built' })
-    const items = (): string[] => inbox.load(next.workspace.store).map((item) => item.kind)
-    await eventually(() => items().sort()).toHaveLength(3)
-    expect(items().filter((kind) => kind === 'approval')).toHaveLength(1)
-    expect(itemsOf(next, id).filter((item) => item.type === 'done')).toHaveLength(1)
+    const items = (): string[] => inbox.load(next.workspace.store).map((item) => (item.kind === 'approval' ? 'approval' : item.body))
+    await eventually(() => items().sort()).toEqual(['approval', 'before', 'built'])
     // Its question is still held.
     next.answer(inbox.load(next.workspace.store).find((item) => item.kind === 'approval')!.id, 'yes')
     await eventually(() => fs.existsSync(path.join(root, 'allowed'))).toBe(true)

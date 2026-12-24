@@ -10,15 +10,13 @@
 .newTask { flex: none; display: flex; align-items: center; gap: 10px; height: 36px; margin: 8px 0 12px; padding: 0 8px 0 11px; border-radius: 9px; background: var(--card); box-shadow: var(--shadow-card); font-weight: 500 }
 .newTask:hover { background: var(--raised) }
 .newTask kbd { margin-left: auto; background: none; box-shadow: none }
-/* What marks the page on screen lies under the names and slides between them, and to the work below. */
-.places { flex: none; isolation: isolate; display: flex; flex-direction: column; gap: 1px }
-.place { position: relative; display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 11px; border-radius: 8px; color: var(--fg2) }
+.places { flex: none; display: flex; flex-direction: column; gap: 1px }
+.place { display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 11px; border-radius: 8px; color: var(--fg2) }
 .place svg { color: var(--fg3) }
 .place:hover { background: var(--hover) }
-.place[aria-current] { background: none; color: var(--fg); font-weight: 500 }
-.place[aria-current]::before { content: ''; position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: var(--sel); transform-origin: 0 0 }
+.place[aria-current] { background: var(--sel); color: var(--fg); font-weight: 500 }
 .place[aria-current] svg { color: var(--fg) }
-.work { isolation: isolate; flex: 1; min-height: 0; margin: 8px -8px 0; padding: 0 8px 8px; overflow-y: auto }
+.work { flex: 1; min-height: 0; margin: 8px -8px 0; padding: 0 8px 8px; overflow-y: auto }
 .sideFoot { flex: none; display: flex; align-items: center; gap: 2px; height: 48px }
 .update { flex: none; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 11px; border-radius: 8px; background: var(--card); box-shadow: var(--shadow-card); font-weight: 500 }
 button.update:hover { background: var(--raised) }
@@ -29,14 +27,14 @@ button.update:hover { background: var(--raised) }
 .awake { flex: none; display: flex; align-items: center; height: 28px; padding: 0 7px; border-radius: 8px; color: var(--fg2) }
 .awake:hover { background: var(--hover) }
 /* The line that resizes the sidebar lies in the gap beside the sheet. */
-.edge { flex: none; width: 0; display: flex; opacity: 0 }
+/* Above the sheet, which begins just there: else only half of it could be taken. */
+.edge { position: relative; z-index: 2; flex: none; width: 0; display: flex; opacity: 0 }
 .edge:hover, .edge:focus-within, .edge:has([data-dragging]) { opacity: 1 }
 
 .sheet { container-type: inline-size; position: relative; flex: 1; display: flex; flex-direction: column; margin: 8px 8px 8px 0; border-radius: 12px; background: var(--sheet); box-shadow: var(--shadow-sheet); overflow: hidden }
 .app[data-wide] .sheet { margin-left: 8px }
-/* Another page or view comes in softly; its head stays where it is. */
+/* Another view comes in softly; its head stays where it is. */
 :where(.sheet > :not(.head)) { animation: global(arrive) var(--slow) var(--ease) }
-.sheet[data-new] > .head { animation: global(appear) var(--slow) var(--ease) }
 
 /* A page's head is the window's title bar: beside it are the buttons the system draws, left on macOS, right elsewhere. */
 .head { flex: none; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px 0 20px; padding-right: max(12px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))); -webkit-app-region: drag }

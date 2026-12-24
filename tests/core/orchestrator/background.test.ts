@@ -50,6 +50,13 @@ describe('what an agent left running', () => {
     expect(names(...workOf(table, agentAt(10, START + 7000)))).toEqual(['vite'])
   })
 
+  it('is not what an agent runs its commands in, but what still runs in there', () => {
+    const agent = process_(10, 1, 10, 'opencode', 0)
+    const holder = process_(20, 10, 20, 'opencode-pty')
+    expect(workOf(new ProcessTable([agent, holder]), agentAt(10))).toEqual([])
+    expect(names(...workOf(new ProcessTable([agent, holder, process_(21, 20, 21, 'zsh'), process_(22, 21, 21, 'vite')]), agentAt(10)))).toEqual(['vite'])
+  })
+
   it('is known by age alone where there are no process groups', () => {
     const table = new ProcessTable([{ ...claude, pgid: 0 }, process_(11, 10, 0, 'node', 1), process_(20, 10, 0, 'cmd.exe'), process_(21, 20, 0, 'node.exe')])
     expect(names(...workOf(table, agentAt(10)))).toEqual(['node.exe'])

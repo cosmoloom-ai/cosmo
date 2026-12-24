@@ -8,7 +8,7 @@ import { Button } from '../../kit/button'
 import { useGlide } from '../../kit/glide'
 import { AgentGlyph, StatusDot } from '../../kit/status'
 import { runCommand } from '../../lib/commands'
-import { ago, t } from '../../lib/i18n'
+import { ago, counted, t } from '../../lib/i18n'
 import { goTo, type HomeView } from '../../lib/nav'
 import { usePrefs } from '../../lib/prefs'
 import { answerByKey, AskAnswers, AskText } from '../work/asks'
@@ -39,7 +39,7 @@ function Now({ head }: { head: ReactNode }) {
   useMinutes()
   if (!work) return <PageHead>{head}</PageHead>
   const project = ({ root }: Work): string | undefined => (open.length > 1 ? open.find((one) => one.root === root)?.name : undefined)
-  const running = flat(work).filter(({ live, mission }) => live && !mission).length
+  const running = flat(work).filter(({ live }) => live).length
   const waiting = whoWaits(work)
   const [working, review] = [inGroup(work, 'working'), inGroup(work, 'review')]
   const [title, hint] = headline(waiting.length, working.length, review.length)
@@ -61,8 +61,6 @@ function Now({ head }: { head: ReactNode }) {
   )
 }
 
-const counted = (key: string, n: number): string => (n === 1 ? t(`${key}_one`) : t(key, { n }))
-
 /** The first thing that matters as the title, the rest under it. */
 function headline(waiting: number, working: number, review: number): [title: string, hint: string] {
   const alsoReview = review ? counted('home.also_review', review) : ''
@@ -77,7 +75,7 @@ function Card({ work, ask, project }: { work: Work; ask?: Ask; project?: string 
   return (
     <article className={styles.card} data-glide={`${work.root} ${work.id}`} data-lane="waiting" tabIndex={0} aria-label={work.title} onKeyDown={(event) => answerByKey(event, work, ask)}>
       <header><StatusDot status="waiting" /><b className="cut">{work.title}</b><small>{[project, ago(work.since)].filter(Boolean).join(' · ')}</small></header>
-      {ask ? <AskText work={work} ask={ask} /> : <p>{work.mission ? saying(work) : t('ask.on_screen')}</p>}
+      {ask ? <AskText work={work} ask={ask} /> : <p>{t('ask.on_screen')}</p>}
       <footer>
         {ask && <AskAnswers work={work} ask={ask} small keys />}
         {(!ask || isDecision(ask)) && <span className="grow" />}

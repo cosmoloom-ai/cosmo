@@ -11,13 +11,14 @@ import { appMethods } from './methods/app'
 import { browserMethods } from './methods/browser'
 import { layoutMethods } from './methods/layouts'
 import { paneMethods } from './methods/panes'
-import { pluginMethods } from './methods/plugins'
+import { projectMethods } from './methods/project'
+import { taskMethods } from './methods/tasks'
 import { terminalMethods } from './methods/terminals'
 import { workspaceMethods } from './methods/workspaces'
 import { Records } from './records'
 import { Rooms } from './rooms'
 
-/** Answers the `cosmo` command, agents' tools and plugins: what is open here, and what they may have the app do. */
+/** Answers the `cosmo` command, and agents' tools: what is open here, and what they may have the app do. */
 export class Control {
   private server: Server | null = null
   private closed = false
@@ -32,7 +33,7 @@ export class Control {
     this.events = new Events(rooms, records, { hasSubscribers: () => this.server?.hasSubscribers() ?? false, emit: (event) => this.server?.emit(event) })
     const desk: Desk = { app, book, rooms, records, events: this.events }
     this.methods = {
-      ...appMethods(desk), ...workspaceMethods(desk), ...terminalMethods(desk), ...paneMethods(desk), ...layoutMethods(desk), ...agentMethods(desk), ...pluginMethods(desk), ...browserMethods(desk),
+      ...appMethods(desk), ...workspaceMethods(desk), ...terminalMethods(desk), ...paneMethods(desk), ...layoutMethods(desk), ...agentMethods(desk), ...taskMethods(desk), ...projectMethods(desk), ...browserMethods(desk),
       'events.subscribe': ({ raw }) => {
         checkSubscriptions(raw)
         this.events.begin()

@@ -52,7 +52,7 @@ it.skipIf(process.platform !== 'darwin' || process.env.COSMO_PACKAGED)('moves th
   await using t = await launch({ trusted: true, projects: { shop: { 'src/cart.ts': 'export const total = 0\n' } } })
   const { page } = t
   await page.getByTestId('new-task').waitFor()
-  for (const place of ['plan', 'code', 'terminals', 'git', 'home', 'terminals']) {
+  for (const place of ['design', 'code', 'terminals', 'git', 'home', 'terminals']) {
     await page.getByTestId(`place-${place}`).click()
     await page.waitForTimeout(500)
     await expect.poll(taken, { message: place }).toBe(TOP)

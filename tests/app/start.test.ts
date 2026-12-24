@@ -88,14 +88,14 @@ it('shows what the last crash was', async () => {
     projects: { shop: {} }, trusted: true,
     prepare: (home) => fs.writeFileSync(path.join(home, 'config/crash-report.txt'), `Cosmo crash report\n\nversion: 1.0.0\nwhat: app\nreason: Cannot read ${long}\n\nlog (last 1 lines):\nline\n`)
   })
-  const { page, home, app } = t
+  const { page, home } = t
   const offer = page.getByRole('dialog', { name: 'Cosmo closed unexpectedly' })
   await offer.waitFor()
   await t.shot('crash')
   await t.shotOther('crash')
   await offer.getByRole('button', { name: 'Copy report' }).click()
   await page.getByText('Crash report copied.').waitFor()
-  expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toContain('Cosmo crash report')
+  expect(await t.copied()).toContain('Cosmo crash report')
   await page.keyboard.press('Escape')
   await offer.waitFor({ state: 'detached' })
   await expect.poll(() => fs.readdirSync(path.join(home, 'config')).filter((name) => name.startsWith('crash-report'))).toEqual([expect.stringMatching(/^crash-report-\d+\.txt$/)])

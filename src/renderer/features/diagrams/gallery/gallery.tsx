@@ -1,14 +1,13 @@
 import { type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { Group, Kind } from '../../../../core/diagrams/kinds'
-import type { DiagramInfo, DiagramJob } from '../../../../shared/diagrams'
+import type { DiagramInfo } from '../../../../shared/diagrams'
 import { PageHead } from '../../../app/page_head'
 import { Button, IconButton } from '../../../kit/button'
 import { Field } from '../../../kit/field'
 import { Menu, useContextMenu } from '../../../kit/menu'
-import { WorkingDots } from '../../../kit/status'
 import { Empty } from '../../../kit/text'
 import { t } from '../../../lib/i18n'
-import { api, live, useLiveState } from '../../../lib/ipc'
+import { live, useLiveState } from '../../../lib/ipc'
 import { useIconPacks } from '../packs'
 import { useNewAsked } from './ask_new'
 import { Card, CardMenu } from './card'
@@ -27,7 +26,7 @@ function grouped(list: readonly DiagramInfo[]): { id: string; name: string; list
 }
 
 /** The diagrams of a project, as pictures. */
-export function Gallery({ root, head, jobs }: { root: string; head: ReactNode; jobs: readonly DiagramJob[] }) {
+export function Gallery({ root, head }: { root: string; head: ReactNode }) {
   const { value, error } = useLiveState(live.diagrams.list, root)
   const list = value ?? NONE
   const [query, setQuery] = useState('')
@@ -46,8 +45,7 @@ export function Gallery({ root, head, jobs }: { root: string; head: ReactNode; j
     const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean)
     return grouped(list.filter((info) => { const text = wordsOf(info); return words.every((word) => text.includes(word)) }))
   }, [list, query])
-  const makes = jobs.filter((job) => job.makes && job.state !== 'done')
-  const isEmpty = value !== undefined && !list.length && !makes.length
+  const isEmpty = value !== undefined && !list.length
 
   /** The arrows go to the card in that direction. */
   const onKeyDown = (event: KeyboardEvent): void => {
@@ -86,12 +84,6 @@ export function Gallery({ root, head, jobs }: { root: string; head: ReactNode; j
       }>{head}</PageHead>
       <div ref={page} className={styles.page} data-testid="diagram-gallery" onKeyDown={onKeyDown} onPaste={onPaste} onDrop={(event) => void onDrop(event)} onDragOver={(event) => { if (event.dataTransfer.types.includes('Files')) event.preventDefault() }}>
         {list.length > 0 && <div className={styles.top}><Field icon="search" value={query} onChange={setQuery} onEscape={query ? () => setQuery('') : undefined} placeholder={t('diagrams.search')} aria-label={t('diagrams.search')} data-testid="diagram-search" /></div>}
-        {makes.length > 0 && (
-          <section className={styles.group}>
-            <h2>{t('diagrams.being_made')}</h2>
-            <div className={styles.grid}>{makes.map((job) => <JobCard key={job.id} root={root} job={job} />)}</div>
-          </section>
-        )}
         {groups.map(({ id, name, list: shown }) => (
           <section key={id} className={styles.group}>
             <h2>{name}</h2>
@@ -110,25 +102,5 @@ export function Gallery({ root, head, jobs }: { root: string; head: ReactNode; j
       {packs.question}
       {making && <NewDialog root={root} options={making} onClose={() => setMaking(null)} />}
     </>
-  )
-}
-
-/** A diagram an agent is drawing, where it will be. */
-function JobCard({ root, job }: { root: string; job: DiagramJob }) {
-  const drop = (): void => void api.diagrams.dropJobs(root, [job.id])
-  const again = async (): Promise<void> => {
-    await api.diagrams.ask(root, { do: 'draw', kinds: [job.kind], subject: job.text })
-    drop()
-  }
-  const isFailed = job.state === 'failed'
-  return (
-    <div className={styles.job} data-tone={isFailed ? 'err' : undefined} data-testid="diagram-job">
-      <div className="row gap8">{!isFailed && <WorkingDots />}<b className="cut">{t(`dkind.${job.kind}`)}</b></div>
-      <p data-tip={isFailed ? (job.error ?? undefined) : undefined}>{isFailed ? job.error : job.state === 'queued' ? t('diagrams.item_queued') : job.text || t('diagrams.item_generating')}</p>
-      <div className="row gap4">
-        {isFailed && <Button small onClick={() => void again()}>{t('diagrams.try_again')}</Button>}
-        <Button small kind="ghost" onClick={drop}>{t(isFailed ? 'diagrams.dismiss' : 'diagrams.stop')}</Button>
-      </div>
-    </div>
   )
 }

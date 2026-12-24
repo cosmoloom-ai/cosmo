@@ -50,8 +50,8 @@ export default function Resources({ onClose }: OverlayProps<'resources'>) {
   const row = (program: ProgramUse): ReactNode => <ProgramRow key={`${program.owner.root} ${program.owner.id}`} program={program} top={top} onSleep={sleep} onStop={setAsking} onClose={({ owner }) => void closePanes(owner.root, [owner.id])} />
 
   return (
-    <Dialog name={t('resources.title')} width={760} top={72} onClose={onClose}>
-      <div className={frame.frame} data-testid="resources" onKeyDown={moveThroughRows}>
+    <Dialog name={t('resources.title')} width={760} top={72} onClose={onClose} onKeys={moveThroughRows}>
+      <div className={frame.frame} data-testid="resources">
         <header>
           <h2>{t('resources.title')}</h2>
           <Cut className={styles.about}>{t('resources.what')}</Cut>

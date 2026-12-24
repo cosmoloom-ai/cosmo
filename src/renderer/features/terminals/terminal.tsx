@@ -110,9 +110,9 @@ function Shown({ at, name, focus = 0, agent = false, onFocus, onEnded, waiting, 
     screen.current?.focus()
   }
 
-  const [contextMenu, openMenu] = useContextMenu(() => screen.current && (
+  const [contextMenu, openMenu] = useContextMenu<string | null>((link) => screen.current && (
     <TerminalMenu
-      at={at} screen={screen.current} toProgram={toProgram} onPaste={paste.fromClipboard} onFind={find}
+      at={at} screen={screen.current} link={link} toProgram={toProgram} onPaste={paste.fromClipboard} onFind={find}
       onToProgram={(on) => {
         rightClicks.set(id, on)
         setToProgram(on)
@@ -124,12 +124,14 @@ function Shown({ at, name, focus = 0, agent = false, onFocus, onEnded, waiting, 
   const pressed = (event: MouseEvent): void => {
     if (event.button !== 2 || programs(event)) return
     event.stopPropagation()
+    // The browser would take the keyboard away again: nothing under the pointer can have it.
+    event.preventDefault()
     screen.current?.focus()
   }
   const context = (event: MouseEvent): void => {
-    if (!programs(event)) return openMenu(event)
     event.preventDefault()
     event.stopPropagation()
+    if (!programs(event)) void screen.current?.linkAt(event).then((link) => openMenu(event, link))
   }
   const drag = (event: DragEvent): void => {
     const { types } = event.dataTransfer

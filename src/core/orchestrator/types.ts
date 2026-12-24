@@ -1,8 +1,7 @@
-import { Seat } from '../crew'
 import { AgentKind, type Effort, type Permission, type Protocol } from '../providers'
+import { Seat } from '../seat'
 import { abilitiesOf, ChatSource, type ChatEntry, type ContextUsage } from '../session'
-import { Placement } from '../tasks'
-import { bool, fields, oneOf, optStr, str } from '../util/fields'
+import { bool, count, fields, oneOf, optStr, str, strs } from '../util/fields'
 
 const STATES = ['queued', 'working', 'waiting', 'waiting_on_agent', 'idle', 'done', 'failed', 'stopped'] as const
 
@@ -25,36 +24,41 @@ export const RunState = {
   key: (state: RunState): string => (state === 'waiting_on_agent' ? 'run.waiting_agent' : `run.${state}`)
 }
 
-/** What a session does for a mission: an attempt at one of its steps, the review of one, or its plan (no attempt). */
-export interface MissionPart {
-  id: string
-  attempt: string | null
-  reviews: boolean
-}
+/** Where a session works: in a git worktree of its own, or in the project's own folder. */
+export type Placement = 'worktree' | 'main'
 
-const partFrom = (raw: unknown): MissionPart | null => {
-  if (!raw) return null
-  const f = fields(raw)
-  return { id: str(f.id), attempt: optStr(f.attempt), reviews: bool(f.reviews, false) }
+export const Placement = {
+  default: (): Placement => 'worktree',
+  from: (raw: unknown): Placement => oneOf(raw, ['worktree', 'main'], 'worktree')
 }
 
 /** What to run. */
 export interface RunSpec {
   title: string
+  /** Its first message, just as it goes to the agent; empty: the agent waits for one. */
   prompt: string
   seat: Seat
-  crew_id: string | null
-  task_id: string | null
   placement: Placement
   /** With `placement: 'worktree'`: the branch its own branch starts from (null: HEAD). Then it runs there or not at all, never in the main folder. */
   base: string | null
-  /** Work in this folder (a parent's worktree) instead of deciding. */
+  /** Work in this folder (that of another session) instead of deciding. */
   cwd: string | null
+  /** The session whose agent handed it this work. */
   parent: string | null
-  is_leader: boolean
-  /** A plain session: the agent starts without the task brief; `prompt`, if any, is its first message. */
-  plain: boolean
-  mission: MissionPart | null
+  /** Sessions of the same parent whose work has to be done before this one begins. */
+  after: string[]
+  /** The session whose work it goes on with, in the same folder, since that one stopped on a usage limit. */
+  continues: string | null
+  /** Its agent may divide its work among this team (`ANYONE`: among agents like itself); null: it works alone. */
+  team: string | null
+  /** What it is in the team of its parent; null: nothing special. */
+  role: string | null
+  /** Told with its first message, and not shown as something the user said. */
+  part: string
+  /** It is only to look. */
+  looks: boolean
+  /** Tokens it may use, as they are shown with it; 0: as many as it needs. */
+  max_tokens: number
 }
 
 export const RunSpec = {
@@ -62,15 +66,17 @@ export const RunSpec = {
     title: '',
     prompt: '',
     seat: Seat.default(),
-    crew_id: null,
-    task_id: null,
     placement: Placement.default(),
     base: null,
     cwd: null,
     parent: null,
-    is_leader: false,
-    plain: false,
-    mission: null
+    after: [],
+    continues: null,
+    team: null,
+    role: null,
+    part: '',
+    looks: false,
+    max_tokens: 0
   }),
 
   from(raw: unknown): RunSpec {
@@ -79,15 +85,17 @@ export const RunSpec = {
       title: str(f.title, ''),
       prompt: str(f.prompt, ''),
       seat: Seat.from(f.seat),
-      crew_id: optStr(f.crew_id),
-      task_id: optStr(f.task_id),
       placement: Placement.from(f.placement),
       base: optStr(f.base),
       cwd: optStr(f.cwd),
       parent: optStr(f.parent),
-      is_leader: bool(f.is_leader, false),
-      plain: bool(f.plain, false),
-      mission: partFrom(f.mission)
+      after: strs(f.after),
+      continues: optStr(f.continues),
+      team: optStr(f.team),
+      role: optStr(f.role),
+      part: str(f.part, ''),
+      looks: bool(f.looks, false),
+      max_tokens: count(f.max_tokens)
     }
   }
 }
@@ -121,18 +129,16 @@ export function canOf(agent: AgentKind, protocol?: Protocol, here = true): Agent
 export interface RunInfo {
   id: string
   title: string
-  role: string
   agent: AgentKind
   model: string
   effort: Effort
   permission: Permission
   state: RunState
-  task_id: string | null
-  crew_id: string | null
+  /** The session whose agent handed it this work. */
   parent: string | null
-  /** A plain session, not a task. */
-  plain: boolean
-  mission: MissionPart | null
+  /** The team its agent divides work among, and what it is in that of its parent. */
+  team: string | null
+  role: string | null
   cwd: string
   branch: string | null
   /** Unix seconds. */
@@ -149,7 +155,7 @@ export interface RunInfo {
   resumable: boolean
   /** Moves whenever the chat changes. */
   chat_revision: number
-  /** For `waiting_on_agent`: the roles it waits for. */
+  /** For `waiting_on_agent`: the titles of the sessions it waits for. */
   waiting_for: string[]
   /** The agent's process runs but its UI takes no input yet; messages are held until it does. */
   starting: boolean
@@ -169,8 +175,6 @@ export interface RunInfo {
   background: string[]
   /** What can be done with this agent; a button for the rest would not work. */
   can: AgentCan
-  /** The run said how it ended (`cosmo done`), or Cosmo did. */
-  reported: boolean
 }
 
 export const RunInfo = {
@@ -178,12 +182,10 @@ export const RunInfo = {
 
   /** A bare session: what notices and roll-ups read of an agent Cosmo did not start. */
   bare: (id: string, state: RunState, unseen: boolean): RunInfo => ({
-    ...fromSpec(id, { ...RunSpec.default(), title: id, plain: true }, '', 0),
-    role: '',
+    ...fromSpec(id, { ...RunSpec.default(), title: id }, '', 0),
     model: '',
     state,
-    unseen,
-    reported: true
+    unseen
   })
 }
 
@@ -193,17 +195,14 @@ export function fromSpec(id: string, spec: RunSpec, cwd: string, started: number
   return {
     id,
     title: spec.title,
-    role: seat.role,
     agent: seat.agent,
     model: seat.model,
     effort: seat.effort,
     permission: seat.permission,
     state: 'queued',
-    task_id: spec.task_id,
-    crew_id: spec.crew_id,
     parent: spec.parent,
-    plain: spec.plain,
-    mission: spec.mission,
+    team: spec.team,
+    role: spec.role,
     cwd,
     branch: null,
     started,
@@ -223,8 +222,7 @@ export function fromSpec(id: string, spec: RunSpec, cwd: string, started: number
     limited: false,
     limit_reset: null,
     background: [],
-    can: canOf(seat.agent),
-    reported: false
+    can: canOf(seat.agent)
   }
 }
 
@@ -250,10 +248,3 @@ export interface LiveChange {
 
 /** When a change takes effect: typed into the agent as soon as its turn ends, or saved for its next start. */
 export type Applied = 'live' | 'next_resume'
-
-/** What an agent said about its work with `cosmo done`. */
-export interface Report {
-  /** False: it could not do it, and `text` says why. */
-  ok: boolean
-  text: string
-}

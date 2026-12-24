@@ -9,6 +9,12 @@ export const connectedScript = (mood = '', hands = 'null'): string => `const moo
 
 const SCRIPT = String.raw`
 const crypto = require('crypto'), readline = require('readline')
+// What Cosmo asks an agent without starting it.
+const asked = { '--version': '1.0.0', auth: '{"loggedIn":true}', login: 'Logged in using ChatGPT' }[args[0]]
+if (asked) {
+  process.stdout.write(asked + '\n')
+  process.exit(0)
+}
 const say = (message) => process.stdout.write(JSON.stringify(message) + '\n')
 const note = (message) => process.env.COSMO_WORKSPACE && fs.appendFileSync(path.join(process.env.COSMO_WORKSPACE, 'heard.jsonl'), JSON.stringify(message) + '\n')
 const valueOf = (flag) => (args.includes(flag) ? args[args.indexOf(flag) + 1] : null)
@@ -18,7 +24,7 @@ const until = async (file) => { while (!fs.existsSync(path.join(process.env.COSM
 const COMMANDS = [{ name: 'compact', description: 'Make room' }, { name: 'tidy', description: 'Tidy up' }]
 
 const language = args.includes('-p') ? claude : args.includes('app-server') ? codex : args.includes('acp') ? acp : null
-note({ started: args, language: language?.name ?? 'terminal' })
+note({ started: args, language: language?.name ?? 'terminal', cache: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL ?? null })
 if (!language) {
   process.stdout.write('IN TERMINAL ' + args.join(' ') + '\n❯ ')
   if (mood === 'trust') setTimeout(() => process.stdout.write('\x1b[2J\x1b[HTrust this folder?\n› 1. Trust and continue\n  2. Back\n'), 1500)
@@ -71,6 +77,13 @@ async function work(words, me) {
       mine.steer = (text) => {
         me.reply('also ' + text)
         end('done')
+      }
+      return
+    case 'talk':
+      for (let i = 0; !mine.over; i++) {
+        me.tool('step ' + i, true)
+        me.reply('Step ' + i + ' is done, and a few more words about it.')
+        await wait(500)
       }
       return
     case 'until':

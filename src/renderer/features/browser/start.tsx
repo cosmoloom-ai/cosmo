@@ -23,7 +23,10 @@ export function Start({ at }: { at: BrowserKey }) {
   const id = `${at.root} ${at.cwd}`
   const [waits, setWaits] = useState(started.get(id) ?? null)
   const first = starts?.servers.find(({ page }) => page)?.url
-  const open = (url: string): void => void attempt(() => api.browser.open(at, url))
+  const open = (url: string): void => void attempt(async () => {
+    await api.browser.open(at, url)
+    await api.browser.focus(at)
+  })
   useEffect(() => {
     if (!first || (had.has(id) && !started.has(id))) return
     started.delete(id)

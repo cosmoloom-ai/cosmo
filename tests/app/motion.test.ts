@@ -1,9 +1,10 @@
 import path from 'node:path'
+import type { Locator } from 'playwright'
 import { expect, it } from 'vitest'
 import { claude } from './agents'
 import { FILES as CODE, prepareShop } from './code_project'
 import { launch, MOD, type TestApp } from './harness'
-import { FILES, planned } from './plan_project'
+import { designed, FILES } from './design_project'
 
 // Everything that opens and closes does it with an animation, and nothing at all moves once the user has turned them off.
 
@@ -35,7 +36,7 @@ async function start(): Promise<TestApp> {
   const t = await launch({
     trusted: true, projects: { shop: CODE, klinik: FILES }, programs: { claude: claude('') }, prepare: (home) => {
       prepareShop(home)
-      planned(path.join(home, 'klinik'))
+      designed(path.join(home, 'klinik'))
     }
   })
   await t.page.getByTestId('new-task').waitFor()
@@ -43,6 +44,16 @@ async function start(): Promise<TestApp> {
   return t
 }
 const show = ({ page, home }: TestApp, project: string, to: object): Promise<unknown> => page.evaluate((args) => window.cosmo.call('popOuts.showInMain', args), [path.join(home, project), to])
+/** Opens a diagram and selects a box of it, whose fields then show beside it. */
+async function inspect(t: TestApp): Promise<void> {
+  await show(t, 'klinik', { place: 'design', view: 'diagrams', item: '.cosmo/diagrams/klinik.json' })
+  await soon(() => t.page.getByTestId('diagram-canvas').getAttribute('data-view')).toBeTruthy()
+  // The keys walk from box to box once one is selected.
+  await t.page.getByTestId('diagram-canvas').focus()
+  await t.page.keyboard.press(`${MOD}+a`)
+  await t.page.keyboard.press('Tab')
+  await t.page.getByTestId('diagram-more-fields').waitFor()
+}
 /** What still goes on its way out. */
 const leaving = ({ page }: TestApp): Promise<number> => page.locator('[data-leaving]').count()
 
@@ -70,20 +81,22 @@ it('dialogs, menus, panels, tabs and messages go the way they came', async () =>
   await soon(() => leaving(t)).toBe(0)
 
   // A menu, and what is picked in it is there while the menu still fades.
-  await show(t, 'klinik', { place: 'plan', view: 'tasks' })
-  const card = page.locator('[data-task]').first()
+  await show(t, 'klinik', { place: 'design', view: 'diagrams' })
+  const card = page.getByTestId('diagram-card').first()
   await card.click({ button: 'right' })
   await page.getByRole('menu').waitFor()
   await page.keyboard.press('Escape')
   await gone('menu: drop')
 
-  // The panel of a task.
-  await card.click()
-  await page.getByTestId('task-panel').waitFor()
-  expect((await seen()).came).toContain('panel: slide')
-  await soon(() => page.getByTestId('task-panel').evaluate((panel) => panel.getAnimations().length)).toBe(0)
+  // The panel beside a screen.
+  await show(t, 'klinik', { place: 'design', view: 'screens', item: 'free-times' })
+  const panel = page.getByRole('complementary', { name: 'Notes and details' })
+  await page.getByRole('button', { name: 'Notes and details' }).click()
+  await panel.waitFor()
+  expect((await seen()).came).toContain('details: slide')
+  await soon(() => panel.evaluate((node) => node.getAnimations().length)).toBe(0)
   // Nothing of it changes on its way out: the browser would give what lies over the window a border and a background.
-  const looks = await page.getByTestId('task-panel').evaluate((panel) => {
+  const looks = await panel.evaluate((panel) => {
     const lookOf = (node: Element): string[] => {
       const { padding, borderWidth, backgroundColor, color, display, boxShadow } = getComputedStyle(node)
       const { width, height, left, top } = node.getBoundingClientRect()
@@ -97,8 +110,8 @@ it('dialogs, menus, panels, tabs and messages go the way they came', async () =>
     }))
   })
   expect(looks[1]).toEqual(looks[0])
-  expect(await page.getByTestId('task-panel').count()).toBe(0)
-  await gone('panel: slide')
+  expect(await panel.count()).toBe(0)
+  await gone('details: slide')
 
   // A tab, a folder and the explorer.
   await show(t, 'shop', { place: 'code' })
@@ -120,35 +133,36 @@ it('dialogs, menus, panels, tabs and messages go the way they came', async () =>
 it('what folds grows and shrinks, and turns round on its way', async () => {
   await using t = await start()
   const { page } = t
-  await show(t, 'klinik', { place: 'plan', view: 'manifest' })
-  const rule = page.locator('[data-rule]').first()
-  const line = rule.locator('button[aria-expanded]').first()
-  await line.waitFor()
-  /** The heights of the rule from the click on, drawn picture by drawn picture. */
-  const heights = (): Promise<number[]> => rule.evaluate(async (node) => {
-    const all = [node.clientHeight]
-    node.querySelector<HTMLElement>('button[aria-expanded]')!.click()
+  const panel = page.getByTestId('diagram-inspector')
+  await inspect(t)
+  const line = page.getByTestId('diagram-more-fields')
+  /** How high what is folded is from the click on, drawn picture by drawn picture. */
+  const heights = (): Promise<number[]> => panel.evaluate(async (node) => {
+    const height = (): number => node.querySelector('[data-fold]')?.getBoundingClientRect().height ?? 0
+    const all = [height()]
+    node.querySelector<HTMLElement>('[data-testid="diagram-more-fields"]')!.click()
     for (let i = 0; i < 60; i++) {
       await new Promise(requestAnimationFrame)
-      all.push(node.clientHeight)
+      all.push(height())
       if (i > 3 && !node.getAnimations({ subtree: true }).length) break
     }
     return all
   })
+  const inside = panel.locator('[data-fold] input, [data-fold] textarea, [data-fold] button')
   const opened = await heights()
-  const [low, high] = [opened[0]!, opened.at(-1)!]
-  expect(high).toBeGreaterThan(low + 60)
-  expect(opened.filter((height) => height > low + 8 && height < high - 8).length).toBeGreaterThan(1)
+  const high = opened.at(-1)!
+  expect(opened[0]).toBe(0)
+  expect(high).toBeGreaterThan(60)
+  expect(opened.filter((height) => height > 8 && height < high - 8).length).toBeGreaterThan(1)
   const shut = await heights()
-  expect(shut.at(-1)).toBeLessThan(low + 12)
-  expect(shut.filter((height) => height > low + 8 && height < high - 8).length).toBeGreaterThan(1)
-  await soon(() => rule.locator('textarea').count()).toBe(0)
+  expect(shut.at(-1)).toBeLessThan(12)
+  expect(shut.filter((height) => height > 8 && height < high - 8).length).toBeGreaterThan(1)
+  await soon(() => inside.count()).toBe(0)
   // Opened, closed and opened again faster than it moves: open it is.
   for (let i = 0; i < 3; i++) await line.dispatchEvent('click')
-  await soon(() => rule.locator('textarea').count()).toBe(1)
+  await soon(() => inside.count()).toBeGreaterThan(0)
   await page.waitForTimeout(400)
-  expect(await rule.locator('textarea').isVisible()).toBe(true)
-  expect(await rule.evaluate((node) => node.clientHeight)).toBe(high)
+  expect(await panel.locator('[data-fold]').evaluate((node) => node.getBoundingClientRect().height)).toBe(high)
   expect(t.errors).toEqual([])
 }, 60_000)
 
@@ -171,7 +185,7 @@ const choose = ({ page }: TestApp, name: string) => page.evaluate(async (name) =
 it('the tabs of a page slide to the one chosen, and what it shows comes from there', async () => {
   await using t = await start()
   const { page } = t
-  const pages = { Home: ['Now', 'Board', 'Activity', 'History', 'Automations'], Plan: ['Overview', 'Tasks', 'Diagrams', 'Contracts', 'Screens', 'Manifest', 'Memory', 'Notes'], Git: ['Changes', 'History', 'Pull requests', 'Issues'] }
+  const pages = { Home: ['Now', 'Board', 'Activity', 'History', 'Automations'], 'Diagrams & Screens': ['Diagrams', 'Screens', 'Contracts'], Git: ['Changes', 'History', 'Pull requests', 'Issues'] }
   for (const [place, names] of Object.entries(pages)) {
     await page.getByRole('navigation', { name: 'Pages' }).getByRole('button', { name: place, exact: true }).click()
     await page.locator('main > header [role=radio][aria-checked=true]').filter({ hasText: names[0] }).waitFor()
@@ -186,34 +200,122 @@ it('the tabs of a page slide to the one chosen, and what it shows comes from the
   expect(t.errors).toEqual([])
 }, 60_000)
 
-/** Chooses a page in a list at the left, and says what moves with the next picture: the mark of the list, and from where the page comes. */
+/** Chooses a page in a list at the left, and says what moves from then on until it is long there. */
 const turnTo = ({ page }: TestApp, id: string) => page.evaluate(async (id) => {
-  const item = document.querySelector<HTMLElement>(`[data-testid=${id}]`)!
-  item.click()
-  await new Promise(requestAnimationFrame)
-  const shown = (item.closest('dialog') ?? document).querySelector('main')!
-  return {
-    mark: document.getAnimations().some(({ effect }) => (effect as KeyframeEffect).target === item && (effect as KeyframeEffect).pseudoElement === '::before'),
-    way: Number(shown.style.getPropertyValue('--from-y'))
+  const moved = new Set<string>()
+  document.querySelector<HTMLElement>(`[data-testid=${id}]`)!.click()
+  for (const start = performance.now(); performance.now() - start < 800;) {
+    await new Promise(requestAnimationFrame)
+    for (const one of document.getAnimations()) {
+      const { target, pseudoElement } = one.effect as KeyframeEffect
+      // What goes on by itself (the pet, a session at work) is no answer to the click.
+      if (one.playState === 'running' && one.effect!.getComputedTiming().iterations === 1 && !target!.closest('[data-testid=pet]')) moved.add(`${target!.outerHTML.slice(0, 90)} ${pseudoElement ?? ''} ${(one as CSSAnimation).animationName ?? (one as CSSTransition).transitionProperty ?? ''}`)
+    }
   }
+  return [...moved]
 }, id)
 
-it('the lists of pages slide to the one chosen, and it comes from there', async () => {
+it('a page chosen in a list at the left is there at once: neither the list nor the page moves', async () => {
   await using t = await start()
   const { page } = t
-  const lists = { place: ['home', 'plan', 'code', 'git', 'terminals'], settings: ['general', 'appearance', 'agents', 'terminal', 'about'] }
+  const lists = { place: ['home', 'design', 'code', 'git', 'terminals', 'browser', 'home'], settings: ['appearance', 'agents', 'terminal', 'about', 'general'] }
   for (const [list, names] of Object.entries(lists)) {
     if (list === 'settings') await page.keyboard.press(`${MOD}+Comma`)
-    await page.getByTestId(`${list}-${names[0]}`).click()
-    await page.waitForTimeout(400)
-    for (const name of names.slice(1)) expect(await turnTo(t, `${list}-${name}`), `${list}: ${name}`).toEqual({ mark: true, way: 1 })
-    for (const name of names.slice(0, -1).toReversed()) {
-      await page.waitForTimeout(350)
-      expect(await turnTo(t, `${list}-${name}`), `${list}: back to ${name}`).toEqual({ mark: true, way: -1 })
-    }
-    // What opens in the page after that comes from nowhere.
-    await soon(() => page.evaluate(() => [...document.querySelectorAll('main')].map((main) => main.style.cssText + String(main.hasAttribute('data-new'))).join())).toMatch(/^false(,false)?$/)
+    await page.getByTestId(`${list}-${names[0]}`).waitFor()
+    await page.waitForTimeout(700)
+    for (const name of names) expect(await turnTo(t, `${list}-${name}`), `${list}: ${name}`).toEqual([])
   }
+  // What is opened in the page after that comes as ever.
+  expect(await page.locator('[data-still]').count()).toBe(0)
+  expect(t.errors).toEqual([])
+}, 60_000)
+
+/** Who shows a wave at the moment, and how far it has come and how strong it is. */
+const waves = ({ page }: TestApp) => page.evaluate(() => [...new Set(document.getAnimations().filter(({ id }) => id === 'wave').map(({ effect }) => (effect as KeyframeEffect).target as HTMLElement))].map((button) => {
+  const over = button.getAnimations({ subtree: true }).map(({ id, effect }) => id === 'wave' && (effect as KeyframeEffect).pseudoElement).find(Boolean)
+  const style = getComputedStyle(button, over || undefined)
+  const [, x, y] = /circle at ([\d.]+)px ([\d.]+)px/.exec(style.backgroundImage) ?? []
+  return { name: button.dataset.testid ?? button.ariaLabel ?? button.innerText.trim(), x: Math.round(Number(x)), y: Math.round(Number(y)), reach: parseFloat(style.getPropertyValue('--wave-reach')), ink: Number(style.getPropertyValue('--wave-ink')) }
+}))
+
+it('all that can be pressed shows where it is pressed until it is let go, and so does a key', async () => {
+  await using t = await start()
+  const { page } = t
+  const colorAt = async (x: number, y: number): Promise<number> => {
+    const png = (await page.screenshot({ clip: { x, y, width: 1, height: 1 } })).toString('base64')
+    return page.evaluate(async (png) => {
+      const canvas = new OffscreenCanvas(1, 1).getContext('2d')!
+      canvas.drawImage(await createImageBitmap(new Blob([Uint8Array.from(atob(png), (one) => one.charCodeAt(0))])), 0, 0)
+      return canvas.getImageData(0, 0, 1, 1).data.slice(0, 3).reduce((sum, one) => sum + one, 0)
+    }, png)
+  }
+  for (const id of ['place-git', 'new-task', 'project']) {
+    const box = (await page.getByTestId(id).boundingBox())!
+    await page.mouse.move(box.x + 30, box.y + 12)
+    const [far, before] = [box.x + box.width - 6, await colorAt(box.x + box.width - 6, box.y + 6)]
+    await page.mouse.down()
+    // It stays as long as the button is held, and is seen to the other end of it.
+    await page.waitForTimeout(500)
+    expect(await waves(t)).toEqual([{ name: id, x: 30, y: 12, reach: Math.ceil(Math.hypot(box.width - 30, box.height - 12)), ink: 15 }])
+    expect(Math.abs((await colorAt(far, box.y + 6)) - before), id).toBeGreaterThan(20)
+    if (id === 'place-git') await t.shot('pressed')
+    await page.mouse.up()
+    await soon(() => waves(t)).toEqual([])
+    await page.keyboard.press('Escape')
+  }
+  // Pressed for a moment it is seen nevertheless, and the click counts at once.
+  await page.getByTestId('place-code').click()
+  expect(await waves(t)).toMatchObject([{ name: 'place-code' }])
+  expect(await page.getByTestId('place-code').getAttribute('aria-current')).toBe('page')
+  await soon(() => waves(t)).toEqual([])
+  // Nothing is left on the button.
+  expect(await page.getByTestId('place-code').evaluate((button) => [getComputedStyle(button).backgroundImage, button.getAnimations().length])).toEqual(['none', 0])
+  await page.getByTestId('place-home').focus()
+  await page.keyboard.down('Enter')
+  expect(await waves(t)).toMatchObject([{ name: 'place-home' }])
+  await page.keyboard.up('Enter')
+  await soon(() => waves(t)).toEqual([])
+  // The right button opens a menu: that is no press. Writing in a field is none, either.
+  await page.getByTestId('place-git').click({ button: 'right' })
+  expect(await waves(t)).toEqual([])
+  expect(t.errors).toEqual([])
+}, 60_000)
+
+it('rows, tabs, menus, cards and switches show it as well, also while something is being written', async () => {
+  await using t = await start()
+  const { page } = t
+  const press = async (what: Locator, whose = what): Promise<void> => {
+    await what.waitFor()
+    await soon(() => waves(t)).toEqual([])
+    const box = (await what.boundingBox())!
+    await page.mouse.move(box.x + 8, box.y + box.height / 2)
+    await page.mouse.down()
+    // It lasts as long as the button is held.
+    await page.waitForTimeout(500)
+    const seen = await waves(t)
+    expect(seen).toHaveLength(1)
+    expect(seen[0]!.ink).toBe(15)
+    expect(await whose.evaluate((one) => one.getAnimations({ subtree: true }).filter(({ id }) => id === 'wave').length)).toBe(1)
+    await page.mouse.up()
+  }
+  await page.getByTestId('place-git').click()
+  await press(page.getByRole('option', { name: /discounts\.ts/ }).first())
+  await press(page.locator('main > header').getByRole('radio', { name: 'History' }))
+  await page.getByTestId('project').click()
+  await press(page.locator(':popover-open').getByRole('menuitemradio').first())
+  // A press that takes the keyboard from a field goes on nevertheless.
+  await page.evaluate((args) => window.cosmo.call('popOuts.showInMain', args), [path.join(t.home, 'klinik'), { place: 'design', view: 'diagrams' }])
+  await page.getByRole('searchbox').or(page.getByRole('textbox')).first().focus()
+  await press(page.getByTestId('diagram-card').first())
+  await page.keyboard.press(`${MOD}+Comma`)
+  await page.getByTestId('settings-general').click()
+  const row = page.locator('dialog label:has([role=switch])').first()
+  const control = row.getByRole('switch')
+  const before = await control.getAttribute('aria-checked')
+  // The words beside a switch belong to it.
+  await press(row, control)
+  expect(await control.getAttribute('aria-checked')).not.toBe(before)
+  await soon(() => waves(t)).toEqual([])
   expect(t.errors).toEqual([])
 }, 60_000)
 
@@ -230,23 +332,24 @@ it('nothing moves once the user has turned animations off, from the moment they 
   await seen()
 
   await page.keyboard.press('Escape')
-  await show(t, 'klinik', { place: 'plan', view: 'tasks' })
+  await show(t, 'klinik', { place: 'design', view: 'diagrams' })
+  expect(await choose(t, 'Screens')).toMatchObject({ name: 'Screens', mark: false })
   expect(await choose(t, 'Diagrams')).toMatchObject({ name: 'Diagrams', mark: false })
-  expect(await choose(t, 'Tasks')).toMatchObject({ name: 'Tasks', mark: false })
-  expect(await turnTo(t, 'place-git')).toMatchObject({ mark: false })
-  await show(t, 'klinik', { place: 'plan', view: 'tasks' })
-  const card = page.locator('[data-task]').first()
-  await card.click({ button: 'right' })
+  await page.getByTestId('place-git').click()
+  expect(await waves(t)).toEqual([])
+  await show(t, 'klinik', { place: 'design', view: 'diagrams' })
+  await page.getByTestId('diagram-card').first().click({ button: 'right' })
   await page.getByRole('menu').waitFor()
   await page.keyboard.press('Escape')
-  await card.click()
-  await page.getByTestId('task-panel').getByRole('button', { name: 'Close' }).click()
-  await show(t, 'klinik', { place: 'plan', view: 'manifest' })
-  const line = page.locator('[data-rule] button[aria-expanded]').first()
+  await show(t, 'klinik', { place: 'design', view: 'screens', item: 'free-times' })
+  await page.getByRole('button', { name: 'Notes and details' }).click()
+  await page.getByRole('complementary', { name: 'Notes and details' }).getByRole('button', { name: 'Close' }).click()
+  await inspect(t)
+  const line = page.getByTestId('diagram-more-fields')
   await line.click()
-  await page.locator('[data-rule] textarea').first().waitFor()
+  await page.locator('[data-fold]').first().waitFor()
   await line.click()
-  expect(await page.locator('[data-rule] textarea').count()).toBe(0)
+  expect(await page.locator('[data-fold]').count()).toBe(0)
   const { came, went } = await seen()
   expect(went).toEqual([])
   // With a duration of nothing they are over before anything is drawn.

@@ -6,8 +6,7 @@ import { claude } from './agents'
 import { launch } from './harness'
 
 const AGENT = claude(`heard(async () => {
-  say('Two packages are out of date.')
-  await cosmo(['done', '**Two packages** are out of date.\\n\\n- vite 7 to 8\\n- zod 3 to 4'])
+  say('**Two packages** are out of date.\\n\\n- vite 7 to 8\\n- zod 3 to 4')
   await endTurn()
 })`)
 

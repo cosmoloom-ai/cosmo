@@ -23,7 +23,7 @@ it('opens on the page the task serves, and goes where the user goes', async () =
   const tabs = panel.getByRole('tab')
   await view.evaluate('void setTimeout(() => window.open("/about"), 0)')
   await page.waitForTimeout(200)
-  expect(await tabs.count()).toBe(0)
+  expect(await tabs.count()).toBe(1)
 
   // A link, and back again; the address follows, but not while somebody writes there.
   await view.press('nav a:nth-child(2)')
@@ -46,7 +46,7 @@ it('opens on the page the task serves, and goes where the user goes', async () =
   await expect.poll(() => tabs.allTextContents()).toEqual(['Your cart', 'About us'])
   await shotBoth(t, 'browser-tabs')
   await panel.getByRole('button', { name: 'Close tab' }).last().click()
-  await expect.poll(() => tabs.count()).toBe(0)
+  await expect.poll(() => tabs.count()).toBe(1)
   await expect.poll(() => view.evaluate('document.querySelector("h1").textContent')).toBe('Your cart')
 
   // Its errors, and handing them to the agent.

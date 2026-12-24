@@ -258,9 +258,9 @@ export class Scheduler extends Emitter<Events> {
       sessions.sendToSession(live.id, prompt)
       return { session: live.id, cwd: live.cwd }
     }
-    const seat = { role: 'agent', agent, model: automation.model || 'default', effort: 'default', permission: 'inherit', instructions: '' } as const
+    const seat = { agent, model: automation.model || 'default', effort: 'default', permission: 'inherit' } as const
     const placement = inFolder ? 'main' : 'worktree'
-    const session = sessions.startWithArgs({ ...RunSpec.default(), title: automation.name, prompt, seat, placement, cwd: inFolder ? folder : null, is_leader: true, plain: true }, args)
+    const session = sessions.startWithArgs({ ...RunSpec.default(), title: automation.name, prompt, seat, placement, cwd: inFolder ? folder : null }, args)
     return { session, cwd: sessions.runs().find((s) => s.id === session)?.cwd ?? folder }
   }
 

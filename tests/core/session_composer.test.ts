@@ -84,18 +84,16 @@ describe('commands', () => {
     expect(filterSlash(claude, 'nothing like it', 5)).toEqual([])
   })
 
-  it('say in the user’s language what they do, also the skills of Cosmo', async () => {
+  it('say in the user’s language what they do; the user’s own skills in their words', async () => {
     const home = folder()
     onTestFinished(() => i18n.setLocale('en'))
-    for (const [name, text] of [['cosmo-uml', '  short-description: draw UML diagrams'], ['mine', '  short-description: mine alone']]) {
-      write(path.join(home, '.claude/skills', name!, 'SKILL.md'), `---\nname: ${name}\ndescription: In full.\nmetadata:\n${text}\n---\n`)
-    }
+    write(path.join(home, '.claude/skills/mine/SKILL.md'), '---\nname: mine\ndescription: In full.\n---\n')
     i18n.setLocale('tr')
     const items = await slashItems('claude_code', { home, cwd: home, claude: home, codex: home })
     const about = (name: string) => items.find((item) => item.name === name)
     expect(about('compact')).toMatchObject({ description: 'Bağlamda yer açmak için konuşmayı özetler' })
     expect(about('btw')).toMatchObject({ hint: '<soru>' })
-    expect([about('cosmo-uml')!.description, about('mine')!.description]).toEqual(['UML diyagramları çizer', 'In full.'])
+    expect(about('mine')!.description).toBe('In full.')
     // Every command has a text: a key alone would show itself.
     expect([...items, ...await slashItems('codex', { home, cwd: home, claude: home, codex: home })].filter(({ description }) => description.startsWith('slash.'))).toEqual([])
   })

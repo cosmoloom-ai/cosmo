@@ -86,13 +86,13 @@ it('sends one message for Ctrl+Enter with text, and stays on the page that start
   await using t = await launch({ trusted: true, projects: { shop: {} }, programs: { claude: claude(agent) } })
   const { page, home } = t
   const heard = (): string => (fs.existsSync(path.join(home, 'heard.txt')) ? fs.readFileSync(path.join(home, 'heard.txt'), 'utf8') : '')
-  await page.getByTestId('place-plan').click()
+  await page.getByTestId('place-design').click()
   await page.evaluate(() => window.cosmo.call('popOuts.openInMain', [{ kind: 'launcher', options: { prefill: 'Look at the plan', stay: true } }]))
   await page.getByTestId('brief').waitFor()
   await page.keyboard.press(`${MOD}+Enter`)
   await expect.poll(heard, { timeout: 15_000 }).toContain('Look at the plan')
   await page.getByTestId('launcher').waitFor({ state: 'detached' })
-  expect(await page.getByTestId('place-plan').getAttribute('aria-current')).toBe('page')
+  expect(await page.getByTestId('place-design').getAttribute('aria-current')).toBe('page')
 
   await page.getByRole('navigation').getByText('Look at the plan').first().click()
   const box = page.getByRole('textbox', { name: 'Message to Claude Code' })

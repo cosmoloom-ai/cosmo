@@ -5,10 +5,12 @@ import { Alone } from './app/alone'
 import { App } from './app/app'
 import { ComputerSign } from './features/computer/computer_sign'
 import { shareDrafts } from './features/pop_outs/pop_outs'
+import { installRipples } from './kit/ripple'
 import { installTooltips } from './kit/tooltip'
 import { ALONE, IS_SIGN } from './lib/alone'
 import { setAddedNames } from './lib/agent_names'
-import { installShortcuts, runCommand, setKeyOverrides } from './lib/commands'
+import { whenFree } from './kit/dialog'
+import { FROM_OUTSIDE, installShortcuts, runCommand, setKeyOverrides } from './lib/commands'
 import { type Locale, setLocale } from './lib/i18n'
 import { api, follow, live } from './lib/ipc'
 import { currentPrefs, loadPrefs, onPrefs } from './lib/prefs'
@@ -41,9 +43,14 @@ async function start(): Promise<void> {
   onPrefs(applyLook)
   installShortcuts()
   installTooltips()
+  installRipples()
   shareDrafts()
   // From the menu bar, which serves whichever window is in front.
-  window.cosmo.onCommand(({ id, payload }) => void (runCommand(id, payload) || (ALONE && api.popOuts.runInMain(id))))
+  window.cosmo.onCommand(({ id, payload }) => {
+    const run = (): void => void (runCommand(id, payload) || (ALONE && api.popOuts.runInMain(id)))
+    if (FROM_OUTSIDE.has(id)) whenFree(run)
+    else run()
+  })
   createRoot(document.getElementById('root')!).render(IS_SIGN ? <ComputerSign /> : ALONE ? <Alone {...ALONE} /> : <App />)
 }
 void start()

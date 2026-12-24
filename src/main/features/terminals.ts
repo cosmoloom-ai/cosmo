@@ -10,11 +10,9 @@ import type { QuickCommand, ShellChoice } from '../../core/term_settings'
 import * as term_settings from '../../core/term_settings'
 import type { Spot, TabLook } from '../../core/shells'
 import * as links from '../../core/links'
-import * as plugin_runtime from '../../core/plugin_runtime'
-import { shellCommand } from '../../core/plugins'
 import { childEnv } from '../../core/process'
 import * as project_env from '../../core/project_env'
-import { Home } from '../../core/user_plugins'
+import { shellCommand } from '../../core/shell_command'
 import { inside } from '../../core/util/paths'
 import { FLOATING, type LayoutEdit, type LinkTarget, type TerminalKey, type TerminalList, type TextLink } from '../../shared/terminals'
 import type { App } from '../app'
@@ -32,12 +30,6 @@ const PICTURES = /^(png|jpe?g|gif|webp)$/
 /** A terminal shown at one place; the same one can be shown twice. */
 export interface ScreenKey extends TerminalKey {
   view: string
-}
-
-/** An action of a plugin, as a menu shows it. */
-export interface PluginChoice {
-  id: string
-  title: string
 }
 
 /** The terminals: shells in tabs and splits, sessions' own terminals, and the floating ones. */
@@ -130,18 +122,6 @@ export const terminalsFeature = (app: App) => {
       links: async (key: TerminalKey, line: string): Promise<TextLink[]> => (await links.linksIn(line, terminals.folder(key))).map(({ start, end }) => ({ start, end })),
       openLink: (key: TerminalKey, link: string): Promise<LinkTarget> => openLink(app, key, link),
 
-      /** What plugins offer for a terminal, or for the text selected in it. */
-      pluginActions(selected: boolean): PluginChoice[] {
-        const places = selected ? (['pane', 'selection'] as const) : (['pane'] as const)
-        return plugin_runtime.runnableActions(Home.user()).filter((action) => places.some((place) => plugin_runtime.PluginAction.offeredIn(action, place)))
-          .map((action) => ({ id: plugin_runtime.PluginAction.qualifiedId(action), title: action.action.title }))
-      },
-      runPlugin(key: TerminalKey, id: string, selection: string): void {
-        plugin_runtime.invoke(plugin_runtime.findAction(Home.user(), null, id), {
-          ...contextOf(key, 'menu'), terminal: { id: paneSession(key.id) ?? key.id, cwd: terminals.folder(key) }, ...(selection && { selection })
-        })
-      },
-
       /** Whether there is a screen to show: a session of an earlier Cosmo has only what was saved of it. */
       hasScreen: (key: TerminalKey): boolean => terminals.session(key) !== null,
       /** What an ended session's terminal said. */
@@ -153,14 +133,10 @@ export const terminalsFeature = (app: App) => {
         if (problem) throw new Error(problem)
       },
 
-      /** Runs a command the user bound to a key: in a new terminal (its id), beside Cosmo, or as a plugin's action. */
+      /** Runs a command the user bound to a key: in a new terminal (its id) or beside Cosmo. */
       runKey(root: string, index: number): string | null {
         const command = app.keys.details().commands[index]
         if (!command) return null
-        if (command.plugin_action) {
-          plugin_runtime.invoke(plugin_runtime.findAction(Home.user(), null, command.command), contextOf({ root, id: '' }, 'keybinding'))
-          return null
-        }
         if (command.in_terminal) return terminals.quick(root, { label: command.description, command: command.command, enter: true }, null)
         const [program, args] = shellCommand(command.command)
         const child = spawn(program, args, { cwd: root, env: childEnv(project_env.get(root).vars), detached: true, windowsHide: true, stdio: 'ignore', windowsVerbatimArguments: process.platform === 'win32' })
@@ -189,8 +165,6 @@ export const terminalsFeature = (app: App) => {
   }
 }
 
-const contextOf = ({ root }: TerminalKey, source: string): plugin_runtime.Context => (root === FLOATING ? { source } : plugin_runtime.Context.forWorkspace(root, source))
-
 function arrange(layout: Pane, id: string, edit: LayoutEdit): boolean {
   switch (edit.kind) {
     case 'shares': {
@@ -211,13 +185,13 @@ function arrange(layout: Pane, id: string, edit: LayoutEdit): boolean {
   }
 }
 
-/** Opens what it can here: an address in the browser, or with the plugin that takes it. A file or a session is the window's to show. */
+/** Opens what it can here: an address in the browser. A file or a session is the window's to show. */
 async function openLink(app: App, key: TerminalKey, link: string): Promise<LinkTarget> {
   const target = await links.resolve(link, app.terminals.folder(key))
   if (!target) return null
   if (target.kind === 'id') return key.root !== FLOATING && app.sessions.run(key.root, target.id) ? { kind: 'session', root: key.root, id: target.id } : null
   if (target.kind === 'url') {
-    if (!plugin_runtime.handleLink(Home.user(), target.url, contextOf(key, 'link_click'))) openAddress(target.url)
+    openAddress(target.url)
     return null
   }
   const root = key.root || app.workspaces.all().find(({ root }) => inside(target.path, root))?.root

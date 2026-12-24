@@ -111,7 +111,9 @@ export async function import_(c: Context, { words: [name] }: Words): Promise<voi
 interface Serving {
   workspace: string | null
   run: string | null
-  role: string | null
+  noTasks: boolean
+  leads: boolean
+  noProject: boolean
   access: string | null
 }
 
@@ -123,7 +125,13 @@ export async function serve(_: Context, a: Serving): Promise<void> {
   const given = (flag: string | null, variable: string): string | null => [flag, process.env[variable]].find((v) => v?.trim()) ?? null
   const workspace = given(a.workspace, 'COSMO_WORKSPACE')
   const root = workspace === null ? findWorkspace(process.cwd()) : folderOf(workspace)
-  await new Serve(root, given(a.run, 'COSMO_RUN_ID'), given(a.role, 'COSMO_ROLE')).withAccess(access).run()
+  const session = given(a.run, 'COSMO_RUN_ID')
+  // The commands behind the tool `app` read who asks where a terminal of Cosmo has it.
+  process.env.COSMO_WORKSPACE = root
+  if (session !== null) process.env.COSMO_RUN_ID = session
+  // One that was handed a piece of work does that, and pays for no more tools than it needs.
+  const more = a.noTasks ? [] : [(await import('./agent_tool')).APP_TOOL]
+  await new Serve(root, session, access, { tasks: session !== null && !a.noTasks && (a.leads ? 'first' : true), project: session !== null && !a.noProject }, more).run()
 }
 
 /** The bridge through which agents start a command server that has saved values. */

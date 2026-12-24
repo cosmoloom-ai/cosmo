@@ -178,6 +178,20 @@ describe('the log of a job', () => {
     expect([lines.length, lines.at(-1)]).toEqual([200, 'line 90000'])
     standIn("console.log(args.includes('--log-failed') ? 'the failed step' : 'everything')")
     expect(await actions.jobLog(cwd, 456)).toBe('the failed step')
+    // One that is known to have passed is asked for once.
+    expect(await actions.jobLog(cwd, 456, true)).toBe('everything')
+  })
+
+  it('has what the job wrote, without what GitHub puts before every line, and ends soon after the error', async () => {
+    const at = '2026-12-24T04:23:07.8323647Z '
+    const said = [
+      `unit\tUNKNOWN STEP\t\ufeff${at}##[group]Run npm test`, `unit\tUNKNOWN STEP\t${at}[command]npm test`, `unit\tUNKNOWN STEP\t${at}##[endgroup]`, `unit\tUNKNOWN STEP\t${at}  \x1b[31mExpected 12, got 0\x1b[39m`,
+      `unit\tUNKNOWN STEP\t${at}##[error]Process completed with exit code 1.`, 'unit\tUNKNOWN STEP\t', ...Array.from({ length: 300 }, (_, i) => `unit\tClean up\t${at}clean ${i}`)
+    ]
+    standIn(`console.log(${JSON.stringify(said.join('\n'))})`)
+    expect((await actions.jobLog(cwd, 456)).split('\n')).toEqual([
+      '── unit', 'Run npm test', 'npm test', '  Expected 12, got 0', 'error: Process completed with exit code 1.', '', '── unit › Clean up', 'clean 0', 'clean 1', 'clean 2', 'clean 3'
+    ])
   })
 })
 

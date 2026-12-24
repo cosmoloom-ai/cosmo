@@ -41,7 +41,7 @@ export function NoticePanel() {
     if (open) current?.focus()
   }, [open])
   return (
-    <div ref={panel} id={PANEL} popover="auto" role="dialog" aria-label={t('notices.title')} tabIndex={-1} className={styles.panel} onBeforeToggle={(event) => { if (event.target === event.currentTarget && event.newState === 'closed') leave(event.currentTarget) }} onToggle={(event) => { if (event.target === event.currentTarget) useNav.setState({ notices: event.newState === 'open' }) }}>
+    <div ref={panel} id={PANEL} popover="auto" role="dialog" aria-label={t('notices.title')} tabIndex={-1} className={styles.panel} onKeyDown={moveFocus} onBeforeToggle={(event) => { if (event.target === event.currentTarget && event.newState === 'closed') leave(event.currentTarget) }} onToggle={(event) => { if (event.target === event.currentTarget) useNav.setState({ notices: event.newState === 'open' }) }}>
       {open && <Content />}
     </div>
   )
@@ -69,7 +69,7 @@ function Content() {
       </header>
       {notices.length === 0
         ? <Empty icon="bell" title={t('notices.empty')} hint={t('notices.empty_hint')} />
-        : <ul onKeyDown={moveFocus}>{notices.map((notice) => <Row key={notice.id} notice={notice} work={waitingFor(notice, work)} onContextMenu={(event) => openMenu(event, notice)} />)}</ul>}
+        : <ul>{notices.map((notice) => <Row key={notice.id} notice={notice} work={waitingFor(notice, work)} onContextMenu={(event) => openMenu(event, notice)} />)}</ul>}
       {menu}
     </>
   )
@@ -98,10 +98,10 @@ function Row({ notice, work, onContextMenu }: { notice: Notice; work?: Work; onC
   )
 }
 
-/** Arrow keys go from row to row. */
+/** Arrow keys go from row to row, the first one into them. */
 function moveFocus(event: KeyboardEvent<HTMLElement>): void {
-  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' || (event.target as Element).tagName === 'INPUT') return
-  const rows = [...event.currentTarget.children] as HTMLElement[]
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' || (event.target as Element).closest('input, [role="menu"]')) return
+  const rows = [...event.currentTarget.querySelectorAll('li')]
   const at = rows.findIndex((row) => row.contains(document.activeElement))
   event.preventDefault()
   rows[Math.min(rows.length - 1, Math.max(0, at + (event.key === 'ArrowDown' ? 1 : -1)))]?.focus()

@@ -37,7 +37,6 @@ paths:
       operationId: getOrder
       summary: Read an order
       deprecated: true
-      x-cosmo-requirements: [R-001]
       x-cosmo-diagram: [containers#Api]
       x-cosmo-code: ['src/routes/orders.ts:42']
       parameters:
@@ -100,7 +99,7 @@ describe('OpenAPI', () => {
       ['/health', '', ['GET /health']],
     ])
     const get = d.sections[0]!.ops[0]!
-    expect(get).toMatchObject({ id: 'getOrder', summary: 'Read an order', deprecated: true, requirements: ['R-001'], diagrams: ['containers#Api'], code: ['src/routes/orders.ts:42'] })
+    expect(get).toMatchObject({ id: 'getOrder', summary: 'Read an order', deprecated: true, diagrams: ['containers#Api'], code: ['src/routes/orders.ts:42'] })
     expect(get.params.map((p) => [p.name, p.location, p.required, p.ty, p.description])).toEqual([
       ['orderId', 'path', true, 'string (uuid)', ''], ['page', 'query', false, 'integer', 'From 1'], ['X-Tenant', 'header', true, 'string', ''],
     ])
@@ -179,9 +178,9 @@ describe('AsyncAPI', () => {
   it('3 has its operations under the channels', async () => {
     const d = await contracts.parse(ASYNCAPI)
     expect([d.spec, d.spec_version, d.servers, d.op_count]).toEqual(['asyncapi', 'AsyncAPI 3.0.0', ['bus: amqp://broker:5672/v'], 1])
-    expect(d.sections.map((s) => [s.title, s.description, s.ops.map((o) => [o.method, o.id, o.summary, o.requirements, o.messages.map((m) => [m.title, fieldsOf(m)])])])).toEqual([
-      ['audit.changed', '', [['CHANNEL', '', '', [], [['Changed', ['id: string']]]]]],
-      ['orders.placed', 'Orders as they come', [['SEND', 'publishOrderPlaced', 'An order was placed', ['R-007'], [['OrderPlaced · application/json', [':  — Once an order', 'order_id*: string']]]]]],
+    expect(d.sections.map((s) => [s.title, s.description, s.ops.map((o) => [o.method, o.id, o.summary, o.messages.map((m) => [m.title, fieldsOf(m)])])])).toEqual([
+      ['audit.changed', '', [['CHANNEL', '', '', [['Changed', ['id: string']]]]]],
+      ['orders.placed', 'Orders as they come', [['SEND', 'publishOrderPlaced', 'An order was placed', [['OrderPlaced · application/json', [':  — Once an order', 'order_id*: string']]]]]],
     ])
     expect(d.schemas.map((s) => s.title)).toEqual(['OrderPlaced · application/json'])
   })
@@ -206,6 +205,8 @@ describe('YAML', () => {
     ['several lines at once', 'a: { d: GET /i/{id}/x, r: yes }\nb: { c: it\'s [x] }\nok: {a: 1}', { a: { d: 'GET /i/{id}/x', r: 'yes' }, b: { c: "it's [x]" }, ok: { a: '1' } }, [1, 2]],
     ['a colon or a hash in inline text', 'a: { description: Note: see it, n: { summary: see #4 } }', { a: { description: 'Note: see it', n: { summary: 'see #4' } } }, [1]],
     ['a colon in text', 'summary: Note: see it # really\nb:\n  - description: `x` does', { summary: 'Note: see it', b: [{ description: '`x` does' }] }, [1, 3]],
+    ['a property named like a text', 'summary: Note: x\np:\n  name: { type: string, maxLength: 9 }\n  title: { type: string,\n    x: 1 }\n  example: [a, b]', { summary: 'Note: x', p: { name: { type: 'string', maxLength: '9' }, title: { type: 'string', x: '1' }, example: ['a', 'b'] } }, [1]],
+    ['a wrong text in such a property', 'name: { type: string, description: GET /a/{id} }\ntitle: \'{id} of {x}\'\nsummary: {id} of {x}', { name: { type: 'string', description: 'GET /a/{id}' }, title: '{id} of {x}', summary: '{id} of {x}' }, [1, 3]],
     ['the text of a block stays', 'a: { d: a{b} }\nt: |\n  x: { d: a{b} }\nz: 1', { a: { d: 'a{b}' }, t: 'x: { d: a{b} }\n', z: '1' }, [1]],
     ['merge keys', 'b: &b { x: 1 }\nc: { <<: *b, y: 2 }', { b: { x: '1' }, c: { x: '1', y: '2' } }, []],
     ['a document mark', '%YAML 1.2\n# c\n---\na: 1\n---\nb: 2', { a: '1' }, []],

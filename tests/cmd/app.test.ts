@@ -39,7 +39,7 @@ const ASKED: [line: string, method: string, params: unknown][] = [
   [
     'agent start fix --kind codex --pane ws1.term1 --prompt "Fix it" -- --model o',
     'agent.start',
-    { name: 'fix', kind: 'codex', terminal: 'ws1.term1', cwd: null, prompt: 'Fix it', args: ['--model', 'o'], timeout_ms: null }
+    { name: 'fix', kind: 'codex', terminal: 'ws1.term1', cwd: null, prompt: 'Fix it', team: null, args: ['--model', 'o'], timeout_ms: null }
   ],
   ['agent rename fix better', 'agent.rename', { agent: 'fix', name: 'better' }],
   [
@@ -58,6 +58,27 @@ const ASKED: [line: string, method: string, params: unknown][] = [
 ]
 
 describe('with the app open', () => {
+  test('the agent of a session hands work to others, and reads what came of it', async () => {
+    const task = { id: 'r-2', state: 'working', agent: 'codex', title: 'Write the tests', model: 'default', folder: place.root, branch: null }
+    app.answers = { 'task.start': { ...task, answer: null }, 'task.list': { tasks: [task] }, 'task.read': { ...task, state: 'idle', answer: 'All pass.' } }
+    expect((await cosmo(['task', 'list'])).err).toContain('COSMO_RUN_ID is not set')
+    process.env.COSMO_RUN_ID = 'r-1'
+    expect((await cosmo(words('task start --to backend --agent codex --effort low --title "Tests" --worktree --after r-1,r-3 Write the --all tests'))).out).toBe(
+      'r-2  working  codex  Write the tests\nIts answer comes to you by itself: end your turn, or use `cosmo wait`.\n'
+    )
+    expect((await cosmo(['task', 'list'])).out).toBe('r-2  working  codex  Write the tests\n')
+    expect((await cosmo(['tasks', 'read', 'r-2'])).out).toBe('r-2  idle  codex  Write the tests\n\nAll pass.\n')
+    expect(JSON.parse((await cosmo(['task', 'read', 'r-2', '--json'])).out)).toMatchObject({ id: 'r-2', answer: 'All pass.' })
+    await cosmo(words('task send r-2 in euros'))
+    await cosmo(words('task stop r-2'))
+    const from = 'r-1'
+    expect(app.calls.filter(([method]) => method !== 'task.read' && method !== 'task.list')).toEqual([
+      ['task.start', { from, task: 'Write the --all tests', title: 'Tests', to: 'backend', agent: 'codex', model: null, effort: 'low', worktree: true, after: ['r-1', 'r-3'] }],
+      ['task.send', { from, id: 'r-2', message: 'in euros' }],
+      ['task.stop', { from, id: 'r-2' }]
+    ])
+  })
+
   test.each(ASKED)('cosmo %s', async (line, method, params) => {
     const args = line.startsWith('app do x.y') ? ['app', 'do', 'x.y', '{"a":[1]}'] : words(line)
     app.answers['terminal.read'] = { lines: [] }

@@ -13,7 +13,7 @@ import { CopyMode, type CopyState } from './copy_mode'
 import { Graphics } from './graphics'
 import { cellSize, showCursor } from './inside'
 import { LINE_KEYS, readPress } from './keys'
-import { linkProvider } from './links'
+import { linkProvider, type Links } from './links'
 import { optionsOf, themeOf } from './look'
 import { Marks } from './marks'
 import { backToPlace, keepPlace } from './places'
@@ -61,7 +61,8 @@ export class Screen {
   private size = ''
   private begun = false
   /** The link under the pointer. */
-  link: string | null = null
+  private link: string | null = null
+  private links!: Links
   private words = ''
   private searching: AbortController | null = null
   private again = 0
@@ -175,8 +176,8 @@ export class Screen {
     }
     const hover = (_event: MouseEvent, link: string): void => void (this.link = link)
     const leave = (): void => void (this.link = null)
-    const provider = linkProvider(terminal, (line) => api.terminals.links(key, line), activate, hover, leave)
-    this.stops.push(() => provider.dispose())
+    this.links = linkProvider(terminal, (line) => api.terminals.links(key, line), activate, hover, leave)
+    this.stops.push(() => this.links.dispose())
     terminal.options.linkHandler = { activate, hover, leave, allowNonHttpProtocols: true }
     // Opening a link is not for the program in the terminal, and starts no selection.
     const forLink = (event: MouseEvent): void => {
@@ -251,6 +252,15 @@ export class Screen {
   }
 
   // ---- what menus and buttons do --------------------------------------------------
+
+  /** The link where a button was pressed. The terminal itself looks only when the pointer comes to another cell, not when the text under it changes. */
+  async linkAt({ clientX, clientY }: { clientX: number; clientY: number }): Promise<string | null> {
+    const { terminal } = this
+    const { left, top, width, height } = terminal.element!.querySelector('.xterm-screen')!.getBoundingClientRect()
+    const [x, row] = [Math.floor(((clientX - left) / width) * terminal.cols), Math.floor(((clientY - top) / height) * terminal.rows)]
+    if (this.link || x < 0 || x >= terminal.cols || row < 0 || row >= terminal.rows) return this.link
+    return this.links.at([x, terminal.buffer.active.viewportY + row]).catch(() => null)
+  }
 
   focus(): void {
     this.terminal.focus()

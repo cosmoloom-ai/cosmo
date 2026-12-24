@@ -134,7 +134,7 @@ export const Run = {
     const tail = text.length > PROMPT_LOG ? `…${text.slice(-PROMPT_LOG)}` : text
     return (
       `CI run "${of.display_title}" (${of.workflow_name}) failed on branch \`${of.head_branch}\`: ${of.url}\n` +
-      `Find the cause and fix it.\n\nFailing log (last lines):\n\`\`\`\n${tail}\n\`\`\``
+      `Find the cause and fix it.\n\n${tail ? `Failing log (last lines):\n\`\`\`\n${tail}\n\`\`\`` : 'There is no failing log: the run may not have started a job. Look at the workflow file and at the page of the run.'}`
     )
   }
 }

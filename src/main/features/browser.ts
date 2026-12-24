@@ -21,13 +21,14 @@ export const browserFeature = (app: App) => {
       place: (key: BrowserKey, rect: Rect, cut: number | 'all', takes: boolean): boolean => app.browsers.place(caller(), key, rect, cut, takes),
       hide: (key: BrowserKey): void => app.browsers.hide(caller(), key),
       still: (key: BrowserKey): Promise<Uint8Array | null> => of(key).still(),
-      focus: (key: BrowserKey): void => of(key).focus(),
+      focus: (key: BrowserKey): boolean => of(key).focus(),
       /** The keyboard goes from the page back to the window. */
       leave: (_key: BrowserKey): void => caller().webContents.focus(),
 
       open: (key: BrowserKey, typed: string): void => of(key).open(typed),
       newTab: (key: BrowserKey, typed: string): void => of(key).newTab(typed),
       select: (key: BrowserKey, id: string): void => of(key).select(id),
+      step: (key: BrowserKey, by: 1 | -1): void => of(key).step(by),
       closeTab: (key: BrowserKey, id: string): void => of(key).closeTab(id),
       go: (key: BrowserKey, where: 'back' | 'forward' | 'reload' | 'fresh' | 'stop'): void => {
         const tab = of(key).active

@@ -62,7 +62,7 @@ function Themes({ dark, look }: { dark: boolean; look: Look }) {
       {[null, ...SCHEMES.filter((scheme) => scheme.dark === dark).map(({ name }) => name)].map((name) => {
         const colors = palette(dark, { ...PLAIN, [key]: name })
         return (
-          <button key={name} type="button" role="radio" aria-checked={name === chosen} className={styles.theme} onClick={() => setPref({ look: { [key]: name } })}>
+          <button key={name} type="button" role="radio" aria-checked={name === chosen} data-wave className={styles.theme} onClick={() => setPref({ look: { [key]: name } })}>
             <span className={styles.preview} style={{ background: colors.side, boxShadow: `inset 0 0 0 1px ${colors['line-strong']}` }}>
               <span style={{ background: colors.sheet }}><i style={{ background: colors.fg, width: '60%' }} /><i style={{ background: colors.fg3, width: '85%' }} /><i style={{ background: colors.accent, width: '30%' }} /></span>
             </span>

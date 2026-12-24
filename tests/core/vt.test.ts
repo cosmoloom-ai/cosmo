@@ -178,6 +178,15 @@ describe('keeping a terminal usable', () => {
     vt.write('plain')
     expect(styled(vt)).toEqual(['keep', 'plain'])
   })
+
+  it('and it writes on the whole screen in plain letters again', () => {
+    const vt = terminal(20, 5, 'one\r\ntwo\r\n\x1b[2;3r\x1b[?6h\x1b[4h\x1b[?7l\x1b(0\x1b)0\x0e\x1b[2;1Hqqq')
+    const at = vt.cursorScreen()
+    vt.write(RESET_INPUT_MODES)
+    expect(vt.cursorScreen()).toEqual(at)
+    vt.write('\r\nplain\r\n\x0eletters\x0f\r\nlast')
+    expect(vt.activeLines()).toEqual(['two', '───', 'plain', 'letters', 'last'])
+  })
 })
 
 /** What must be the same in a terminal and in one brought there by its snapshot. */

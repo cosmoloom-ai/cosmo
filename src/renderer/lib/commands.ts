@@ -48,6 +48,9 @@ function within(id: string): Handler[] {
   return document.querySelector('dialog:modal') ? list.filter(({ layer }) => layer !== 'page') : list
 }
 
+/** What comes from outside of the window: a notification of the system, the menu bar, a folder given to Cosmo, a window of its own. */
+export const FROM_OUTSIDE: ReadonlySet<string> = new Set<FixedCommand>(['workspace.show', 'session.show', 'notifications.open', 'page.show', 'overlay.show'])
+
 /** Runs a command; `false` when nothing on screen offers it. */
 export const runCommand = (id: string, payload: unknown = null): boolean => within(id).some(({ run }) => run(payload) !== false)
 export const isOffered = (id: string): boolean => within(id).length > 0
@@ -114,17 +117,18 @@ export function chordsOf(id: CommandId): readonly Chord[] {
 }
 
 /** Commands that turn something on and off run once per press, however long the key is held. */
-const REPEATS = new Set(['agent.next', 'agent.previous', 'tab.next', 'tab.previous', 'tab.nextAllTypes', 'tab.previousAllTypes', 'tab.nextSameType', 'tab.previousSameType',
+const REPEATS = new Set(['agent.next', 'agent.previous', 'tab.next', 'tab.previous', 'browser.nextTab', 'browser.previousTab', 'tab.nextAllTypes', 'tab.previousAllTypes', 'tab.nextSameType', 'tab.previousSameType',
   'pane.next', 'pane.previous', 'pane.focusLeft', 'pane.focusRight', 'pane.focusUp', 'pane.focusDown', 'pane.resizeLeft', 'pane.resizeRight', 'pane.resizeUp', 'pane.resizeDown'])
 
 /** Off macOS a plain Ctrl+letter belongs to the program in a terminal (Ctrl+K kills a line, Ctrl+W deletes a word). */
 const belongsToTerminal = (event: KeyboardEvent): boolean => !MAC && event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && /^(Key[A-Z]|Backslash)$/.test(event.code)
 
-/** The contexts around an element, nearest first (`data-context="tabs"`). */
+/** The contexts around an element, nearest first (`data-context="tabs"`); outside of all, that of a page with nothing else in it (`data-context-alone`). */
 function contextsOf(element: Element | null): string[] {
   const found: string[] = []
   for (let at = element?.closest<HTMLElement>('[data-context]'); at; at = at.parentElement?.closest<HTMLElement>('[data-context]')) found.push(...at.dataset.context!.split(' '))
-  return found
+  const alone = found.length === 0 && document.querySelector<HTMLElement>('[data-context-alone]')?.dataset.contextAlone
+  return alone ? [alone] : found
 }
 
 let recorder: ((event: KeyboardEvent) => void) | null = null

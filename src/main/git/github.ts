@@ -188,6 +188,9 @@ const issuesOf = (root: string): IssueSource => ({
   edit: (id, title, body) => actions.editIssue(root, Number(id), title, body)
 })
 
+/** The jobs that were seen to have passed: their logs need not be asked for a failure first. */
+const passed = new Set<string>()
+
 const runsOf = (root: string): RunSource => ({
   list: async () => (await gh.runs(root)).map(runRow),
   async get(id) {
@@ -196,9 +199,10 @@ const runsOf = (root: string): RunSource => ({
       id: `${ID}${job.database_id}`, name: job.name, state: outcomeOf(job.conclusion), seconds: seconds(job.started_at, job.completed_at),
       steps: job.steps.map(({ name, conclusion }) => ({ name, state: outcomeOf(conclusion) })), link: null
     }))
+    for (const { database_id, conclusion } of run.jobs) if (conclusion === 'success') passed.add(String(database_id))
     return { ...runRow(run), jobs }
   },
-  log: (job) => actions.jobLog(root, Number(job)),
+  log: (job) => actions.jobLog(root, Number(job), passed.has(job)),
   rerun: (id, failedOnly) => rerun(root, Number(id), failedOnly),
   cancel: (id) => cancelRun(root, Number(id)),
   async brief(id) {

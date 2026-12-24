@@ -46,12 +46,20 @@ it('the worst level wins', () => {
 it.skipIf(process.platform === 'win32')('the cosmo command is found by its exact name', () => {
   vi.stubEnv('COSMO_CLI_DIR', bin)
   vi.stubEnv('PATH', work())
+  vi.stubEnv('COSMO_CONFIG_DIR', work())
   // The app itself, on a disk that ignores case.
   program('Cosmo', 'exit 1')
   expect(cosmoCli()).toBeNull()
   fs.rmSync(path.join(bin, 'Cosmo'))
   program('cosmo', 'exit 0')
   expect(cosmoCli()).toBe(path.join(bin, 'cosmo'))
+
+  // In a terminal that is not Cosmo's own: the one the app wrote for its terminals.
+  vi.stubEnv('COSMO_CLI_DIR', '')
+  const own = path.join(process.env.COSMO_CONFIG_DIR!, 'bin')
+  fs.mkdirSync(own)
+  fs.writeFileSync(path.join(own, 'cosmo'), '')
+  expect(cosmoCli()).toBe(path.join(own, 'cosmo'))
 })
 
 describe.skipIf(process.platform === 'win32')('the checks', () => {

@@ -23,6 +23,8 @@ const ASK_AFTER_MS = 6 * 3_600_000
 const ASKS = 'background'
 
 const SHELL = /^-?(?:sh|bash|zsh|dash|fish|ksh|login|env|cmd|powershell|pwsh|conhost)(?:\.exe)?$/i
+/** What an agent runs its commands in, which stays when they are done. */
+const HOLDER = /^(?:opencode-pty|codex-code-mode-host)(?:\.exe)?$/i
 const INTERPRETER = /^(?:node|bun|deno|python[\d.]*|ruby|perl|php|java|tsx|ts-node)$/i
 
 /** What agents at rest still run: a server, a watcher, a build they left in the background. That is work, so such an agent does not sleep. */
@@ -100,7 +102,6 @@ export class Background {
     proc.asked_at_rest = proc.state_since
     const body = `${tf('background.ask', { names: info.background.join(', ') })}\n- ${t('background.stop')}\n- ${t('background.leave')}`
     this.sessions.toInbox(run, { ...InboxItem.new_('question', run.label, tf('background.title', { title: info.title }), body), ref_id: ASKS })
-    this.sessions.fire('inbox_new', { run_id: run.id })
   }
 }
 
@@ -116,7 +117,7 @@ export function workOf(table: ProcessTable, { program, first_call }: Pick<AgentP
   const found: Process[] = []
   for (const pid of table.tree(agent.pid).slice(1)) {
     const one = table.get(pid)
-    if (!one || inside.has(pid) || !isWork(one)) continue
+    if (!one || inside.has(pid) || !isWork(one) || HOLDER.test(one.name)) continue
     const all = table.tree(pid)
     all.forEach((each) => inside.add(each))
     found.push(all.map((each) => table.get(each)!).find((each) => !SHELL.test(each.name)) ?? one)

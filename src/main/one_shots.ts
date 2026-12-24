@@ -13,7 +13,7 @@ const SETTLED_MS = 800
 const LOOK_MS = 400
 
 /**
- * Agents without a headless mode answer Cosmo's own questions (requirements, a diagram, a commit message) in a session the user sees and
+ * Agents without a headless mode answer Cosmo's own questions (a commit message, the words of a pull request) in a session the user sees and
  * can answer the prompts of. The question is in a file, the answer comes in another; the session ends with it.
  */
 export function serveOneShots(app: App): void {
@@ -38,8 +38,8 @@ function start(app: App, job: Job): void {
   const sessions = app.sessions.of(root)
   const settings = AppConfig.provider(app.settings.get(), job.kind)
   const run = sessions.start({
-    ...RunSpec.default(), title: text('oneshot.session_title'), prompt: firstMessage(request, answer), placement: 'main', cwd: job.cwd, plain: true,
-    seat: { role: 'agent', agent: job.kind, model: job.model || settings.default_model, effort: settings.default_effort, permission: settings.default_permission, instructions: '' }
+    ...RunSpec.default(), title: text('oneshot.session_title'), prompt: firstMessage(request, answer), placement: 'main', cwd: job.cwd,
+    seat: { agent: job.kind, model: job.model || settings.default_model, effort: settings.default_effort, permission: settings.default_permission }
   })
   app.messages.tell({ title: text('oneshot.started', { agent }), tone: 'info' })
 

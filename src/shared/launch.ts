@@ -27,16 +27,14 @@ export type LaunchPlace =
 /** What the New task window starts. */
 export interface LaunchOrder {
   title: string
+  /** The first message; may be empty. */
   prompt: string
-  /** Only an agent at its prompt, without a brief from Cosmo; `prompt` may be empty and is its first message. */
-  plain: boolean
-  /** Each works on its own at the same thing; empty for a crew. */
+  /** Each works on its own at the same thing. */
   agents: AgentChoice[]
-  crew: string | null
   access: Permission
+  /** Whom its agent may divide the work among; null: nobody. */
+  team: string | null
   place: LaunchPlace
-  /** The task of the plan it is. */
-  task: string | null
   /** The address of the issue it is for. */
   link: string | null
 }
@@ -53,15 +51,6 @@ export interface LaunchFacts {
   /** The branch of the project's own folder; null: a commit without one. */
   branch: string | null
   machines: Machine[]
-}
-
-/** A task of the plan nobody works on yet. */
-export interface PlannedTask {
-  id: string
-  title: string
-  detail: string
-  crew: string | null
-  agent: AgentChoice | null
 }
 
 export interface IssueRow {
@@ -86,6 +75,3 @@ export interface IssueSource {
   /** The service nobody is signed in to, which is why. */
   signIn: string | null
 }
-
-/** What a crew's leader may do: what it says itself, else what was chosen for the start. */
-export const leaderMay = (own: Permission, chosen: Permission): Permission => (own === 'inherit' || own === 'cli' ? chosen : own)

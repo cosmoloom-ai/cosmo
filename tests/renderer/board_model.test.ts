@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { BUILT_IN } from '../../src/core/workspace_lanes'
 import { type Card, cardsOf, matches } from '../../src/renderer/features/board/model'
+import { neighbour } from '../../src/renderer/kit/drag_cards'
 import type { Work } from '../../src/shared/work'
 import type { Tree } from '../../src/shared/worktrees'
 
@@ -9,7 +10,7 @@ const tree = (path: string, over: Partial<Tree> = {}): Tree => ({
   path, name: path.split('/').at(-1)!, branch: null, is_main: false, locked: false, gone: false, status: null, comment: '', card: null, pinned: false, muted: false, parent: null, pull: null, clashes: [], links: [], members: null, ...over
 })
 const work = (cwd: string, over: Partial<Work> = {}): Work => ({
-  root: '/shop', id: cwd, title: `In ${cwd}`, agent: 'codex', role: '', status: 'working', group: 'working', now: '', asks: [], branch: null, cwd, since: 0, live: true, helpers: [], ...over
+  root: '/shop', id: cwd, title: `In ${cwd}`, agent: 'codex', role: null, status: 'working', group: 'working', now: '', asks: [], branch: null, cwd, since: 0, live: true, helpers: [], ...over
 })
 const names = (cards: readonly Card[]): string[] => cards.map(({ tree: { name }, lane }) => `${name} ${lane}`)
 const shop = (...trees: Tree[]) => [{ root: '/shop', name: 'shop', trees }]
@@ -46,4 +47,10 @@ it('finds a card by its branch, project, comment, task or links', () => {
   const [card] = cardsOf(shop(tree('/w/a', { branch: 'feature/lanes', comment: 'Tests next', links: [{ url: 'https://linear.app/x/issue/SHOP-7', key: 'SHOP-7' }] as Tree['links'] })), [work('/w/a', { title: 'Lane colours' })], LANES, {})
   for (const words of [[], ['lanes', 'shop'], ['tests'], ['colours'], ['shop-7']]) expect(matches(card!, words)).toBe(true)
   expect(matches(card!, ['lanes', 'cart'])).toBe(false)
+})
+
+it('takes the keyboard over empty columns, and stays at the ends', () => {
+  const columns = [[{ id: 'a' }, { id: 'b' }, { id: 'c' }], [], [{ id: 'd' }], [{ id: 'e' }, { id: 'f' }]]
+  const go = (from: string | null, key: string): string | null => neighbour(columns, from, key)
+  expect([go('c', 'ArrowRight'), go('d', 'ArrowLeft'), go('d', 'ArrowRight'), go('a', 'ArrowDown'), go('a', 'ArrowUp'), go('a', 'ArrowLeft'), go(null, 'ArrowDown')]).toEqual(['d', 'a', 'e', 'b', null, null, 'a'])
 })

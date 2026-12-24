@@ -3,7 +3,7 @@ import type { AddressInfo } from 'node:net'
 import { afterEach, describe, expect, it } from 'vitest'
 import { isLocal, otherApp, readAddress, shownAddress, siteOf } from '../../src/core/browser/address'
 import { errorsText, marksText } from '../../src/core/browser/marks'
-import { type AxNode, outline, Refs } from '../../src/core/browser/outline'
+import { type AxNode, changes, outline, Refs } from '../../src/core/browser/outline'
 import { serversAt, titleOf } from '../../src/core/browser/servers'
 import { fileOf, framesOf, placeOf } from '../../src/core/browser/source'
 import { pageFile, startCommands } from '../../src/core/browser/start'
@@ -50,12 +50,23 @@ describe('the outline of a page', () => {
   it('has what a reader sees, with a reference for what can be used', () => {
     expect(read().text).toBe(['- heading "Cart" level 1', '- button "Buy now" [e1] disabled', '- textbox "Email" [e2] = "a@b.c"', '- link "Home" [e3] → /home', '- Two things'].join('\n'))
     // Read again, everything keeps its reference.
-    expect(read({ within: 5 })).toEqual({ text: '- textbox "Email" [e2] = "a@b.c"', left: 0 })
+    expect(read({ within: 5 })).toMatchObject({ text: '- textbox "Email" [e2] = "a@b.c"', left: 0 })
     expect([refs.node('e2'), refs.node('[e2]'), refs.node('@e2'), refs.node('e9')]).toEqual([5, 5, 5, null])
   })
 
   it('says how much it left out', () => {
-    expect(read({ most: 60 })).toEqual({ text: '- heading "Cart" level 1\n- button "Buy now" [e1] disabled', left: 3 })
+    expect(read({ most: 60 })).toMatchObject({ text: '- heading "Cart" level 1\n- button "Buy now" [e1] disabled', left: 3 })
+  })
+
+  it('without what is only to read, when that is all one wants', () => {
+    expect(read({ controls: true }).lines).toEqual(['- heading "Cart" level 1', '- button "Buy now" [e1] disabled', '- textbox "Email" [e2] = "a@b.c"', '- link "Home" [e3] → /home'])
+  })
+
+  it('says after an action what is new and what is gone, and not who has the keyboard now', () => {
+    const before = ['- heading "Cart"', '  - button "Buy" [e1] focused', '  - Two things', '  - Two things']
+    expect(changes(before, before)).toEqual([])
+    // Moved into a box: still the same things.
+    expect(changes(before, ['- heading "Cart"', '- main', '    - button "Buy" [e1]', '    - Two things', '    - alert "Paid"'])).toEqual(['+ main', '+ alert "Paid"', '- Two things'])
   })
 })
 

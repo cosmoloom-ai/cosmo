@@ -182,6 +182,24 @@ describe('the control API', () => {
     expect(await refused('agent.get', { agent: 'helper' })).toBe('agent_not_found')
   }, 40_000)
 
+  it.skipIf(process.platform === 'win32')('hands work of a session to others, and lets only that one ask about it', async () => {
+    const { agent: lead } = await ask('agent.start', { name: 'lead', kind: 'amp', timeout_ms: 15_000 })
+    const task = await ask('task.start', { from: lead.id, task: 'Write the rules\nfor codes', model: null })
+    expect(task).toMatchObject({ title: 'Write the rules', agent: 'amp', folder: shop, branch: null })
+    expect((await ask('task.list', { from: 'lead' })).tasks).toMatchObject([{ id: task.id }])
+    expect(await ask('agent.show', { id: task.id })).toMatchObject({ agent: 'amp' })
+    // It was given work, and hands none on.
+    await expect(ask('task.start', { from: task.id, task: 'Half of it' })).rejects.toThrow('do it yourself')
+    await expect(ask('task.read', { from: task.id, id: lead.id })).rejects.toThrow('You started no task')
+    await expect(ask('task.start', { from: 'lead', task: ' ' })).rejects.toMatchObject({ code: 'invalid_params' })
+    expect(await refused('task.start', { from: 'lead' })).toBe('invalid_params')
+    expect(await refused('task.list', { from: 'nobody' })).toBe('agent_not_found')
+    await ask('task.send', { from: 'lead', id: task.id, message: 'And their dates' })
+    await ask('task.stop', { from: 'lead', id: task.id })
+    await wait(async () => expect(await ask('task.read', { from: 'lead', id: task.id })).toMatchObject({ state: 'stopped', answer: 'The user stopped it.' }))
+    app.sessions.of(shop).stop(lead.id)
+  }, 40_000)
+
   it('ends a wait when nobody waits any more', async () => {
     const left = new AbortController()
     const id = app.terminals.create(shop, { folder: shop })

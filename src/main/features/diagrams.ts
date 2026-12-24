@@ -1,41 +1,34 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { BrowserWindow, dialog, shell } from 'electron'
-import { AppConfig } from '../../core/config'
+import { before, forgetBefore, hasBefore } from '../../core/diagrams/before'
+import type { Difference } from '../../core/diagrams/drift'
 import { pathOf } from '../../core/diagrams/files'
 import { detect, type Format, import_, type Imported } from '../../core/diagrams/import'
 import type { Diagram, Node } from '../../core/diagrams/model'
 import { slug } from '../../core/model'
 import { replaceFile } from '../../core/store'
 import { Emitter } from '../../core/util/emitter'
-import type { DiagramAsk, DiagramFile, DiagramInfo, DiagramJob, DiagramNote, DiagramRef, IconPack, SaveResult } from '../../shared/diagrams'
+import type { DiagramFile, DiagramInfo, DiagramNote, DiagramRef, IconPack, SaveResult } from '../../shared/diagrams'
 import type { App } from '../app'
+import { fileAt } from '../code_links'
 import { createDiagram, DiagramList, readDiagram, removeDiagram, replaceDiagram, restoreDiagram, saveDiagram } from '../diagram_files'
+import { driftOf } from '../diagram_drift'
 import { DiagramIcons } from '../diagram_icons'
-import { DiagramJobs } from '../diagram_jobs'
 import { changeNotes, newNote, notesOf } from '../diagram_notes'
-import { taskText } from '../diagram_prompts'
+import { changeText } from '../diagram_prompts'
 import { snapshot } from '../ipc/live'
 import { text } from '../text'
-
-/**
- * AGENT CONNECTION: the only place where diagrams ask an agent. Everything around it is done: the queue, the prompt, reading the answer,
- * merging it with what the user changed meanwhile, saving, telling the window. It asks the default agent for one answer without a
- * session; when the app serves such questions in a session the user sees (`oneshot.serve`), agents without a headless mode answer here
- * too. A request that goes into a session or a new task does not come here: the window sends `agentText` there.
- */
-async function askAgent(app: App, root: string, prompt: string): Promise<string> {
-  const { complete } = await import('../../core/providers')
-  return complete(AppConfig.oneshotReady(app.settings.get()), 'default', prompt, root)
-}
 
 /** Paths a change of which can change a diagram. */
 const HOLDS_DIAGRAMS = /^(\.cosmo\/diagrams|diagrams|ux)(\/|$)/
 
-/** The diagrams of the open workspaces: their files, who changes them, and what they are exported to. */
+/** After a change of the code a diagram is compared with it this much later. */
+const CODE_SETTLES_MS = 1500
+
+/** The diagrams of the open workspaces: their files, and what they are exported to. */
 export const diagramsFeature = (app: App) => {
   const storeOf = (root: string) => app.workspaces.get(root).ws.store
-  const jobs = new DiagramJobs(storeOf, (root, prompt) => askAgent(app, root, prompt))
   const icons = new DiagramIcons()
   const lists = new Map<string, DiagramList>()
 
@@ -45,6 +38,7 @@ export const diagramsFeature = (app: App) => {
       if (domain === 'design' && (!ids.length || ids.some((id) => (key ? id === key || key.startsWith(`${id}/`) : HOLDS_DIAGRAMS.test(id))))) changed()
     })
   const notes = new Emitter<{ change: string }>()
+  const seen = new Emitter<{ change: string }>()
   const here = (root: string, changed: () => void) => (at: string): void => {
     if (at === root) changed()
   }
@@ -93,13 +87,22 @@ export const diagramsFeature = (app: App) => {
       },
       showFile: (file: string): void => shell.showItemInFolder(file),
 
-      /** Lets an agent draw or change diagrams in the background; `live.jobs` tells how it goes. */
-      ask: (root: string, ask: DiagramAsk): Promise<void> => jobs.add(root, ask),
-      dropJobs: (root: string, ids: string[]): void => jobs.drop(root, ids),
-      /** The same request in words for an agent that edits the file itself: a running session, or a new task. */
-      async agentText(root: string, ask: DiagramAsk): Promise<string> {
-        const file = ask.do === 'change' ? await readDiagram(storeOf(root), ask.key) : null
-        return taskText(ask, file && file.diagram)
+      /** What it was before agents changed it; null: the user has seen everything. */
+      before: ({ root, key }: DiagramRef): Diagram | null => before(storeOf(root), key),
+      seen({ root, key }: DiagramRef): void {
+        if (!hasBefore(storeOf(root), key)) return
+        forgetBefore(storeOf(root), key)
+        seen.emit('change', root)
+      },
+
+      /** Where the code is that a box names: a file for each path, folder or pattern; null when there is none (any more). */
+      codeOf: (root: string, paths: string[]): Promise<(string | null)[]> => Promise.all(paths.slice(0, 20).map((path) => fileAt(app.workspaces.get(root).root, path))),
+
+      /** A request about a diagram in words, for an agent in a chat. */
+      async changeText({ root, key }: DiagramRef, request: string, focus: string[]): Promise<string> {
+        const file = await readDiagram(storeOf(root), key)
+        if (!file) throw new Error(text('diagrams.gone'))
+        return changeText(key, file.diagram, request, focus)
       },
 
       addNote({ root, key }: DiagramRef, on: string | null, note: string): string {
@@ -137,15 +140,31 @@ export const diagramsFeature = (app: App) => {
         lists.set(root, list)
         return list.read()
       }, (root, changed) => {
-        const stop = onFiles(root, changed)
+        const stops = [onFiles(root, changed), seen.on('change', here(root, changed))]
         return () => {
-          stop()
+          for (const stop of stops) stop()
           lists.delete(root)
         }
       }),
       /** One diagram, for the canvas; null when its file is gone. */
       file: snapshot<DiagramRef, DiagramFile | null>(({ root, key }) => readDiagram(storeOf(root), key), ({ root, key }, changed) => onFiles(root, changed, key)),
-      jobs: snapshot<string, DiagramJob[]>((root) => jobs.of(root), (root, changed) => jobs.on('change', here(root, changed))),
+      /** Where it differs from the code its boxes name; null: they name none. */
+      drift: snapshot<DiagramRef, Difference[] | null>(async ({ root, key }) => {
+        const file = await readDiagram(storeOf(root), key)
+        return file && driftOf(file.diagram, app.workspaces.get(root).root, root, app.settings.get().project_context)
+      }, ({ root, key }, changed) => {
+        // Agents save file after file: one look when they pause is enough.
+        let timer: NodeJS.Timeout | undefined
+        const later = (): void => {
+          clearTimeout(timer)
+          timer = setTimeout(changed, CODE_SETTLES_MS)
+        }
+        const stops = [onFiles(root, changed, key), app.workspaces.get(root).ws.events.on('change', ({ domain }) => domain === 'git' && later())]
+        return () => {
+          clearTimeout(timer)
+          for (const stop of stops) stop()
+        }
+      }),
       notes: snapshot<DiagramRef, DiagramNote[]>(({ root, key }) => notesOf(storeOf(root), key), ({ root }, changed) => notes.on('change', here(root, changed))),
       packs: snapshot<'all', IconPack[]>(() => icons.list(), (_key, changed) => icons.on('change', changed))
     }

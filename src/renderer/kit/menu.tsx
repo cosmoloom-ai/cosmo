@@ -63,17 +63,22 @@ function Panel({ id, className, style, align, side, role = 'menu', ref, onOpenCh
     element.current = menu
     if (menu) ref?.(menu)
   }
+  /** What had the keyboard in the menu is gone before the browser could give it back; a menu at the pointer is gone itself. */
+  const giveBack = (): void => {
+    if (document.activeElement === document.body) (owner.current as HTMLElement | null)?.focus()
+  }
   const toggled = (event: ToggleEvent<HTMLDivElement>): void => {
     if (event.target !== event.currentTarget) return
     if (event.newState === 'open') owner.current = document.activeElement
-    else leave(event.currentTarget)
+    else {
+      leave(event.currentTarget)
+      setTimeout(giveBack)
+    }
     onOpenChange(event.newState === 'open')
   }
   // It is not to be seen before this, so `autoFocus` comes too early. A menu beside another one opens on hover, too.
   const shown = (event: ToggleEvent<HTMLDivElement>): void => {
     const menu = event.currentTarget
-    // What had the keyboard in it is gone before the browser could give it back.
-    if (event.target === menu && event.newState === 'closed' && document.activeElement === document.body) (owner.current as HTMLElement | null)?.focus()
     if (event.target !== menu || event.newState !== 'open' || (side === 'right' && role === 'menu') || menu.contains(document.activeElement)) return
     ;(menu.querySelector<HTMLElement>('input, textarea') ?? menu.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]') ?? menu).focus()
   }

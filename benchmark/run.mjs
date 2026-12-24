@@ -112,59 +112,110 @@ const workers = {
     },
   },
   cosmo: {
-    commands: (id = '<id>', prompt = '<prompt>') => {
-      const { model, effort, permissionMode, cosmo } = settings()
-      const permission = { bypassPermissions: 'full', auto: 'auto' }[permissionMode]
+    commands: (dir = '<project>', prompt = '<prompt>') => {
+      const cosmo = program('cosmo')
       return [
-        [program('cosmo'), 'mission', 'new', prompt, ...cosmo.new, '--model', model, '--effort', effort, '--permission', permission, '--json'],
-        [program('cosmo'), 'mission', 'run', id, ...cosmo.run],
-        [program('cosmo'), 'mission', 'show', id, '--json'],
+        [program('app'), dir],
+        [cosmo, 'agent', 'start', 'work', '--kind', 'claude', '--cwd', dir, '--prompt', prompt, '--timeout', '300000'],
+        [cosmo, 'agent', 'list', '--json'],
+        [cosmo, 'agent', 'send', 'work', settings().answer],
       ]
     },
-    async work({ prompt, go, questions }) {
-      const call = ([command, ...args], late) => go(command, args, '', late)
-      const json = async (command, late) => {
-        const { status, stdout, stderr } = await call(command, late)
-        if (status !== 0) throw new Error(`${command.slice(1, 3).join(' ')} ended with ${status}: ${stderr}`)
-        return JSON.parse(stdout)
+    // The app runs as it would for a user; the session is started and watched from the command line. It ends when no agent works any more:
+    // an agent that handed work to others rests until their answers come.
+    async work({ dir, begun, prompt, go, questions, env, home, out, until }) {
+      const [[app, ...appArgs], start, list, answer] = this.commands(dir, prompt)
+      const call = ([command, ...args]) => go(command, args, '', 60_000)
+      const agents = async () => {
+        const { status, stdout } = await call(list)
+        return status === 0 ? JSON.parse(stdout).agents : null
       }
-      const { id, seat } = await json(this.commands(undefined, prompt)[0])
-      const { model, effort, answer, answers } = settings()
-      if (seat.model !== model || seat.effort !== effort) throw new Error(`Cosmo took ${seat.model} with effort ${seat.effort}, not ${model} with ${effort}`)
-      const [, run, show] = this.commands(id)
-      let last = await call(run)
-      // 3: it needs the user. It names the command that answers.
-      while (last.status === 3 && questions.length < answers) {
-        const found = [...last.stderr.matchAll(/`cosmo mission (start|accept|retry|resume) (\S+?)(?: ([^\s`]+))?(?: "[^"]*")?`/g)]
-        if (!found.length) {
-          questions.push({ kind: 'waits', asked: last.stderr.slice(-2000), answer: null })
-          break
+      const settled = async () => {
+        for (let quiet = 0; Date.now() < until;) {
+          const all = await agents()
+          quiet = all?.every(({ status }) => ['idle', 'done', 'blocked'].includes(status)) ? quiet + 1 : 0
+          // Twice: between two turns an agent rests for a moment too.
+          if (quiet === 2) return all
+          await sleep(LOOK_MS)
         }
-        for (const [, kind, mission, step] of found) {
-          await call([program('cosmo'), 'mission', kind, mission, ...(step ? [step] : []), ...(kind === 'retry' ? [answer] : [])])
-          questions.push({ kind, asked: last.stderr.slice(-2000), answer: kind === 'retry' ? answer : kind })
-        }
-        last = await call(run)
+        return null
       }
-      const mission = await json(show, 60_000)
-      return { exit: last.status, timedOut: last.timedOut, branch: mission.branch, seat, state: mission.state, steps: mission.steps?.length }
+      const { model, effort, answers } = settings()
+      setUpCosmo(join(home, 'cosmo'), dir)
+      const log = createWriteStream(join(out, 'app.log'))
+      const running = spawn(app, appArgs, { cwd: dir, env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+      const failed = new Promise((_, no) => running.on('error', no))
+      failed.catch(() => {})
+      for (const stream of [running.stdout, running.stderr]) stream.pipe(log, { end: false })
+      try {
+        for (let tries = 0; !await Promise.race([agents(), failed]); tries++) {
+          if (tries === 60) throw new Error('Cosmo did not start')
+          await sleep(LOOK_MS / 4)
+        }
+        const started = await call(start)
+        if (started.status !== 0) throw new Error(`agent start ended with ${started.status}: ${started.stderr}`)
+        for (;;) {
+          const all = await settled()
+          const told = { exit: all ? 0 : 'late', timedOut: !all, agents: all?.map(({ kind, model, status, parent }) => ({ kind, model, status, parent })) }
+          if (!all) return told
+          const first = all.find(({ parent }) => !parent)
+          if (first.model !== model) throw new Error(`Cosmo took ${first.model} with effort ${effort}, not ${model}`)
+          // A question of an agent can only be answered in the app.
+          const asks = all.filter(({ status }) => status === 'blocked')
+          for (const { last_line } of asks) questions.push({ kind: 'waits', asked: last_line, answer: null })
+          if (asks.length || diffOf(dir, begun) || questions.length >= answers) return told
+          questions.push({ kind: 'nothing done', asked: first.last_line, answer: settings().answer })
+          await call(answer)
+          await sleep(LOOK_MS)
+        }
+      } finally {
+        await endOf(running)
+        log.end()
+      }
     },
   },
 }
 
+const LOOK_MS = Number(process.env.BENCH_LOOK_MS ?? 2000)
+const sleep = ms => new Promise(done => setTimeout(done, ms))
+
+// What a user would choose in Cosmo's settings: the same model, effort and permissions as the other side, in a project they trust.
+function setUpCosmo(folder, dir) {
+  const { model, effort, permissionMode } = settings()
+  const permission = { bypassPermissions: 'full', auto: 'auto' }[permissionMode]
+  const change = (name, fields) => writeJson(join(folder, name), { ...(existsSync(join(folder, name)) ? readJson(join(folder, name)) : {}), ...fields })
+  mkdirSync(folder, { recursive: true })
+  change('app.json', { onboarding: 'done', ask_to_quit: false })
+  change('config.json', {
+    locale: 'en', keep_running_in_background: false, worktree_dir: join(folder, '..', 'worktrees'),
+    providers: [{ kind: 'claude_code', command: program('claude'), default_model: model, default_effort: effort, default_permission: permission }],
+  })
+  change('workspace-trust.json', { trusted: [dir] })
+}
+
+// Asks a program to quit, and ends it with all it started if it does not.
+async function endOf(child) {
+  if (child.exitCode !== null || child.signalCode !== null || !child.pid) return
+  const gone = new Promise(done => child.once('exit', done))
+  child.kill('SIGTERM')
+  await Promise.race([gone, sleep(15_000)])
+  try {
+    process.kill(-child.pid, 'SIGKILL')
+  } catch {} // is gone
+}
+
 const paths = ['.', ':(exclude).cosmo', ':(exclude).claude']
 
-// What changed since the start, in a branch or in the working copy with all that is not committed.
-function diffOf(dir, start, branch) {
-  if (branch) return git(dir, ['diff', '--binary', '--no-renames', start, branch, '--', ...paths])
+// What changed since the start in the working copy, with all that is not committed.
+function diffOf(dir, start) {
   git(dir, ['add', '-A'])
   return git(dir, ['diff', '--cached', '--binary', '--no-renames', start, '--', ...paths])
 }
 
 // Time of the last commit; with work that is not committed the end of the run, when we take it over.
-function lastCommit(dir, start, branch, ended) {
-  const tip = git(dir, ['rev-parse', branch ?? 'HEAD']).trim()
-  if (tip === start || (!branch && git(dir, ['status', '--porcelain', '--', ...paths]))) return ended
+function lastCommit(dir, start, ended) {
+  const tip = git(dir, ['rev-parse', 'HEAD']).trim()
+  if (tip === start || git(dir, ['status', '--porcelain', '--', ...paths])) return ended
   return Number(git(dir, ['log', '-1', '--format=%ct', tip])) * 1000
 }
 
@@ -188,14 +239,13 @@ export async function runOne(t, side, round, { keep = false, minutes = settings(
   const go = (command, args, input, late = 0) => start(command, args, { cwd: dir, env, input, log: join(out, 'output'), until: until + late })
   let done
   try {
-    done = await workers[side].work({ dir, begun, prompt, go, questions })
+    done = await workers[side].work({ dir, begun, prompt, go, questions, env, home, out, until })
   } catch (error) {
     done = { exit: 'error', error: error.message }
   }
   const ended = Date.now()
-  const branch = done.branch && git(dir, ['branch', '--list', done.branch]).trim() ? done.branch : undefined
-  const diff = diffOf(dir, begun, branch)
-  const committed = lastCommit(dir, begun, branch, ended)
+  const diff = diffOf(dir, begun)
+  const committed = lastCommit(dir, begun, ended)
   writeFileSync(join(out, 'diff.patch'), diff)
   const records = join(out, 'records')
   if (existsSync(join(home, '.claude', 'projects'))) cpSync(join(home, '.claude', 'projects'), records, { recursive: true })
@@ -208,7 +258,7 @@ export async function runOne(t, side, round, { keep = false, minutes = settings(
     versions: { claude: version('claude'), cosmo: side === 'cosmo' ? version('cosmo') : undefined, node: process.version },
     commands: workers[side].commands(), started: new Date(started), ended: new Date(ended), installed,
     seconds: Math.round((committed - started) / 1000), secondsToExit: Math.round((ended - started) / 1000),
-    ...done, commit: git(dir, ['rev-parse', branch ?? 'HEAD']).trim(), questions,
+    ...done, commit: git(dir, ['rev-parse', 'HEAD']).trim(), questions,
     apiErrors: files.flatMap(linesOf).filter(line => line.isApiErrorMessage).length,
     leaks: leaksIn([records], t), records: files,
   }

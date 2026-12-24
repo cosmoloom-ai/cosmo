@@ -74,12 +74,12 @@ export function Tabs({ root }: { root: string }) {
     <>
       <div ref={box} role="tablist" className={styles.tabs} data-testid="code-tabs" onDragOver={(event) => over(event, null)} onDrop={drop} onDragLeave={() => setBefore(undefined)}
         onWheel={(event) => { if (!event.deltaX) box.current!.scrollLeft += event.deltaY }}>
-        {tabs.map((tab) => (
+        {tabs.map((tab, i) => (
           <div
             key={tab.id} data-glide={tab.id} role="tab" tabIndex={tab.id === active ? 0 : -1} aria-selected={tab.id === active} className={styles.tab} data-loose={!tab.kept || undefined} data-beside={(tab.id === other && other !== active) || undefined} data-before={before === tab.id || undefined} data-tip={tab.path} data-testid="code-tab" draggable
             onMouseDown={(event) => event.button === 1 && event.preventDefault()} onClick={() => showTab(root, tab.id)} onDoubleClick={() => keepTab(root, tab.path)} onAuxClick={(event) => event.button === 1 && closeTabs(root, [tab.id])}
             onContextMenu={(event) => openMenu(event, tab)} onKeyDown={(event) => { if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') stepTab(root, event.key === 'ArrowRight' ? 1 : -1) }}
-            onDragStart={(event) => { event.dataTransfer.setData(DRAGGED, String(tab.id)); event.dataTransfer.effectAllowed = 'move' }} onDragOver={(event) => over(event, tab.id)} onDragEnd={() => setBefore(undefined)}
+            onDragStart={(event) => { event.dataTransfer.setData(DRAGGED, String(tab.id)); event.dataTransfer.effectAllowed = 'move' }} onDragOver={(event) => over(event, isPast(event) ? (tabs[i + 1]?.id ?? null) : tab.id)} onDragEnd={() => setBefore(undefined)}
           >
             <Icon name={iconOf(tab.path)} size={13} />
             <span className="cut">{nameOf(tab.path)}{folderShown(tabs, tab) && <small>{folderShown(tabs, tab)}</small>}</span>
@@ -96,6 +96,12 @@ export function Tabs({ root }: { root: string }) {
       {menu}
     </>
   )
+}
+
+/** Whether the pointer is over the second half of a tab: what is let go there comes after it. */
+function isPast({ currentTarget, clientX }: DragEvent): boolean {
+  const { left, width } = currentTarget.getBoundingClientRect()
+  return clientX > left + width / 2
 }
 
 const STEPS = [['tab.nextAllTypes', 1], ['tab.previousAllTypes', -1], ['tab.nextSameType', 1], ['tab.previousSameType', -1]] as const

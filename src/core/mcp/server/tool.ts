@@ -21,7 +21,7 @@ interface ToolSpec<P extends Params> {
   params: P
   /** Only reads (MCP's `readOnlyHint`). */
   read_only: boolean
-  /** Changes something, yet stays open in Plan mode: it only asks or tells. */
+  /** Stays open in Plan mode, though it does not only read. */
   in_plan?: boolean
   /** The result: text as it is, anything else as JSON. `signal` aborts when nobody waits for the answer any more. */
   run(args: Args<P>, session: Session, signal: AbortSignal): unknown
@@ -106,13 +106,9 @@ export function flag(description: string): Param<boolean> {
   return { ...any, read: (raw, name) => any.read(raw, name) ?? false }
 }
 
-/** A list of texts; one text with commas counts too. */
+/** A list of texts; blank ones are left out. */
 export function texts(description: string): Param<string[]> {
-  const read = (raw: unknown) => {
-    const items: unknown = typeof raw === 'string' ? raw.split(',') : raw
-    return Array.isArray(items) && items.every((item) => typeof item === 'string') ? items.map((item) => item.trim()).filter(Boolean) : null
-  }
-  const any = optional({ type: 'array', items: { type: 'string' } }, description, read, 'a list of texts')
+  const any = optional({ type: 'array', items: { type: 'string' } }, description, (raw) => (Array.isArray(raw) && raw.every((one) => typeof one === 'string') ? raw.filter((one) => one.trim()) : null), 'a list of texts')
   return { ...any, read: (raw, name) => any.read(raw, name) ?? [] }
 }
 

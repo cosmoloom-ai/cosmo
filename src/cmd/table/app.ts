@@ -2,14 +2,15 @@ import { command, MANY, type Group, type Section } from '../command'
 
 const terminals = () => import('../terminals')
 const agents = () => import('../agents')
+const tasks = () => import('../tasks')
 const worktrees = () => import('../worktrees')
 const repos = () => import('../repos')
 const machines = () => import('../machines')
 const mcp = () => import('../mcp')
-const gates = () => import('../gates')
 const checks = () => import('../checks')
 const settings = () => import('../settings')
 const windows = () => import('../window')
+const designs = () => import('../designs')
 
 const reading = { source: 'text', lines: 'count', format: 'text', ansi: 'switch' } as const
 
@@ -83,7 +84,8 @@ const AGENT: Group = {
       flags: { for: 'text', timeoutMs: 'count', until: 'list', timeout: 'count' },
       run: async (c, a) => (await agents()).wait(c, a)
     }),
-    command({ name: 'focus', usage: '<id>', takes: 1, run: async (c, a) => (await agents()).focus(c, a) })
+    command({ name: 'focus', usage: '<id>', takes: 1, run: async (c, a) => (await agents()).focus(c, a) }),
+    command({ name: 'stop', usage: '<id>', takes: 1, run: async (c, a) => (await agents()).stop(c, a) })
   ]
 }
 
@@ -152,41 +154,54 @@ const MCP_SERVE: Group = {
       name: 'serve',
       usage: '[--workspace PATH] [--access full|plan]',
       about:
-        "Cosmo's own MCP server (stdio): the app, tasks, memory, requirements, manifest, diagrams and questions as tools; " +
-        'every agent session Cosmo starts gets it (`plan`: only the tools that read and ask)',
-      flags: { workspace: 'text', run: 'text', role: 'text', access: 'text' },
+        "Cosmo's own MCP server (stdio): work for other agents, diagrams, screens, the browser and every command here as tools; " +
+        'every agent session Cosmo starts gets it (`plan`: only what changes nothing)',
+      flags: { workspace: 'text', run: 'text', noTasks: 'switch', leads: 'switch', noProject: 'switch', access: 'text' },
       run: async (c, a) => (await mcp()).serve(c, a)
     })
   ]
 }
 
-const GATE: Group = {
-  name: 'gate|gates',
-  compact: true,
+const TASK: Group = {
+  name: 'task|tasks',
   commands: [
     command({
-      name: 'create',
-      usage: '--question TEXT [--task ID] [--options a,b]',
-      takes: [0, MANY],
-      flags: { question: 'text', task: 'text', options: 'text' },
-      run: async (c, a) => (await gates()).create(c, a)
+      name: 'start',
+      usage: '"task" [--title TEXT] [--to MEMBER] [--agent ID] [--model ID] [--effort LEVEL] [--worktree] [--after ID,…]',
+      about: 'hand work to another agent; its answer comes to you by itself',
+      takes: [1, MANY],
+      text: 0,
+      flags: { title: 'text', to: 'text', agent: 'text', model: 'text', effort: 'text', worktree: 'switch', after: 'text' },
+      run: async (c, a) => (await tasks()).start(c, a)
     }),
-    command({ name: 'resolve', usage: '<id> <answer>', takes: [2, MANY], text: 1, run: async (c, a) => (await gates()).resolve(c, a) }),
-    command({
-      name: '[list|ls]',
-      usage: '[--task ID] [--open]',
-      flags: { task: 'text', open: 'switch' },
-      run: async (c, a) => (await gates()).list(c, a)
-    }),
-    command({
-      name: 'wait',
-      usage: '<id> [--timeout SECS]',
-      takes: 1,
-      flags: { timeout: 'count' },
-      run: async (c, a) => (await gates()).wait(c, a)
-    })
+    command({ name: '[list|ls]', about: 'what you handed over', run: async (c) => (await tasks()).list(c) }),
+    command({ name: 'read', usage: '<id>', about: 'where it is, and its answer', takes: 1, run: async (c, a) => (await tasks()).read(c, a) }),
+    command({ name: 'send', usage: '<id> "message"', takes: [2, MANY], text: 1, run: async (c, a) => (await tasks()).send(c, a) }),
+    command({ name: 'stop', usage: '<id>', takes: 1, run: async (c, a) => (await tasks()).stop(c, a) })
   ]
 }
+
+const DESIGNS: Group[] = [
+  {
+    name: 'diagram|diagrams',
+    compact: true,
+    about: 'what Diagrams & Screens shows; `cosmo app show diagrams <key>` puts one on screen',
+    commands: [
+      command({ name: '[list|ls]', run: async (c) => (await designs()).listDiagrams(c) }),
+      command({ name: 'show', usage: '<key>', takes: 1, run: async (c, a) => (await designs()).showDiagram(c, a) }),
+      command({ name: 'rm|remove', usage: '<key>', takes: 1, run: async (c, a) => (await designs()).removeDiagram(c, a) })
+    ]
+  },
+  {
+    name: 'screen|screens',
+    compact: true,
+    commands: [
+      command({ name: '[list|ls]', run: async (c) => (await designs()).listScreens(c) }),
+      command({ name: 'rm|remove', usage: '<name>', takes: 1, run: async (c, a) => (await designs()).removeScreen(c, a) })
+    ]
+  },
+  { name: 'contract|contracts', compact: true, commands: [command({ name: '[list|ls]', run: async (c) => (await designs()).listContracts(c) })] }
+]
 
 /** The workspace's own things, and what needs the running app. */
 export const APP: Section = {
@@ -194,6 +209,7 @@ export const APP: Section = {
   groups: [
     TERMINAL,
     AGENT,
+    TASK,
     {
       name: 'worktree|worktrees',
       compact: true,
@@ -265,10 +281,10 @@ export const APP: Section = {
         command({ name: 'doctor', about: 'check git, gh, agent CLIs, the remote and setup', run: async (c) => (await checks()).doctor(c) })
       ]
     },
+    ...DESIGNS,
     MACHINE,
     MCP,
     MCP_SERVE,
-    GATE,
     {
       name: '',
       commands: [
@@ -282,18 +298,11 @@ export const APP: Section = {
           run: async (c, a) => (await checks()).search(c, a)
         }),
         command({
-          name: 'approve',
-          usage: '<prompt id>',
-          about: "answer a worker's permission prompt (when Settings let coordinators)",
-          takes: 1,
-          run: async (c, a) => (await gates()).decide(c, a, true)
-        }),
-        command({
-          name: 'deny',
-          usage: '<prompt id> [--reason TEXT]',
-          takes: 1,
-          flags: { reason: 'text' },
-          run: async (c, a) => (await gates()).decide(c, a, false)
+          name: 'usage',
+          usage: '[--days N]',
+          about: 'tokens the agents used, what they cost, and how much of the limits is left',
+          flags: { days: 'count' },
+          run: async (c, a) => (await import('../usage')).usage(c, a)
         })
       ]
     },

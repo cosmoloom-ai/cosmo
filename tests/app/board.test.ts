@@ -57,6 +57,17 @@ it('shows the worktrees of all projects by their status, and moves them with the
   await page.mouse.down()
   await page.mouse.move(to.x + 60, to.y + 200, { steps: 8 })
   await t.shot('board-drag')
+  // Let go with Escape: it stays where it was, and the click at the end opens nothing.
+  await page.keyboard.press('Escape')
+  await page.waitForTimeout(150)
+  await page.mouse.up()
+  expect(await lane(t, 'Todo').getByText('cart', { exact: true }).count()).toBe(0)
+  expect(await page.locator('[data-dragged], [data-dragging]').count()).toBe(0)
+  await card(t, 'cart').waitFor()
+
+  await page.mouse.move(from.x + 40, from.y + 12)
+  await page.mouse.down()
+  await page.mouse.move(to.x + 60, to.y + 200, { steps: 8 })
   await page.mouse.up()
   await lane(t, 'Todo').getByText('cart', { exact: true }).waitFor()
   await expect.poll(() => saved(t, 'shop', 'cart')).toBe('todo')

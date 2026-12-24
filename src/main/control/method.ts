@@ -39,6 +39,12 @@ export class Params {
     return optNum(this.given[name])
   }
 
+  /** A list of texts; empty when it is not given. */
+  texts(name: string): string[] {
+    const given = this.given[name]
+    return Array.isArray(given) ? given.filter((one): one is string => typeof one === 'string' && one.trim() !== '') : []
+  }
+
   /** A count of lines: whole, 0 or more. */
   count(...names: string[]): number | null {
     const n = names.map((name) => this.number(name)).find((value) => value !== null) ?? null

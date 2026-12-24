@@ -8,9 +8,9 @@ import { domainsInGit, domainsOf, WorkspaceWatcher } from '../../src/core/watch'
 import { commit, git, repo, tempDir, write } from './util/repo'
 
 it.each<[string, Domain[]]>([
-  ['.cosmo/tasks.json', ['tasks']], ['.cosmo/inbox.json', ['inbox']], ['.cosmo/gates.json', ['inbox']], ['.cosmo/memory/notes.md', ['memory']],
-  ['.cosmo/bus/outbox.jsonl', ['runs']], ['.cosmo/runs/r-1.json', []], ['.cosmo/tasks.json.lock', []], ['.cosmo/.tasks.json.12-3.tmp~', []],
-  ['.cosmo/requirements.json', ['design']], ['.cosmo/ui/screens.json', ['design']], ['.cosmo/ui/.thumbs/login.png', []], ['src/main.rs', ['git']],
+  ['.cosmo/inbox.json', ['inbox']], ['.cosmo/diagrams/orders.json', ['design']],
+  ['.cosmo/bus/outbox.jsonl', ['runs']], ['.cosmo/runs/r-1.json', []], ['.cosmo/inbox.json.lock', []], ['.cosmo/.inbox.json.12-3.tmp~', []],
+  ['.cosmo/ui/screens.json', ['design']], ['.cosmo/ui/.thumbs/login.png', []], ['src/main.rs', ['git']],
   ['src/builder.rs', ['git']], ['diagrams/system.cosmo.json', ['git', 'design']], ['docs/architecture.md', ['git', 'design']], ['documents/x.md', ['git']],
   ['target/debug/x', []], ['packages/web/node_modules/react/index.js', []], ['apps/site/.next/cache/x', []], ['.git/HEAD', ['git']], ['.git/refs/heads/build', ['git']],
   ['.git/MERGE_HEAD', ['git']], ['.git/objects/ab/cdef', []], ['.git/index.lock', []], ['.git/worktrees/x/HEAD', ['worktrees']], ['', []]
@@ -49,9 +49,9 @@ describe('a workspace', () => {
     const root = tempDir()
     write(root, { 'node_modules/x/a.js': '' })
     await start(root)
-    write(root, { 'src/deep/a.ts': 'a', '.cosmo/tasks.json': '[]', 'node_modules/x/a.js': 'b', '.cosmo/ui/.thumbs/a.png': 'x' })
+    write(root, { 'src/deep/a.ts': 'a', '.cosmo/inbox.json': '[]', 'node_modules/x/a.js': 'b', '.cosmo/ui/.thumbs/a.png': 'x' })
     await expect.poll(() => told('git')).toContain('src/deep/a.ts')
-    await expect.poll(() => told('tasks')).toEqual(['.cosmo/tasks.json'])
+    await expect.poll(() => told('inbox')).toEqual(['.cosmo/inbox.json'])
     await sleep(400)
     expect(changes.flatMap((c) => c.ids).filter((id) => /node_modules|thumbs/.test(id))).toEqual([])
   })

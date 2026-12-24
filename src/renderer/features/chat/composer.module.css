@@ -30,8 +30,9 @@
 .queue > div { display: flex; align-items: center; gap: 8px; min-height: 30px; padding: 0 4px 0 10px; border-radius: 9px }
 .queue > div > :global(.cut) { flex: 1 }
 .queue > div:hover, .queue > div:focus-within, .queue > [data-editing] { background: var(--hover) }
-.queueActions { display: none; color: var(--fg3) }
-.queue > div:hover .queueActions, .queue > div:focus-within .queueActions { display: flex }
+/* Without room, not away: the keyboard reaches them too. */
+.queueActions { display: flex; width: 0; overflow: hidden; color: var(--fg3) }
+.queue > div:hover .queueActions, .queue > div:focus-within .queueActions { width: auto; overflow: visible }
 
 .suggest { position: absolute; inset: auto 0 calc(100% + 6px); z-index: 3; display: flex; flex-direction: column; max-height: 288px; padding: 5px; border-radius: 14px; background: var(--raised); box-shadow: var(--shadow-pop); overflow-y: auto; animation: global(rise) var(--normal) var(--ease) }
 p.suggest { padding: 9px 15px; color: var(--fg3); font-size: var(--small) }

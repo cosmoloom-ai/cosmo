@@ -34,7 +34,7 @@ export function replaceFile(file: string, data: string | Uint8Array, before: str
   const stat = fs.statSync(target, { throwIfNoEntry: false })
   if (stat && stat.nlink > 1 && process.platform !== 'win32') {
     if (expected && !holds(target, expected)) return false
-    writeSynced(target, O_WRONLY | O_TRUNC, toBuffer(data), null)
+    writeSynced(target, target, O_WRONLY | O_TRUNC, toBuffer(data), null)
     return true
   }
   return swap(target, toBuffer(data), expected, newMode)
@@ -52,7 +52,7 @@ function swap(file: string, data: Buffer, before: Buffer | null, newMode: number
   fs.mkdirSync(dir, { recursive: true })
   const temp = path.join(dir, `.${path.basename(file)}.${process.pid}-${writes++}.tmp~`)
   try {
-    writeSynced(temp, O_WRONLY | O_CREAT | O_TRUNC, data, modeOf(file) ?? newMode)
+    writeSynced(temp, file, O_WRONLY | O_CREAT | O_TRUNC, data, modeOf(file) ?? newMode)
     if (before && !holds(file, before)) {
       fs.rmSync(temp, { force: true })
       return false
@@ -69,8 +69,9 @@ function swap(file: string, data: Buffer, before: Buffer | null, newMode: number
 /**
  * Write and flush, so that after a power loss the file is the old one or the new one, never an empty one. On macOS Node's
  * `fsync` also waits for the drive's own cache (milliseconds on every save); opening with O_SYNC is the plain flush.
+ * `wanted` is the file it is for: an error names that one.
  */
-function writeSynced(file: string, flags: number, data: Buffer, mode: number | null): void {
+function writeSynced(file: string, wanted: string, flags: number, data: Buffer, mode: number | null): void {
   try {
     const fd = fs.openSync(file, MAC ? flags | O_SYNC : flags, mode ?? 0o666)
     try {
@@ -81,9 +82,12 @@ function writeSynced(file: string, flags: number, data: Buffer, mode: number | n
       fs.closeSync(fd)
     }
   } catch (e) {
-    throw new Error(`write ${file}: ${reason(e)}`, { cause: e })
+    throw new Error(`could not write ${named(wanted)}: ${reason(e)}`, { cause: e })
   }
 }
+
+/** A file with its folder: enough to know it, short enough to leave room for the reason. */
+const named = (file: string): string => path.join(path.basename(path.dirname(file)), path.basename(file))
 
 /** Windows refuses to replace a file another program has open for a moment (antivirus, a reader): try a few times. */
 function rename(from: string, to: string): void {
@@ -91,7 +95,7 @@ function rename(from: string, to: string): void {
     try {
       return fs.renameSync(from, to)
     } catch (e) {
-      if (process.platform !== 'win32' || tries >= 20) throw new Error(`replace ${to}: ${reason(e)}`, { cause: e })
+      if (process.platform !== 'win32' || tries >= 20) throw new Error(`could not write ${named(to)}: ${reason(e)}`, { cause: e })
       sleepSync(10)
     }
   }

@@ -25,7 +25,7 @@ describe('an agent of the user’s own', () => {
   it('is always connected, with the user’s arguments behind its own', async () => {
     const { o, id } = await started('', 'hello there')
     await eventually(() => says(o, id)).toEqual(['heard hello there'])
-    expect(heard(o)[0]).toEqual({ started: ['acp', '--more'], language: 'acp' })
+    expect(heard(o)[0]).toMatchObject({ started: ['acp', '--more'], language: 'acp' })
     expect(o.run(id)).toMatchObject({ connected: true, can: { switch: false } })
   })
 
@@ -61,11 +61,12 @@ describe.each(AGENTS)('%s, connected', (agent) => {
     expect(o.conversation(id)).toMatch(/hello there[^]*heard hello there[^]*and again[^]*heard and again/)
   })
 
-  it('gets a task whole; the chat shows what the user wrote', async () => {
-    const { o, id } = await start(agent, 'Build it.\nThen test it.', '', { plain: false })
+  it('gets the user’s words and nothing besides them', async () => {
+    const { o, id } = await start(agent, 'Build it.\nThen test it.')
     await eventually(() => says(o, id)).toHaveLength(1)
     expect(texts(o, id, 'user_message')).toEqual(['Build it.\nThen test it.'])
-    expect(JSON.stringify(heard(o))).toContain('Always finish with `cosmo done`')
+    const got = heard(o).flatMap((one) => one.message?.content ?? one.params?.input?.[0].text ?? one.params?.prompt?.[0].text ?? [])
+    expect(got).toEqual(['Build it.\nThen test it.'])
   })
 
   it.each([[true, 'ran it', 'ok', 'allowed'], [false, 'did not run it', 'error', 'denied']])('asks before it runs something (%s)', async (allow, said, status, state) => {
@@ -81,14 +82,9 @@ describe.each(AGENTS)('%s, connected', (agent) => {
     expect(inbox.load(o.workspace.store)).toMatchObject([{ state: 'answered' }])
   })
 
-  it.runIf(agent === 'claude_code')('sends a reviewer that wants its plan approved to its answer; of others that is asked of the user', async () => {
-    const mission = { id: 'm-1', attempt: 'a-1', reviews: true }
-    const { o, id } = await start(agent, 'plan', '', { mission })
-    await eventually(() => says(o, id)).toEqual([expect.stringMatching(/^deny: You review [^]*cosmo done --failed/)])
-    await resting(o, id)
-    expect(inbox.load(o.workspace.store)).toEqual([])
-    const other = await start(agent, 'plan', '', { mission: { ...mission, reviews: false } })
-    await eventually(() => stateOf(other.o, other.id)).toBe('waiting')
+  it.runIf(agent === 'claude_code')('has its plan approved by the user', async () => {
+    const { o, id } = await start(agent, 'plan')
+    await eventually(() => stateOf(o, id)).toBe('waiting')
   })
 
   it('asks a question with choices, and gets the answer', async () => {

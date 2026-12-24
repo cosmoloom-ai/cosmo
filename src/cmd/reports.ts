@@ -3,7 +3,7 @@ import { choice, Usage } from './command'
 import type { Context, Words } from './context'
 import { here, named, required, type Named } from './panes'
 
-/** An agent (its hook or plugin) about itself, to the terminal it runs in. */
+/** An agent (its hook) about itself, to the terminal it runs in. */
 interface Report extends Words, Named {
   source: string | null
   agent: string | null

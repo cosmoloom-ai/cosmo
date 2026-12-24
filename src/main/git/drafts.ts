@@ -1,5 +1,6 @@
 import { AppConfig } from '../../core/config'
 import { complete } from '../../core/providers/complete'
+import { installedAgents } from '../../core/providers/detect'
 import { type Action, recipePrompt, Recipes } from '../../core/sc_ai'
 import type { Settings } from '../settings'
 
@@ -7,6 +8,6 @@ import type { Settings } from '../settings'
 export async function draft(settings: Settings, root: string, cwd: string, action: Action, prompt: string, values: [string, string][] = []): Promise<string> {
   const config = settings.get()
   const recipe = Recipes.load().resolve(root, action)
-  const agent = recipe.agent ? AppConfig.provider(config, recipe.agent) : AppConfig.oneshotReady(config)
+  const agent = AppConfig.provider(config, recipe.agent ?? AppConfig.oneshotAgent(config, await installedAgents(config)))
   return complete(agent, recipe.model ?? '', recipePrompt(recipe, prompt, values), cwd)
 }

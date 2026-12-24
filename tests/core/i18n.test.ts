@@ -27,7 +27,7 @@ it('takes a text from the language in use, else from English, else the key itsel
   expect(i18n.t('no.such.key')).toBe('no.such.key')
   i18n.setLocale('en')
   expect(i18n.t('ago.now')).toBe(i18n.table('core', 'en')['ago.now'])
-  expect(i18n.tf('tasks.count', { n: 3 })).toBe('3 tasks')
+  expect(i18n.tf('doctor.setup_ok', { n: 3 })).toBe('Worktree setup runs 3 commands.')
   expect(i18n.lookup('core', 'no.such.key')).toBeNull()
 })
 

@@ -1,18 +1,29 @@
 import type { RunInfo, RunSpec } from '../../core/orchestrator'
-import { RunSpec as Spec } from '../../core/orchestrator'
-import * as crews from '../../core/crew'
+import { RunSpec as Spec, RunState } from '../../core/orchestrator'
 import type { ChatChange } from '../../core/session'
 import type { AgentKind, Effort, Permission } from '../../core/providers'
-import type { ChatState, Receiver, Receivers, SessionKey } from '../../shared/session'
-import type { Work } from '../../shared/work'
+import type { ChatState, Receivers, SessionKey } from '../../shared/session'
+import { coalesce } from '../../core/util/timing'
+import type { HelperCost, Work } from '../../shared/work'
 import type { App } from '../app'
 import { snapshot, stream } from '../ipc/live'
 import { callingWindow } from '../ipc/server'
 import { text } from '../text'
 
+/** How often what agents used is counted anew while they work. */
+const COSTS_MS = 2000
+
 /** The agent sessions of the open workspaces: starting, talking to them, answering, ending. */
 export const sessionsFeature = (app: App) => {
   const of = ({ root }: SessionKey) => app.sessions.of(root)
+  const costsOf = (key: SessionKey): Promise<HelperCost[]> => {
+    const orchestrator = of(key)
+    const runs = orchestrator.runs()
+    const below = (id: string): string[] => [id, ...runs.filter(({ parent }) => parent === id).flatMap((run) => below(run.id))]
+    return Promise.all(below(key.id).flatMap((id) => runs.find((run) => run.id === id) ?? []).map(async ({ id, model, state, started, ended }) => ({
+      id, model, started: state === 'queued' ? 0 : started, ended, after: orchestrator.waitsToBegin(id), spent: await orchestrator.spent(id).catch(() => null)
+    })))
+  }
   return {
     call: {
       /** Starts an agent; its session is there at once, its program follows. */
@@ -25,19 +36,14 @@ export const sessionsFeature = (app: App) => {
       rename: (key: SessionKey, title: string): void => of(key).rename(key.id, title),
       /** `steer`: now, into the agent's present turn; else it waits for its end. */
       send: (key: SessionKey, text: string, steer: boolean): void => of(key).sendFromChat(key.id, text, steer),
-      /** Whom a message to several agents can go to: each open project with agents that run, and its crews. */
-      receivers: (): Receivers[] => app.workspaces.all().flatMap(({ root, ws }) => {
-        const [project, orchestrator] = [ws.name(), app.sessions.of(root)]
-        const those = (crew: string | null): Receiver[] => orchestrator.broadcastTargets(crew).flatMap((id) => {
-          const run = app.sessions.run(root, id)
-          return run ? [{ root, id, title: run.title, agent: run.agent, waits: run.state === 'waiting' }] : []
-        })
-        const groups: Receivers[] = [{ root, project, crew: null, name: project, agents: those(null) }, ...crews.load(ws.store).map(({ id, name }) => ({ root, project, crew: id, name, agents: those(id) }))]
-        return groups.filter(({ agents }) => agents.length > 0)
-      }),
+      /** Whom a message to several agents can go to: each open project with agents that run. */
+      receivers: (): Receivers[] => app.workspaces.all().map(({ root, ws }) => ({
+        root, project: ws.name(),
+        agents: app.sessions.of(root).runs().filter(({ state }) => RunState.isLive(state)).map(({ id, title, agent, state }) => ({ root, id, title, agent, waits: state === 'waiting' }))
+      })).filter(({ agents }) => agents.length > 0),
       /** One message for each of these that still runs; how many get it. */
       broadcast(keys: SessionKey[], words: string): number {
-        const live = keys.filter(({ root, id }) => app.sessions.of(root).broadcastTargets(null).includes(id))
+        const live = keys.filter(({ root, id }) => RunState.isLive(app.sessions.run(root, id)?.state ?? 'stopped'))
         if (live.length === 0) throw new Error(text('session.none_running'))
         return [...new Set(live.map(({ root }) => root))].reduce((sum, root) => sum + app.sessions.of(root).broadcast(live.filter((key) => key.root === root).map(({ id }) => id), words), 0)
       },
@@ -61,6 +67,7 @@ export const sessionsFeature = (app: App) => {
       setModel: (key: SessionKey, model: string) => of(key).setModel(key.id, model),
       setEffort: (key: SessionKey, effort: Effort) => of(key).setEffort(key.id, effort),
       setAccess: (key: SessionKey, access: Permission) => of(key).setAccess(key.id, access),
+      setTeam: (key: SessionKey, team: string | null): void => of(key).setTeam(key.id, team),
       /** Goes on in the agent's own terminal, or out of it, with the same conversation. */
       switchWay: (key: SessionKey, inTerminal: boolean): void => of(key).switchWay(key.id, inTerminal),
       skipContinue: (key: SessionKey): void => of(key).skipContinue(key.id),
@@ -77,6 +84,15 @@ export const sessionsFeature = (app: App) => {
       run: snapshot<SessionKey, RunInfo | null>(({ root, id }) => app.sessions.run(root, id), (key, changed) => app.sessions.on('run', ({ root, id }) => {
         if (root === key.root && id === key.id) changed()
       })),
+      /** What a session and those it handed work to used so far, itself first. Read from their records, so not at every word they say. */
+      costs: snapshot<SessionKey, HelperCost[]>(costsOf, (key, changed) => {
+        const soon = coalesce(changed, 0, COSTS_MS)
+        const stop = app.sessions.on('change', ({ root }) => root === key.root && soon())
+        return () => {
+          stop()
+          soon.cancel()
+        }
+      }),
       /** A session's chat: all of it first, then what was added or changed. */
       chat: stream<SessionKey, ChatState, ChatPatch>((key, send) => followChat(app, key, send))
     }

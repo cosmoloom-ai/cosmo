@@ -16,9 +16,9 @@ import { inSight } from './page'
 import styles from './shortcuts.module.css'
 
 type Draft = Omit<CustomCommand, 'chord'> & { chord: CustomCommand['chord'] | null }
-const NEW: Draft = { chord: null, command: '', description: '', in_terminal: true, plugin_action: false }
+const NEW: Draft = { chord: null, command: '', description: '', in_terminal: true }
 
-/** Command lines, and actions of plugins, that the user gave keys. */
+/** Command lines that the user gave keys. */
 export function OwnCommands({ commands }: { commands: readonly CustomCommand[] }) {
   /** The one that is being written: its place in the list, or a new one. */
   const [editing, setEditing] = useState<number | 'new' | null>(null)
@@ -46,7 +46,7 @@ export function OwnCommands({ commands }: { commands: readonly CustomCommand[] }
 
 function CommandForm({ from, onSave, onCancel }: { from: Draft; onSave: (command: CustomCommand) => void; onCancel: () => void }) {
   const [draft, setDraft] = useState(from)
-  const { chord, command, description, in_terminal, plugin_action } = draft
+  const { chord, command, description, in_terminal } = draft
   const set = (change: Partial<Draft>): void => setDraft({ ...draft, ...change })
   const ready = chord !== null && command.trim() !== ''
   const save = (): void => {
@@ -55,11 +55,11 @@ function CommandForm({ from, onSave, onCancel }: { from: Draft; onSave: (command
   const other = chord && alsoDoes(chord, null)
   return (
     <div ref={inSight} className={styles.form} data-testid="command-form">
-      <label>{t(plugin_action ? 'keys.command_plugin' : 'keys.command_line')}<Field autoFocus className="mono" placeholder={plugin_action ? 'plugin.id.action' : 'npm run dev'} value={command} onChange={(value) => set({ command: value })} onEnter={save} onEscape={onCancel} /></label>
+      <label>{t('keys.command_line')}<Field autoFocus className="mono" placeholder="npm run dev" value={command} onChange={(value) => set({ command: value })} onEnter={save} onEscape={onCancel} /></label>
       <label>{t('keys.command_name')}<Field placeholder={command || t('keys.command_name_hint')} value={description} onChange={(value) => set({ description: value })} onEnter={save} onEscape={onCancel} /></label>
       <div>
         <Keys name={t('keys.command_keys')} chord={chord} empty={t('keys.command_choose')} onChange={(next) => set({ chord: next })} />
-        {!plugin_action && <Segments label={t('keys.command_where')} value={in_terminal ? 'terminal' : 'alone'} onChange={(where) => set({ in_terminal: where === 'terminal' })} items={[{ value: 'terminal', label: t('keys.command_terminal') }, { value: 'alone', label: t('keys.command_alone') }]} />}
+        <Segments label={t('keys.command_where')} value={in_terminal ? 'terminal' : 'alone'} onChange={(where) => set({ in_terminal: where === 'terminal' })} items={[{ value: 'terminal', label: t('keys.command_terminal') }, { value: 'alone', label: t('keys.command_alone') }]} />
         <span className="grow" />
         <Button small kind="ghost" onClick={onCancel}>{t('common.cancel')}</Button>
         <Button small kind="primary" disabled={!ready} onClick={save}>{t('keys.command_save')}</Button>

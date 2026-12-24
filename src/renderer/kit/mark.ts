@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useRef } from 'react'
+import { type RefObject, useLayoutEffect } from 'react'
 import { isMoving } from './leave'
 
 /** Where the mark of a choice stands in the box of the choices. */
@@ -25,21 +25,14 @@ export function slideTo(on: HTMLElement, from: Place, to: Place): Mark {
   return { ...to, slide: { animation, from } }
 }
 
-/**
- * What the page shows next comes from where it was chosen (`arrive` in `base.css`): `x` from the left (-1) or the right (1), `y` from above
- * or below. With `y` it is another page, whose head comes in too. All that is opened after that just appears.
- */
-export function comeFrom(page: HTMLElement | null | undefined, way: { x: number } | { y: number }): void {
+/** What the page shows next comes from the side it was chosen on (`arrive` in `base.css`): the left (-1) or the right (1). All that is opened after that just appears. */
+export function comeFrom(page: HTMLElement | null | undefined, side: number): void {
   if (!page) return
-  const isNew = 'y' in way
-  page.style.setProperty('--from-x', String(isNew ? 0 : way.x))
-  page.style.setProperty('--from-y', String(isNew ? way.y : 0))
-  page.toggleAttribute('data-new', isNew)
+  delete page.dataset.still
+  page.style.setProperty('--from-x', String(side))
   page.onanimationend = ({ animationName }) => {
     if (animationName !== 'arrive') return
     page.style.removeProperty('--from-x')
-    page.style.removeProperty('--from-y')
-    page.removeAttribute('data-new')
     page.onanimationend = null
   }
 }
@@ -52,27 +45,24 @@ export function restOf(element: HTMLElement): DOMRect {
   return new DOMRect(x - right, y - down, width, height)
 }
 
-/**
- * For a list that marks the page on screen (`aria-current="page"`): the mark slides to the next one, and what `pageOf` finds comes from
- * there, from below when it stands further down. `shown` says which one it is.
- */
-export function useMarked<T extends HTMLElement>(shown: string, pageOf: () => HTMLElement | null | undefined): RefObject<T | null> {
-  const list = useRef<T>(null)
-  const last = useRef<{ shown: string; mark: Mark | null } | null>(null)
+/** So long what a page shows at first may take to come: its data is read. */
+const STILL_MS = 600
+
+/** A page that was chosen in a list at the left is there at once: nothing in it moves until it is all there, or used. `shown` says which one it is. */
+export function useStill(page: RefObject<HTMLElement | null>, shown: string): void {
   useLayoutEffect(() => {
-    const name = list.current!.querySelector<HTMLElement>('[aria-current="page"]')
-    // Of a row with more in it than its name the whole is marked.
-    const on = name?.closest<HTMLElement>('[data-on]') ?? name
-    const [edge, box] = [list.current!.getBoundingClientRect(), on?.getBoundingClientRect()]
-    const to = box ? { left: box.left - edge.left, top: box.top - edge.top, width: box.width, height: box.height } : null
-    const before = last.current
-    if (!before || before.shown === shown) {
-      if (before?.mark?.slide?.animation.playState !== 'running') last.current = { shown, mark: to }
-      return
+    const box = page.current!
+    box.dataset.still = ''
+    const used = new AbortController()
+    const over = (): void => {
+      delete box.dataset.still
+      used.abort()
     }
-    const was = before.mark && placeOf(before.mark)
-    last.current = { shown, mark: on && to && was ? slideTo(on, was, to) : to }
-    comeFrom(pageOf(), { y: was && to ? Math.sign(to.top - was.top) : 0 })
-  })
-  return list
+    const timer = setTimeout(over, STILL_MS)
+    for (const use of ['pointerdown', 'keydown']) box.addEventListener(use, over, { capture: true, signal: used.signal })
+    return () => {
+      clearTimeout(timer)
+      used.abort()
+    }
+  }, [page, shown])
 }

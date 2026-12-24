@@ -86,8 +86,8 @@ export class Attention {
   private focused = true
   private notices: Notice[] = []
 
-  /** The state of a session now. The first one seen is only remembered. */
-  observe(id: string, state: RunState): void {
+  /** The state of a session now. The first one seen is only remembered. `quiet`: what it finishes goes to another agent and not to the user. */
+  observe(id: string, state: RunState, quiet = false): void {
     const track = this.tracks.get(id)
     if (!track) return void this.tracks.set(id, { state, unseen: false })
     if (track.state === state) return
@@ -95,6 +95,7 @@ export class Attention {
     track.state = state
     if (is === 'resting') {
       if (was !== 'busy' && was !== 'asking') return
+      if (quiet) return
       track.unseen = !(this.shown.has(id) && this.focused)
       this.notify(id, 'finished')
       return

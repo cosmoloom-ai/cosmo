@@ -21,10 +21,8 @@ import { tellOfChecks } from './git/check_news'
 import { KeyBindings } from './keys'
 import { Machines } from './machines'
 import { MainWindow } from './main_window'
-import { Missions } from './missions'
 import { Messages } from './messages'
 import { createNotices, followWorkspaces, showBadge } from './notify'
-import { Plugins } from './plugins'
 import { PopOuts } from './pop_outs'
 import { Ports } from './ports'
 import { PrefsFile } from './prefs_file'
@@ -48,18 +46,16 @@ export class App {
   readonly updater = createUpdater(this.prefs, this.messages)
   readonly agents = new Agents(this.settings)
   readonly sessions = new Sessions(this.settings)
-  readonly missions = new Missions(this.settings, this.sessions)
   readonly terminals = new Terminals(this.settings, this.prefs, this.sessions)
   readonly files: Files = new Files(this.messages, () => this.workspaces)
   readonly window = new MainWindow(this.prefs)
   readonly browsers: Browsers = new Browsers(this)
-  readonly workspaces: Workspaces = new Workspaces(this.prefs, this.settings, this.messages, [this.sessions, this.missions, this.terminals, this.files, this.browsers])
-  readonly plugins = new Plugins(this.workspaces)
+  readonly workspaces: Workspaces = new Workspaces(this.prefs, this.settings, this.messages, [this.sessions, this.terminals, this.files, this.browsers])
   readonly git = new Git(this.workspaces, this.sessions, this.settings)
   readonly machines = new Machines(this.workspaces, this.terminals)
   readonly ports = new Ports(this)
   readonly title = new WindowTitle(this)
-  readonly notices = createNotices(this.prefs, this.sessions, this.missions, () => this.workspaces, this.window)
+  readonly notices = createNotices(this.prefs, this.sessions, () => this.workspaces, this.window)
   readonly voice = new Voice(this.prefs, this.messages)
   readonly emulators = new Emulators(() => this.sessions.inFront)
   readonly computerUse = new ComputerUse(this)
@@ -76,7 +72,6 @@ export class App {
     showBadge(this.sessions, this.workspaces)
     tellOfTerminals(this.terminals, this.notices)
     tellOfChecks(this.git, this.messages)
-    this.window.on('page', (shown) => this.notices.showsMission(shown?.page.place === 'mission' ? { root: shown.root, id: shown.page.id } : null))
     damaged.on('file', ({ file, kept }) => this.messages.tell({ title: text('store.damaged', { name: path.basename(file) }), detail: text('store.damaged_kept', { kept: path.basename(kept) }), tone: 'err' }))
     this.tellProblems()
   }
@@ -126,7 +121,7 @@ export class App {
     this.voice.close()
     this.computerUse.close()
     this.popOuts.end()
-    await Promise.all([this.agents.runs.endAll(), this.plugins.close()])
+    await this.agents.runs.endAll()
     const left = how === 'leave' ? 'leave' : 'stop'
     await Promise.all([this.workspaces.releaseAll(left), this.terminals.close(FLOATING, left)])
     forwards.stopAll()

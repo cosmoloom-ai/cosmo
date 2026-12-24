@@ -13,7 +13,7 @@ import { runCommand } from '../../lib/commands'
 import { t } from '../../lib/i18n'
 import { api } from '../../lib/ipc'
 import { goTo } from '../../lib/nav'
-import { permissionsFor } from '../agents/agents'
+import { PERMISSIONS } from '../agents/agents'
 import { VoiceButton } from '../voice/voice_button'
 import { Attachments, useAttach } from './attachments'
 import { Cards } from './cards'
@@ -102,8 +102,7 @@ export function Composer({ session, run, chat, onSent, children }: ComposerProps
       else void send(mod)
     }
     else if (event.key === 'Tab' && event.shiftKey) {
-      const modes = permissionsFor(false)
-      void attempt(() => api.sessions.setAccess(session, modes[(modes.indexOf(run.permission) + 1) % modes.length]!))
+      void attempt(() => api.sessions.setAccess(session, PERMISSIONS[(PERMISSIONS.indexOf(run.permission) + 1) % PERMISSIONS.length]!))
     } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && !editing) {
       const said = recall.step(event.key === 'ArrowUp' ? 1 : -1, text)
       if (said === null) return

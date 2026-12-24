@@ -20,6 +20,10 @@ const NOTICES = 'licenses/THIRD_PARTY_NOTICES.md'
 
 /** The app's own settings, and what the pages about them need to know of this computer. */
 export const settingsFeature = (app: App) => {
+  const shown = (): AppSettings => {
+    const config = app.settings.get()
+    return Object.fromEntries(APP_SETTINGS.map((key) => [key, config[key]])) as unknown as AppSettings
+  }
   const folders = (): Record<OwnFolder, string> => ({ settings: AppConfig.dir(), log: logPath(), worktrees: AppConfig.worktreeBase(app.settings.get()) })
   const pick = async (title: string, types: readonly string[] | null): Promise<string | null> => {
     const chosen = await dialog.showOpenDialog(BrowserWindow.getFocusedWindow()!, {
@@ -31,9 +35,13 @@ export const settingsFeature = (app: App) => {
 
   return {
     call: {
-      set: (change: Partial<AppSettings>): void => app.settings.update((config) => {
-        for (const key of APP_SETTINGS) if (change[key] !== undefined) Object.assign(config, { [key]: change[key] })
-      }),
+      /** Answers with all of them as they are then. */
+      set(change: Partial<AppSettings>): AppSettings {
+        app.settings.update((config) => {
+          for (const key of APP_SETTINGS) if (change[key] !== undefined) Object.assign(config, { [key]: change[key] })
+        })
+        return shown()
+      },
       /** Lets the user choose a folder; null when they choose none. */
       chooseFolder: (): Promise<string | null> => pick(text('settings.choose_folder'), null),
       reveal(folder: OwnFolder): void {
@@ -83,10 +91,7 @@ export const settingsFeature = (app: App) => {
       notices: (): Promise<string> => fs.readFile(electron.isPackaged ? path.join(process.resourcesPath, NOTICES) : path.join(resourcesDir(), '../build', NOTICES), 'utf8')
     },
     live: {
-      app: snapshot<'all', AppSettings>(() => {
-        const config = app.settings.get()
-        return Object.fromEntries(APP_SETTINGS.map((key) => [key, config[key]])) as unknown as AppSettings
-      }, (_key, changed) => app.settings.on('change', changed)),
+      app: snapshot<'all', AppSettings>(shown, (_key, changed) => app.settings.on('change', changed)),
       /** Cosmo's own folders, as the user would write them. */
       folders: snapshot<'all', Record<OwnFolder, string>>(() => {
         const { settings, log, worktrees: trees } = folders()

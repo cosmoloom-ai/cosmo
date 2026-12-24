@@ -13,7 +13,7 @@ import styles from './pop_outs.module.css'
 export function Elsewhere({ root, page, head = true }: { root: string; page: Page; head?: boolean }) {
   return (
     <>
-      {head && <PageHead title={t(page.place === 'plan' ? 'plan.view.diagrams' : `place.${page.place}`)} />}
+      {head && <PageHead title={t(page.place === 'design' ? 'design.view.diagrams' : `place.${page.place}`)} />}
       <div className={styles.elsewhere}>
         <Empty icon="app-window" title={t(page.place === 'terminals' && page.shell ? 'pop.elsewhere_terminal' : `pop.elsewhere_${page.place}`)}>
           <div className="row gap8">

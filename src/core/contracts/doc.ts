@@ -43,8 +43,6 @@ export interface Op {
   request: Body[]
   responses: Response[]
   messages: Body[]
-  /** The ids of the requirements it serves. */
-  requirements: string[]
   /** `<diagram>#<node>` where it is drawn. */
   diagrams: string[]
   /** `<file>:<line>` where it is in the code. */

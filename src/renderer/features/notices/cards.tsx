@@ -29,11 +29,11 @@ const shown = new Map<string, Notice>()
 const asking = new Map<string, { work: Work; ask: Ask }>()
 
 /** The screen has it already, with the same buttons: the open bell all of it, Home what waits, the Inbox what agents ask. */
-function isShownBy(nav: ReturnType<typeof useNav.getState>, { kind, run_id, mission_id }: Notice): boolean {
+function isShownBy(nav: ReturnType<typeof useNav.getState>, { kind, run_id }: Notice): boolean {
   const { overlay, notices } = nav
   if (notices) return true
-  if (kind !== 'needs_you' || (run_id === null && mission_id === null)) return false
-  if (overlay) return overlay.kind === 'inbox' && run_id !== null
+  if (kind !== 'needs_you' || run_id === null) return false
+  if (overlay) return overlay.kind === 'inbox'
   const page = pageOf(nav)
   return page.place === 'home' && page.view === 'now'
 }
@@ -88,7 +88,7 @@ function Asked({ notice }: { notice: Notice }) {
 export function NoticeCards() {
   useCommand('notifications.openTarget', openTarget)
   useCommand('notifications.open', (notice) => void openNotice(notice as Notice))
-  useCommand('session.show', (work) => openWork(work as Pick<Work, 'root' | 'id' | 'mission'>))
+  useCommand('session.show', (work) => openWork(work as Pick<Work, 'root' | 'id'>))
   useEffect(() => {
     const moved = ({ clientX: x, clientY: y }: PointerEvent): void => void (pointer = { x, y, at: performance.now() })
     window.addEventListener('pointermove', moved, { passive: true })

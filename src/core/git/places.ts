@@ -49,6 +49,10 @@ function commonDir(gitDir: string): string {
   }
 }
 
+/** The commit checked out in `dir`; null outside git and before the first one. */
+export const headCommit = (dir: string): Promise<string | null> =>
+  readBounded(dir, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']).then((out) => out.trim() || null, () => null)
+
 /** The branch checked out in `dir`: `HEAD` when it is detached, null outside git. Also right before the first commit. */
 export async function currentBranch(dir: string): Promise<string | null> {
   const repo = repository(dir)

@@ -83,12 +83,9 @@ export const automationsFeature = (app: App) => {
         const sessions = app.sessions.all().find(({ root }) => automation && samePath(root, automation.workspace))?.orchestrator
         return scheduler.book.runsOf(id).map((run) => {
           const known = run.session !== null && sessions?.run(run.session) ? run.session : null
-          return runOf(run, known, known && RunStatus.isFinal(run.status) ? (sessions!.reportOf(known)?.text ?? null) : null)
+          return runOf(run, known, known && RunStatus.isFinal(run.status) ? sessions!.lastWords(known) : null)
         })
-      }, (_id, changed) => {
-        const stops = [scheduler.on('change', changed), app.sessions.on('report', changed)]
-        return () => stops.forEach((stop) => stop())
-      })
+      }, (_id, changed) => scheduler.on('change', changed))
     }
   }
 }

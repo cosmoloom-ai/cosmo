@@ -76,7 +76,7 @@ export const usageOf = (group: Group, command: Command): string => ['cosmo', sho
 
 export const publicCommands = (group: Group): Command[] => group.commands.filter((c) => !c.internal)
 
-/** A word on the way to a command: `cosmo`, `cosmo plugin`, `cosmo plugin action`. */
+/** A word on the way to a command: `cosmo`, `cosmo machine`, `cosmo action list`. */
 interface Node {
   command?: Command
   /** The groups with commands below it (`workspace` is in two sections). */

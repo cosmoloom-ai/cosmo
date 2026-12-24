@@ -1,12 +1,11 @@
 /**
- * The diagram files of a workspace: Cosmo's own (`.cosmo/diagrams/x.json`) and those the design skills write (`diagrams/x.cosmo.json`,
+ * The diagram files of a workspace: Cosmo's own (`.cosmo/diagrams/x.json`) and those agents write as project files (`diagrams/x.cosmo.json`,
  * `ux/x.cosmo.json`).
  */
 
 import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { fillMissing, fromKey, platforms } from '../manifest/platform'
 import { slug } from '../model'
 import { replaceFile, type Store } from '../store'
 import { mapLimit } from '../util/async'
@@ -21,7 +20,7 @@ export type Key = string
 const MAX_FILE = 16 * 1024 * 1024
 const MAX_PER_FOLDER = 500
 
-/** The extension the files of the skills had once. */
+/** The extension they had once. */
 const OLD_EXTENSION = /\.orqen\.json$/
 
 const workspaceRoot = (store: Store): string => path.dirname(store.root())
@@ -46,16 +45,13 @@ function titleFromFile(name: string): string {
 }
 
 /**
- * Every diagram of the workspace, Cosmo's own first; files that hold none are left out. Screens and clients without a platform show the
- * manifest's, which is saved with the next edit.
+ * Every diagram of the workspace, Cosmo's own first; files that hold none are left out.
  */
 export async function list(store: Store): Promise<[Key, Diagram][]> {
-  const allowed = platforms(store)
   const all = await mapLimit(await files(store), 8, async ([key, file]): Promise<[Key, Diagram] | null> => {
     const d = await read(file).catch(() => null)
     // of a kind this Cosmo does not know it is drawn with boxes; without any it is some other JSON
     if (!d || (!Kind.fromId(d.kind) && !d.nodes.length)) return null
-    fillMissing(d, allowed, fromKey(key))
     return [key, d]
   })
   return all.filter((entry) => entry !== null)

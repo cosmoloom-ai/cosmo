@@ -111,6 +111,13 @@ it('shows, changes and runs the cells of a notebook', async () => {
   await expect.poll(() => disk().cells.map(({ source }) => source.join('').split('\n')[0])).toEqual(['print(12 * 3)', '# Orders', 'while True: pass'])
   expect(disk().cells[0]).toMatchObject({ execution_count: 1, outputs: [{ text: ['36\n'] }] })
 
+  // Another program changes a cell: it is there at once, and what the others gave stays.
+  const changed = disk()
+  changed.cells[1]!.source = ['# Orders of the week']
+  fs.writeFileSync(path.join(home, 'shop/orders.ipynb'), `${JSON.stringify(changed, null, 1)}\n`)
+  await cells.nth(1).getByRole('heading', { name: 'Orders of the week' }).waitFor()
+  await cells.nth(0).getByTestId('cell-output').getByText('36').waitFor()
+
   await page.getByRole('button', { name: 'Clear outputs' }).click()
   await expect.poll(() => page.getByTestId('cell-output').count()).toBe(0)
   await page.getByRole('button', { name: 'Restart kernel' }).click()

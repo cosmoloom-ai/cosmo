@@ -219,10 +219,10 @@ const AGENT: Group = {
   commands: [
     command({
       name: 'start',
-      usage: '<name> --kind KIND [--pane TERM] [--cwd PATH] [--prompt TEXT] [--timeout MS] [-- ARGS…]',
+      usage: '<name> --kind KIND [--pane TERM] [--cwd PATH] [--prompt TEXT] [--team NAME] [--timeout MS] [-- ARGS…]',
       takes: 1,
       tail: true,
-      flags: { kind: 'text', name: 'text', pane: 'text', cwd: 'text', prompt: 'text', timeout: 'count' },
+      flags: { kind: 'text', name: 'text', pane: 'text', cwd: 'text', prompt: 'text', team: 'text', timeout: 'count' },
       also: byPane,
       run: async (c, a) => (await agents()).start(c, a)
     }),
@@ -334,11 +334,20 @@ export const CONTROL: Section = {
     { name: 'session', commands: [command({ name: 'snapshot', run: async (c) => (await windows()).snapshot(c) })] },
     {
       name: 'app',
+      about:
+        'pages: home board activity history automations | diagrams screens contracts [<key>] | code [<file>] | ' +
+        'changes commits pulls issues ci | terminals browser',
       compact: true,
       commands: [
         command({ name: '[status]', run: async (c) => (await windows()).status(c) }),
         command({ name: 'ls|tree', run: async (c) => (await windows()).tree(c) }),
         command({ name: 'commands', run: async (c) => (await windows()).commands(c) }),
+        command({
+          name: 'show',
+          usage: '<page> [<item>]',
+          takes: [1, 2],
+          run: async (c, a) => (await windows()).show(c, a)
+        }),
         command({ name: 'shot', usage: '[file.png]', takes: [0, 1], run: async (c, a) => (await windows()).shot(c, a) }),
         command({
           name: 'do',

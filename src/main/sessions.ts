@@ -2,12 +2,12 @@ import type { Notice } from '../core/attention'
 import { workspace_trust } from '../core/config'
 import * as inbox from '../core/inbox'
 import { now } from '../core/model'
-import { Orchestrator, type Report, type RunInfo } from '../core/orchestrator'
+import { Orchestrator, type RunInfo } from '../core/orchestrator'
 import { Emitter } from '../core/util/emitter'
 import type { Workspace } from '../core/workspace'
 import type { Work } from '../shared/work'
 import type { Settings } from './settings'
-import { workList, type WorkSource } from './work'
+import { workList } from './work'
 import type { Resident } from './workspaces'
 
 interface Events {
@@ -17,7 +17,6 @@ interface Events {
   run: { root: string; id: string }
   chat: { root: string; id: string }
   notice: { root: string } & Notice
-  report: { root: string; id: string } & Report
   ended: { root: string; id: string; state: 'done' | 'failed' | 'stopped' }
   /** The Inbox of this workspace changed. */
   inbox: { root: string }
@@ -45,8 +44,6 @@ export class Sessions extends Emitter<Events> implements Resident {
   /** The same for each window; the one looked at last is `viewed`. */
   private readonly views = new Map<number, { root: string; id: string }>()
   private focused = true
-  /** The missions of a workspace, whose sessions stand under them in the lists. */
-  missionsOf: (root: string) => NonNullable<WorkSource['missions']> = () => []
 
   constructor(private readonly settings: Settings) {
     super()
@@ -71,7 +68,6 @@ export class Sessions extends Emitter<Events> implements Resident {
     })
     orchestrator.on('chat', ({ id }) => this.emit('chat', { root, id }))
     orchestrator.on('notice', (notice) => this.emit('notice', { root, ...notice }))
-    orchestrator.on('report', (report) => this.emit('report', { root, ...report }))
     orchestrator.on('ended', (end) => this.emit('ended', { root, ...end }))
     ws.events.on('change', ({ domain }) => {
       if (domain !== 'inbox') return
@@ -129,8 +125,7 @@ export class Sessions extends Emitter<Events> implements Resident {
   /** The sessions as lists show them. */
   work(): Work[] {
     return [...this.entries].flatMap(([root, { ws, orchestrator, states }]) => workList({
-      root, runs: orchestrator.runs(), items: inbox.load(ws.store).filter((item) => item.state === 'open'), since: (run) => states.get(run.id)?.since ?? run.started,
-      missions: this.missionsOf(root)
+      root, runs: orchestrator.runs(), items: inbox.load(ws.store).filter((item) => item.state === 'open'), since: (run) => states.get(run.id)?.since ?? run.started
     }))
   }
 

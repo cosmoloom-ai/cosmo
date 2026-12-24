@@ -4,13 +4,13 @@ import { Exit } from './exit'
 import { waitFor } from './wait'
 
 /** Puts a message on the bus; the answer is its id. */
-function post(c: Context, kind: bus.Kind, body: string, more: Partial<Pick<bus.Envelope, 'to' | 'approval' | 'failed'>> = {}): string {
+function post(c: Context, kind: bus.Kind, body: string, more: Partial<Pick<bus.Envelope, 'to' | 'approval'>> = {}): string {
   if (!body.trim() && kind !== 'status') throw new Error('message is empty')
   // Elsewhere the message would make a `.cosmo` folder that no Cosmo reads.
   if (process.env.COSMO_WORKSPACE === undefined && !c.inWorkspace()) {
     throw new Error('not in a Cosmo workspace: no .cosmo folder here or above, and COSMO_WORKSPACE is not set')
   }
-  const message = { ...bus.Envelope.new_(kind, c.role, body), from_run: c.run, ...more }
+  const message = { ...bus.Envelope.new_(kind, 'agent', body), from_run: c.run, ...more }
   bus.post(c.store, message)
   return message.id
 }
@@ -19,15 +19,6 @@ const text = (words: string[]): string => words.join(' ')
 
 export function send(c: Context, { words: [to, ...message] }: Words): void {
   post(c, 'send', text(message), { to })
-}
-
-export function spawn(c: Context, { words: [to, ...task] }: Words): void {
-  post(c, 'spawn', text(task), { to })
-  c.say(`Started ${to}. Its report will arrive here; use \`cosmo wait\`.`)
-}
-
-export function done(c: Context, { words, failed }: Words & { failed: boolean }): void {
-  post(c, 'done', text(words), { failed })
 }
 
 export function status(c: Context, { words }: Words): void {
@@ -58,8 +49,8 @@ async function receive(c: Context, seconds: number, question: string | null): Pr
   tell(c, `waiting ${seconds}`)
   const caller = process.ppid
   const messages = await waitFor(c.store.busDir(), seconds * 1000, () => {
-    // The agent's shell was stopped and left this running: nobody would read a message taken now.
-    if (process.ppid !== caller) throw new Exit(1)
+    // The agent's shell was stopped and left this running, or its tool call was: nobody would read a message taken now.
+    if (process.ppid !== caller || c.io.gone?.aborted) throw new Exit(1)
     const found = question === null ? bus.takeMailbox(c.store, run) : [bus.takeReply(c.store, run, question)].filter((m) => m !== null)
     return found.length ? found : null
   })

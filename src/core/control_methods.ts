@@ -69,6 +69,13 @@ export const METHODS: readonly Method[] = [
     returns: '{}'
   },
   { name: 'agent.focus', summary: 'Show a session.', params: [['id', 'string', true, 'run id']], returns: '{}' },
+  { name: 'agent.stop', summary: 'End a session; it can be gone on with later.', params: [['id', 'string', true, 'run id']], returns: '{}' },
+  {
+    name: 'page.show',
+    summary: 'Put a page in front of the user.',
+    params: [['page', 'string', true, 'home, board, diagrams, screens, code, changes, terminals, browser, …'], ['item', 'string', false, 'the diagram, screen, contract or file']],
+    returns: '{}'
+  },
   {
     name: 'file.open',
     summary: 'Open a file in the code view.',
@@ -91,27 +98,6 @@ export const METHODS: readonly Method[] = [
   },
   { name: 'app.shot', summary: 'A picture of the window as it is, saved as a PNG.', params: [['path', 'string', true, 'the file']], returns: '{path, width, height}' },
   { name: 'window.title', summary: 'Set (without a title: clear) the window title override.', params: [['title', 'string', false, 'title']], returns: '{}' },
-  {
-    name: 'plugin.pane.open',
-    summary: "Open an installed plugin's pane.",
-    params: [
-      ['plugin_id', 'string', true, 'plugin id'],
-      ['entrypoint', 'string', true, 'pane id'],
-      ['placement', 'string', false, 'overlay | popup | split | tab | zoomed']
-    ],
-    returns: '{plugin_id, entrypoint, placement}'
-  },
-  { name: 'plugin.action.list', summary: "Installed plugins' actions.", params: [], returns: '[{id, title, enabled, command}]' },
-  {
-    name: 'plugin.action.invoke',
-    summary: 'Run a plugin action about what the window shows.',
-    params: [
-      ['action_id', 'string', true, 'plugin.id.action, or a bare action id'],
-      ['plugin_id', 'string', false, 'plugin id'],
-      ['selected_text', 'string', false, 'a selection for the context']
-    ],
-    returns: '{action, command, context}'
-  },
   {
     name: 'automation.run',
     summary: 'Run a scheduled automation now (its precheck is skipped).',

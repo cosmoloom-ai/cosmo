@@ -8,14 +8,13 @@ import { contentReasons, readMergedPrs } from '../../src/core/cleanup/evidence'
 import { workspace_trust } from '../../src/core/config'
 import { gitStarts } from '../../src/core/process'
 import { Store } from '../../src/core/store'
-import * as missions from '../../src/core/missions'
 import * as meta from '../../src/core/worktree_meta'
 
 const DAY = 86_400
 const NOW = 1000 * DAY
 const { Rules, ProjectPolicy, Settings } = cleanup
 
-const git0: cleanup.GitState = { clean: true, dirty: 0, ahead_of_base: 3, landed: true, unpushed: null, ignored: [], merged_pr: null }
+const git0: cleanup.GitState = { clean: true, dirty: 0, ahead_of_base: 3, landed: true, made_here: false, unpushed: null, ignored: [], merged_pr: null }
 const merged = (more: Partial<cleanup.Candidate> = {}): cleanup.Candidate => ({
   root: '/w', path: '/w/x', name: 'x', branch: 'x', is_main: false, status: null, reasons: ['merged'], blockers: [], last_activity: NOW - 2 * DAY, git: git0, size: null, open_pr: null, ...more
 })
@@ -36,7 +35,7 @@ describe('the decision', () => {
   it('keeps a marked worktree that is in use or holds work', () => {
     expect(evaluate(merged())).toEqual({ action: 'delete', reason: 'merged' })
     const causes: [cleanup.Blocker[], cleanup.KeepCause][] = [
-      [['live_agent'], 'agent_running'], [['running_terminal'], 'terminal_running'], [['mission'], 'of_mission'], [['open_pr'], 'open_pr'], [['dirty_files'], 'uncommitted_changes'],
+      [['live_agent'], 'agent_running'], [['running_terminal'], 'terminal_running'], [['open_pr'], 'open_pr'], [['dirty_files'], 'uncommitted_changes'],
       [['unpushed_commits'], 'unpushed_commits'], [['ignored_files'], 'ignored_files'], [['active_workspace'], 'active_workspace'], [['archive_script'], 'archive_script'],
       [['locked'], 'git_unknown'], [['unknown_base'], 'git_unknown'], [['git_status_error'], 'git_unknown'], [['dirty_files', 'live_agent'], 'agent_running']
     ]
@@ -121,6 +120,20 @@ describe('on a real repository', () => {
     return { root, store, squashed, unmerged, dirty }
   }
 
+  it('knows work that was merged as it is from a worktree where nothing was done', async () => {
+    const root = repo()
+    const [joined, forward, behind] = ['joined', 'forward', 'behind'].map((name) => worktree(root, name)) as [string, string, string]
+    commit(forward, 'f', { 'f.txt': 'f\n' })
+    git(root, 'merge', '-q', '--ff-only', 'forward')
+    commit(joined, 'j', { 'j.txt': 'j\n' })
+    git(root, 'merge', '-q', '--no-ff', '--no-edit', 'joined')
+    const store = new Store(root)
+    store.ensure()
+    const found = await cleanup.scan(root, store, cleanup.Live.default(), false)
+    const reasons = (folder: string) => found.find(({ path: at }) => at === folder)!.reasons
+    expect([joined, forward, behind].map(reasons)).toEqual([['merged'], ['merged'], ['unchanged']])
+  })
+
   const live = (more: Partial<cleanup.Live> = {}) => (): cleanup.Live => ({ ...cleanup.Live.default(), ...more })
   const later = (): number => meta.now() + 2 * 3600
 
@@ -201,23 +214,6 @@ describe('on a real repository', () => {
     expect(fs.existsSync(squashed)).toBe(true)
     store.writeJson('runs/terminals.json', [])
     expect(await row(live())).toMatchObject({ outcome: 'removed' })
-  })
-
-  it('keeps the worktrees of a mission: its own branch, those of its attempts, and its sessions', async () => {
-    const { root, store, squashed } = setUp()
-    cleanup.setProjectPolicy(store, { use: 'custom', rules: rules() })
-    const row = async (more: Partial<cleanup.Live> = {}): Promise<cleanup.RunRow | undefined> => (await cleanup.run(root, store, live(more), 'hourly', later())).rows.find(({ path: at }) => at === squashed)
-    const kept = { outcome: 'kept', keep_cause: 'of_mission' }
-    const mission = missions.add(store, { ...missions.Mission.new_('Shop', 'A shop', 'main'), branch: 'squashed' })
-    expect(await row()).toMatchObject(kept)
-    missions.edit(store, mission.id, (m) => {
-      m.branch = 'cosmo/shop'
-      m.steps = [{ ...missions.Step.from({ id: 's-1', title: 'Cart', brief: '' }), attempts: [{ ...missions.Attempt.new_(1, m.seat), branch: 'squashed' }] }]
-    })
-    expect(await row()).toMatchObject(kept)
-    missions.remove(store, mission.id)
-    expect(await row({ missions: [squashed] })).toMatchObject(kept)
-    expect(await row()).toMatchObject({ outcome: 'removed' })
   })
 
   it('keeps what git cannot read, ignored files, and pinned or shown worktrees', async () => {

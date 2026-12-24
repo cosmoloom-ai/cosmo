@@ -12,6 +12,8 @@ export interface Io {
   ask(question: string): Promise<string>
   /** Someone can answer (standard input is a terminal). */
   interactive: boolean
+  /** Nobody waits for the answer any more. */
+  gone?: AbortSignal
 }
 
 export const processIo: Io = {
@@ -46,7 +48,6 @@ export class Context {
   readonly store: Store
   /** The agent session it runs in. */
   readonly run: string | null
-  readonly role: string
 
   constructor(
     readonly io: Io,
@@ -56,7 +57,6 @@ export class Context {
     this.root = process.env.COSMO_WORKSPACE ?? findWorkspace(process.cwd())
     this.store = new Store(this.root)
     this.run = process.env.COSMO_RUN_ID ?? null
-    this.role = process.env.COSMO_ROLE ?? 'agent'
   }
 
   /** Its workspace exists: there is a `.cosmo` folder. */
@@ -110,11 +110,5 @@ export function secondsFrom(variable: string, otherwise: number): number {
   return /^\d+$/.test(value) ? Number(value) : otherwise
 }
 
-/** `1 plugin`, `2 plugins`. */
+/** `1 step`, `2 steps`. */
 export const count = (n: number, what: string): string => `${n} ${what}${n === 1 ? '' : 's'}`
-
-export const commaList = (text: string): string[] =>
-  text
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean)

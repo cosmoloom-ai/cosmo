@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import type { Page } from 'playwright'
 import { expect } from 'vitest'
 import { claude } from './agents'
 import type { TestApp } from './harness'
@@ -50,6 +51,14 @@ export function pageView({ app }: TestApp, where: 'main' | 'page' = 'main'): Pag
       contents.sendInputEvent({ type: 'keyUp', keyCode: arg.keyCode, modifiers: arg.modifiers })`, { keyCode, modifiers }),
     place: () => inMain('return { ...view.getBounds(), visible: view.getVisible() }'),
     url: () => inMain('return contents.getURL()')
+  }
+}
+
+/** The window a page of the app goes into. A page of the browser counts as a window, too, and may be told of only now. */
+export async function ownWindow({ app }: TestApp): Promise<Page> {
+  for (;;) {
+    const window = await app.waitForEvent('window')
+    if (!window.url().startsWith('http')) return window
   }
 }
 
@@ -115,7 +124,7 @@ export const shop = (script = '', more: object = {}) => ({
 /** Starts a task; the id of its session. */
 export const start = (t: TestApp, title: string, prompt: string, placement = 'main', permission?: string): Promise<string> =>
   t.page.evaluate(async ([root, title, prompt, placement, permission]) => {
-    const result = await window.cosmo.call('sessions.start', [root, { title, prompt, placement, ...(permission && { seat: { role: '', agent: 'claude_code', model: '', effort: 'default', permission, instructions: '' } }) }])
+    const result = await window.cosmo.call('sessions.start', [root, { title, prompt, placement, ...(permission && { seat: { agent: 'claude_code', model: '', effort: 'default', permission } }) }])
     if ('error' in result) throw new Error(result.error.message)
     return result.ok as string
   }, [path.join(t.home, 'shop'), title, prompt, placement, permission] as const)
@@ -127,7 +136,7 @@ export async function openShop(t: TestApp, permission?: string): Promise<ReturnT
   await start(t, 'Cart page', 'Serve it', 'main', permission)
   await goTo(t, 'Cart page')
   await t.page.getByText('The shop is served.').waitFor({ timeout: 20_000 })
-  await t.page.getByRole('button', { name: 'Browser', exact: true }).click()
+  await t.page.getByRole('main').getByRole('button', { name: 'Browser', exact: true }).click()
   const view = pageView(t)
   await expect.poll(() => view.evaluate('document.querySelector("h1")?.textContent').catch(() => null), { timeout: 10_000 }).toBe('Your cart')
   return view

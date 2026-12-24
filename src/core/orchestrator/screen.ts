@@ -2,10 +2,11 @@ import { tf } from '../i18n'
 import { AgentKind } from '../providers'
 import type { Activity, TermSession } from '../term'
 import { Deadlines } from './deadlines'
+import { waitsForHelpers } from './delegation'
 import type { LiveChanges } from './live_changes'
 import type { Mail } from './mail'
 import { type Permissions, screenRequest } from './permissions'
-import { helpersOf, since, type Run } from './run'
+import { since, type Run } from './run'
 import { statusLine } from './screen_text'
 import type { Sessions } from './sessions'
 import { RunState } from './types'
@@ -70,7 +71,8 @@ export class ScreenReader {
     this.showPrompt(run, info.state === 'waiting' && proc.hooks_active && proc.asks.size === 0 && proc.requests.length === 0)
 
     this.live.apply(run)
-    if (info.state === 'idle' && due.passed(since(proc.state_since), REST_MS)) {
+    const rests = info.state === 'idle' || (info.state === 'waiting_on_agent' && proc.wait_until === null)
+    if (rests && due.passed(since(proc.state_since), REST_MS)) {
       run.chat.giveUpDelivery()
       this.mail.handOver(run)
     }
@@ -147,7 +149,7 @@ export class ScreenReader {
 
   private stateOf(run: Run, activity: Activity, idleFor: number | null, due: Deadlines): RunState {
     const { proc } = run
-    const helpers = helpersOf(this.sessions, run)
+    const waits = waitsForHelpers(this.sessions, run)
     if (proc.asksUser) return 'waiting'
     if (proc.wait_until !== null) return 'waiting_on_agent'
     if (proc.sent_at !== null) {
@@ -163,7 +165,7 @@ export class ScreenReader {
         return 'working'
       case 'idle':
         // Its turn is over, but it waits for its helpers.
-        return helpers.length > 0 ? 'waiting_on_agent' : 'idle'
+        return waits ? 'waiting_on_agent' : 'idle'
     }
   }
 }

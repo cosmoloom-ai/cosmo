@@ -54,6 +54,13 @@ export async function shot(c: Context, { words: [file = 'cosmo-shot.png'] }: Wor
   c.say(target)
 }
 
+/** Puts a page in front of the user. */
+export async function show(c: Context, { words: [page, item] }: Words): Promise<void> {
+  const shown = { page, item: item ?? null }
+  await call(c, 'page.show', shown)
+  c.answer(shown, () => c.say(`On screen now: ${[page, item].filter(Boolean).join(' ')}`))
+}
+
 /** Any method: `do file.open --path a.ts --line 3`, or its parameters as JSON. */
 export async function do_(c: Context, { words: [method, ...given] }: Words): Promise<void> {
   await askAndPrint(c, method!, given.length === 1 && given[0]!.trimStart().startsWith('{') ? json(given[0]!) : params(given))

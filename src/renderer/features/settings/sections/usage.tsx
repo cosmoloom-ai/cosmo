@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { ModelRow, Stats } from '../../../../core/session/stats'
-import type { AgentLimits } from '../../../../main/features/usage'
+import type { AgentLimits } from '../../../../shared/usage'
 import { IconButton } from '../../../kit/button'
 import { Segments } from '../../../kit/choice'
 import { Icon } from '../../../kit/icon'

@@ -17,7 +17,7 @@ export const configured = (mood = ''): AppConfig => {
 
 export const spec = (agent: AgentKind, prompt: string, more: Partial<RunSpec> = {}): RunSpec => {
   const base = RunSpec.default()
-  return { ...base, title: 'c', prompt, plain: true, ...more, seat: { ...base.seat, agent, ...more.seat } }
+  return { ...base, title: 'c', prompt, ...more, seat: { ...base.seat, agent, ...more.seat } }
 }
 export const start = async (agent: AgentKind, prompt: string, mood = '', more: Partial<RunSpec> = {}): Promise<{ o: Orchestrator; id: string }> => {
   const o = await open(folder('ws'), configured(mood))
@@ -27,3 +27,9 @@ export const heard = (o: Orchestrator): any[] => read(path.join(o.workspace.root
 export const texts = (o: Orchestrator, id: string, type: string): string[] => itemsOf(o, id).flatMap((item) => (item.type === type && 'text' in item ? [item.text] : []))
 export const says = (o: Orchestrator, id: string): string[] => texts(o, id, 'agent_text')
 export const resting = (o: Orchestrator, id: string) => eventually(() => stateOf(o, id)).toBe('idle')
+/** What an agent Cosmo is connected to was sent, by the words it begins with. */
+export const sent = (o: Orchestrator, begins: string): string => {
+  const found = heard(o).flatMap((message) => [message.message?.content, message.params?.input?.[0]?.text, message.params?.prompt?.[0]?.text].flat())
+    .map((part) => (typeof part === 'string' ? part : part?.text)).find((text) => typeof text === 'string' && text.startsWith(begins))
+  return found ?? ''
+}

@@ -113,7 +113,7 @@ describe('writing', () => {
 
   it('leaves the old file, and no temporary one, when it fails', () => {
     fs.mkdirSync(at('taken'))
-    expect(() => store.writeAtomic(at('taken'), 'x')).toThrow(/^replace .*taken/)
+    expect(() => store.writeAtomic(at('taken'), 'x')).toThrow(/^could not write .*taken/)
     expect(fs.readdirSync(dir)).toEqual(['taken'])
   })
 

@@ -20,7 +20,8 @@ const num = (v: string | number | undefined): number => Number(v ?? 0)
 function pathOf([tag, a]: IconData['node'][number]): string {
   switch (tag) {
     case 'path':
-      return String(a.d)
+      // Several become one path: a small `m` at its beginning means a place, and not a way from where the last one ended.
+      return `M0 0${a.d}`
     case 'line':
       return `M${a.x1} ${a.y1}L${a.x2} ${a.y2}`
     case 'circle':

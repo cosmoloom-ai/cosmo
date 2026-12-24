@@ -1,12 +1,17 @@
 import type { IDisposable, ILink, Terminal } from '@xterm/xterm'
 import type { TextLink } from '../../../../shared/terminals'
-import { lineAt } from './cells'
+import { type Cell, lineAt } from './cells'
 
 /** Lines looked at a moment ago: the pointer goes over the same rows again and again. */
 const REMEMBERED = 200
 
+export interface Links extends IDisposable {
+  /** The link in a cell of the screen's text; null when there is none. */
+  at(cell: Cell): Promise<string | null>
+}
+
 /** Finds what leads somewhere in the line under the pointer: addresses, files with a line, sessions. The core says what is one. */
-export function linkProvider(terminal: Terminal, find: (line: string) => Promise<TextLink[]>, activate: (event: MouseEvent, link: string) => void, hover: (event: MouseEvent, link: string) => void, leave: () => void): IDisposable {
+export function linkProvider(terminal: Terminal, find: (line: string) => Promise<TextLink[]>, activate: (event: MouseEvent, link: string) => void, hover: (event: MouseEvent, link: string) => void, leave: () => void): Links {
   const known = new Map<string, Promise<TextLink[]>>()
   const linksOf = (text: string): Promise<TextLink[]> => {
     const before = known.get(text)
@@ -17,7 +22,7 @@ export function linkProvider(terminal: Terminal, find: (line: string) => Promise
     asked.catch(() => known.delete(text))
     return asked
   }
-  return terminal.registerLinkProvider({
+  const provider = terminal.registerLinkProvider({
     provideLinks(row, answer) {
       const line = lineAt(terminal.buffer.active, row - 1, terminal.cols)
       if (!line.text.trim()) return answer(undefined)
@@ -27,4 +32,13 @@ export function linkProvider(terminal: Terminal, find: (line: string) => Promise
       })), () => answer(undefined))
     }
   })
+  return {
+    dispose: () => provider.dispose(),
+    async at([x, y]) {
+      const line = lineAt(terminal.buffer.active, y, terminal.cols)
+      const place = ([column, row]: Cell): number => row * terminal.cols + column
+      const found = (await linksOf(line.text)).find(({ start, end }) => place(line.cell(start)) <= place([x, y]) && place([x, y]) <= place(line.cell(end - 1)))
+      return found ? line.text.slice(found.start, found.end) : null
+    }
+  }
 }

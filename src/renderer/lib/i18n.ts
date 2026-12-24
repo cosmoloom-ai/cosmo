@@ -37,7 +37,7 @@ export function t(key: string, values?: FillValues): string {
   return values ? fill(text, values) : text
 }
 
-/** The same where there may be none: for what an agent or a plugin names itself. */
+/** The same where there may be none: for what an agent names itself. */
 export const textOr = (key: string, other: string): string => texts[key] ?? fallback[key] ?? other
 
 /** All texts whose key starts with one of `prefixes`, for a worker, which has no texts of its own. */
@@ -47,13 +47,6 @@ export function textsOf(...prefixes: string[]): Texts {
 
 /** The English text, for a search that finds things by either name. */
 export const inEnglish = (key: string): string => fallback[key] ?? key
-
-/** A text that Cosmo wrote in English (a key starts with `prefix`), in the language on screen; any other as it is. */
-export function inTheirWords(prefix: string, english: string): string {
-  if (locale === 'en' || !english) return english
-  const key = Object.keys(fallback).find((one) => one.startsWith(prefix) && fallback[one] === english)
-  return key ? t(key) : english
-}
 
 export const currentLocale = (): Locale => locale
 /** Draws the component again when the language changes (the window's root uses it). */
@@ -70,3 +63,6 @@ export function ago(seconds: number): string {
   if (passed < 86_400) return t('ago.hours', { n: Math.floor(passed / 3600) })
   return t('ago.days', { n: Math.floor(passed / 86_400) })
 }
+
+/** A text about a number of things; `<key>_one` is the one for a single thing. */
+export const counted = (key: string, n: number, more?: FillValues): string => t(n === 1 ? `${key}_one` : key, { n, ...more })

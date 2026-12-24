@@ -1,121 +1,85 @@
-import fs from 'node:fs'
-import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { BUSES, IFACES, IP_TYPES, linesToPins, linesToPorts, PART_KINDS } from '../../src/core/diagrams/hw'
+import { designGuide } from '../../src/core/design_guide'
+import { linesToPins, linesToPorts } from '../../src/core/diagrams/hw'
 import { Kind } from '../../src/core/diagrams/kinds'
 import { arrangeAll } from '../../src/core/diagrams/layout'
 import { Diagram, type Node } from '../../src/core/diagrams/model'
+import { formatRules } from '../../src/core/diagrams/prompt'
 import { problems } from '../../src/core/diagrams/rules'
-import { build, categoryIcon, roleIcon } from '../../src/core/diagrams/scene'
+import { build } from '../../src/core/diagrams/scene'
+import { CATEGORIES, categoryIcon, roleIcon, ROLES } from '../../src/core/diagrams/scene/glyphs'
+import { Store } from '../../src/core/store'
 
-// Agents draw diagrams by these texts: what they say has to be what the app reads and draws.
-const FILES = ['diagram-format.md', 'diagram-uml.md', 'diagram-architecture.md', 'hardware-diagrams.md', 'cloud-services.md', 'model-architecture.md']
-const text = (file: string): string => fs.readFileSync(path.join(import.meta.dirname, '../../resources/plugins/references', file), 'utf8')
-const format = text('diagram-format.md')
-const hardware = text('hardware-diagrams.md')
-
-/** The words in backticks of the passage between two phrases. */
-function named(source: string, from: string, to: string): string[] {
-  const flat = source.replace(/\s+/g, ' ')
-  const start = flat.indexOf(from)
-  const end = flat.indexOf(to, start + from.length)
-  if (start < 0 || end < 0) throw new Error(`the text no longer says "${start < 0 ? from : to}"`)
-  return [...flat.slice(start + from.length, end).matchAll(/`([^`]+)`/g)].map((m) => m[1]!)
-}
-
+// Agents draw by these texts: what they say has to be what the app reads and draws.
+const guide = (kind: Kind): Promise<string> => designGuide(new Store('/none'), 'diagram', kind)
 const draw = (kind: Kind, nodes: Node[]): ReturnType<typeof build> => build(arrangeAll({ ...Diagram.default(), kind, nodes }), { t: (key) => key })
 const iconsOf = (scene: ReturnType<typeof build>): string[] => scene.items.flatMap((i) => (i.kind === 'icon' && i.icon.kind === 'lucide' ? [i.icon.name] : []))
 
-it('every JSON example is a diagram without a problem, and nothing in it is lost', () => {
-  const examples = FILES.flatMap((file) => [...text(file).matchAll(/^ *```json\n([\s\S]*?)^ *```/gm)].map((m) => ({ file, raw: JSON.parse(m[1]!) as unknown })))
-  expect(examples.length).toBeGreaterThan(0)
-  for (const { file, raw } of examples) {
-    const d = Diagram.from(raw)
-    expect(problems(d), file).toEqual([])
-    expect(Diagram.toJson(d), file).toEqual(raw)
-    expect(build(arrangeAll(d), { t: (key) => key }).boxes.size, file).toBe(d.nodes.length)
+/** One of each field that the rules name, as they say it is written. */
+const NODE_DATA: Record<string, unknown> = {
+  tech: 'Redis', code: ['src/**'], security: ['TLS 1.3'], contains: ['b'], platform: 'web', provider: 'aws', scope: 'subnet', region: 'eu-central-1', exposure: 'public', service: 'Amazon S3', category: 'storage',
+  mlRole: 'llm', technology: 'Node 24', responsibilities: ['Orders'], elements: ['orders'], number: 'D1', stereotype: 'layer', values: ['OPEN'], attributes: [{ name: 'id', type: 'UUID', visibility: '-' }],
+  methods: [{ name: 'pay', params: 'by: Card', returns: 'Receipt', visibility: '+' }], entry: 'start timer', exit: 'stop timer',
+  columns: [{ name: 'id', type: 'uuid', pk: true }, { name: 'user_id', type: 'uuid', fk: 'users.id', nullable: true, unique: true, default: 'x' }], layer: 'Conv2d', params: { out_channels: 64 }, outShape: '[B, 64]',
+  paramCount: null, repeat: 12, part: 'mcu', partNumber: null, package: 'UFQFPN-32', voltage: '3.3 V', pins: [{ name: 'I2C1', number: null, dir: 'io', net: 'I2C1' }], ipType: 'dma', vendorIp: 'axi_dma', clockDomain: 'sys',
+  ports: [{ name: 'm_axis', dir: 'out', width: 64, iface: 'AXI4-Stream', clock: 'aclk', reset: 'aresetn' }], frequency: '100 MHz', route: '/pay'
+}
+const EDGE_DATA: Record<string, unknown> = {
+  technology: 'REST', sourceCardinality: '1', targetCardinality: '0..*', order: 1, messageType: 'sync', fragment: 'alt [paid]', guard: '[paid]', trigger: 'Tap Pay', net: '+3V3', bus: 'I2C', address: '0x76', voltage: '3.3 V',
+  sourcePin: 'I2C1', targetPin: 'I2C1', iface: 'AXI4', width: 64, clockDomain: 'sys', frequency: null, cdc: '2FF'
+}
+
+it.each(Kind.all())('the rules of %s name what the app reads', async (kind) => {
+  const rules = formatRules(kind)
+  const { nodes, edges } = Kind.rules(kind)
+  expect(rules).toContain(`- types of nodes: ${nodes.join(', ')}\n- types of edges: ${edges.join(', ')}\n`)
+  const named = new Set([...rules.matchAll(/`data\.(\w+)`/g)].map(([, name]) => name!))
+  for (const name of named) expect(name in NODE_DATA || name in EDGE_DATA, name).toBe(true)
+  // Written as the rules say, nothing is lost or turned into something else.
+  const pick = (all: Record<string, unknown>): { data?: object } => {
+    const data = Object.entries(all).filter(([name]) => named.has(name) && name !== 'contains')
+    return data.length ? { data: Object.fromEntries(data) } : {}
   }
+  const raw = { version: 1, kind, title: 'T', nodes: ['a', 'b'].map((id) => ({ id, type: nodes[0], label: id, ...pick(NODE_DATA) })), edges: [{ id: 'e', source: 'a', target: 'b', type: edges[0], ...pick(EDGE_DATA) }] }
+  expect(Diagram.toJson(Diagram.from(raw))).toEqual(raw)
+  expect(build(arrangeAll(Diagram.from(raw)), { t: (key) => key }).boxes.size).toBe(2)
+  // The example is one, and the whole text stays short.
+  const text = await guide(kind)
+  const example = JSON.parse(text.split('\n').find((line) => line.startsWith('{"version"'))!) as unknown
+  expect(problems({ ...Diagram.from(example), edges: [] })).toEqual([])
+  expect(text.length).toBeLessThan(3500)
 })
 
-it('every rule is in one part, and each part is named where the rules begin', () => {
-  const numbers = FILES.map((file) => ({ file, rules: [...text(file).matchAll(/^(\d+)\. /gm)].map(([, n]) => Number(n)) })).filter(({ rules }) => rules.length > 0)
-  const all = numbers.flatMap(({ rules }) => rules)
-  expect(all.toSorted((a, b) => a - b)).toEqual(Array.from({ length: 25 }, (_, i) => i + 1))
-  for (const { file } of numbers.slice(1)) expect(format).toContain(`| \`${file}\` |`)
-})
-
-describe('the table of kinds', () => {
-  const rows = [...format.matchAll(/^\| `([\w-]+)` \| ([^|]+) \| ([^|]+) \|$/gm)].map(([, kind, nodes, edges]) => ({ kind: kind!, nodes: nodes!.trim().split(', '), edges: edges!.trim().split(', ') }))
-
-  it('names every kind but the free canvas, which is drawn by hand', () => {
-    expect(rows.map((r) => r.kind).sort()).toEqual(Kind.all().filter((k) => k !== 'freeform').sort())
-  })
-
-  it.each(rows)('$kind has the node and edge types it says', ({ kind, nodes, edges }) => {
-    const rules = Kind.rules(Kind.fromId(kind)!)
-    expect(nodes.sort()).toEqual([...rules.nodes].sort())
-    expect(edges.sort()).toEqual([...rules.edges].sort())
-  })
-})
-
-it('other texts name only kinds, node types and edge types there are', () => {
-  const kinds = new Set<string>(Kind.all())
-  /** A devicetree node, and the name of the box a model architecture belongs to. */
-  const others = new Set(['regulator-fixed', 'training'])
-  const types = new Set(Kind.all().flatMap((k) => [...Kind.rules(k).nodes, ...Kind.rules(k).edges]))
-  expect(named(text('hardware-diagrams.md'), 'the two hardware kinds', 'from a design').filter((w) => !w.endsWith('.md'))).toEqual(['hw-schematic', 'fpga-block'])
-  for (const file of FILES) {
-    for (const [, kind] of text(file).matchAll(/`((?:c4|uml|nn|hw|fpga)-[a-z]+)`/g)) expect(kinds.has(kind!), `${file}: ${kind}`).toBe(true)
-    for (const [, words] of text(file).matchAll(/((?:`[\w-]+`(?:, |\/| and | or )?)+) (?:nodes?|edges?)\b/g)) {
-      for (const [, word] of words!.matchAll(/`([\w-]+)`/g)) expect(types.has(word!) || others.has(word!), `${file}: ${word}`).toBe(true)
-    }
-  }
-})
-
-it('the diagrams to choose from for a project all exist', () => {
-  const rows = [...text('diagram-selection.md').matchAll(/^\| [^|`]+ \(`([\w-]+)`[^)]*\) \|/gm)].map((m) => m[1]!)
-  expect(rows.length).toBeGreaterThan(15)
-  expect(rows.filter((kind) => !Kind.fromId(kind))).toEqual([])
+it('every kind is offered, by the name the app gives it', async () => {
+  const kinds = await designGuide(new Store('/none'), 'diagram', null)
+  expect([...kinds.matchAll(/^- ([\w-]+): (.+)$/gm)].map(([, kind]) => kind)).toEqual([...Kind.all()])
+  expect(kinds).not.toContain('dkind.')
 })
 
 describe('the words for parts of hardware', () => {
-  it('are the ones the inspector offers', () => {
-    expect(named(hardware, '`data.part` is its kind —', '(Cosmo draws')).toEqual(PART_KINDS)
-    expect(named(hardware, '(the net\'s name: `"+3V3"`, `"I2C1"`, `"RADIO_IRQ"`), `data.bus` (', ')')).toEqual(BUSES)
-    expect(named(hardware, '`data.ipType` —', '; `data.vendorIp`')).toEqual(IP_TYPES)
-    const ifaces = [...named(hardware, 'is **one** port (`"S_AXI_LITE"`, `"m_axis"`) with `iface`', ', where'), ...named(hardware, 'clock and reset inputs / outputs have `iface`', '. `width`')]
-    expect(ifaces).toEqual(IFACES)
-  })
-
   it('say the directions pins and ports have', () => {
-    const dirs = (words: string[]): string[] => words.filter((w) => w !== 'dir')
-    for (const dir of dirs(named(hardware, 'with `dir`', '. Cosmo draws them as stubs'))) expect(linesToPins(`x ${dir}`)).toEqual([{ name: 'x', dir }])
-    for (const dir of dirs(named(hardware, '"reset"? }` —', '; an interface'))) expect(linesToPorts(`x ${dir}`)).toEqual([{ name: 'x', dir }])
+    for (const dir of ['in', 'out', 'io', 'power', 'gnd', 'analog']) expect(linesToPins(`x ${dir}`)).toEqual([{ name: 'x', dir }])
+    for (const dir of ['in', 'out', 'inout']) expect(linesToPorts(`x ${dir}`)).toEqual([{ name: 'x', dir }])
+    expect(formatRules('hw-schematic')).toContain('dir in, out, io, power, gnd or analog')
+    expect(formatRules('fpga-block')).toContain('dir in, out or inout')
   })
-})
 
-it('every scope of a hardware frame has a look of its own', () => {
-  const scopes = {
-    'hw-schematic': named(hardware, '- Frames: `zone`s with `data.scope`', '. A rail').filter((w) => !w.startsWith('data.')),
-    'fpga-block': named(hardware, 'Frames: `zone`s with `data.scope` `clock-domain`', '. A block').filter((w) => !w.startsWith('data.')).concat('clock-domain'),
-  }
-  expect(scopes).toEqual({ 'hw-schematic': ['board', 'power-domain', 'shield', 'subsystem'], 'fpga-block': ['subsystem', 'clock-domain'] })
-  for (const [kind, list] of Object.entries(scopes)) {
-    for (const scope of list) {
-      const icons = iconsOf(draw(kind as Kind, [{ id: 'z', type: 'zone', label: 'Z', data: { scope } }]))
-      expect(icons.length, scope).toBe(1)
-      expect(icons, scope).not.toContain('layers')
+  it('say the scopes of frames, each with a look of its own', () => {
+    const scopes: Partial<Record<Kind, string[]>> = { 'hw-schematic': ['board', 'power-domain', 'shield', 'subsystem'], 'fpga-block': ['subsystem', 'clock-domain'] }
+    for (const [kind, list] of Object.entries(scopes) as [Kind, string[]][]) {
+      for (const scope of list) {
+        expect(formatRules(kind)).toContain(scope)
+        const icons = iconsOf(draw(kind, [{ id: 'z', type: 'zone', label: 'Z', data: { scope } }]))
+        expect(icons.length, scope).toBe(1)
+        expect(icons, scope).not.toContain('layers')
+      }
     }
-  }
+  })
 })
 
 it('every role and category has an icon', () => {
-  const roles = named(text('diagram-architecture.md'), 'each building block `data.mlRole` —', '— and,')
-  expect(roles).toHaveLength(16)
-  for (const role of roles) if (role !== 'model') expect(roleIcon(role), role).not.toBe(roleIcon('?'))
-  const categories = new Set([...text('cloud-services.md').matchAll(/^\| [^|]*\(`([a-z-]+)`\)/gm)].map((m) => m[1]!))
-  expect(categories.size).toBeGreaterThan(5)
-  for (const category of categories) expect(categoryIcon(category), category).not.toBe(categoryIcon('?'))
+  for (const role of ROLES) if (role !== 'model') expect(roleIcon(role), role).not.toBe(roleIcon('?'))
+  for (const category of CATEGORIES) expect(categoryIcon(category), category).not.toBe(categoryIcon('?'))
 })
 
 it('crossings of clock domains are green with a synchroniser and red without', () => {

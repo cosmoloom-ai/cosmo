@@ -1,10 +1,7 @@
-import { Crew } from '../crew'
-import * as crews from '../crew'
 import { t, tf } from '../i18n'
 import { InboxItem } from '../inbox'
 import type { AfterLimit } from './after_limit'
 import type { Background } from './background'
-import type { Lifecycle } from './lifecycle'
 import { since, type Run } from './run'
 import { detectStall } from './screen_text'
 import type { Sessions } from './sessions'
@@ -13,36 +10,21 @@ import { Stall } from './types'
 /** Recent output searched for one error over and over. */
 const RECENT_LINES = 40
 
-/** The rules only the clock triggers: a crew's time limit, agents that are stuck, idle ones that go to sleep, usage limits that reset. */
+/** The rules only the clock triggers: agents that are stuck, idle ones that go to sleep, usage limits that reset. */
 export class TimeRules {
   constructor(
     private readonly sessions: Sessions,
-    private readonly lifecycle: Lifecycle,
     private readonly background: Background,
     private readonly afterLimit: AfterLimit
   ) {}
 
   apply(): void {
-    this.endOverdue()
     for (const run of this.sessions.runs.values()) {
       this.checkStall(run)
       if (this.sleeps(run)) void this.background.sleepUnlessWorking(run, () => this.sleeps(run))
       this.afterLimit.apply(run)
     }
     this.background.apply()
-  }
-
-  /** A crew's runs end after its time limit. Only the time they work counts; sessions outside a crew have no limit. */
-  private endOverdue(): void {
-    const working = [...this.sessions.runs.values()].filter(({ info }) => info.state === 'working' && info.crew_id !== null)
-    if (working.length === 0) return
-    const limits = new Map(crews.load(this.sessions.ws.store).map((crew: Crew) => [crew.id, crew.limits.max_minutes * 60_000]))
-    for (const run of working) {
-      const limit = limits.get(run.info.crew_id!) ?? 0
-      if (limit <= 0 || run.proc.workedFor(run.info.state) < limit) continue
-      this.sessions.log(run, '⏱ Time limit reached; stopping.')
-      this.lifecycle.stop(run)
-    }
   }
 
   /** Mark a working run that makes no progress, and tell the user once. Waiting for somebody is no stall. */

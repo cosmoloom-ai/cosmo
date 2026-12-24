@@ -5,22 +5,19 @@ import { Attention, type Notice } from '../attention'
 import * as bus from '../bus'
 import type { Envelope } from '../bus'
 import type { AppConfig } from '../config'
-import * as crew from '../crew'
 import { repository } from '../git'
 import { t, tf } from '../i18n'
 import * as inbox from '../inbox'
 import { InboxItem } from '../inbox'
 import { now } from '../model'
-import * as plugins from '../plugins'
 import type { ChatItem } from '../session'
 import { logWarn, type Store } from '../store'
 import { Emitter } from '../util/emitter'
 import { inside, reason, samePath } from '../util/paths'
 import type { Workspace } from '../workspace'
-import { RunSaver } from './records'
+import { Records } from './records'
 import type { Run } from './run'
-import { lastReport } from './turns'
-import { type Report, RunState } from './types'
+import { RunState } from './types'
 
 export interface OrchestratorEvents {
   /** What the UI shows of a run changed (`RunInfo`), it is new, or it is gone. */
@@ -29,14 +26,11 @@ export interface OrchestratorEvents {
   chat: { id: string }
   /** A session started to need the user or finished a turn (toasts and sounds). */
   notice: Notice
-  /** An agent reported with `cosmo done`. Its session is still there. */
-  report: { id: string } & Report
   /**
    * A session's agent is gone and does not come back by itself: its program ended, or the session was stopped. Not told when it sleeps, was
-   * interrupted, or goes on with a waiting message at once. A report it made before was told first; `reported`: there is one, and the
-   * user has said nothing since. An agent that ended without has not said that its work is done.
+   * interrupted, or goes on with a waiting message at once.
    */
-  ended: { id: string; state: 'done' | 'failed' | 'stopped'; reported: boolean }
+  ended: { id: string; state: 'done' | 'failed' | 'stopped' }
 }
 
 /** A change is saved within this; a chat that keeps growing once a second. */
@@ -52,7 +46,7 @@ export class Sessions extends Emitter<OrchestratorEvents> {
   /** Session files followed by some run: two runs never share one. */
   readonly claimed = new Set<string>()
   readonly attention = new Attention()
-  readonly saver: RunSaver
+  readonly records: Records
   /** The session on screen. */
   on_screen: ReadonlySet<string> = new Set()
   /** The app quits: what ends now ends with it, and says nothing about the runs. */
@@ -63,7 +57,7 @@ export class Sessions extends Emitter<OrchestratorEvents> {
   wake: (run: Run) => void = () => {}
 
   private readonly changed = { run: new Set<string>(), chat: new Set<string>(), state: new Set<Run>() }
-  private readonly news: (() => void)[] = []
+  private readonly ends: OrchestratorEvents['ended'][] = []
   private telling = false
 
   constructor(
@@ -71,7 +65,7 @@ export class Sessions extends Emitter<OrchestratorEvents> {
     public config: AppConfig
   ) {
     super()
-    this.saver = new RunSaver(ws.store)
+    this.records = new Records(ws.store.runsDir())
   }
 
   add(run: Run): void {
@@ -104,7 +98,6 @@ export class Sessions extends Emitter<OrchestratorEvents> {
   setState(run: Run, state: RunState): void {
     const { info, proc } = run
     if (info.state === state) return
-    if (info.state === 'working') proc.worked = proc.workedFor('working')
     info.state = state
     if (state !== 'idle') info.background = []
     else proc.interrupted = false
@@ -118,7 +111,6 @@ export class Sessions extends Emitter<OrchestratorEvents> {
   ready(run: Run): void {
     const { proc, info } = run
     if (proc.ready && !info.starting) return
-    proc.worked = proc.workedFor(info.state)
     proc.ready = true
     proc.state_since = performance.now()
     run.ever_ready = true
@@ -152,7 +144,7 @@ export class Sessions extends Emitter<OrchestratorEvents> {
 
   /** Save soon; `lazily` for what moves all the time while the agent works. */
   save(run: Run, lazily = false): void {
-    if (this.runs.has(run.id)) this.saver.soon(run, lazily ? SAVE_CHAT_MS : SAVE_STATE_MS)
+    if (this.runs.has(run.id)) this.records.soon(run, lazily ? SAVE_CHAT_MS : SAVE_STATE_MS)
   }
 
   /** `run` follows another session file than `before`. */
@@ -170,15 +162,10 @@ export class Sessions extends Emitter<OrchestratorEvents> {
     this.tell('run', run.id)
   }
 
-  /** Tell something that happened once, after the changes that came with it. */
-  announce<K extends 'report' | 'ended'>(event: K, value: OrchestratorEvents[K]): void {
-    this.news.push(() => (this as Emitter<OrchestratorEvents>).emit<'report' | 'ended'>(event, value))
+  /** The agent of `run` is gone and does not come back by itself: told after the changes that came with it. */
+  announceEnd({ id }: Run, state: OrchestratorEvents['ended']['state']): void {
+    this.ends.push({ id, state })
     this.tellSoon()
-  }
-
-  /** The agent of `run` is gone and does not come back by itself. */
-  announceEnd({ id, chat }: Run, state: OrchestratorEvents['ended']['state']): void {
-    this.announce('ended', { id, state, reported: lastReport(chat.entries()) !== null })
   }
 
   private tell(kind: 'run' | 'chat', id: string): void {
@@ -197,13 +184,13 @@ export class Sessions extends Emitter<OrchestratorEvents> {
     const { run, chat, state } = this.changed
     const [runs, chats, states] = [[...run], [...chat], [...state]]
     for (const set of [run, chat, state]) set.clear()
-    for (const { id, info } of states) if (this.runs.has(id)) this.attention.observe(id, info.state)
+    for (const { id, info, owes } of states) if (this.runs.has(id)) this.attention.observe(id, info.state, owes)
     if (runs.length > 0) this.ws.events.bump('runs', runs)
     if (chats.length > 0) this.ws.events.bump('chat', chats)
     for (const id of runs) this.emit('run', { id })
     for (const id of chats) this.emit('chat', { id })
     for (const notice of this.attention.takeNotices()) this.emit('notice', notice)
-    for (const tellOne of this.news.splice(0)) tellOne()
+    for (const end of this.ends.splice(0)) this.emit('ended', end)
     this.onState(states.filter(({ id }) => this.runs.has(id)))
   }
 
@@ -234,7 +221,7 @@ export class Sessions extends Emitter<OrchestratorEvents> {
     }
   }
 
-  // ---- Inbox and plugins ----
+  // ---- Inbox ----
 
   /** Put an item into the user's Inbox about `run`. */
   toInbox(run: Run | null, item: InboxItem): InboxItem {
@@ -263,15 +250,7 @@ export class Sessions extends Emitter<OrchestratorEvents> {
     }
   }
 
-  fire(event: plugins.Event, vars: Record<string, string>): void {
-    void plugins.fire(this.ws.store, this.ws.root, event, vars)
-  }
-
   // ---- what a run belongs to ----
-
-  crewOf(run: Pick<Run['spec'], 'crew_id'>): crew.Crew | null {
-    return run.crew_id === null ? null : (crew.load(this.ws.store).find((c) => c.id === run.crew_id) ?? null)
-  }
 
   /** The ids of the runs above `run`, nearest first. */
   above(run: Run): string[] {

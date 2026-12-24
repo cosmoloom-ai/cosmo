@@ -20,6 +20,7 @@ import { useFind } from './find'
 import { fileOf, linkHost } from './links'
 import { Saying } from './saying'
 import { EditedFiles, Steps } from './steps'
+import { TaskCards } from './tasks'
 
 /** This close to the end counts as at the end: what comes next is followed. */
 const NEAR_END = 60
@@ -142,6 +143,7 @@ const Row = memo(function Row({ session, cwd, block, acts, opened, toggle }: Row
   if (block.kind === 'steps') return <Steps cwd={cwd} block={block} opened={opened} toggle={toggle} onSubagent={acts.onSubagent} />
   if (block.kind === 'notes') return <Notes notes={block.notes} />
   if (block.kind === 'edited') return <EditedFiles files={block.files} onOpen={acts.onOpenChanges} />
+  if (block.kind === 'tasks') return <TaskCards root={session.root} tasks={block.tasks} />
   return <Saying session={session} block={block} open={opened.has(block.key)} toggle={toggle} acts={acts} />
 })
 

@@ -1,7 +1,7 @@
 /** Small functions that run in the page. Each is sent there as text: it can use nothing from outside of itself. */
 
-/** The smallest element that shows this text, one that can be used before one that cannot. */
-export function byText(wanted: string): Element | null {
+/** The smallest element that shows this text, one that can be used before one that cannot; `isField`: a label stands for what it names. */
+export function byText(wanted: string, isField: boolean): Element | null {
   const plain = (text: string | null | undefined): string => (text ?? '').replace(/\s+/g, ' ').trim().toLowerCase()
   const want = plain(wanted)
   const usable = 'a, button, input, select, textarea, summary, label, [role], [onclick], [tabindex]'
@@ -16,7 +16,7 @@ export function byText(wanted: string): Element | null {
     const own = text.length - want.length + (html.matches(usable) ? 0 : html.closest(usable) ? 0.5 : 1000)
     if (own < score || (own === score && best!.contains(html) && html.matches(usable))) [best, score] = [html, own]
   }
-  return best
+  return (isField && !best?.matches('input, textarea, select') && best?.closest('label')?.control) || best
 }
 
 /** Puts the middle of an element on screen and says where it is, or what lies over it. */

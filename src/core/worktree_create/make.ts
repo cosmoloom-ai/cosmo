@@ -8,7 +8,6 @@ import * as workItems from '../work_items'
 import { linkAndCopy, type WorktreeConfig } from '../worktree_setup'
 import { key, Meta, now, type Origin, update } from '../worktree_meta'
 import { findBranch, freePathFor, list, projectIn } from '../worktrees'
-import { fireWorktree } from '../worktrees/hooks'
 import { branchFromName, expandShortcodes, generatedName } from './names'
 import { fetchPr } from './pull_requests'
 import { fetchStart, hasBranch } from './start_points'
@@ -139,7 +138,6 @@ async function makeWorktree(req: CreateRequest, naming: Naming, signal: AbortSig
   await linkAndCopy(root, projectIn(root, folder), req.cfg, () => {})
   signal.throwIfAborted()
   record(req, folder, naming, true)
-  fireWorktree(root, 'worktree.created', folder, branch)
   return { folder, isNew: true }
 }
 

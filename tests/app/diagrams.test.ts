@@ -1,96 +1,12 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, it, vi } from 'vitest'
+import { expect, it } from 'vitest'
 import { nodeSize } from '../../src/core/diagrams/size'
-import { Diagram } from '../../src/core/diagrams/model'
+import { before, keepBefore } from '../../src/core/diagrams/before'
+import { Store } from '../../src/core/store'
 import { claude } from './agents'
-import { launch, MOD, type TestApp } from './harness'
-
-interface Box { id: string; type?: string; label?: string; position?: { x: number; y: number }; data?: object }
-interface Line { id: string; source: string; target: string; type?: string; label?: string; data?: object }
-const file = (kind: string, title: string, nodes: Box[], edges: Line[] = []): string => JSON.stringify({ version: 1, kind, title, nodes: nodes.map((n) => ({ type: 'box', label: n.id, ...n })), edges: edges.map((e) => ({ type: 'arrow', ...e })) })
-
-const IDEAS = file('freeform', 'Ideas', [
-  { id: 'a', label: 'Cart', position: { x: 0, y: 0 } }, { id: 'b', label: 'Orders', position: { x: 400, y: 0 } }, { id: 'c', label: 'Mail', position: { x: 0, y: 260 } }
-], [{ id: 'a-b', source: 'a', target: 'b', label: 'places' }])
-const CHECKOUT = file('uml-sequence', 'Checkout', [{ id: 'web', type: 'participant', label: 'Web' }, { id: 'pay', type: 'participant', label: 'Payments' }], [
-  { id: 'm1', source: 'web', target: 'pay', type: 'message', label: 'charge', data: { order: 1 } }, { id: 'm2', source: 'pay', target: 'web', type: 'message', label: 'paid', data: { order: 2 } }
-])
-const FLOW = file('dataflow', 'Import', [{ id: 's', type: 'external-entity', label: 'Supplier' }, { id: 'd', type: 'datastore', label: 'Catalogue' }], [{ id: 's-d', source: 's', target: 'd', type: 'dataflow' }])
-const FILES = { '.cosmo/diagrams/ideas.json': IDEAS, '.cosmo/diagrams/checkout.json': CHECKOUT, '.cosmo/diagrams/import.json': FLOW, '.cosmo/diagrams/broken.json': '{ "kind": ' }
-/** The size every plain box has. */
-const SIZE = nodeSize(Diagram.from(JSON.parse(IDEAS)).nodes[0]!)
-
-const start = (more: Parameters<typeof launch>[0] = {}): Promise<TestApp> => launch({ trusted: true, projects: { shop: FILES }, ...more })
-const place = ({ home }: TestApp, name: string): string => path.join(home, 'shop/.cosmo/diagrams', `${name}.json`)
-const read = (t: TestApp, name = 'ideas'): Diagram => Diagram.from(JSON.parse(fs.readFileSync(place(t, name), 'utf8')))
-const box = (t: TestApp, id: string, name?: string) => read(t, name).nodes.find((n) => n.id === id)
-/** An agent, an editor or git writes the file. */
-const write = (t: TestApp, change: (d: Diagram) => void, name = 'ideas'): void => {
-  const d = read(t, name)
-  change(d)
-  fs.writeFileSync(place(t, name), JSON.stringify(d, null, 2))
-}
-const until = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 8000, interval: 40 })
-const canvas = ({ page }: TestApp) => page.getByTestId('diagram-canvas')
-const card = ({ page }: TestApp, name: string) => page.locator(`[data-testid="diagram-card"][data-key$="${name}.json"]`)
-const titles = ({ page }: TestApp): Promise<string[]> => page.getByTestId('diagram-card').locator('[data-card]').evaluateAll((all) => all.map((one) => one.getAttribute('aria-label')!))
-
-async function openGallery(t: TestApp): Promise<void> {
-  await t.page.getByRole('navigation').getByRole('button', { name: /^Plan/ }).first().click()
-  // In a narrow window the views are a menu.
-  const tab = t.page.getByRole('radio', { name: 'Diagrams' })
-  const views = t.page.getByRole('main').getByRole('button', { name: 'Overview', exact: true }).first()
-  await tab.or(views).first().waitFor()
-  if (await tab.isVisible()) await tab.click()
-  else {
-    await views.click()
-    await t.page.getByRole('menu').getByText('Diagrams', { exact: true }).click()
-  }
-  await t.page.getByTestId('diagram-gallery').waitFor()
-}
-async function open(t: TestApp, name = 'ideas'): Promise<void> {
-  await openGallery(t)
-  await card(t, name).locator('[data-card]').click()
-  await canvas(t).waitFor()
-  await until(async () => expect(await canvas(t).getAttribute('data-view')).toBeTruthy())
-}
-async function viewOf(t: TestApp): Promise<{ x: number; y: number; zoom: number }> {
-  const [x, y, zoom] = (await canvas(t).getAttribute('data-view'))!.split(' ').map(Number) as [number, number, number]
-  return { x, y, zoom }
-}
-/** Where a point of the drawing is in the window. */
-async function at(t: TestApp, x: number, y: number): Promise<{ x: number; y: number }> {
-  const [area, view] = [(await canvas(t).boundingBox())!, await viewOf(t)]
-  return { x: area.x + view.x + x * view.zoom, y: area.y + view.y + y * view.zoom }
-}
-const middle = (x: number, y: number): [number, number] => [x + SIZE.w / 2, y + SIZE.h / 2]
-async function click(t: TestApp, [x, y]: [number, number], options: Parameters<TestApp['page']['mouse']['click']>[2] = {}): Promise<void> {
-  const p = await at(t, x, y)
-  await t.page.mouse.click(p.x, p.y, options)
-}
-/** Presses at one place and goes to the other; the button stays down until `drop`. */
-async function pull(t: TestApp, from: [number, number], to: [number, number], button: 'left' | 'middle' = 'left'): Promise<void> {
-  const [a, b] = [await at(t, ...from), await at(t, ...to)]
-  await t.page.mouse.move(a.x, a.y)
-  await t.page.mouse.down({ button })
-  for (const part of [0.1, 0.4, 0.8, 1]) await t.page.mouse.move(a.x + (b.x - a.x) * part, a.y + (b.y - a.y) * part)
-}
-const drag = async (t: TestApp, from: [number, number], to: [number, number]): Promise<void> => {
-  await pull(t, from, to)
-  await t.page.mouse.up()
-}
-/** What is selected, as the canvas says it. */
-const isSelected = (t: TestApp, names: string | null): Promise<void> => until(async () => {
-  const label = await canvas(t).getAttribute('aria-label')
-  if (names === null) expect(label).not.toContain('Selected')
-  else expect(label).toContain(`Selected: ${names}`)
-})
-/** Undo in the note at the corner. A note takes no click right after it came. */
-const undoInNote = ({ page }: TestApp, check: () => void): Promise<unknown> => until(async () => {
-  await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 500 }).catch(() => {})
-  check()
-})
+import { at, box, canvas, card, click, drag, file, FILES, isSelected, KEY, middle, open, openGallery, place, pull, read, SIZE, start, titles, undoInNote, until, viewOf, write, type Box, type Line } from './diagram_kit'
+import { MOD, type TestApp } from './harness'
 
 it('shows the diagrams by what they are, and finds, names, copies and deletes them', async () => {
   await using t = await start()
@@ -428,17 +344,18 @@ it('never loses or moves what the user is doing when the file changes under it',
   expect(t.errors).toEqual([])
 })
 
-/** An agent without a session: gets a request on stdin and answers with a diagram when the test lets it. */
-const HEADLESS = `
-if (args.includes('--version')) { console.log('2.9.0 (Claude Code)'); process.exit() }
-const home = process.env.COSMO_HOME_DIR
-const text = fs.readFileSync(0, 'utf8')
-fs.appendFileSync(path.join(home, 'asked.txt'), text + '\\n=====\\n')
-const wait = () => fs.existsSync(path.join(home, 'answer.json')) ? console.log(fs.readFileSync(path.join(home, 'answer.json'), 'utf8')) : setTimeout(wait, 50)
-wait()`
+/** An agent that writes down what it hears, and answers when the test lets it. */
+const AGENT = claude(`heard(async (text) => {
+  const home = process.env.COSMO_HOME_DIR
+  fs.appendFileSync(path.join(home, 'heard.txt'), text + '\\n=====\\n')
+  while (fs.existsSync(path.join(home, 'hold'))) await wait(50)
+  say('Done.')
+  await endTurn()
+})`)
+const heard = ({ home }: TestApp): string => (fs.existsSync(path.join(home, 'heard.txt')) ? fs.readFileSync(path.join(home, 'heard.txt'), 'utf8') : '')
 
-it('asks an agent to change what is selected, with the notes, while the user goes on', async () => {
-  await using t = await start({ programs: { claude: HEADLESS }, config: { default_agent: 'claude_code', default_agent_chosen: true } })
+it('asks an agent in a new chat to change what is selected, with the notes, while the user goes on', async () => {
+  await using t = await start({ programs: { claude: AGENT }, prepare: (home) => fs.writeFileSync(path.join(home, 'hold'), '') })
   const { page, home } = t
   await open(t)
   await page.keyboard.press('m')
@@ -449,29 +366,109 @@ it('asks an agent to change what is selected, with the notes, while the user goe
   await click(t, middle(0, 0))
   await page.getByTestId('diagram-ask').fill('Name it better')
   await page.keyboard.press('Enter')
-  await page.getByTestId('diagram-job').waitFor()
-  await until(() => expect(fs.readFileSync(path.join(home, 'asked.txt'), 'utf8')).toContain('Name it better'))
-  const asked = fs.readFileSync(path.join(home, 'asked.txt'), 'utf8')
-  expect(asked).toContain('Split this in two')
-  expect(asked).toContain('node `a` ("Cart")')
+  await until(() => expect(heard(t)).toContain('Change the diagram "Ideas" (`.cosmo/diagrams/ideas.json`): Name it better\n\nNotes on it:\n- Orders (`b`): Split this in two'))
+  expect(heard(t)).toContain('- node `a` ("Cart")\n- node `b` ("Orders")')
+  // It went to the usual agent, in a chat with the words as its name; the page stays, and the field is free again.
+  await page.getByText('Sent to Name it better').waitFor()
   await t.shot('diagrams-asked')
+  await until(async () => expect(await page.getByTestId('diagram-ask').inputValue()).toBe(''))
   await drag(t, middle(0, 260), [middle(0, 260)[0], middle(0, 260)[1] + 80])
   await until(() => expect(box(t, 'c')?.position?.y).toBeGreaterThan(330))
   const moved = box(t, 'c')?.position
-  const answer = JSON.parse(IDEAS) as { nodes: Box[] }
-  answer.nodes[0]!.label = 'Shopping cart'
-  fs.writeFileSync(path.join(home, 'answer.json'), JSON.stringify(answer))
-  await until(() => {
-    expect(box(t, 'a')?.label).toBe('Shopping cart')
-    expect(box(t, 'c')?.position).toEqual(moved)
-  })
-  await page.getByTestId('diagram-job').waitFor({ state: 'detached' })
+  write(t, (d) => { d.nodes[0]!.label = 'Shopping cart' })
   await page.getByText('Shopping cart was changed in the file').waitFor()
+  expect(box(t, 'c')?.position).toEqual(moved)
+  fs.rmSync(path.join(home, 'hold'))
+
+  // The next request goes on in the same chat, which knows what it is about; the note has been sent.
+  await until(async () => expect(await page.getByTestId('ask-to').innerText()).toBe('Name it better'))
+  await page.getByTestId('diagram-ask').fill('And now the arrows')
+  await page.keyboard.press('Enter')
+  await until(() => expect(heard(t)).toContain('And now the arrows'))
+  expect(heard(t).split('Split this in two')).toHaveLength(2)
+  expect(await page.locator('[data-row]').count()).toBe(1)
   expect(t.errors).toEqual([])
 })
 
-it('sends a request to a running session or to a new task, and loses nothing when the task is not started', async () => {
-  await using t = await start({ programs: { claude: claude("heard(async (text) => { say('Read: ' + text); fs.appendFileSync(path.join(process.env.COSMO_HOME_DIR, 'heard.txt'), text); await endTurn() })") } })
+it('leads from a box to its code and to an agent that builds it, and tells what an agent changed while nobody looked', async () => {
+  await using t = await start({ programs: { claude: AGENT }, projects: { shop: { ...FILES, 'src/cart/add.ts': 'export const add = 1\n' } } })
+  const { page, home } = t
+  const store = new Store(path.join(home, 'shop'))
+  // As `diagram_save` does it.
+  keepBefore(store, KEY)
+  write(t, (d) => {
+    d.nodes[0]!.label = 'Basket'
+    d.nodes[0]!.data = { code: ['src/cart/**', 'src/gone.ts'] }
+  })
+  await openGallery(t)
+  await card(t, 'ideas').getByLabel('Changed by an agent since you last looked').waitFor()
+  await t.shot('diagrams-news-card')
+  await card(t, 'ideas').locator('[data-card]').click()
+  await page.getByText('Basket was changed in the file').waitFor()
+
+  await click(t, middle(0, 0))
+  const code = page.getByTestId('diagram-code')
+  await expect.poll(() => code.getByRole('button', { name: 'src/cart/**' }).isEnabled()).toBe(true)
+  expect(await code.getByRole('button', { name: 'src/gone.ts' }).isDisabled()).toBe(true)
+  await t.shot('diagrams-code')
+  await page.getByTestId('diagram-build').click()
+  await expect.poll(() => page.getByTestId('brief').inputValue()).toBe('Build "Basket" (`a`) in this project, as the diagram .cosmo/diagrams/ideas.json shows it. ')
+  await page.getByTestId('start').click()
+  // It gets what the diagram says of that box, and the file is not to be read for it.
+  await until(() => expect(heard(t)).toContain('- a "Basket" [box]\n    code: src/cart/**; src/gone.ts'))
+  expect(heard(t)).not.toContain('"Mail"')
+
+  // The user has it back as it was, and is not told again.
+  await page.getByTestId('diagram-undo-news').click()
+  await until(() => expect(box(t, 'a')?.label).toBe('Cart'))
+  await until(() => expect(before(store, KEY)).toBeNull())
+  await code.getByRole('button', { name: 'src/cart/**' }).waitFor({ state: 'detached' })
+  expect(t.errors).toEqual([])
+})
+
+it('finds by itself where a diagram and the code differ, and draws a missing line with one click', async () => {
+  const code = { 'src/cart/add.ts': "import { send } from '../mail/send'\nexport const add = send\n", 'src/mail/send.ts': 'export const send = () => {}\n' }
+  await using t = await start({ programs: { claude: AGENT }, projects: { shop: { ...FILES, ...code } } })
+  const { page } = t
+  write(t, (d) => {
+    d.kind = 'c4-component'
+    for (const node of d.nodes) node.type = 'component'
+    d.edges = []
+    d.nodes[0]!.data = { code: ['src/cart/**'] }
+    d.nodes[1]!.data = { code: ['src/mail/**', 'src/gone.ts'] }
+  })
+  await openGallery(t)
+  await card(t, 'ideas').locator('[data-card]').click()
+  const [a, b] = read(t).nodes.map(({ label }) => label)
+  await page.getByRole('button', { name: '2 differences from the code' }).click()
+  const drift = page.getByTestId('diagram-drift')
+  await drift.getByRole('button', { name: `${b}: src/gone.ts is not there (any more)` }).waitFor()
+  await drift.getByRole('button', { name: `${a} uses ${b}, and no line joins them` }).waitFor()
+  await t.shot('diagrams-drift')
+  await t.shotOther('diagrams-drift')
+
+  // A click shows where it is.
+  await drift.getByRole('button', { name: `${b}: src/gone.ts is not there (any more)` }).click()
+  await until(async () => expect(await canvas(t).getAttribute('aria-label')).toBe(`Ideas. Selected: ${b}`))
+  await canvas(t).focus()
+  await page.keyboard.press('Escape')
+  await drift.getByRole('button', { name: `${a} uses ${b}, and no line joins them` }).click()
+  await until(async () => expect(await canvas(t).getAttribute('aria-label')).toMatch(new RegExp(`Selected: .*${a}.*${b}|Selected: .*${b}.*${a}`)))
+  await canvas(t).focus()
+  await page.keyboard.press('Escape')
+  if (!(await drift.isVisible())) await page.getByRole('button', { name: '2 differences from the code' }).click()
+
+  await drift.getByRole('button', { name: 'Draw the line' }).click()
+  await until(() => expect(read(t).edges.map(({ source, target }) => [source, target])).toEqual([[read(t).nodes[0]!.id, read(t).nodes[1]!.id]]))
+  await page.getByRole('button', { name: '1 difference from the code' }).waitFor()
+  // An agent is told what was found, so it need not look for it.
+  await page.getByTestId('diagram-compare').click()
+  await expect.poll(() => page.getByTestId('brief').inputValue()).toBe(`The diagram .cosmo/diagrams/ideas.json differs from the code:\n- "${b}" (\`${read(t).nodes[1]!.id}\`): src/gone.ts is not there (any more)\nCorrect the diagram, not the code, and tell me what you changed. `)
+  expect(t.errors).toEqual([])
+})
+
+it('sends a request to the chat that is chosen', async () => {
+  await using t = await start({ programs: { claude: AGENT } })
   const { page, home } = t
   await page.evaluate(async (root) => {
     const result = await window.cosmo.call('sessions.start', [root, { title: 'Order flow', prompt: 'Follow an order.', placement: 'main' }])
@@ -479,40 +476,43 @@ it('sends a request to a running session or to a new task, and loses nothing whe
   }, path.join(home, 'shop'))
   await open(t)
   const field = page.getByTestId('diagram-ask')
-  const to = async (name: RegExp): Promise<void> => {
-    await page.getByTestId('diagram-ask-to').click()
-    await page.getByRole('menu').getByText(name).first().click()
-  }
   await field.fill('Split the cart')
-  await to(/^New task/)
+  expect(await page.getByTestId('ask-to').innerText()).toBe('New chat')
+  await page.getByTestId('ask-to').click()
+  await t.shot('diagrams-ask-to')
+  await page.getByRole('menu').getByText('Order flow').click()
   await page.getByTestId('diagram-ask-send').click()
-  await until(async () => expect(await page.getByTestId('brief').inputValue()).toContain('Split the cart'))
-  await page.keyboard.press('Escape')
-  await page.getByTestId('launcher').waitFor({ state: 'detached' })
-  expect(await field.inputValue()).toBe('Split the cart')
-
-  await to(/^Order flow/)
-  await page.getByTestId('diagram-ask-send').click()
-  await until(() => expect(fs.readFileSync(path.join(home, 'heard.txt'), 'utf8')).toContain('Split the cart'))
+  await until(() => expect(heard(t)).toContain('Split the cart'))
   await until(async () => expect(await field.inputValue()).toBe(''))
+  expect(await page.locator('[data-row]').count()).toBe(1)
+  await page.getByRole('button', { name: 'Show the chat' }).click()
+  await page.getByRole('heading', { name: 'Order flow' }).or(page.getByRole('main').getByText('Order flow')).first().waitFor()
   expect(t.errors).toEqual([])
 })
 
-it('lets an agent draw several kinds, and says what went wrong', async () => {
-  await using t = await start({ projects: { shop: {} }, programs: { claude: HEADLESS }, config: { default_agent: 'claude_code', default_agent_chosen: true } })
-  const { page, home } = t
+it('has an agent draw new ones in a chat, of the kinds that were chosen or of the one that fits', async () => {
+  await using t = await start({ projects: { shop: {} }, programs: { claude: AGENT } })
+  const { page } = t
   await openGallery(t)
   await page.getByTestId('diagram-new').click()
   await page.getByTestId('diagram-describe').fill('How an order is paid')
-  await page.getByTestId('diagram-kind-freeform').click()
+  await page.getByTestId('diagram-kind-uml-sequence').click()
   await page.getByTestId('diagram-kind-erd').click()
+  await t.shot('diagrams-new')
   await page.getByTestId('diagram-draw').click()
-  await until(async () => expect(await page.getByTestId('diagram-job').count()).toBe(2))
-  await t.shot('diagrams-drawing')
-  fs.writeFileSync(path.join(home, 'answer.json'), IDEAS)
-  await until(async () => expect(await titles(t)).toContain('Ideas'))
-  // The answer was no table.
-  await page.getByRole('button', { name: 'Dismiss' }).or(page.getByTestId('diagram-card').nth(1)).first().waitFor()
+  await until(() => expect(heard(t)).toMatch(/^Draw these diagrams for Cosmo: .*\(`uml-sequence`\).*\(`erd`\)\. Subject: How an order is paid/))
+  // The chat shows, and what the agent draws comes by itself.
+  await page.getByText('Done.').waitFor()
+  await openGallery(t)
+  fs.mkdirSync(path.join(t.home, 'shop/.cosmo/diagrams'), { recursive: true })
+  fs.writeFileSync(place(t, 'tables'), file('erd', 'Tables', [{ id: 'users', type: 'entity' }]))
+  await until(async () => expect(await titles(t)).toEqual(['Tables']))
+  await page.getByTestId('diagram-new').click()
+  await page.getByTestId('diagram-kind-erd').click()
+  await page.getByTestId('diagram-kind-uml-sequence').click()
+  await page.getByTestId('diagram-describe').fill('The way of a parcel')
+  await page.getByTestId('diagram-draw').click()
+  await until(() => expect(heard(t)).toContain('Draw a diagram for Cosmo, of the kind that shows it best. Subject: The way of a parcel'))
   expect(t.errors).toEqual([])
 })
 
@@ -546,7 +546,32 @@ it('writes pictures with their font, and Mermaid', async () => {
   await save(/^Mermaid/)
   await until(() => expect(fs.readdirSync(out).some((name) => /\.(mmd|mermaid|md)$/.test(name))).toBe(true))
   await save('Copy Mermaid')
-  await until(async () => expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toContain('Cart'))
+  await until(async () => expect(await t.copied()).toContain('Cart'))
+
+  // Only what is selected, with its logo.
+  write(t, (d) => { d.nodes[0]!.data.tech = 'PostgreSQL' })
+  await until(async () => expect(await canvas(t).getAttribute('aria-label')).toContain('Ideas'))
+  await page.waitForTimeout(600)
+  await click(t, middle(0, 0))
+  const saveSelected = async (name: string | RegExp): Promise<void> => {
+    await page.getByTestId('diagram-export').click()
+    await page.getByRole('menuitem', { name: 'Selection' }).click()
+    await page.getByRole('menuitem', { name }).nth(1).click()
+  }
+  fs.rmSync(path.join(out, 'ideas.svg'))
+  await saveSelected('SVG')
+  await until(() => expect(fs.existsSync(path.join(out, 'ideas.svg'))).toBe(true))
+  const part = fs.readFileSync(path.join(out, 'ideas.svg'), 'utf8')
+  expect(part).toContain('Cart')
+  // The others are not in the file either, nor half a line to one of them.
+  for (const other of ['Orders', 'Mail', 'places']) expect(part).not.toContain(other)
+  // The logo is a picture in the picture.
+  expect(part).toMatch(/<image|viewBox="0 0 24 24"/)
+  fs.rmSync(path.join(out, 'ideas.png'))
+  await saveSelected('PNG')
+  await until(() => expect(fs.readFileSync(path.join(out, 'ideas.png')).readUInt32BE(16)).toBeLessThan(2 * (400 + SIZE.w)))
+  await saveSelected('Copy Mermaid')
+  await until(async () => expect(await t.copied()).not.toContain('Orders'))
   expect(t.errors).toEqual([])
 })
 

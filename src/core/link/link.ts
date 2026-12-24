@@ -54,6 +54,7 @@ export class Link extends Emitter<{ change: void; exit: boolean }> {
   /** As of the last delivery: what is in the chat. `state`: null while it is the adapter's own. */
   private readonly told: { seen: number; sent: string[]; state: object | null }
   private fresh = true
+  private was_in_turn = false
   private readonly born = performance.now()
   /** When the agent said something last. */
   private heard_at = this.born
@@ -93,8 +94,9 @@ export class Link extends Emitter<{ change: void; exit: boolean }> {
     return this.adapter.isOpen
   }
 
+  /** A turn is over once what was said in it is in the chat. */
   get inTurn(): boolean {
-    return this.adapter.inTurn
+    return this.adapter.inTurn || (this.timer !== undefined && this.was_in_turn)
   }
 
   /** For the record of the session. What came in since the last delivery is not in the chat yet, and not in here. */
@@ -204,6 +206,7 @@ export class Link extends Emitter<{ change: void; exit: boolean }> {
     if (!this.deliver) return
     Object.assign(this.told, { seen: this.wire.number, sent: [...this.wire.unsure], state: null })
     this.fresh = true
+    this.was_in_turn = this.adapter.inTurn
     const { out } = this.adapter
     const [ops, signals] = [out.takeOps(), out.takeSignals()]
     if (ops.length > 0 || signals.length > 0) this.deliver(ops, signals)

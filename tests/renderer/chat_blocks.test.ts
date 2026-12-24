@@ -42,6 +42,15 @@ describe('the blocks of a chat', () => {
     expect(kinds([user('Go'), entry({ type: 'message', from: 'you', text: 'A' })])).toEqual(['user', 'message'])
   })
 
+  it('shows work that was handed over as cards, those that came together as one list, and not the call that did it', () => {
+    const task = (id: string) => entry({ type: 'task', id, title: id, agent: 'codex' })
+    const handed = [user('Go'), tool('mcp__cosmo__delegate_task'), task('a'), tool('mcp__cosmo__delegate_task'), task('b')]
+    expect(kinds(handed, true)).toEqual(['user', 'tasks'])
+    expect(blocksOf(handed, true).at(-1)).toMatchObject({ tasks: [{ item: { id: 'a' } }, { item: { id: 'b' } }] })
+    // What the agent did between two of them parts them; a call that failed is seen.
+    expect(kinds([user('Go'), task('a'), tool('Read'), task('b'), tool('mcp__cosmo__delegate_task', 'error'), said('One could not start.')])).toEqual(['user', 'tasks', 'steps 1', 'tasks', 'steps 1', 'text'])
+  })
+
   it('has a turn that began without the user, and one that only failed', () => {
     expect(kinds([entry({ type: 'status', text: 'Resumed' }), entry({ type: 'error', text: 'No network' })])).toEqual(['notes', 'error'])
   })

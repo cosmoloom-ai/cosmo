@@ -9,9 +9,11 @@ import { t } from '../../../lib/i18n'
 import { setPrefs, usePrefs } from '../../../lib/prefs'
 import * as actions from '../editor/actions'
 import type { Board } from '../editor/board'
+import { frameType } from '../model/edits'
 import { diagramFields } from '../model/fields'
 import { type Problem, problemsOf } from '../model/problems'
 import { EdgeDetails } from './edge_details'
+import { CodePart } from './code_part'
 import styles from './inspector.module.css'
 import { NodeDetails } from './node_details'
 import { TextRow } from './parts'
@@ -62,7 +64,8 @@ export function Inspector({ board, doc, nodes, edges, side, notes, onNote, onClo
         <IconButton icon="x" size={26} tip={t('common.close')} onClick={onClose} />
       </header>
       <div className={styles.body}>
-        {node ? <NodeDetails board={board} doc={doc} node={node} /> : edge ? <EdgeDetails board={board} doc={doc} edge={edge} /> : count ? <Many board={board} nodes={nodes} /> : <About board={board} doc={doc} notes={notes} onNote={onNote} />}
+        {node ? <NodeDetails board={board} doc={doc} node={node} /> : edge ? <EdgeDetails board={board} doc={doc} edge={edge} /> : count ? <Many board={board} doc={doc} nodes={nodes} /> : <About board={board} doc={doc} notes={notes} onNote={onNote} />}
+        {(nodes.length > 0 || count === 0) && <CodePart board={board} doc={doc} ids={nodes} />}
       </div>
     </aside>
   )
@@ -73,10 +76,12 @@ const ALIGN: readonly { how: 'left' | 'center' | 'right' | 'top' | 'middle' | 'b
   { how: 'top', icon: 'align-start-horizontal' }, { how: 'middle', icon: 'align-center-horizontal' }, { how: 'bottom', icon: 'align-end-horizontal' }
 ]
 
-function Many({ board, nodes }: { board: Board; nodes: readonly string[] }) {
+/** For several at once. In a sequence the places are those of its order. */
+function Many({ board, doc, nodes }: { board: Board; doc: Diagram; nodes: readonly string[] }) {
+  const isFree = doc.kind !== 'uml-sequence'
   return (
     <div className={styles.fields}>
-      {nodes.length > 1 && (
+      {isFree && nodes.length > 1 && (
         <div className={styles.aligns}>
           {ALIGN.slice(0, 3).map(({ how, icon }) => <IconButton key={how} icon={icon} size={32} tip={t(`diagrams.align_${how}`)} data-testid={`diagram-align-${how}`} onClick={() => actions.align(board, how)} />)}
           <IconButton icon="align-horizontal-distribute-center" size={32} tip={t('diagrams.distribute_x')} disabled={nodes.length < 3} onClick={() => actions.distribute(board, 'x')} />
@@ -85,8 +90,8 @@ function Many({ board, nodes }: { board: Board; nodes: readonly string[] }) {
         </div>
       )}
       <div className={styles.rows}>
-        <Row icon="copy" onClick={() => actions.duplicateSelected(board)}>{t('diagrams.duplicate')}</Row>
-        <Row icon="group" onClick={() => actions.group(board)}>{t('diagrams.group')}</Row>
+        {nodes.length > 0 && <Row icon="copy" onClick={() => actions.duplicateSelected(board)}>{t('diagrams.duplicate')}</Row>}
+        {isFree && nodes.length > 0 && frameType(doc) && <Row icon="group" onClick={() => actions.group(board)}>{t('diagrams.group')}</Row>}
         <Row icon="trash" onClick={() => actions.removeSelected(board)}>{t('common.delete')}</Row>
       </div>
     </div>

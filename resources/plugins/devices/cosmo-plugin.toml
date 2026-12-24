@@ -1,5 +1,0 @@
-id = "devices"
-name = "Browser, Computer & Emulator"
-version = "0.3.0"
-description = "Checking web pages in the browser of a task, driving desktop app windows (computer use) and Android or iOS emulators."
-skills = ["cosmo-browser", "cosmo-computer-use", "cosmo-emulator"]

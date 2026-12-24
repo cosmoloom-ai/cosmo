@@ -1,13 +1,11 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { nativeImage } from 'electron'
-import { siteOf } from '../../core/browser/address'
-import { type AxNode, outline } from '../../core/browser/outline'
 import { MethodError } from '../../core/control'
 import { invalid } from '../../core/pane_api/errors'
 import { sleep } from '../../core/util/async'
 import { inside } from '../../core/util/paths'
-import type { Device, PageScheme } from '../../shared/browser'
+import { type Device, MOST_TABS, type PageScheme } from '../../shared/browser'
 import type { Use } from './agent'
 import { click, hover, press, readKey, settled } from './hands'
 import { choose, nameOf, pointOf, prepare, scroll } from './in_page'
@@ -40,13 +38,19 @@ export const COMMANDS: Record<string, Command> = {
     async run(use) {
       const { browser, params } = use
       const [device, scheme] = [oneOf<Device>(use, 'device', ['full', 'tablet', 'phone']), oneOf<PageScheme>(use, 'colors', ['system', 'light', 'dark'])]
-      const [go, tab] = [oneOf(use, 'go', ['back', 'forward', 'reload']), params.text('tab')]
-      if (device || scheme) browser.setLook({ ...(device && { device }), ...(scheme && { scheme }) })
-      if (tab !== null && tab !== 'new') {
-        if (!browser.tabs.some(({ id }) => id === tab)) throw new MethodError('not_found', `tab ${tab} not found`)
-        browser.select(tab)
-      }
+      const [go, tab] = [oneOf(use, 'go', ['back', 'forward', 'reload', 'close']), params.text('tab')]
       const typed = params.text('url')
+      if (tab !== null && tab !== 'new' && !browser.tabs.some(({ id }) => id === tab)) throw new MethodError('not_found', `tab ${tab} not found`)
+      if (go === 'close') {
+        const closed = tab ?? browser.active?.id
+        if (!closed || closed === 'new') throw new MethodError('not_found', 'there is no tab to close')
+        browser.closeTab(closed)
+        return use.answer({ closed })
+      }
+      if (tab === 'new' && typed === null) throw invalid('a new tab needs an address')
+      if (tab === 'new' && browser.active?.url && browser.tabs.length >= MOST_TABS) throw new MethodError('too_many_tabs', `there are ${MOST_TABS} tabs, and no more fit: close one first`)
+      if (device || scheme) browser.setLook({ ...(device && { device }), ...(scheme && { scheme }) })
+      if (tab !== null && tab !== 'new') browser.select(tab)
       if (typed !== null || !(go || tab || browser.active?.url)) {
         const url = typed === null ? ((await use.starts()).servers[0]?.url ?? null) : await use.address(typed)
         if (url === null) throw new MethodError('no_server', await hint(use))
@@ -60,7 +64,7 @@ export const COMMANDS: Record<string, Command> = {
         if (go) use.tab[go]()
       }
       await use.orDialog(settled(use.tab, 15_000))
-      return use.answer()
+      return use.outcome()
     }
   },
 
@@ -68,12 +72,8 @@ export const COMMANDS: Record<string, Command> = {
     acts: false,
     async run(use) {
       use.say('look')
-      const { cdp, tab } = use
       const within = await use.target()
-      const { frameTree } = await cdp.send<{ frameTree: FrameTree }>('Page.getFrameTree')
-      // A frame of another site is another process and is not read.
-      const trees = await Promise.all(framesOf(frameTree).map((frameId) => cdp.send<{ nodes: AxNode[] }>('Accessibility.getFullAXTree', { frameId }).then(({ nodes }) => nodes, () => [])))
-      const { text, left } = outline(trees, { ref: (node) => tab.refs.of(node), site: siteOf(tab.url), most: OUTLINE, ...(within !== null && { within }) })
+      const { text, left } = await use.read({ most: OUTLINE, controls: use.params.is('controls'), ...(within !== null && { within }) })
       return use.answer({ page: text, ...(left > 0 && { left_out: left }) })
     }
   },
@@ -89,7 +89,7 @@ export const COMMANDS: Record<string, Command> = {
         if (use.params.is('hover')) await hover(use.tab, at)
         else await click(use.tab, at, { times: use.params.is('double') ? 2 : 1, button: use.params.is('right') ? 'right' : 'left' })
       })
-      return use.answer({ [use.params.is('hover') ? 'hovered' : 'clicked']: what })
+      return use.outcome({ [use.params.is('hover') ? 'hovered' : 'clicked']: what })
     }
   },
 
@@ -103,9 +103,9 @@ export const COMMANDS: Record<string, Command> = {
       if (dialog) {
         browser.asks.answer(dialog.id, typed)
         await settled(tab)
-        return use.answer({ answered: dialog.dialog })
+        return use.outcome({ answered: dialog.dialog })
       }
-      const node = (await use.target()) ?? (await cdp.node('document.activeElement === document.body ? null : document.activeElement'))
+      const node = (await use.target(true)) ?? (await cdp.node('document.activeElement === document.body ? null : document.activeElement'))
       if (node === null) throw invalid('no field has the keyboard: name one with `ref`, `selector` or `text_of`')
       const what = await cdp.call(node, nameOf)
       use.say('type', what)
@@ -121,7 +121,7 @@ export const COMMANDS: Record<string, Command> = {
         else await cdp.send('Input.insertText', { text: typed })
       })
       if (params.is('enter')) await use.act(null, () => press(tab, readKey('Enter')!))
-      return use.answer({ typed_into: what })
+      return use.outcome({ typed_into: what })
     }
   },
 
@@ -137,13 +137,13 @@ export const COMMANDS: Record<string, Command> = {
         if (stroke.key !== 'Enter' && stroke.key !== 'Escape') throw invalid('the page waits for an answer: press Enter or Escape')
         browser.asks.answer(dialog.id, stroke.key === 'Enter' ? dialog.value : null)
         await settled(tab)
-        return use.answer({ answered: dialog.dialog })
+        return use.outcome({ answered: dialog.dialog })
       }
       use.say('press', key)
-      const node = await use.target()
+      const node = await use.target(true)
       if (node !== null) await use.cdp.send('DOM.focus', { backendNodeId: node })
       await use.act(node, () => press(tab, stroke))
-      return use.answer({ pressed: key })
+      return use.outcome({ pressed: key })
     }
   },
 
@@ -174,7 +174,7 @@ export const COMMANDS: Record<string, Command> = {
         // Between two pages there is nothing to ask.
         const there = !tab.loading && (url === null || tab.url.includes(url)) && (await use.orDialog(cdp.evaluate<boolean>(test)).catch(() => false))
         const waited = Math.round(performance.now() - start)
-        if (there || use.browser.asks.dialogOf(tab)) return use.answer({ waited_ms: waited })
+        if (there || use.browser.asks.dialogOf(tab)) return use.outcome({ waited_ms: waited })
         if (gone.aborted || use.browser.acting?.paused) return use.answer()
         if (waited > limit) throw new MethodError('timeout', `it did not come within ${limit} ms`)
         await sleep(100, gone)
@@ -218,6 +218,10 @@ export const COMMANDS: Record<string, Command> = {
     async run(use) {
       use.say('log')
       const { log } = use.tab
+      if (use.params.is('requests')) {
+        const sent = log.requests.map(({ method, status, url, count }) => `${method} ${url} ${status}${count > 1 ? ` ×${count}` : ''}`).join('\n')
+        return use.answer({ page: sent || '(the scripts of the page sent no requests)' })
+      }
       const all = use.params.is('all')
       const lines = log.entries.filter(({ level }) => all || level !== 'info').slice(-60)
       const page = lines.map(({ level, text, source, count }) => `${level === 'request' ? 'failed request' : level}: ${level === 'request' ? `${text} ${source}` : `${text.slice(0, 600)}${source ? ` (${source})` : ''}`}${count > 1 ? ` ×${count}` : ''}`).join('\n')
@@ -245,12 +249,6 @@ const hint = async (use: Use): Promise<string> => {
   const start = commands[0] ? `start one (\`${commands[0]}\`)` : 'start one'
   return `no program of this task serves a page yet: ${start} and open it again, or give an address${file ? ` (there is ${file})` : ''}`
 }
-
-interface FrameTree {
-  frame: { id: string }
-  childFrames?: FrameTree[]
-}
-const framesOf = ({ frame, childFrames = [] }: FrameTree): string[] => [frame.id, ...childFrames.flatMap(framesOf)]
 
 /** Where to press, once the element is in view and nothing lies over it. */
 async function place(use: Use, node: number): Promise<{ x: number; y: number }> {

@@ -1,14 +1,7 @@
-import type { QuestionKind } from './missions'
 import type { SoundKind } from './settings'
 
-/** `info`: what `cosmo notification show`, a plugin or Cosmo itself says. */
+/** `info`: what `cosmo notification show` or Cosmo itself says. */
 export type NoticeKind = 'needs_you' | 'finished' | 'failed' | 'info'
-
-/** What a mission waits for the user with; `step` is the step's title. */
-export interface MissionQuestion {
-  kind: QuestionKind
-  step: string | null
-}
 
 /** Something the user was, or would have been, told. */
 export interface Notice {
@@ -16,17 +9,14 @@ export interface Notice {
   /** Unix seconds. */
   at: number
   kind: NoticeKind
-  /** The session or mission it is about, or what a plain notice says. */
+  /** The session it is about, or what a plain notice says. */
   title: string
-  /** What the agent asks, what it reported or why it failed; may be empty. */
+  /** What the agent asks, what it said last or why it failed; may be empty. */
   text: string
   agent: string | null
-  /** Where it leads: a workspace, and a session or a mission in it. */
+  /** Where it leads: a workspace, and a session in it. */
   root: string | null
   run_id: string | null
-  mission_id: string | null
-  /** What the mission asks, so that the notice goes when that is settled. */
-  question: MissionQuestion | null
   unread: boolean
 }
 

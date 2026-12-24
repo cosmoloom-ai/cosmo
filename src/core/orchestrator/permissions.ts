@@ -1,11 +1,9 @@
 import * as bus from '../bus'
 import { Envelope } from '../bus'
-import * as coordinator from '../coordinator'
 import { t } from '../i18n'
 import * as inbox from '../inbox'
 import { InboxItem } from '../inbox'
 import { newId } from '../model'
-import { AgentKind } from '../providers'
 import { askItem, type PermissionState } from '../session'
 import { oneLine } from '../session/types'
 import { permissionItem } from '../session/claude'
@@ -17,9 +15,6 @@ import type { Sessions } from './sessions'
 const PROMPT_COMES_MS = 3000
 const PROMPT_GONE_MS = 1500
 
-/** For a reviewer that wants its plan approved. */
-const NO_PLAN = 'You review the work of another agent: there is no plan to approve. Give your answer now with `cosmo done "why it is good"`, or `cosmo done --failed "what to fix"`. That changes nothing in the project, so you can run it in plan mode.'
-
 /** Replies that mean "allow"; anything else is a no. */
 const ALLOW = /^\s*(?:allow(?:ed)?|approved?|yes|y|ok(?:ay)?|go ahead)(?![\p{L}\p{N}'’-])/iu
 
@@ -29,7 +24,7 @@ const closedState = (approval: boolean, reply: string): PermissionState => (!app
 
 /**
  * What agents wait for the user with: permission requests and questions. Each is a card in the chat and an item in the Inbox; an
- * answer to either (or in the agent's terminal, or by its coordinator) settles both.
+ * answer to either (or in the agent's terminal) settles both.
  */
 export class Permissions {
   constructor(private readonly sessions: Sessions) {}
@@ -39,22 +34,13 @@ export class Permissions {
   /** A new request: a card, and an approval in the Inbox. */
   ask(run: Run, request: string, tool: string, detail: string, held: boolean): void {
     const { sessions } = this
-    const { proc, info } = run
+    const { proc } = run
     if (proc.requests.some((r) => r.request === request)) return
-    // A reviewer is in plan mode so that it writes nothing. That it wants to leave it is no question to the user.
-    if (tool === 'ExitPlanMode' && info.mission?.reviews && proc.link) return proc.link.answer(request, false, NO_PLAN)
     sessions.say(run, permissionItem(request, tool, detail))
     const [first = ''] = detail.split(/\r?\n/)
     const item = sessions.toInbox(run, { ...InboxItem.new_('approval', run.label, `${tool}: ${first}`, detail), permission: request })
     proc.requests.push(openRequest(request, tool, detail, item.id, held))
     sessions.setState(run, 'waiting')
-    sessions.fire('inbox_new', { run_id: run.id })
-
-    const parent = sessions.get(info.parent)
-    if (!sessions.config.coordinators_approve || !parent?.live) return
-    // The session that started this one may answer, too.
-    const text = coordinator.message(`${info.role} (${AgentKind.label(info.agent)})`, tool, detail, coordinator.promptId(run.id, request))
-    sessions.deliver(parent, { ...Envelope.new_('send', info.role, text), from_run: run.id, to: parent.id })
   }
 
   /** Allow once or deny, by card or Inbox item. The card says "allowed" or "denied" only once the agent took it. */
@@ -157,29 +143,12 @@ export class Permissions {
     this.sessions.changeInbox((store) => inbox.updateWhere(store, waits, (item) => Object.assign(item, { state: 'answered', reply })))
   }
 
-  /** Take the answers coordinators gave to requests still open; the first answer wins. */
-  takeCoordinatorAnswers(): void {
-    const { sessions } = this
-    const { store } = sessions.ws
-    if (!sessions.config.coordinators_approve) return
-    for (const run of sessions.live()) {
-      for (const { request, answer } of run.proc.requests) {
-        const decision = answer === null ? coordinator.take(store, run.id, request) : null
-        if (!decision) continue
-        this.answer(run, request, decision.allow)
-        const why = decision.reason.trim()
-        if (decision.allow || !why) continue
-        sessions.deliver(run, { ...Envelope.new_('send', decision.by, `Your permission request was denied: ${why}`), to: run.id })
-      }
-    }
-  }
-
   // ---- questions ----
 
   /** A connected agent asks with its own tool for questions; its choices become the card's. */
   asks(run: Run, request: string, text: string, options: readonly string[]): void {
     const body = [text, ...options.map((option) => `- ${oneLine(option, 200)}`)].join('\n')
-    this.question(run, { ...Envelope.new_('ask', run.info.role, body), id: request, from_run: run.id })
+    this.question(run, { ...Envelope.new_('ask', run.info.title, body), id: request, from_run: run.id })
   }
 
   /** An agent asks through `cosmo ask`. */
@@ -187,7 +156,7 @@ export class Permissions {
     const { sessions } = this
     const kind = message.approval ? 'approval' : 'question'
     const item = sessions.toInbox(run, {
-      ...InboxItem.new_(kind, run?.label ?? message.from_role, firstLine(message.body), message.body),
+      ...InboxItem.new_(kind, run?.label ?? message.from, firstLine(message.body), message.body),
       run_id: message.from_run,
       ref_id: message.id
     })
@@ -196,7 +165,6 @@ export class Permissions {
       run.proc.asks.add(item.id)
       if (run.live) sessions.setState(run, 'waiting')
     }
-    sessions.fire('inbox_new', {})
   }
 
   /** The user answers an Inbox item (or its card). For a permission request, words that mean yes allow it; all others deny it. */

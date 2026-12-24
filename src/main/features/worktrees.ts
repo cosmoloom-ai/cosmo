@@ -180,7 +180,7 @@ export const worktreesFeature = (app: App) => {
     // What would be refused is refused before anybody's work is stopped for it.
     await userAsked(() => checkRemoval(root, path, force))
     for (const run of runsIn(root, path)) if (RunState.isLive(run.state)) app.sessions.of(root).stop(run.id)
-    const { branch_kept } = await repo.once(`${path} remove`, () => userAsked(() => remove(root, path, worktreeConfig(storeOf(root)), force, true)))
+    const { branch_kept } = await repo.once([path, 'remove'], () => userAsked(() => remove(root, path, worktreeConfig(storeOf(root)), force, true)))
     forget(storeOf(root), path)
     trees.changed(root)
     return branch_kept

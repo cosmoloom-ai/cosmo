@@ -100,16 +100,6 @@ describe('waiting', () => {
     bus.post(store, status(id, 'working'))
     await eventually(() => stateOf(o, id)).toBe('working')
   })
-
-  it('for helpers holds a session at rest only while one of them works', async () => {
-    const o = await open()
-    const lead = addAgent(o, { state: 'working' })
-    const helper = addAgent(o, { state: 'working', parent: lead.id })
-    lead.says({ kind: 'turn_ended' })
-    await eventually(() => o.run(lead.id)).toMatchObject({ state: 'waiting_on_agent', waiting_for: ['claude'] })
-    helper.says({ kind: 'turn_ended' })
-    await eventually(() => o.run(lead.id)).toMatchObject({ state: 'idle', waiting_for: [] })
-  })
 })
 
 describe('an agent that starts', () => {

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url'
 
 let root: string | null = null
 
-/** The folder of the files that ship with the app (locales, detection rules, icons, plugins). */
+/** The folder of the files that ship with the app (locales, detection rules, icons). */
 export function resourcesDir(): string {
   if (root) return root
   const packaged = (process as { resourcesPath?: string }).resourcesPath

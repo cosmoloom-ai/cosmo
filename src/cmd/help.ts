@@ -14,10 +14,8 @@ shell-tool timeout) with "no message yet": call again, or end your turn; Cosmo
 types new messages into your session as a new prompt.
 
 ENVIRONMENT (set by Cosmo)
-  COSMO_WORKSPACE  COSMO_RUN_ID  COSMO_ROLE  COSMO_PARENT  COSMO_WAIT_SECS
-  terminals: COSMO_ENV=1  COSMO_WORKSPACE  COSMO_PANE_ID  COSMO_BIN_PATH  COSMO_SOCKET_PATH
-  plugin hooks: COSMO_PLUGIN_ID  COSMO_PLUGIN_ROOT  COSMO_PLUGIN_CONFIG_DIR  COSMO_PLUGIN_STATE_DIR
-                COSMO_PLUGIN_EVENT  COSMO_PLUGIN_EVENT_JSON  COSMO_BIN_PATH`
+  COSMO_WORKSPACE  COSMO_RUN_ID  COSMO_PARENT  COSMO_WAIT_SECS
+  terminals: COSMO_ENV=1  COSMO_WORKSPACE  COSMO_PANE_ID  COSMO_BIN_PATH  COSMO_SOCKET_PATH`
 
 /** `cosmo help`: every command; `cosmo help terminal read`: that one. */
 export function help(c: Context, words: string[]): void {

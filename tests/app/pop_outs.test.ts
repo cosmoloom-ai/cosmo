@@ -77,7 +77,7 @@ it('comes back at the next start where it was; what the user closed does not', a
   const file = await popOut(first, { place: 'code', file: 'src/cart.ts' })
   await file.getByText('export const total').waitFor()
   await picture(file, 'pop-file')
-  const diagram = await popOut(first, { place: 'plan', view: 'diagrams', item: '.cosmo/diagrams/ideas.json' })
+  const diagram = await popOut(first, { place: 'design', view: 'diagrams', item: '.cosmo/diagrams/ideas.json' })
   await diagram.getByTestId('diagram-canvas').waitFor()
   await diagram.waitForTimeout(400)
   await picture(diagram, 'pop-diagram')

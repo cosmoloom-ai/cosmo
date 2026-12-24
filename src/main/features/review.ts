@@ -95,17 +95,17 @@ export const reviewFeature = (app: App) => {
 
       /** Commits what the button said: what is staged, else all, or a session's own files in a shared folder. */
       commit: (at: Checkout, run: string | null, message: string): Promise<Committed> =>
-        repo.once(`${topOf(at)} commit`, () => changing(at, async (top) => {
+        repo.once([topOf(at), 'commit', run, message], () => repo.inTurn(topOf(at), () => changing(at, async (top) => {
           const { only } = await userAsked(() => repo.changes.plan(at, run))
           const made = await commitFiles(top, message, only).catch((e: unknown) => {
             throw e instanceof CommitFailure ? Object.assign(new Error(e.summary), { kind: 'commit_failed', data: { output: e.output, message } }) : e
           })
           const { undo } = made
           return { hash: made.hash, subject: made.subject, files: made.files, undo: undo && repo.undo.add(() => changing(at, undo)) }
-        })),
+        }))),
       /** Commits with one message, or pushes, in the picked repositories of a folder that holds several. */
-      commitAll: (at: Checkout, picked: string[], message: string): Promise<Together> => repo.once(`${at.cwd} commit all`, () => commitTogether(repo, at, picked, message)),
-      pushAll: (at: Checkout, picked: string[]): Promise<Together> => repo.once(`${at.cwd} push all`, () => pushTogether(repo, at, picked)),
+      commitAll: (at: Checkout, picked: string[], message: string): Promise<Together> => repo.once([at.cwd, 'commit all', picked, message], () => commitTogether(repo, at, picked, message)),
+      pushAll: (at: Checkout, picked: string[]): Promise<Together> => repo.once([at.cwd, 'push all', picked], () => pushTogether(repo, at, picked)),
       pullsOfAll: (at: Checkout) => pullsTogether(repo, at),
       /** A commit message written by an agent. */
       draftMessage: async (at: Checkout): Promise<string> => {

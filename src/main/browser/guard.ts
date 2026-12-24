@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { app, session as sessions, type Session, type WebContents } from 'electron'
-import { digest } from '../../core/pipeline/state'
+import { digest } from '../../core/util/digest'
 import { siteOf } from '../../core/browser/address'
 import * as home from '../../core/home'
 import { newId } from '../../core/model'
@@ -21,6 +21,8 @@ export interface Guarded {
   /** Asks the user; false also when the page is gone before they answer. */
   ask(question: Question): Promise<boolean>
   failed(url: string, why: string): void
+  /** A script of the page got an answer. */
+  sent(method: string, url: string, status: number): void
   saved(file: string): void
 }
 
@@ -73,7 +75,8 @@ export function sessionOf(root: string, find: (contents: WebContents) => Guarded
     const page = pageOf(webContents)
     answer({ cancel: !page || !isAllowedFile(url, page.folder) })
   })
-  session.webRequest.onCompleted(({ url, statusCode, method, webContents }) => {
+  session.webRequest.onCompleted(({ url, statusCode, method, webContents, resourceType }) => {
+    if (resourceType === 'xhr') pageOf(webContents)?.sent(method, url, statusCode)
     if (statusCode >= 400) pageOf(webContents)?.failed(url, `${method} ${statusCode}`)
   })
   session.webRequest.onErrorOccurred(({ url, error, method, webContents }) => {

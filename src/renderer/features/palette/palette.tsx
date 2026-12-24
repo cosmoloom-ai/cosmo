@@ -3,7 +3,6 @@ import { flushSync } from 'react-dom'
 import type { RefChoice } from '../../../core/worktree_create'
 import type { QuickOpenList } from '../../../shared/files'
 import type { JumpShell, JumpTree } from '../../../shared/palette'
-import type { PluginOffers } from '../../../shared/plugins'
 import type { OverlayProps } from '../../app/overlays'
 import { Dialog } from '../../kit/dialog'
 import { Field } from '../../kit/field'
@@ -17,7 +16,7 @@ import { useRoot } from '../../lib/nav'
 import { currentPrefs, usePrefs } from '../../lib/prefs'
 import { useWork } from '../work/work'
 import { useWorkspaces } from '../workspaces/workspaces'
-import { branchItems, commandItems, fileItems, helpItems, type Item, type Mode, newTreeItems, offeredCommands, placeItems, pluginItems, PREFIXES, projectItems, readQuery, sessionItems, settingItems, shellItems, SUGGESTED, treeItems, viewItems } from './items'
+import { branchItems, commandItems, fileItems, helpItems, type Item, type Mode, newTreeItems, offeredCommands, placeItems, PREFIXES, projectItems, readQuery, sessionItems, settingItems, shellItems, SUGGESTED, treeItems, viewItems } from './items'
 import styles from './palette.module.css'
 import { rank } from './rank'
 import { recent, remember } from './recent'
@@ -144,13 +143,11 @@ function useFound(mode: Mode, query: string, only: string | null): { items: Item
   const [used] = useState(recent)
   const [trees, setTrees] = useState<JumpTree[]>([])
   const [shells, setShells] = useState<JumpShell[]>([])
-  const [plugins, setPlugins] = useState<PluginOffers>({ actions: [], panes: [] })
   const [branches, setBranches] = useState<RefChoice[]>([])
   useEffect(() => {
     let current = true
     void api.palette.trees().then((list) => current && setTrees(list), () => {})
     void api.palette.shells().then((list) => current && setShells(list), () => {})
-    void api.plugins.offers().then((offers) => current && setPlugins(offers), () => {})
     return () => {
       current = false
     }
@@ -197,7 +194,7 @@ function useFound(mode: Mode, query: string, only: string | null): { items: Item
       return query ? rank([...there, ...found, ...mine.slice(0, 5)], query, usedAt, MOST) : there
     }
 
-    const rest = [...placeItems(), ...viewItems(), ...commands, ...pluginItems(plugins, root), ...terminals, ...(workspaces ? projectItems(workspaces, root, nameOf) : []), ...all]
+    const rest = [...placeItems(), ...viewItems(), ...commands, ...terminals, ...(workspaces ? projectItems(workspaces, root, nameOf) : []), ...all]
     if (!query) {
       const known = new Map([...rest].map((item) => [item.id, item]))
       const last = used.flatMap((id) => known.get(id) ?? []).slice(0, RECENT)
@@ -207,7 +204,7 @@ function useFound(mode: Mode, query: string, only: string | null): { items: Item
     return rank([...sessions, ...rest, ...settingItems(query), ...found, ...mine.slice(0, 5)], query, usedAt, MOST)
     // The names of the rows are in the language on screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [locale, mode, query, work, workspaces, offered, used, trees, shells, plugins, branches, files, root, only, project])
+  }, [locale, mode, query, work, workspaces, offered, used, trees, shells, branches, files, root, only, project])
   return { items, reading: wantsFiles && (files === null || files.list.reading) }
 }
 

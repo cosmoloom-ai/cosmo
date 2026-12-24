@@ -46,7 +46,7 @@ export function Landing({ root }: { root: string }) {
         <div className="row gap8">
           <Button kind="primary" icon="plus" onClick={() => void openTerminal(root)}>{t('term.new')}{newKeys && <Kbd>{newKeys}</Kbd>}</Button>
           <Menu trigger={<Button icon="chevron-down">{t('term.other')}</Button>}><NewMenu root={root} /></Menu>
-          {POPPED === null && <Button kind="ghost" icon="bot" onClick={() => openOverlay('launcher', { session: true })}>{t('tabs.new_agent')}</Button>}
+          {POPPED === null && <Button kind="ghost" icon="bot" onClick={() => openOverlay('launcher', {})}>{t('tabs.new_agent')}</Button>}
         </div>
       </div>
       <div className={styles.search}>

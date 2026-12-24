@@ -1,14 +1,37 @@
 import { folder } from '../util/sandbox'
 import fs from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { addAgent, addEnded, eventually, itemsOf, open, runOf, sessionsOf, settings, stateOf, withTranscript } from './bench'
 import * as liveRuns from '../../../src/core/config/live_runs'
 import { MAX_LOADED_SESSIONS } from '../../../src/core/orchestrator/records'
+import { COPY, FILE } from '../../../src/core/orchestrator/session_db'
+import { damaged } from '../../../src/core/store'
 import type { Orchestrator } from '../../../src/core/orchestrator'
 
-const fileOf = (o: Orchestrator, id: string): string => path.join(o.workspace.store.runsDir(), `${id}.run.json`)
-const saved = (o: Orchestrator, id: string) => JSON.parse(fs.readFileSync(fileOf(o, id), 'utf8'))
+const runsDir = (o: Orchestrator): string => o.workspace.store.runsDir()
+const database = (o: Orchestrator): string => path.join(runsDir(o), FILE)
+/** The session as a file, the way it was saved before there was a database. */
+const fileOf = (o: Orchestrator, id: string): string => path.join(runsDir(o), `${id}.run.json`)
+
+/** Looks into the database as another program. */
+function sql(o: Orchestrator, text: string, ...values: (string | number)[]): Record<string, unknown>[] {
+  const db = new DatabaseSync(database(o), { timeout: 1000 })
+  try {
+    return db.prepare(text).all(...values)
+  } finally {
+    db.close()
+  }
+}
+
+/** What is saved of a session, with its chat; null: nothing. */
+function saved(o: Orchestrator, id: string) {
+  const [row] = sql(o, 'SELECT * FROM sessions WHERE id = ?', id)
+  if (!row) return null
+  const entries = sql(o, 'SELECT * FROM entries WHERE session = ? ORDER BY seq', row.no as number)
+  return { ...JSON.parse(row.record as string), written: row.written as number, chat: { ...JSON.parse(row.chat as string), entries: entries.map((e) => ({ ...e, item: JSON.parse(e.item as string) })) } }
+}
 const reopen = async (o: Orchestrator): Promise<Orchestrator> => {
   await o.shutdown()
   return open(o.workspace.root)
@@ -39,8 +62,8 @@ describe('quitting', () => {
     const agent = addAgent(o, { state: 'working' })
     const other = addEnded(o)
     sessionsOf(o).touch(other)
-    await sessionsOf(o).saver.flush()
-    fs.rmSync(fileOf(o, other.id))
+    sessionsOf(o).records.flush()
+    const before = saved(o, other.id)!.written
     // Its last record comes while Cosmo quits.
     agent.run.proc.reader!.finish = async () => {
       agent.run.source = ['/r.jsonl', 7]
@@ -50,7 +73,7 @@ describe('quitting', () => {
     await o.shutdown()
     expect(saved(o, agent.id)).toMatchObject({ source: '/r.jsonl', source_offset: 7 })
     expect(JSON.stringify(saved(o, agent.id).chat)).toContain('seven')
-    expect(fs.existsSync(fileOf(o, other.id))).toBe(false)
+    expect(saved(o, other.id)!.written).toBe(before)
   })
 
   it('twice is quitting once', async () => {
@@ -61,42 +84,76 @@ describe('quitting', () => {
 })
 
 describe('a record', () => {
-  it('is written only when something changed, and leaves no other file', async () => {
+  it('is written only when something changed, and of the chat only what did', async () => {
     const o = await open()
     const { id, run } = addAgent(o)
-    const { saver } = sessionsOf(o)
-    await saver.flush()
-    const before = fs.statSync(fileOf(o, id))
+    const { records } = sessionsOf(o)
+    for (const text of ['one', 'two']) run.chat.push({ type: 'status', text })
+    records.flush()
+    const first = saved(o, id)!
     sessionsOf(o).touch(run)
-    await saver.flush()
-    expect(fs.statSync(fileOf(o, id)).ino).toBe(before.ino)
-    run.chat.push({ type: 'status', text: 'x' })
-    await saver.flush()
-    expect(fs.statSync(fileOf(o, id)).ino).not.toBe(before.ino)
-    expect(fs.readdirSync(o.workspace.store.runsDir()).filter((name) => name.includes('tmp'))).toEqual([])
+    records.flush()
+    expect(saved(o, id)!.written).toBe(first.written)
+    // Marks what is not written again.
+    sql(o, "UPDATE entries SET ts = 7")
+    run.chat.push({ type: 'status', text: 'three' })
+    records.flush()
+    const { written, chat } = saved(o, id)!
+    expect(written).toBeGreaterThan(first.written)
+    expect(chat.entries.map(({ ts, item }: { ts: number; item: { text: string } }) => [item.text, ts === 7])).toEqual([['one', true], ['two', true], ['three', false]])
+    expect(chat.next_seq).toBe(3)
+  })
+
+  it('has the chat as it is after a rewind', async () => {
+    const o = await open()
+    const { id, run } = addAgent(o)
+    for (const text of ['one', 'two', 'three']) run.chat.push({ type: 'status', text })
+    sessionsOf(o).records.flush()
+    run.chat.truncate(1)
+    run.chat.push({ type: 'status', text: 'other' })
+    const next = await reopen(o)
+    expect(itemsOf(next, id).map((item) => 'text' in item && item.text)).toEqual(['one', 'other'])
   })
 
   it('that could not be written is written later, whole', async () => {
     const o = await open()
     const { id, run } = addAgent(o)
-    const { saver, ws } = sessionsOf(o)
-    await saver.flush()
-    fs.rmSync(ws.store.runsDir(), { recursive: true })
-    fs.writeFileSync(ws.store.runsDir(), 'in the way')
+    const { records } = sessionsOf(o)
+    run.chat.push({ type: 'status', text: 'before' })
+    records.flush()
+    fs.rmSync(runsDir(o), { recursive: true })
+    fs.writeFileSync(runsDir(o), 'in the way')
     run.chat.push({ type: 'status', text: 'x' })
-    await saver.flush()
-    fs.rmSync(ws.store.runsDir())
-    // Now only the file itself cannot be replaced: nothing half done stays beside it.
-    fs.mkdirSync(fileOf(o, id), { recursive: true })
-    sessionsOf(o).touch(run)
-    await saver.flush()
-    expect(fs.readdirSync(ws.store.runsDir())).toEqual([path.basename(fileOf(o, id))])
-    fs.rmdirSync(fileOf(o, id))
+    records.flush()
+    fs.rmSync(runsDir(o))
     await o.shutdown()
-    expect(saved(o, id).chat.entries).toHaveLength(1)
+    expect(saved(o, id)!.chat.entries).toHaveLength(2)
   })
 
-  it('keeps a name the user gave; until then a plain session has its agent’s title', async () => {
+  it('is written whole into a new file when somebody deleted the old one', async () => {
+    const o = await open()
+    const { id, run } = addAgent(o)
+    run.chat.push({ type: 'status', text: 'one' })
+    sessionsOf(o).records.flush()
+    fs.rmSync(runsDir(o), { recursive: true })
+    run.chat.push({ type: 'status', text: 'two' })
+    sessionsOf(o).records.flush()
+    expect(saved(o, id)!.chat.entries).toHaveLength(2)
+  })
+
+  it('that another Cosmo wrote meanwhile is not mixed with it', async () => {
+    const o = await open()
+    const { id, run } = addAgent(o)
+    for (const text of ['one', 'two']) run.chat.push({ type: 'status', text })
+    sessionsOf(o).records.flush()
+    sql(o, 'UPDATE sessions SET written = written + 1')
+    sql(o, `UPDATE entries SET item = '{"type":"status","text":"theirs"}'`)
+    run.chat.push({ type: 'status', text: 'three' })
+    sessionsOf(o).records.flush()
+    expect(saved(o, id)!.chat.entries.map(({ item }: { item: { text: string } }) => item.text)).toEqual(['one', 'two', 'three'])
+  })
+
+  it('keeps a name the user gave; until then a session has its agent’s title', async () => {
     const o = await open()
     const { id, writes } = addAgent(o)
     writes({ kind: 'title', text: 'Fix the login flow', custom: false })
@@ -132,11 +189,13 @@ describe('a record from elsewhere', () => {
     run.chat.push({ type: 'agent_text', text: 'hello' })
     sessionsOf(o).touch(run)
     await o.shutdown()
-    const record = saved(o, id)
+    const record = JSON.parse(sql(o, 'SELECT record FROM sessions')[0]!.record as string)
     Object.assign(record, { state: 'dreaming', new_field: [1] })
     Object.assign(record.spec.seat, { effort: 'cosmic', permission: 'telepathy' })
-    record.chat.entries.push({ seq: 99, key: 'x', ts: 1, item: { type: 'hologram' } })
-    fs.writeFileSync(fileOf(o, id), JSON.stringify(record))
+    sql(o, 'UPDATE sessions SET record = ?', JSON.stringify(record))
+    sql(o, `INSERT INTO entries (session, seq, ts, key, item) VALUES (1, 99, 1, 'x', '{"type":"hologram"}')`)
+    sql(o, 'ALTER TABLE sessions ADD COLUMN later TEXT')
+    sql(o, 'PRAGMA user_version = 9')
     const next = await open(o.workspace.root)
     expect(next.run(id)).toMatchObject({ title: 't', state: 'stopped', permission: 'cli' })
     expect(itemsOf(next, id)).toContainEqual({ type: 'agent_text', text: 'hello' })
@@ -148,36 +207,134 @@ describe('a record from elsewhere', () => {
     const { id } = addEnded(o)
     sessionsOf(o).touch(runOf(o, id))
     await o.shutdown()
-    fs.writeFileSync(fileOf(o, 'planted'), JSON.stringify({ ...saved(o, id), id: '../../elsewhere' }))
+    const plant = 'INSERT INTO sessions (id, record, written) SELECT ?, replace(record, id, ?), 1 FROM sessions WHERE id = ?'
+    sql(o, plant, 'planted', '../../elsewhere', id)
+    sql(o, plant, '../../elsewhere', '../../elsewhere', id)
     const next = await open(o.workspace.root)
     expect(next.runs().map((run) => run.id)).toEqual([id])
   })
 
-  it('with a link in the place of its unfinished file leaves alone what the link names', async () => {
+  it('with a link in the place of the database leaves alone what the link names', async () => {
+    const o = await open()
+    await o.shutdown()
+    const mine = path.join(folder('elsewhere'), 'mine')
+    fs.writeFileSync(mine, '')
+    fs.rmSync(database(o), { force: true })
+    fs.symlinkSync(mine, database(o))
+    const next = await open(o.workspace.root)
+    const { id } = addAgent(next)
+    sessionsOf(next).records.flush()
+    expect(fs.readFileSync(mine, 'utf8')).toBe('')
+    expect(fs.lstatSync(database(o)).isFile()).toBe(true)
+    expect(saved(next, id)).not.toBeNull()
+  })
+})
+
+describe('a session that is a file', () => {
+  /** As Cosmo wrote them before: the record with the chat in it. */
+  const asFile = (o: Orchestrator, id: string, texts: string[], more: object = {}): void => {
+    const { written, chat, ...record } = saved(o, id)!
+    const entries = texts.map((text, seq) => ({ seq, ts: 1, item: { type: 'agent_text', text } }))
+    fs.writeFileSync(fileOf(o, id), JSON.stringify({ ...record, ...more, chat: { entries, next_seq: texts.length, skipped: [] } }))
+  }
+  const textsOf = (o: Orchestrator, id: string) => itemsOf(o, id).map((item) => 'text' in item && item.text)
+
+  it('is taken over once, and the file stays as it was', async () => {
+    const o = await open()
+    const { id } = addEnded(o)
+    sessionsOf(o).touch(runOf(o, id))
+    await o.shutdown()
+    asFile(o, id, ['one', 'two'])
+    fs.rmSync(database(o))
+    const file = fs.readFileSync(fileOf(o, id), 'utf8')
+    const next = await open(o.workspace.root)
+    expect(textsOf(next, id)).toEqual(['one', 'two'])
+    runOf(next, id).chat.push({ type: 'agent_text', text: 'three' })
+    const third = await reopen(next)
+    expect(textsOf(third, id)).toEqual(['one', 'two', 'three'])
+    expect(fs.readFileSync(fileOf(o, id), 'utf8')).toBe(file)
+    // An earlier version went on with it.
+    asFile(o, id, ['one', 'two', 'else'])
+    const later = Date.now() / 1000 + 10
+    fs.utimesSync(fileOf(o, id), later, later)
+    expect(textsOf(await reopen(third), id)).toEqual(['one', 'two', 'else'])
+  })
+
+  it('goes with its session, and one that is broken or has another name is none', async () => {
+    const o = await open()
+    const { id } = addEnded(o)
+    sessionsOf(o).touch(runOf(o, id))
+    await o.shutdown()
+    asFile(o, id, ['one'])
+    fs.rmSync(database(o))
+    fs.writeFileSync(fileOf(o, 'broken'), '{')
+    fs.copyFileSync(fileOf(o, id), fileOf(o, 'planted'))
+    const next = await open(o.workspace.root)
+    expect(next.runs().map((run) => run.id)).toEqual([id])
+    next.remove(id)
+    expect((await reopen(next)).runs()).toEqual([])
+    expect(fs.existsSync(fileOf(o, id))).toBe(false)
+  })
+})
+
+describe('a damaged database', () => {
+  const spoil = (o: Orchestrator): void => fs.writeFileSync(database(o), 'no database at all, but long enough to be looked at '.repeat(40))
+
+  it('is kept aside, told of, and replaced by the copy of the last day', async () => {
+    const o = await open()
+    const { id } = addEnded(o)
+    runOf(o, id).chat.push({ type: 'agent_text', text: 'hello' })
+    await o.shutdown()
+    fs.copyFileSync(database(o), path.join(runsDir(o), COPY))
+    spoil(o)
+    const told: string[] = []
+    onTestFinished(damaged.on('file', ({ file }) => void told.push(path.basename(file))))
+    const next = await open(o.workspace.root)
+    expect(itemsOf(next, id)).toEqual([{ type: 'agent_text', text: 'hello' }])
+    expect(told).toEqual([FILE])
+    expect(fs.readdirSync(runsDir(o)).filter((name) => name.includes('corrupt'))).toHaveLength(1)
+  })
+
+  it('without a copy starts anew, and what is open is saved whole', async () => {
     const o = await open()
     const { id, run } = addAgent(o)
-    await sessionsOf(o).saver.flush()
-    const mine = path.join(folder('elsewhere'), 'mine')
-    fs.writeFileSync(mine, 'mine')
-    fs.symlinkSync(mine, `${fileOf(o, id)}.tmp~`)
-    run.chat.push({ type: 'status', text: 'x' })
-    await sessionsOf(o).saver.flush()
-    expect(fs.readFileSync(mine, 'utf8')).toBe('mine')
-    expect(fs.lstatSync(fileOf(o, id)).isFile()).toBe(true)
-    expect(saved(o, id).chat.entries).toHaveLength(1)
+    run.chat.push({ type: 'status', text: 'one' })
+    sessionsOf(o).records.flush()
+    await sessionsOf(o).records.close()
+    spoil(o)
+    run.chat.push({ type: 'status', text: 'two' })
+    sessionsOf(o).records.flush()
+    expect(saved(o, id)!.chat.entries).toHaveLength(2)
+  })
+
+  it('is what the copy is for: one is made a day after the last', async () => {
+    const o = await open()
+    const { id, run } = addAgent(o)
+    sessionsOf(o).records.flush()
+    const copy = path.join(runsDir(o), COPY)
+    expect(fs.existsSync(copy)).toBe(false)
+    await sessionsOf(o).records.close()
+    fs.writeFileSync(copy, '')
+    fs.utimesSync(copy, 1, 1)
+    run.chat.push({ type: 'status', text: 'one' })
+    sessionsOf(o).records.flush()
+    await sessionsOf(o).records.close()
+    const db = new DatabaseSync(copy)
+    expect(db.prepare('SELECT id FROM sessions').all()).toMatchObject([{ id }])
+    db.close()
   })
 })
 
 describe('opening', () => {
-  it('reads the newest records and the ones that ran, however old; a broken file takes no place', async () => {
+  it('reads the newest records and the ones that ran, however old; a broken one takes no place', async () => {
     const o = await open()
     const ids = Array.from({ length: MAX_LOADED_SESSIONS + 3 }, () => addEnded(o).id)
     ids.forEach((id) => sessionsOf(o).touch(runOf(o, id)))
     await o.shutdown()
     const first = Date.now() / 1000 - 100_000
-    ids.forEach((id, i) => fs.utimesSync(fileOf(o, id), first + i, first + i))
+    ids.forEach((id, i) => sql(o, 'UPDATE sessions SET written = ? WHERE id = ?', Math.floor(first) + i, id))
     liveRuns.set(o.workspace.root, [ids[0]!])
-    fs.writeFileSync(fileOf(o, 'broken'), '{')
+    sql(o, "INSERT INTO sessions (id, record, written) VALUES ('broken', '{', ?)", Date.now())
     const next = await open(o.workspace.root)
     expect(next.runs()).toHaveLength(MAX_LOADED_SESSIONS)
     expect(next.run(ids[0]!)).not.toBeNull()

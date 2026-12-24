@@ -30,12 +30,14 @@ export function chosenOptions(): VtOptions {
 
 /**
  * Every mode a program can leave behind, back to what a shell expects: synchronized output, kitty and other keyboard
- * protocols (on both screens), the alternate screen (keeping the cursor), mouse and focus reports, bracketed paste, size and
- * colour reports, the cursor's look and the text style.
+ * protocols (on both screens), the alternate screen (keeping the cursor), where it writes and in which letters, mouse and focus
+ * reports, bracketed paste, size and colour reports, the cursor's look and the text style.
  */
 const KEYS_OFF = '\x1b[<99u\x1b[=0u'
+/** The whole screen, line after line, in plain letters: what a file that is no text leaves is mostly line drawing in place of letters. */
+const WRITES_PLAINLY = '\x1b7\x1b[?6l\x1b[r\x1b8\x0f\x1b(B\x1b)B\x1b[4l\x1b[?7h'
 export const RESET_INPUT_MODES =
-  `\x1b[?2026l${KEYS_OFF}\x1b7\x1b[?1049l` +
+  `\x1b[?2026l${KEYS_OFF}\x1b7\x1b[?1049l${WRITES_PLAINLY}` +
   [9, 1000, 1002, 1003, 1006, 1016, 1005, 1015, 1004, 2004, 2031, 2048, 1, 66].map((mode) => `\x1b[?${mode}l`).join('') +
   `\x1b[?25h\x1b[0 q${KEYS_OFF}\x1b[>4m\x1b[0m\x1b7`
 

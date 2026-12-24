@@ -1,21 +1,18 @@
 import fsp from 'node:fs/promises'
 import * as bus from '../bus'
-import * as coordinator from '../coordinator'
-import { AppConfig } from '../config'
-import * as crews from '../crew'
-import { Seat } from '../crew'
 import * as git from '../git'
 import { t, tf } from '../i18n'
 import * as inbox from '../inbox'
 import type { Link } from '../link/link'
 import { newId, now } from '../model'
 import { AgentKind } from '../providers'
+import { Seat } from '../seat'
 import { carryText } from '../session/fork'
 import { handoffPrompt } from '../session/history'
 import { logWarn } from '../store'
-import * as tasks from '../tasks'
 import { sleep } from '../util/async'
 import { inside, reason } from '../util/paths'
+import { linesOf } from './exits'
 import type { Launcher } from './launch'
 import type { Mail } from './mail'
 import type { Permissions } from './permissions'
@@ -68,33 +65,11 @@ export class Lifecycle {
 
   // ---- new sessions ----
 
-  /** Start a task with its crew's leader, its own agent, or the default one. */
-  startTask(id: string): Run {
-    const { ws, config } = this.sessions
-    const task = tasks.load(ws.store).find((one) => one.id === id)
-    if (!task) throw new Error(t('session.task_gone'))
-    const crew = task.crew === null ? undefined : crews.load(ws.store).find((one) => one.id === task.crew)
-    const criteria = task.criteria.length > 0 ? `\n\nDone means:\n${task.criteria.map(({ text }) => `- ${text}`).join('\n')}` : ''
-    const implemented = task.requirements.length > 0 ? `\n\nImplements: ${task.requirements.join(', ')}` : ''
-    tasks.setStatus(ws.store, id, 'doing')
-    ws.events.bump('tasks', [id])
-    return this.launcher.start({
-      ...RunSpec.default(),
-      title: task.title,
-      prompt: `${task.detail}${criteria}${implemented}`,
-      seat: { ...(crew?.leader ?? task.agent ?? AppConfig.defaultSeat(config, 'agent')) },
-      crew_id: crew?.id ?? null,
-      task_id: id,
-      placement: task.placement,
-      is_leader: true
-    })
-  }
-
   /** Start a session that resumes a conversation the agent keeps on disk; its chat is read from `source` from the start. */
   startResumed(agent: AgentKind, session: string, source: string, cwd: string, title: string): Run {
     if (!validSessionId(session)) throw new Error(`not a session id: ${session}`)
     if (AgentKind.spec(agent).resume === null) throw new Error(`${AgentKind.label(agent)} cannot resume a conversation`)
-    const spec = { ...RunSpec.default(), title, seat: { ...Seat.default(), agent }, cwd, is_leader: true, plain: true }
+    const spec = { ...RunSpec.default(), title, seat: { ...Seat.default(), agent }, cwd }
     return this.launcher.start(spec, (run) => {
       run.info.session = session
       run.source = [source, 0]
@@ -112,17 +87,21 @@ export class Lifecycle {
     const id = newId('r')
     const whole = carryFile(this.sessions.ws.store, id)
     await fsp.writeFile(whole, carryText(info.title, turns, Infinity, Infinity))
-    const seat: Seat = { ...spec.seat, agent, role: 'lead', ...(spec.seat.agent !== agent && { model: 'default', effort: 'default' }) }
+    const seat: Seat = { ...spec.seat, agent, ...(spec.seat.agent !== agent && { model: 'default', effort: 'default' }) }
     const about = { cwd: info.cwd, branch: info.branch, plan: run.chat.latestPlan(), files: files.map((file) => file.path), whole }
     const prompt = handoffPrompt(about, turns, HANDOFF_CHARS)
     const title = tf('handoff.title', { title: info.title })
-    return this.launcher.start({ ...RunSpec.default(), title, prompt, seat, cwd: info.cwd, is_leader: true, plain: true }, undefined, undefined, id)
+    return this.launcher.start({ ...RunSpec.default(), title, prompt, seat, cwd: info.cwd }, undefined, undefined, id)
   }
 
   // ---- ends ----
 
-  /** The user stops a session: it does not come back by itself. */
+  /** The user stops a session: it does not come back by itself. Those that work for it stop, too. */
   stop(run: Run): void {
+    for (const helper of this.sessions.children(run)) {
+      helper.owes = false
+      if (helper.live) this.stop(helper)
+    }
     run.user_stopped = true
     run.interrupted = false
     run.cut = false
@@ -131,8 +110,15 @@ export class Lifecycle {
     this.end(run, t('chat.stopped'))
   }
 
-  /** End the running turn; the session stays, and what waits for its agent waits for the user. */
+  /** End the running turn, and those of the sessions that work for it. They stay, and what waits for their agents waits for the user. */
   async interrupt(run: Run): Promise<void> {
+    const helpers = this.sessions.children(run).filter((helper) => helper.owes && helper.busy)
+    for (const helper of helpers) helper.owes = false
+    await Promise.all([this.endTurn(run), ...helpers.map((helper) => (helper.info.state === 'queued' ? this.stop(helper) : this.interrupt(helper)))])
+    if (helpers.length > 0) this.sessions.wake(run)
+  }
+
+  private async endTurn(run: Run): Promise<void> {
     const { proc, info } = run
     const atWork = info.state === 'working' || info.state === 'waiting' || proc.wait_until !== null
     // At rest the same key means something else.
@@ -172,6 +158,9 @@ export class Lifecycle {
   private end(run: Run, note: string): void {
     const { sessions, permissions } = this
     const { proc, info } = run
+    // What stood in its terminal is kept, as for one that ends by itself.
+    const screen = run.live ? linesOf(proc) : []
+    if (screen.length > 0) sessions.appendLog(run, screen.join('\n'))
     proc.kill()
     if (!run.live) return sessions.touch(run)
     permissions.expire(run)
@@ -187,7 +176,7 @@ export class Lifecycle {
 
   /**
    * Remove a session for good with the helpers below it: their agents end, and their files in `.cosmo` and their file snapshots go.
-   * Worktrees, branches, tasks and the agents' own conversations stay. Returns the ids of the removed runs.
+   * Worktrees, branches and the agents' own conversations stay. Returns the ids of the removed runs.
    */
   remove(run: Run): string[] {
     const { sessions } = this
@@ -201,6 +190,8 @@ export class Lifecycle {
         .finally(() => this.removing.delete(job))
       this.removing.add(job)
     }
+    const parent = sessions.get(run.info.parent)
+    if (parent) sessions.wake(parent)
     // Nobody waits any more for an answer to what they asked.
     sessions.changeInbox((store) =>
       inbox.updateWhere(store, (item) => item.state === 'open' && item.run_id !== null && ids.has(item.run_id), (item) => void (item.state = 'archived'))
@@ -214,9 +205,8 @@ export class Lifecycle {
     const wipeFiles = (): void => {
       removeFiles(store, run.id)
       bus.forgetRun(store, run.id)
-      coordinator.forgetRun(store, run.id)
     }
-    await sessions.saver.forget(run)
+    sessions.records.forget(run)
     wipeFiles()
     await this.snapshots.forget(run)
     if (!run.proc.program || run.proc.over) return
@@ -239,8 +229,7 @@ export class Lifecycle {
 
   /**
    * Bring the agent of an ended session back without a message, so that no turn is spent; with `tell`, one that was cut off in a turn is
-   * told to look at what it did last before it goes on. A plain session with nothing to resume starts anew; a task does not, as that would
-   * do its brief again. Returns whether it was started.
+   * told to look at what it did last before it goes on. One with nothing to resume starts anew. Returns whether it was started.
    */
   reopen(run: Run, tell = false): boolean {
     const { sessions } = this
@@ -253,7 +242,6 @@ export class Lifecycle {
     }
     const { session } = run.info
     const resumes = session !== null && sessions.resumable(run)
-    if (!resumes && !run.spec.plain) return false
     const text = resumes && tell && this.mayTell(run) ? AFTER_A_CUT : ''
     sessions.note(run, text ? t('chat.reopened_told') : t('chat.reopened'))
     this.launcher.relaunch(run, resumes ? { kind: 'resume', session, text } : { kind: 'restart', text: '' })
@@ -269,13 +257,11 @@ export class Lifecycle {
     return true
   }
 
-  /** The user starts an ended session's agent again, with its brief when it is a task with nothing to resume. */
+  /** The user starts an ended session's agent again. */
   restart(run: Run): void {
     if (run.live) throw new Error(t('session.running'))
     this.mail.requireFolder(run)
-    if (this.reopen(run)) return
-    this.sessions.note(run, tf('chat.started_again', { agent: AgentKind.label(run.info.agent) }))
-    this.launcher.relaunch(run, { kind: 'restart', text: '' })
+    this.reopen(run)
   }
 
   /** The sessions that ran when Cosmo last quit come back, one after the other; `tell`: as in `reopen`. Returns how many. */

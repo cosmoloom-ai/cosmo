@@ -3,11 +3,7 @@
   "effort": "high",
   "permissionMode": "bypassPermissions",
   "deny": ["WebFetch", "WebSearch"],
-  "programs": { "claude": "claude", "cosmo": "cosmo" },
-  "cosmo": {
-    "new": ["--agent", "claude", "--review", "agent"],
-    "run": ["--yes", "--trust", "--unattended"]
-  },
+  "programs": { "claude": "claude", "cosmo": "cosmo", "app": "/Applications/Cosmo.app/Contents/MacOS/Cosmo" },
   "minutes": { "S": 30, "M": 60, "L": 120 },
   "runs": 5,
   "answers": 3,

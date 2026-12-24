@@ -6,7 +6,7 @@ import { marksText } from '../../core/browser/marks'
 import { newId } from '../../core/model'
 import { sleep } from '../../core/util/async'
 import { Emitter } from '../../core/util/emitter'
-import { type Acting, type BrowserKey, type BrowserState, type DeedKind, type Mark, type MarksCard, type Rect, ZOOMS } from '../../shared/browser'
+import { type Acting, type BrowserKey, type BrowserState, type DeedKind, type Mark, type MarksCard, MOST_TABS, type Rect, ZOOMS } from '../../shared/browser'
 import { text } from '../text'
 import { Asks } from './asks'
 import { type Guarded, type Question, sessionOf } from './guard'
@@ -39,13 +39,14 @@ interface Events {
   save: void
 }
 
-const MOST_TABS = 12
 const LOOKS: ReadonlySet<DeedKind> = new Set(['look', 'wait', 'picture', 'log'])
 const PLAIN: Look = { device: 'full', scheme: 'system', zoom: 100 }
 /** A page that comes this long after the user went somewhere is where they went. */
 const WENT_MS = 8000
 /** What lies over a page is not kept waiting for its picture: a page can be stuck in a script. */
 const STILL_MS = 250
+/** So long a page that comes on screen still takes the keyboard it was given. */
+const AWAITED_MS = 1000
 
 /** The browser of one worktree: its tabs, how they are looked at, what the user marked in them. */
 export class TaskBrowser extends Emitter<Events> implements TabHost {
@@ -69,6 +70,8 @@ export class TaskBrowser extends Emitter<Events> implements TabHost {
   private away = false
   private cut = 0
   private userWent = -Infinity
+  /** When the keyboard was to go to a page that was not on screen yet. */
+  private awaited = -Infinity
   /** When it was needed last, for going to sleep. */
   used = performance.now()
 
@@ -203,6 +206,12 @@ export class TaskBrowser extends Emitter<Events> implements TabHost {
     if (tab) this.show(tab)
   }
 
+  /** To the tab beside the one on screen; after the last comes the first. Not worked out in the window: with quick presses it is one tab behind. */
+  step(by: 1 | -1): void {
+    const { tabs, active } = this
+    if (active) this.show(tabs[(tabs.indexOf(active) + by + tabs.length) % tabs.length]!)
+  }
+
   closeTab(id: string): void {
     const at = this.tabs.findIndex((tab) => tab.id === id)
     if (at < 0) return
@@ -253,6 +262,8 @@ export class TaskBrowser extends Emitter<Events> implements TabHost {
     this.used = performance.now()
     if (shows && this.active?.url && !this.active.failure) this.active.wake()
     this.settle()
+    if (shows && performance.now() - this.awaited < AWAITED_MS) this.active?.contents?.focus()
+    if (place) this.awaited = -Infinity
     if (this.state.window !== before) this.emit('change')
   }
 
@@ -284,8 +295,13 @@ export class TaskBrowser extends Emitter<Events> implements TabHost {
     active.show(visible, (place !== null && this.covered) || this.isUsed, this.isUsed && place === null)
   }
 
-  focus(): void {
-    if (this.place && !this.covered) this.active?.contents?.focus()
+  /** The keyboard goes to the page, also when it comes on screen only in a moment. False: there is none to go to. */
+  focus(): boolean {
+    const { active } = this
+    if (!active?.url || active.failure) return false
+    if (!this.place) this.awaited = performance.now()
+    else if (!this.covered) active.contents?.focus()
+    return true
   }
 
   /** The keyboard goes from the page back to the window. */
@@ -311,7 +327,7 @@ export class TaskBrowser extends Emitter<Events> implements TabHost {
     const tab = this.tabs.find((one) => one.contents === contents)
     if (!tab) return null
     return {
-      folder: this.folder, failed: (url, why) => tab.log.request(url, why), saved: (file) => this.host.saved(file),
+      folder: this.folder, failed: (url, why) => tab.log.request(url, why), sent: (method, url, status) => tab.log.sent(method, url, status), saved: (file) => this.host.saved(file),
       ask: async (question: Question) => (await this.asks.put(question, tab)) !== null
     }
   }

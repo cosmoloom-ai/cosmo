@@ -94,8 +94,8 @@ export function Stage({ at, state, children }: { at: BrowserKey; state: BrowserS
       void api.browser.hide(key)
     }
   }, [root, cwd])
-  // It can be moved without another size: a bar came over it, the terminal that floats was opened.
-  useEffect(() => void settle.current(), [floating, state.tabs.length])
+  // It can be covered without another size: the terminal that floats was opened.
+  useEffect(() => void settle.current(), [floating])
   // Another window took it, or gave it back.
   useEffect(() => askAgain.current(false), [state.window])
 

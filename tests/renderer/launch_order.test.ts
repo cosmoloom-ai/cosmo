@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { cardsOf, firstPlace, firstWho, titleOf, withAgent } from '../../src/renderer/features/launcher/order'
 
-const HERE = { agents: ['claude_code', 'codex', 'gemini'], crews: ['c1'], usual: 'codex' }
+const HERE = { agents: ['claude_code', 'codex', 'gemini'], usual: 'codex' }
 
 describe('titleOf', () => {
   it('is the first line that says something, cut at a word', () => {
@@ -16,33 +16,27 @@ describe('titleOf', () => {
 
 describe('firstWho', () => {
   it('is the agent that starts new tasks when nothing else was chosen', () => {
-    expect(firstWho({}, [], HERE)).toEqual({ agents: ['codex'], crew: null })
-    expect(firstWho({}, [], { ...HERE, usual: 'gone' })).toEqual({ agents: ['claude_code'], crew: null })
-    expect(firstWho({}, [], { agents: [], crews: [], usual: '' })).toEqual({ agents: [], crew: null })
+    expect(firstWho({}, [], HERE)).toEqual(['codex'])
+    expect(firstWho({}, [], { ...HERE, usual: 'gone' })).toEqual(['claude_code'])
+    expect(firstWho({}, [], { agents: [], usual: '' })).toEqual([])
   })
-  it('is the crew or the agents side by side that worked last, as far as they are there', () => {
-    expect(firstWho({}, ['crew c1'], HERE)).toEqual({ agents: [], crew: 'c1' })
-    expect(firstWho({}, ['crew gone'], HERE)).toEqual({ agents: ['codex'], crew: null })
-    expect(firstWho({}, ['claude_code', 'gemini'], HERE)).toEqual({ agents: ['claude_code', 'gemini'], crew: null })
+  it('is the agents side by side that worked last, as far as they are there', () => {
+    expect(firstWho({}, ['claude_code', 'gemini'], HERE)).toEqual(['claude_code', 'gemini'])
     // One of the two was taken off this computer.
-    expect(firstWho({}, ['claude_code', 'gone'], HERE)).toEqual({ agents: ['codex'], crew: null })
+    expect(firstWho({}, ['claude_code', 'gone'], HERE)).toEqual(['codex'])
+    // A crew, as an earlier version kept it.
+    expect(firstWho({}, ['crew c1'], HERE)).toEqual(['codex'])
   })
-  it('is what it was opened with before what was chosen last', () => {
-    expect(firstWho({ agent: 'gemini' }, ['crew c1'], HERE)).toEqual({ agents: ['gemini'], crew: null })
-    expect(firstWho({ crew: 'c1' }, ['claude_code', 'gemini'], HERE)).toEqual({ agents: [], crew: 'c1' })
-  })
-  it('is one agent for a plain session and for a folder that is there', () => {
-    expect(firstWho({ session: true }, ['crew c1'], HERE)).toEqual({ agents: ['codex'], crew: null })
-    expect(firstWho({ cwd: '/trees/a' }, ['claude_code', 'gemini'], HERE)).toEqual({ agents: ['codex'], crew: null })
+  it('is what it was opened with before what was chosen last, and one agent for a folder that is there', () => {
+    expect(firstWho({ agent: 'gemini' }, ['claude_code', 'codex'], HERE)).toEqual(['gemini'])
+    expect(firstWho({ cwd: '/trees/a' }, ['claude_code', 'gemini'], HERE)).toEqual(['codex'])
   })
 })
 
 it('adds an agent beside the others and takes it away again, never the last one', () => {
-  const both = withAgent({ agents: ['codex'], crew: null }, 'gemini')
-  expect(both).toEqual({ agents: ['codex', 'gemini'], crew: null })
-  expect(withAgent(both, 'codex')).toEqual({ agents: ['gemini'], crew: null })
-  expect(withAgent({ agents: ['codex'], crew: null }, 'codex')).toEqual({ agents: ['codex'], crew: null })
-  expect(withAgent({ agents: [], crew: 'c1' }, 'codex')).toEqual({ agents: ['codex'], crew: null })
+  expect(withAgent(['codex'], 'gemini')).toEqual(['codex', 'gemini'])
+  expect(withAgent(['codex', 'gemini'], 'codex')).toEqual(['gemini'])
+  expect(withAgent(['codex'], 'codex')).toEqual(['codex'])
 })
 
 it('starts where it was opened, else where it was last', () => {

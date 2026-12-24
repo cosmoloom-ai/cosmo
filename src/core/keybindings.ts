@@ -5,20 +5,19 @@ import { configDir } from './config/dir'
 import { replaceFile, withLock } from './store'
 import { decodeUtf8, readIfThere } from './store/files'
 import type { Fields } from './util/fields'
-import { removeWhere } from './util/lists'
 import { reason } from './util/paths'
 
 /**
  * The user's shortcuts, in `keybindings.json` in Cosmo's settings folder:
  *
  *     { "version": 1,
- *       "keybindings": { "app.palette": ["Mod+P"], "app.theme": null, "plugin:example.layout.apply": "Ctrl+Alt+L" },
+ *       "keybindings": { "app.palette": ["Mod+P"], "app.theme": null },
  *       "platforms": { "darwin": {}, "linux": {}, "win32": {} },
  *       "commands": [{ "key": "Ctrl+Alt+T", "command": "npm test", "description": "Tests", "type": "pane" }] }
  *
  * An action has a chord, a list of them, or null for none; one that is not there keeps its default. The section of this
- * platform goes over `keybindings`. A command of the user's runs in a new terminal (`pane`), on its own in the workspace
- * folder (`shell`), or is an action of a plugin (`plugin_action`), which can also be bound by its name in `keybindings`.
+ * platform goes over `keybindings`. A command of the user's runs in a new terminal (`pane`), or on its own in the workspace
+ * folder (`shell`).
  *
  * What is wrong in the file is told and left out; a file that cannot be read means the defaults, and is never written over.
  */
@@ -31,12 +30,11 @@ export interface Overrides {
 
 export interface CustomCommand {
   chord: Chord
-  /** A command line, or for a plugin action its `plugin.id.action`. */
+  /** A command line. */
   command: string
   description: string
   /** Runs in a new terminal, not on its own. */
   in_terminal: boolean
-  plugin_action: boolean
 }
 
 /** A problem in the file, for the settings to show. */
@@ -46,7 +44,6 @@ export interface Diagnostic {
 }
 
 export const FILE = 'keybindings.json'
-const PLUGIN = 'plugin:'
 /** Of the platforms an app of ours runs on; every other Unix reads the Linux one. */
 const PLATFORM = process.platform === 'darwin' || process.platform === 'win32' ? process.platform : 'linux'
 
@@ -115,15 +112,14 @@ class Reading {
     if (value === undefined) return
     if (!isObject(value)) return this.error(`\`${name}\` must be an object`)
     for (const [action, keys] of Object.entries(value)) {
-      const plugin = action.startsWith(PLUGIN) ? action.slice(PLUGIN.length).trim() : ''
-      if (!plugin && !this.known(action)) {
+      // Plugins are gone: what a file of an older version bound to them is no mistake of the user.
+      if (action.startsWith('plugin:')) continue
+      if (!this.known(action)) {
         this.result.diagnostics.push({ severity: 'warning', message: `unknown action \`${action}\` in \`${name}\`` })
         continue
       }
       const chords = this.chords(keys, action)
-      if (!chords) continue
-      if (plugin) this.bindPlugin(plugin, chords)
-      else this.result.chords[action] = chords
+      if (chords) this.result.chords[action] = chords
     }
   }
 
@@ -146,22 +142,15 @@ class Reading {
     return texts.length > 0 && chords.size === 0 ? null : [...chords.values()]
   }
 
-  /** Like for an action of the app, the last section that names it wins. */
-  private bindPlugin(command: string, chords: Chord[]): void {
-    removeWhere(this.result.commands, (c) => c.plugin_action && c.command === command)
-    this.result.commands.push(...chords.map((chord) => ({ chord, command, description: command, in_terminal: false, plugin_action: true })))
-  }
-
   command(value: unknown, i: number): void {
     const { key, command: given, description, type }: Fields = isObject(value) ? value : {}
-    const text = typeof given === 'string' ? given.trim() : ''
-    if (!text) return this.error(`commands[${i}] has no command`)
-    const plugin_action = type === 'plugin_action' || text.startsWith(PLUGIN)
-    const command = plugin_action && text.startsWith(PLUGIN) ? text.slice(PLUGIN.length).trim() : text
+    const command = typeof given === 'string' ? given.trim() : ''
+    if (!command) return this.error(`commands[${i}] has no command`)
+    if (type === 'plugin_action' || command.startsWith('plugin:')) return
     try {
       const chord = parseChord(typeof key === 'string' ? key : '')
-      const in_terminal = !plugin_action && type !== 'shell'
-      this.result.commands.push({ chord, command, description: typeof description === 'string' ? description : command, in_terminal, plugin_action })
+      const in_terminal = type !== 'shell'
+      this.result.commands.push({ chord, command, description: typeof description === 'string' ? description : command, in_terminal })
     } catch (e) {
       this.error(`commands[${i}]: ${reason(e)}`)
     }
@@ -183,10 +172,7 @@ export function set(action: string, chords: readonly Chord[] | null): void {
   })
 }
 
-/**
- * Puts `next` in the place of one of the user's own commands: without `before` it is added, without `next` the old one goes.
- * One that is bound by its name in `keybindings` (a plugin's action) is taken out there and added as a command.
- */
+/** Puts `next` in the place of one of the user's own commands: without `before` it is added, without `next` the old one goes. */
 export function setCommand(before: CustomCommand | null, next: CustomCommand | null): void {
   edit((doc) => {
     const commands = (doc.commands ??= [])
@@ -194,15 +180,12 @@ export function setCommand(before: CustomCommand | null, next: CustomCommand | n
     const at = before ? commands.findIndex((raw) => isCommandLine(raw, before)) : -1
     const added = next ? [commandLine(next)] : []
     if (at >= 0) commands.splice(at, 1, ...added)
-    else {
-      if (before?.plugin_action) unbindPlugin(doc, before)
-      commands.push(...added)
-    }
+    else commands.push(...added)
   })
 }
 
-const commandLine = ({ chord, command, description, in_terminal, plugin_action }: CustomCommand): Fields => ({
-  key: chordToFile(chord), command, ...(description && description !== command && { description }), type: plugin_action ? 'plugin_action' : in_terminal ? 'pane' : 'shell'
+const commandLine = ({ chord, command, description, in_terminal }: CustomCommand): Fields => ({
+  key: chordToFile(chord), command, ...(description && description !== command && { description }), type: in_terminal ? 'pane' : 'shell'
 })
 
 /** Is this entry of `commands` the command? */
@@ -211,19 +194,6 @@ function isCommandLine(raw: unknown, wanted: CustomCommand): boolean {
   reading.command(raw, 0)
   const [found] = reading.result.commands
   return found !== undefined && found.command === wanted.command && chordToFile(found.chord) === chordToFile(wanted.chord)
-}
-
-function unbindPlugin(doc: Fields, { command, chord }: CustomCommand): void {
-  const own = isObject(doc.platforms) ? doc.platforms[PLATFORM] : null
-  for (const section of [doc.keybindings, own]) {
-    if (!isObject(section)) continue
-    for (const [action, keys] of Object.entries(section)) {
-      if (action.replace(PLUGIN, '').trim() !== command || !action.startsWith(PLUGIN)) continue
-      const left = [keys].flat().filter((key) => typeof key === 'string' && chordToFile(parseChord(key)) !== chordToFile(chord))
-      if (left.length) section[action] = left
-      else delete section[action]
-    }
-  }
 }
 
 function edit(change: (doc: Fields) => void): void {

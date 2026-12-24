@@ -170,6 +170,55 @@ it('says what is missing, what went wrong and what the system does not allow', a
   expect(t.errors).toEqual([])
 })
 
+it('says it when no microphone is there, none may be used or one gives no sound, and keeps words whose box is gone', async () => {
+  await using t = await launch(ready())
+  const { page } = t
+  await system(t, 'granted')
+  const press = (): Promise<void> => page.keyboard.press('Control+Shift+Space')
+  await page.getByTestId('new-task').click()
+  await page.getByTestId('brief').click()
+  /** The microphone as the system gives it: refused with this error, or there and without a sound. */
+  const microphone = (error: string | null): Promise<void> => page.evaluate((error) => {
+    const { mediaDevices } = navigator
+    mediaDevices.getUserMedia = async () => {
+      if (error) throw new DOMException('no luck', error)
+      return new AudioContext().createMediaStreamDestination().stream
+    }
+  }, error)
+  await microphone('NotFoundError')
+  await press()
+  await page.getByText('No microphone was found.').waitFor()
+  await microphone('NotAllowedError')
+  await press()
+  await page.getByText('Cosmo may not use the microphone').waitFor()
+  await microphone('NotReadableError')
+  await press()
+  await page.getByText('The microphone could not start').waitFor()
+  await page.getByText('no luck').waitFor()
+  await microphone(null)
+  await press()
+  await page.getByRole('status', { name: 'Listening' }).waitFor()
+  await page.waitForTimeout(700)
+  await press()
+  await page.getByText('The microphone gave no sound.').waitFor()
+  await t.shot('voice-silent')
+  await page.evaluate(() => { delete (navigator.mediaDevices as Partial<MediaDevices>).getUserMedia })
+
+  await press()
+  await page.getByRole('status', { name: 'Listening' }).waitFor()
+  await page.waitForTimeout(700)
+  await press()
+  await page.getByRole('status', { name: 'Turning speech into text…' }).waitFor()
+  // The window it was said into closes before the words are there.
+  await page.getByTestId('launcher').evaluate((launcher) => (launcher.closest('dialog') ?? launcher.querySelector('dialog'))!.requestClose())
+  await page.getByText('You left the box you were dictating into. Your words:').waitFor()
+  await page.getByText('fix the login page').waitFor()
+  await page.waitForTimeout(600)
+  await page.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect.poll(() => t.copied()).toBe('fix the login page')
+  expect(t.errors).toEqual([])
+})
+
 it('has its models, the microphone and a trial in the settings', async () => {
   await using t = await launch(ready({ prefs: { voice: { model: 'small', language: 'tr', microphone: 'gone' } } }))
   const { page } = t

@@ -24,7 +24,6 @@ else if (args[0] === 'run') console.log('[]')`
 
 const open = (t: TestApp, more: Record<string, string> = {}): Promise<void> => t.page.getByTestId('new-task').click(more)
 const heard = (t: TestApp): string => (fs.existsSync(path.join(t.home, 'heard.txt')) ? fs.readFileSync(path.join(t.home, 'heard.txt'), 'utf8') : '')
-const PLAN = JSON.stringify([{ id: 't1', title: 'Save a cart', detail: 'Keep it for 30 days.', status: 'todo', requirements: [] }, { id: 't2', title: 'Gift cards', detail: '', status: 'todo', requirements: [] }])
 
 it('starts a task in a worktree of its own, with what was written and chosen', async () => {
   await using t = await launch({
@@ -93,9 +92,9 @@ it('starts a task in a worktree of its own, with what was written and chosen', a
   expect(t.errors).toEqual([])
 })
 
-it('lets several agents work side by side, and takes the brief from an issue or the plan', async () => {
+it('lets several agents work side by side, and takes the brief from an issue', async () => {
   await using t = await launch({
-    trusted: true, projects: { shop: { '.cosmo/tasks.json': PLAN } }, programs: { claude: AGENT, codex: CODEX, gh: GH }, prepare: (home) => {
+    trusted: true, projects: { shop: { 'a.txt': 'a\n' } }, programs: { claude: AGENT, codex: CODEX, gh: GH }, prepare: (home) => {
       repository(path.join(home, 'shop'))
       fs.mkdirSync(path.join(home, '.codex'))
       fs.writeFileSync(path.join(home, '.codex/auth.json'), '{}')
@@ -117,14 +116,10 @@ it('lets several agents work side by side, and takes the brief from an issue or 
   await t.shotOther('launcher-two')
   await window.getByRole('button', { name: /Take it away/ }).click()
   expect(await window.getByTestId('brief').inputValue()).toBe('')
-  await window.getByRole('button', { name: 'From the plan' }).click()
-  await page.getByRole('menuitem', { name: 'Save a cart' }).click()
-  expect(await window.getByTestId('brief').inputValue()).toBe('Save a cart\n\nKeep it for 30 days.')
+  await window.getByTestId('brief').fill('Save a cart\n\nKeep it for 30 days.')
   await window.getByTestId('start').click()
   await window.waitFor({ state: 'detached' })
   await expect.poll(() => page.getByRole('navigation', { name: 'Tasks' }).getByRole('button', { name: /Save a cart/ }).count()).toBe(2)
-  const tasks = JSON.parse(fs.readFileSync(path.join(t.home, 'shop/.cosmo/tasks.json'), 'utf8')) as { id: string; status: string }[]
-  expect(tasks.find(({ id }) => id === 't1')?.status).toBe('doing')
   const checkouts = (): number => execFileSync('git', ['worktree', 'list'], { cwd: path.join(t.home, 'shop'), encoding: 'utf8' }).trim().split('\n').length
   await expect.poll(checkouts, { timeout: 15_000 }).toBe(3)
 
@@ -134,42 +129,27 @@ it('lets several agents work side by side, and takes the brief from an issue or 
   expect(t.errors).toEqual([])
 })
 
-it('has an agent plan it first, as a mission, only where that can work', async () => {
-  await using t = await launch({ trusted: true, projects: { shop: { 'src/cart.ts': 'export {}\n' }, notes: { 'a.md': 'a\n' } }, programs: { claude: AGENT, gh: GH }, prepare: (home) => repository(path.join(home, 'shop'), 'release') })
+it('starts one agent with the words as they are, which the palette finds', async () => {
+  await using t = await launch({ trusted: true, projects: { shop: { 'src/cart.ts': 'export {}\n' } }, programs: { claude: AGENT, gh: GH }, prepare: (home) => repository(path.join(home, 'shop'), 'release') })
   const { page } = t
   await open(t)
   const window = page.getByTestId('launcher')
-  const plan = window.getByTestId('plan-first')
-  await plan.waitFor()
-  expect(await plan.isDisabled()).toBe(true)
   await page.keyboard.type('Sell gift cards in the shop')
-  await t.shot('launcher-plan')
-  await t.shotOther('launcher-plan')
-  await window.getByRole('button', { name: 'Plain session' }).click()
-  await plan.waitFor({ state: 'detached' })
-  await window.getByRole('button', { name: 'Plain session' }).click()
-  await plan.click()
+  await window.getByTestId('start').click()
   await window.waitFor({ state: 'detached' })
-  const missions = (): { goal: string; state: string; seat: { agent: string } }[] => {
-    const folder = path.join(t.home, 'shop/.cosmo/missions')
-    return fs.existsSync(folder) ? fs.readdirSync(folder).filter((name) => name.endsWith('.json')).map((name) => JSON.parse(fs.readFileSync(path.join(folder, name), 'utf8')) as ReturnType<typeof missions>[number]) : []
-  }
-  await expect.poll(missions).toMatchObject([{ goal: 'Sell gift cards in the shop', state: 'plan', seat: { agent: 'claude_code' } }])
   await expect.poll(() => heard(t), { timeout: 20_000 }).toContain('Sell gift cards in the shop')
 
-  // The palette finds it among the work, and opens it as what it is.
   await page.getByRole('button', { name: 'Home' }).click()
   const title = page.getByRole('heading', { name: /Sell gift cards/ })
   await title.waitFor({ state: 'detached' })
   await page.keyboard.press(`${MOD}+k`)
   await page.getByTestId('palette-search').fill('@gift cards')
   await page.getByRole('option', { name: /Sell gift cards/ }).first().waitFor()
-  await t.shot('palette-mission')
   await page.keyboard.press('Enter')
   await page.getByTestId('palette-search').waitFor({ state: 'detached' })
   await title.waitFor()
 
-  // Its brief is gone; another is written for the next.
+  // Its brief is gone.
   await open(t)
   expect(await window.getByTestId('brief').inputValue()).toBe('')
   expect(t.errors).toEqual([])

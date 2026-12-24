@@ -44,8 +44,8 @@ export const choiceText = (agent: AgentInfo | undefined, { model, effort }: Pick
 export const PERMISSION_ICONS: Record<Permission, IconName> = { inherit: 'corner-down-right', cli: 'sliders-horizontal', plan: 'clipboard-list', auto: 'hand', full: 'zap' }
 export const permissionText = (permission: Permission): string => t(`perm.${permission}`)
 
-/** The modes to choose from; a member of a crew can follow its leader. */
-export const permissionsFor = (member: boolean): Permission[] => [...(member ? ['inherit' as const] : []), 'cli', 'plan', 'auto', 'full']
+/** The modes to choose from. */
+export const PERMISSIONS: readonly Permission[] = ['cli', 'plan', 'auto', 'full']
 
 /** What a mode means for this agent: some have no flag for it. */
 export const permissionHint = (agent: AgentInfo | undefined, permission: Permission): string =>

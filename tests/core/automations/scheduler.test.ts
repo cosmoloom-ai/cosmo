@@ -73,7 +73,7 @@ describe('a slot', () => {
     expect(await lookAt(0.9)).toEqual([])
     const [run] = await lookAt(1, 2)
     expect(run).toMatchObject({ status: 'running', trigger: 'scheduled', scheduled_for: START / 1000 + HOUR, session: 'run-1', cwd: workspace, dispatched_at: START / 1000 + HOUR + 2 })
-    expect(sessions.started).toMatchObject([{ args: ['--effort', 'high'], spec: { title: 'Triage', prompt: 'Look', placement: 'main', cwd: workspace, plain: true, is_leader: true, seat: { agent: 'claude_code', model: 'opus', permission: 'inherit' } } }])
+    expect(sessions.started).toMatchObject([{ args: ['--effort', 'high'], spec: { title: 'Triage', prompt: 'Look', placement: 'main', cwd: workspace, seat: { agent: 'claude_code', model: 'opus', permission: 'inherit' } } }])
     expect(events).toEqual(['Triage started run-1'])
     expect(load().get(id)).toMatchObject({ next_run_at: START / 1000 + 2 * HOUR, last_run_at: START / 1000 + HOUR + 2 })
     await lookAt(1, 5)

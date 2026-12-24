@@ -11,8 +11,8 @@ import type { RepoSettings } from '../core/worktree_setup/repo_files'
 
 /** The app's settings (`config.json`) that a window shows and changes as they are; the agents have calls of their own. */
 export const APP_SETTINGS = [
-  'theme', 'locale', 'worktree_dir', 'permission_hold_secs', 'trust_workspaces', 'coordinators_approve', 'hibernate_after_mins', 'auto_continue_after_limit',
-  'keep_running_in_background', 'resume_agents_on_restore', 'continue_cut_turns', 'terminal_history', 'cosmo_mcp_server'
+  'theme', 'locale', 'worktree_dir', 'permission_hold_secs', 'trust_workspaces', 'hibernate_after_mins', 'auto_continue_after_limit', 'pass_on_after_limit', 'helper_max_tokens',
+  'keep_running_in_background', 'resume_agents_on_restore', 'continue_cut_turns', 'terminal_history', 'cosmo_mcp_server', 'project_context', 'run_checks', 'lean_start', 'teams'
 ] as const satisfies readonly (keyof AppConfig)[]
 export type AppSettings = Pick<AppConfig, (typeof APP_SETTINGS)[number]>
 

@@ -7,6 +7,8 @@ import { cellSize, rowAt } from './inside'
 const UNDER_BACKGROUND = -1_073_741_824
 /** The shortest time between two pictures of an animation. */
 const SHORTEST_MS = 16
+/** How many cells what stands in for a character of no font covers beside its own. */
+const SPILLS = 2
 
 /** Draws Kitty graphics over a terminal's text: what is shown, where the text is now. */
 export class Graphics {
@@ -109,10 +111,13 @@ export class Graphics {
     for (let row = 0; row < terminal.rows; row++) {
       const line = rowAt(terminal, top + row)
       if (!line) continue
-      for (const { x, image, placement, row: partRow, column } of placeholders(line)) {
-        const [left, y] = [x * cell[0], row * cell[1]]
+      const found = [...placeholders(line)]
+      for (const x of this.behind(top + row, found)) {
         context.fillStyle = terminal.options.theme!.background!
-        context.fillRect(left, y, cell[0], cell[1])
+        context.fillRect(x * cell[0], row * cell[1], cell[0], cell[1])
+      }
+      for (const { x, image, placement, row: partRow, column } of found) {
+        const [left, y] = [x * cell[0], row * cell[1]]
         const p = this.images.virtual(image, placement)
         const part = p && placeholderPart(p, partRow, column, cell)
         if (!part) continue
@@ -123,6 +128,16 @@ export class Graphics {
       }
     }
     return next
+  }
+
+  /** The cells in which the characters of a picture would be seen: their own, and empty ones after them, as no font has them and what stands in for them is wide. */
+  private behind(y: number, found: readonly { x: number }[]): Set<number> {
+    const cells = new Set(found.map(({ x }) => x))
+    const line = found.length > 0 ? this.terminal.buffer.active.getLine(y) : undefined
+    for (const { x } of found) {
+      for (let next = x + 1; next <= x + SPILLS && !line?.getCell(next)?.getChars().trim(); next++) cells.add(next)
+    }
+    return cells
   }
 
   /** The text over images that lie under it. */

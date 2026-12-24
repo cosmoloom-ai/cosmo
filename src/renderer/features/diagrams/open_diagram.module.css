@@ -1,5 +1,5 @@
 .head { display: contents }
-.title { flex: 0 1 auto; max-width: 420px; height: 30px; margin-left: -4px; padding: 0 8px; border-radius: 8px; font-size: var(--title); font-weight: 600; cursor: text }
+.title { flex: 0 1 auto; max-width: 420px; height: 30px; margin-left: -4px; padding: 0 8px; border-radius: 8px; font-size: var(--title); font-weight: 600; cursor: pointer }
 .title:hover { background: var(--hover) }
 .titleField { flex: 0 1 320px }
 .titleField input { font-size: var(--title); font-weight: 600 }

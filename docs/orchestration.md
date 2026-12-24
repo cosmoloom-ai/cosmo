@@ -1,54 +1,73 @@
-# What makes Cosmo an orchestrator
+# How agents work together
 
-Many programs open several agents side by side. Cosmo brings one piece of work to its end with several agents, and the user can trust the result without watching.
+You talk with one agent. It does the work, and when a part of it is better done by others it hands that part over. Cosmo starts them, shows them, and brings their answers back.
 
-## The rule everything follows
+## The rules everything follows
 
-**Agents think and write; Cosmo keeps the books.** Which step may start, who has which files, whether the checks pass, what goes back for a fix, when the user is asked, in which order work is merged: that is plain code (`src/core/missions`), tested without an agent. An agent that forgets, ends or claims too much cannot break it.
+* **The agent decides, the user is not bothered.** Cosmo adds no step of its own: no plan to approve, no review nobody asked for, no page between the user and the agent. Large work with parts that do not depend on each other is worth handing over; anything else one agent does faster and cheaper. The tool says so in one sentence, and that is all an agent hears about it, unless the user chose that the work is to be divided.
+* **The user's words arrive as they are.** The first message of a task is what the user wrote, word for word, and the talk shows that and nothing else. After it Cosmo may put what it knows and the agent would have to look for: where in the project to begin, and what was decided there. It is marked as Cosmo's, it is short, and both can be turned off (Settings → General).
+* **What is paid for with every turn is kept small.** An agent gets eleven tools in under 9,000 characters, a helper six in under 4,900 (`tests/core/mcp_server.test.ts` and `tests/cmd/agent_tool.test.ts` hold that). One of the eleven, `app`, takes any `cosmo` command: so an agent can do all the app can (terminals, other sessions, worktrees, automations, machines, usage, showing the user a page …) and pays for one description, not for a hundred; how a command is used it asks for (`help terminal`). Claude starts without the built-in tools that do nothing in Cosmo; one that was handed work also without those for handing it on, and keeps its cache for five minutes instead of an hour, which costs less to write (all three: Settings → General, *Leave out tools that do nothing here*). What is long (how a diagram is written) is read when it is needed (`design_guide`). Cosmo has no skills and no plugins, and installs nothing for an agent.
+* **Cosmo keeps the books.** Who works for whom, who still owes an answer, when an answer is given: that is plain code (`src/core/orchestrator/delegation.ts`), tested without an agent. An agent that forgets, ends or breaks cannot lose the work of another.
 
-* A report is a claim. Cosmo runs the checks itself, in the agent's worktree.
-* An agent that ends without a report has failed, never succeeded.
-* Work that fails goes back to the same agent with the exact output, then to a fresh attempt that is told what went wrong, then to the user. Each has a limit.
-* Two steps that change the same files never run at the same time.
-* Everything is merged into the mission's own branch, one step at a time. The user's branch changes only when the user says so.
-* **The user's words arrive as they are.** Every agent gets the goal word for word. A planner that writes it anew loses points of it and makes it four times as long (measured on 2026-12-23).
-* Beside that, agents get what they need and no more: their step, their files, the reports they build on, what failed before (`missions/brief.ts`).
-* **Who has read the project goes on.** The session that writes the plan has a worktree from the start and does the first step itself (`missions/planner.ts`, `by_planner`). A plan of one step therefore costs one agent, not two.
-* **A second pair of eyes where it pays.** The review `large` looks at a step from 400 changed lines of code on; tests, texts and lock files do not count.
-* Every token counts towards the mission, lost races and failed attempts too. A limit pauses it and asks.
+## Three ways to work
 
-## Three sizes of work
+They are chosen where a task is written, and can be changed in its talk at any time.
 
-| | What happens | For |
-| --- | --- | --- |
-| **Task** | One agent, one worktree, checks after its report | most work; nothing is added that costs tokens |
-| **Race** | Two or more agents do the same, the user picks | an open question of design, a hard bug |
-| **Mission** | A plan of steps, several agents, checks, review, merge | what is too large for one session |
+* **Alone** is what happens when nothing is chosen. One agent does all of it.
+* **Plan**: what the agent may do is set to *Plan*. It looks and proposes, and changes nothing.
+* **Divided**: among agents like the one that leads, or among a team of the user's. The lead is told, unseen, the habits that cost time or tokens when they are missing: read only enough to see the parts, make them about equally large, fix the names they share, give each files of its own, put it together and run the checks once, and do a small task alone. It still decides what is worth handing over. The words are in `src/core/orchestrator/teamwork.ts`; they are told once, and again only when the team changes.
 
-Cosmo proposes the size and says why in one line; the user can change it. A task must not become a mission because the app can do missions.
+## Teams
 
-## How a mission goes
+A team is a name, members, how many of them work at once, and how often work goes back after somebody looked at it (Settings → Teams; five to start from). It belongs to the user and not to a project. A member has
 
-1. The user writes a goal. A planning agent decides whether it is work for one agent or for several, reading no more than it needs for that. For one, the plan is a check (`cosmo mission plan <id> --alone --check …`). For several, it is steps: brief, files, needs, checks, and who does it (a strong model where it is hard, a cheap one where it is not).
-2. The plan is one page: steps in the order they can run, what runs side by side, what is wrong with it (`problems`). The user changes what they like and says **Start 3 agents**.
-3. The planner takes the first step and Cosmo starts agents for the others (`progress.advance`). Installed packages come along into each worktree (`worktree_setup/dependencies.ts`). The user sees every step with its state, its agent's last line and its tokens, and opens any of them as a normal task.
-4. Cosmo asks only at a choice, a stuck step or the token limit. All three can be answered in place.
-5. At the end there is one branch, one diff and one report: what each step brought, what was checked, what it cost. Then **Open pull request**.
+* a **role**, by which the lead calls it (`to` in `delegate_task`), and what it takes care of: the lead divides by it, and the member begins with it;
+* an **agent, model and effort**, or those of the lead;
+* **only looks**: it is told to change nothing, and Claude gets no tools for changing files;
+* **a worktree of its own**, always; otherwise the lead decides;
+* **a limit of tokens** for one piece of work, or none, which is how it starts (Settings → General has one for all helpers).
 
-## What Cosmo has, and what comes
+Members do not run until they are handed something, and what a member may do is never more than what the lead may.
 
-Here already: 40+ agents with chat or terminal, worktrees with setup and cleanup, crews, messages between agents, decision gates, a coordinator that may answer permission prompts, shared memory, line notes on a diff sent to the agent, idle agents put to sleep, several repositories in one workspace, several accounts, SSH and WSL machines, scheduled automations, MCP servers in one place, computer use, emulators, plugins and skills, planning, diagrams and screens.
+## Handing work over
 
-**Without a window**: `cosmo mission run <id>` works on a mission in a terminal or a script, with the same driver as the app; with `--detach` it goes on when the terminal or the connection is gone, and `cosmo --machine <name> mission run <id> --detach` does that on another computer, so work goes on when the laptop sleeps. `--unattended` ends with exit code 3 when only the user can say how to go on.
+An agent calls `delegate_task` (or `cosmo task start`) with everything the other one has to know. It may name another agent, a model, how hard it thinks, and a git worktree and branch of its own. What it leaves out is as the member of the team is set up, else as in its own session.
 
-**A browser in the task**, one for each worktree, on the project's dev server. The user clicks an element and writes what should change; the agent gets the element, its styles, its place in the source and a picture. Agents check their own work in the same browser with `cosmo browser`. They reach only the browser of their own task, and a site that is not local asks first.
+1. **Each piece is a session like any other**, with a page of its own where the user can read along, write to it, change its model or stop it. In the talk of the one that asked stands a card with its name and what it does now; the head of the page opens *Agents* beside the talk: what each does, what it waits for, how long it took and what it used, itself included. Theirs leads back.
+2. **In the same folder**, as long as nobody else changes the same files; that costs nothing to bring together. With `worktree` it starts from the last commit of the one that asked, which merges the branch itself.
+3. **It may do what the one that asked may, and no more.** What it wants permission for, or asks, stands over the message box of the one that asked, with its name on it. The user answers there and does not have to go anywhere.
+4. **All answers come back together.** The one that asked ends its turn. Once nobody works for it any more it gets one message with every answer, so it starts one turn and not one for each. An answer is the last thing a helper said, cut at 12,000 characters, with its branch and the files it changed; `task_read` has all of it. A helper that failed says why, and one the user stopped says that.
+5. **One after another where it has to be.** With `after` a piece waits for others and begins by itself with their answers; in a worktree of its own it starts from their branch. When what it builds on fails, it does not begin, and says why.
+6. **The parts are tried together before the lead goes on.** When every part is done and files were changed, Cosmo runs the checks the agents ran in this folder before (an agent with full access also has the project's own named tests run), and the lead gets what fails with the answers, not the whole output (`joined_checks.ts`). So it spends no turn on running them. It can be turned off, and in a folder the user does not trust it never happens.
+7. **A usage limit does not hold the work up.** A helper that stops on one hands its work to another agent that is installed and signed in here: in the same folder, with what was asked, the files changed so far and the last words of the first (`successor.ts`). The lead knows it by the same id. When the limit resets within ten minutes, it is waited for.
+8. **A limit of tokens is kept by Cosmo, not by the agent.** At four fifths of it the helper is told to come to an end. Over the limit it may still write its answer, but its turn is ended when it uses another tool; what it has then goes to the lead, marked as not finished. `task_send` gives it as many again (`budget.ts`). It is read from the records of Claude Code and Codex; of the others Cosmo does not know what they use.
+9. **It goes on with whoever knows the work.** `task_send` says more to a helper, in the same conversation.
 
-**One feed of what happened** over all projects, for coming back after an hour: finished, asked, failed, merged.
+At most six helpers of one session work at the same time, or as many as its team says; the next ones wait for their turn. A helper hands nothing on. When a session is stopped, those that work for it stop, too.
 
-What comes, each its own decision:
+## What an agent is told about the project
 
-1. **Missions of another computer in the app**: their page and their questions, over the same commands with `--json`.
-2. A phone app, and starting work from Slack or an issue: they need servers or accounts.
+`src/core/knowledge` reads the code of a project in a thread of its own, without a model: files, the names in them, who imports whom (Lezer parsers, SQLite with full-text search). It lies in Cosmo's own folder (`knowledge/`), not in the project; only what changed is read again; nothing of it leaves the computer.
+
+* A new task gets a packet of the files it is about, with the lines where things are, what the one that asked has already read, and which notes about them still hold. It costs about 1,500 tokens once and saves searches; for a greeting or a command there is none.
+* When a turn ended with changed files, what was done is kept with the commit and the state of those files. A note whose files changed since is marked as old or left out: the code is what counts.
+* What checks came to is kept as well, without a model: Cosmo reads the commands an agent ran and how they ended (`src/core/checks`). The next agent is told how the project is checked, whether that passed, and what changed since; and of an error that took more than one try, which files ended it.
+* `project_context` answers a path, a name or words with places in the code. `decision_save` keeps a decision with its reason.
+
+## Several agents on the same task
+
+In *New task* more than one agent can be chosen: each gets the same words and a worktree of its own, and the user takes what they like best. Nothing is compared or merged by itself.
+
+## What else brings work together
+
+Worktrees with setup and cleanup; the board of all worktrees; line notes on a diff and on a page of the project's browser that go to the agent; conflicts that are seen before a merge; agents put to sleep and woken again; several accounts; SSH and WSL machines; automations on a schedule; one feed of what happened over all projects.
+
+**Diagrams, screens and contracts** are made in the talk: the user asks, the agent reads `design_guide` and saves the file, and it stands under *Diagrams & Screens*. From there a note or a wish goes back into a talk.
+
+* **Only what changes is written.** `diagram_save` with the key of a diagram takes the boxes and lines that are new or different and the ids of those to `remove`; everything else stays, with its place and its colours (`src/core/diagrams/change.ts`). An agent that is told of a diagram gets what it shows in a few lines, without places, and need not open the file.
+* **What the user drew is safe.** The state before an agent's change is kept. A diagram that changed while nobody looked has a dot in the list, and says when it is opened that an agent changed it, with *Undo*.
+* **From a box to its code and back.** A box can name the files it stands for. Its side panel opens them, or has the box built by an agent.
+* **Cosmo sees by itself where a diagram and the code differ**, from the index and without a model (`src/core/diagrams/drift.ts`): code a box names that is gone, a part that uses another with no line between them, and a folder beside the others that no box names. A missing line is drawn with one click. An agent corrects the rest only when the user asks, and is told what was found. Calls over a network are not seen, and a line that no import stands for is not called wrong.
 
 ## Where ideas come from
 

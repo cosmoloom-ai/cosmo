@@ -24,7 +24,6 @@ for (const { preload } of [Launcher, Palette, Settings, QuickOpen, Worktrees]) r
 
 /** The dialogs, each loaded when it is first opened. */
 const OVERLAYS: { [Kind in OverlayKind]?: ComponentType<OverlayProps<Kind>> } = {
-  crew: later(() => import('../features/crews/dialog')),
   recipes: later(() => import('../features/review/recipes')),
   emulator: later(() => import('../features/emulator/emulator')),
   inbox: later(() => import('../features/inbox/inbox')),
@@ -66,9 +65,7 @@ function Overlay() {
   useCommand('worktree.new', () => openOverlay('worktree', {}), project)
   useCommand('worktree.jump', () => openOverlay('palette', { query: '#' }), project)
   useCommand('task.new', () => openOverlay('launcher', {}), project)
-  useCommand('crew.new', () => openOverlay('crew', { id: null }), project)
   useCommand('diagram.new', newDiagram, project)
-  useCommand('session.new', () => openOverlay('launcher', { session: true }), project)
   const View = overlay && (OVERLAYS[overlay.kind] as ComponentType<object & { onClose: () => void }> | undefined)
   return View ? <Boundary key={overlay.kind} part={overlay.kind} instead={null} onFailed={failed}><View {...overlay.options} onClose={closeOverlay} /></Boundary> : null
 }

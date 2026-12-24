@@ -1,3 +1,4 @@
+import { AgentKind } from '../providers'
 import { bool, fields, list, num, oneOf, optStr, str, strs } from '../util/fields'
 import type { Fields } from '../util/fields'
 import type { QueuedMessage } from './chat'
@@ -47,8 +48,11 @@ export function itemFrom(f: Fields): ChatItem | null {
     }
     case 'message':
       return { type: 'message', from: s('from'), text: s('text') }
+    case 'task':
+      return { type: 'task', id: s('id'), title: s('title'), agent: AgentKind.from(f.agent) }
     case 'done':
-      return { type: 'done', summary: s('summary'), ok: bool(f.ok, true) }
+      // Written before the end of a program was a line like others; some have a report in it.
+      return s('summary').trim() ? { type: 'agent_text', text: s('summary') } : null
     default:
       return null
   }

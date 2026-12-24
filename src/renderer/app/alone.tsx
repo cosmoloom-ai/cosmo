@@ -23,7 +23,7 @@ const viewOf = (page: Page): ComponentType<PageProps<Place>> | undefined =>
 
 /** What the main window does for this one: it comes to the front with it. */
 const LEFT_TO_MAIN: readonly CommandId[] = [
-  'app.palette', 'app.settings', 'app.keymap', 'app.openFolder', 'task.new', 'session.new', 'inbox.toggle', 'notifications.toggle', 'editor.quickOpen', 'editor.findInFiles'
+  'app.palette', 'app.settings', 'app.keymap', 'app.openFolder', 'task.new', 'inbox.toggle', 'notifications.toggle', 'editor.quickOpen', 'editor.findInFiles'
 ]
 function LeftToMain({ id }: { id: CommandId }): null {
   useCommand(id, () => void api.popOuts.runInMain(id))

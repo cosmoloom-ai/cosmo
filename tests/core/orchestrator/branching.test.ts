@@ -62,7 +62,7 @@ describe('a fork', () => {
     const seq = o.chat(id)!.entries[1]!.seq
     const fork = runOf(o, await o.fork(id, seq))
     const { session } = fork.info
-    expect(fork.info).toMatchObject({ title: 'Fork: Bug', plain: true, cwd: o.workspace.root })
+    expect(fork.info).toMatchObject({ title: 'Fork: Bug', cwd: o.workspace.root })
     expect(fork.next).toEqual({ kind: 'resume', session, text: '' })
     const [file, offset] = fork.source as [string, number]
     expect(path.dirname(file)).toBe(path.dirname(source[0]!))
@@ -130,13 +130,15 @@ describe('a rewind', () => {
     const run = runOf(o, id)
     const { session } = run.info
     expect(session).not.toBe('s0')
-    expect(run.next).toEqual({ kind: 'resume', session, text: '' })
+    // The agent comes back on it at once.
+    expect([run.next, run.proc.began]).toContainEqual({ kind: 'resume', session, text: '' })
     expect(recordsIn(run.source[0]!)).toHaveLength(2)
     expect(itemsOf(o, id)).toMatchObject([{ text: 'fix the bug' }, { text: 'fixed it' }, { type: 'status' }])
     o.stop(id)
     await o.rewind(id, seqOf(o, id, 'fix the bug'), false)
-    // Nothing is left of the conversation: a plain session starts a new one.
-    expect(run).toMatchObject({ source: [null, 0], next: { kind: 'restart', text: '' } })
+    // Nothing is left of the conversation: the session starts a new one.
+    expect(run.source).toEqual([null, 0])
+    expect([run.next, run.proc.began]).toContainEqual({ kind: 'restart', text: '' })
     expect(run.info.session).toBeNull()
     o.stop(id)
   })

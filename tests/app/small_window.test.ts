@@ -13,7 +13,7 @@ const PAGES = [
   ...['changes', 'history', 'pulls', 'issues', 'ci'].map((view) => ({ place: 'git', view })),
   { place: 'terminals', shell: null }
 ]
-const OVERLAYS = ['launcher', 'palette', 'worktree', 'inbox', 'ports', 'resources', 'quickOpen', 'keymap', 'recipes', 'crew', 'emulator']
+const OVERLAYS = ['launcher', 'palette', 'worktree', 'inbox', 'ports', 'resources', 'quickOpen', 'keymap', 'recipes', 'emulator']
 
 /** What runs over an edge, buttons that are cut, things of a head that lie over each other, and keys in place of their texts. */
 const wrong = (page: Page): Promise<string[]> => page.evaluate(() => {
@@ -82,7 +82,7 @@ it('shows every page and every dialog whole in the smallest window, in Turkish a
   const dialog = page.locator('dialog:modal')
   const seen = new Set<string>()
   for (const kind of OVERLAYS) {
-    await call('popOuts.openInMain', [{ kind, options: kind === 'crew' ? { id: null } : kind === 'worktree' ? { create: {} } : {} }])
+    await call('popOuts.openInMain', [{ kind, options: kind === 'worktree' ? { create: {} } : {} }])
     await dialog.waitFor()
     await looks(`over-${kind}`)
     // Over a dialog the box behind it does not count: the card goes down into the corner. The Inbox has the question itself, and then the card is gone.

@@ -37,8 +37,10 @@ export function ThemeRow({ settings: { theme, imported_themes }, themes, onChang
   const all = [...imported_themes, ...themes.filter(({ name }) => !own.has(name))]
   return (
     <Setting name="tset.theme">
-      {own.has(theme) && <IconButton icon="trash" tip={t('tset.theme_remove', { name: theme })} onClick={() => attempt(() => api.terminalSettings.removeTheme(theme))} />}
-      <Select name={t('tset.theme')} value={theme} onChange={(next) => onChange({ theme: next })} options={[{ value: '', label: t('tset.theme_cosmo') }, ...all.map((of) => ({ value: of.name, label: of.name, lead: <Swatch theme={of} />, hint: own.has(of.name) ? t('tset.theme_imported') : undefined }))]} />
+      <div className="row gap6">
+        {own.has(theme) && <IconButton icon="trash" tip={t('tset.theme_remove', { name: theme })} onClick={() => attempt(() => api.terminalSettings.removeTheme(theme))} />}
+        <Select name={t('tset.theme')} value={theme} onChange={(next) => onChange({ theme: next })} options={[{ value: '', label: t('tset.theme_cosmo') }, ...all.map((of) => ({ value: of.name, label: of.name, lead: <Swatch theme={of} />, hint: own.has(of.name) ? t('tset.theme_imported') : undefined }))]} />
+      </div>
     </Setting>
   )
 }

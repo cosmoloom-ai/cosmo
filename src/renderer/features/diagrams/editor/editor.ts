@@ -124,12 +124,28 @@ export class Editor {
       this.base = placed
       this.original = file.diagram
       this.version = file.version
-      return this.set({ doc: placed, status: 'ready', error: null, arranged })
+      this.set({ doc: placed, status: 'ready', error: null, arranged })
+      return this.unseen()
     }
     const theirs = await this.placed(file.diagram)
     // The user went on while the places were worked out: take it in when they are done.
     if (this.saving || this.holds) return void (this.waiting = { file })
     this.take(theirs, file.version)
+  }
+
+  /** What agents did to it while nobody looked is shown as if it came now. */
+  private async unseen(): Promise<void> {
+    const old = await api.diagrams.before(this.ref).catch(() => null)
+    if (!old) return
+    const before = await this.placed(old)
+    const { doc, news } = this.state
+    if (!doc || news) return
+    if (same(before, doc)) return this.seen()
+    this.set({ news: { before, after: doc, ids: changedIds(before, doc) } })
+  }
+
+  private seen(): void {
+    void api.diagrams.seen(this.ref).catch(() => {})
   }
 
   /** What came from outside, with the places its boxes have here where it names none. */
@@ -239,11 +255,12 @@ export class Editor {
   undoNews(): void {
     const { news, doc } = this.state
     if (!news || !doc) return
-    this.set({ news: null })
+    this.dropNews()
     this.put(doc, mergeDiagrams(news.after, doc, news.before), null)
   }
   dropNews(): void {
     this.set({ news: null })
+    this.seen()
   }
 
   select(nodes: readonly string[], edges: readonly string[] = []): void {

@@ -160,16 +160,6 @@ describe('a permission request', () => {
     })
     await eventually(() => cards(o, id)).toEqual(['answered'])
   })
-
-  it('can be answered by the session that started the agent, when the user lets it', async () => {
-    const o = await open()
-    o.setConfig({ ...o['sessions'].config, coordinators_approve: true })
-    const lead = addAgent(o, { state: 'working' })
-    const helper = addAgent(o, { state: 'working', parent: lead.id })
-    helper.says(asked('p1'))
-    const [message] = bus.takeMailbox(o.workspace.store, lead.id)
-    expect(message!.body).toContain('Bash p1')
-  })
 })
 
 describe('a question', () => {

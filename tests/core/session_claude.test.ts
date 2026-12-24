@@ -103,7 +103,7 @@ describe('hooks', () => {
     }
     expect(made.hooks.PermissionRequest![0]!.hooks[0]!.timeout).toBe(120)
     expect(made.hooks.Stop![0]!.hooks[0]!.command).toBe('"C:/Program Files/Cosmo/cosmo.exe" hook claude')
-    expect(made.permissions.allow).toEqual(['Bash(cosmo:*)'])
+    expect(made.permissions.allow).toEqual(['Bash(cosmo:*)', 'mcp__cosmo'])
     // Each hook starts a program: none for what nobody reads.
     expect(Object.keys(made.hooks).filter((event) => hookSignal({ hook_event_name: event, cosmo_request: 'p' } as unknown as Json) === null)).toEqual([])
     expect(permissionReply(true)).toContain('"allow"')

@@ -18,7 +18,7 @@ import { POPPED } from './go'
 import { Landing } from './landing'
 import { NewMenu } from './new_menu'
 import styles from './page.module.css'
-import { PaneView } from './pane'
+import { PaneView, Pictures } from './pane'
 import { PaneArea } from './pane_area'
 import { activate, byUse, keepKeyboard, lastIn, leadOf, refocus, setZoomed, stepTab, tabOf } from './place'
 import { Strip } from './strip'
@@ -117,6 +117,8 @@ export function TerminalTabs({ root, terminals }: { root: string; terminals: Ter
         title={tabs.length || !known ? undefined : POPPED === null ? t('place.terminals') : projectOf(root)}
         controls={
           <>
+            {/* With several panes each has them in its own head. */}
+            {active && !split && !zoomed && <Pictures at={{ root, id: active }} />}
             {tab && <IconButton icon="square-split-horizontal" tip={splitKeys ? `${t('tabs.split_right')} · ${splitKeys}` : t('tabs.split_right')} onClick={() => runCommand('pane.splitRight')} />}
             <Menu align="end" trigger={<IconButton icon="ellipsis" tip={t('term.actions')} />}>
               {tab && <MenuItem icon="square-split-vertical" onClick={() => runCommand('pane.splitDown')}>{t('tabs.split_down')}</MenuItem>}

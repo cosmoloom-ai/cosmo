@@ -1,9 +1,8 @@
 import path from 'node:path'
 
 /**
- * Group addresses of `cosmo send`. A group reaches the live sessions of the sender's crew (every live session when the
- * sender has none), never the sender itself: `@all`; `@idle`, waiting for their next message; `@claude`, `@codex`…, by
- * agent; `@worktree:<id>`, by the branch, folder name or path they work in.
+ * Group addresses of `cosmo send`. A group reaches live sessions, never the sender itself: `@all`; `@idle`, waiting for their
+ * next message; `@claude`, `@codex`…, by agent; `@worktree:<id>`, by the branch, folder name or path they work in.
  */
 
 /** A session as a group address sees it. */
@@ -15,14 +14,13 @@ export interface Member {
   idle: boolean
   cwd: string
   branch: string | null
-  crew: string | null
 }
 
 export const isGroup = (to: string): boolean => to.startsWith('@') && to.length > 1
 
-/** Whether group `to` reaches `member`, when `sender` of crew `crew` writes to it. */
-export function matches(to: string, member: Member, sender: string | null, crew: string | null): boolean {
-  if (!member.live || member.id === sender || (crew !== null && member.crew !== crew)) return false
+/** Whether group `to` reaches `member`, when `sender` writes to it. */
+export function matches(to: string, member: Member, sender: string | null): boolean {
+  if (!member.live || member.id === sender) return false
   const target = to.replace(/^@+/, '').toLowerCase()
   if (target === 'all') return true
   if (target === 'idle') return member.idle

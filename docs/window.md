@@ -40,7 +40,10 @@ What must not go wrong again is in `docs/lessons.md`; its sections K, L and S ar
 * Hover labels: `data-tip="…"`, or `tip` on the kit's buttons; `Cut` for text that may not fit. Never `title`.
 * Everything that opens and closes does it with an animation, and all of them are off when the user turned them off or the system asks for less motion: `var(--quick)`, `var(--normal)`, `var(--slow)` are 0 then, and `isMoving()` (`kit/leave.tsx`) says so to code.
   * Opening is CSS: `animation: global(appear | rise | drop | slide) var(--normal) var(--ease)`.
-  * A page's tabs are `Segments` with a `label`, first in its `PageHead`. Each view may draw them itself: the mark slides on from where it was, and the view comes from the side of its tab (`arrive`). A list of pages (the sidebar, the settings) uses `useMarked`: its page comes from above or below. Both are in `kit/mark.ts`; the mark is the `::before` of what is chosen.
+  * A page's tabs are `Segments` with a `label`, first in its `PageHead`. Each view may draw them itself: the mark slides on from where it was, and the view comes from the side of its tab (`arrive`). The mark is the `::before` of what is chosen (`kit/mark.ts`).
+  * What is chosen in a list of pages at the left (the sidebar, the settings) is there at once: neither the list nor the page moves (`useStill`). Instead the button shows where it is pressed.
+  * All that can be pressed does that, by itself: a wave goes over it from the pointer or, for a key, from the middle (`kit/ripple.ts`, one listener for the whole window). It finds buttons, tabs and rows by what they are, and cards by the pointer's hand, so nothing has to be added to a new one. Round a switch and a box to tick it goes outside. Fields, links in a text and what is drawn (diagrams, terminals) have none.
+  * The wave is painted on the ground of the button, and nothing is put into it. Where a picture or a surface of its own covers that ground, `data-wave` on the button or on the picture brings the wave to the top; such an element must not use its `::after`. `tests/app/pointer.test.ts` finds what was forgotten.
   * A view that is loaded when it is first shown is made with `laterView` (`app/page_head.tsx`), anything else with `later`. Not with React's `lazy`: it keeps a view back for 0.3 s, and nothing moves meanwhile.
   * Closing is `useLeave()` on the element's `ref`, or `<Leaving>` for one that is drawn only sometimes (a hook cannot be called there). The element is gone at once, so no key, click or test waits; what the user still sees is its look, playing the opening backwards. Dialogs, menus, messages and hover labels do it by themselves.
   * What unfolds under a line is a `<Fold open>`, which takes a line of its own (a class goes to what is in it, not to its place); `<details>` does it by itself. A list whose rows change place uses `useGlide` (`kit/glide.ts`), a `VirtualList` with rows that fold has `folds`.
@@ -55,7 +58,7 @@ Keys that belong to one view only (arrows in a list, Enter in a field) are `onKe
 
 ## Pages and dialogs
 
-`lib/nav.ts` has the page on screen (`goTo({ place: 'git', view: 'history' })`, `goToPlace('plan')` for where it was left) and the dialog (`openOverlay('launcher', { prefill })`). `app/pages.tsx` and `app/overlays.tsx` map them to components, loaded when first needed.
+`lib/nav.ts` has the page on screen (`goTo({ place: 'git', view: 'history' })`, `goToPlace('design')` for where it was left) and the dialog (`openOverlay('launcher', { prefill })`). `app/pages.tsx` and `app/overlays.tsx` map them to components, loaded when first needed.
 
 A page gets `PageProps<'git'>`: the workspace on screen and the page with its options. It starts with `<PageHead title controls>`, which is the window's title bar too, and fills the rest of the sheet. A page has views as `Segments` in its head, not as a second sidebar.
 What the user did in a page that is not saved anywhere (a filter, a scroll place) may be lost when they leave it; what they wrote may not.
@@ -67,13 +70,13 @@ Where everything is:
 | Place | What |
 | --- | --- |
 | Home | who waits, what works, what is to be reviewed, over all projects · Board: the worktrees of all projects by their status, moved by drag or keys, with statuses of the user's own · Activity: what happened · History: old conversations to search and resume · Automations |
-| Task | one session: its chat, changes, branch, pull request |
-| Mission | a plan of steps and how it goes (`docs/orchestration.md`) |
-| Plan | overview and requirements · board of tasks · diagrams · API contracts · screens · manifest · memory · notes |
+| Task | one session: its chat, changes, branch, pull request. Work handed to others stands in its talk as cards, each the way to that session; what they ask is over the message box. Beside the talk stands one of three: the changes, the browser, the agents at work with what each used (`docs/orchestration.md`) |
+| Diagrams & Screens | diagrams · screens · API contracts, each with a box to ask an agent for one or for a change; a box of a diagram leads to its code |
 | Code | files, editor, search |
 | Git | changes · history · pull requests · issues · CI |
 | Terminals | terminals and panes, also split |
-| Settings | everything that is set once: general, appearance, agents and accounts, crews, skills and plugins, MCP servers, machines, integrations, terminal, editor, notifications, usage, shortcuts, about |
+| Browser | the browser of the project's folder, without a task; what is noted on a page there begins one. Each worktree has its own beside its task |
+| Settings | everything that is set once: general, appearance, agents and accounts, teams, MCP servers, machines, integrations, terminal, editor, notifications, usage, shortcuts, about |
 
 ## Done means
 

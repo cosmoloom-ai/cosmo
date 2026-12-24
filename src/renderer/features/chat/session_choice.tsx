@@ -9,10 +9,11 @@ import { AgentGlyph } from '../../kit/status'
 import { attempt, toast } from '../../kit/toasts'
 import { t } from '../../lib/i18n'
 import { api } from '../../lib/ipc'
-import { agentOf, choiceText, effortChoiceText, effortText, modelText, permissionHint, PERMISSION_ICONS, permissionsFor, permissionText, useAgents } from '../agents/agents'
+import { agentOf, choiceText, effortChoiceText, effortText, modelText, permissionHint, PERMISSION_ICONS, PERMISSIONS, permissionText, useAgents } from '../agents/agents'
+import { TeamPicker } from '../teams/team_picker'
 import styles from './composer.module.css'
 
-/** Which model thinks how hard in this session, and what it may do without asking. A change holds at once where the agent can, else from its next start. */
+/** Which model thinks how hard in this session, what it may do without asking, and whom it divides work among. A change holds at once where the agent can, else from its next start. */
 export function SessionChoice({ session, run }: { session: SessionKey; run: RunInfo }) {
   const agent = agentOf(useAgents(), run.agent)
   const applied = async (change: () => Promise<'live' | 'next_resume'>): Promise<void> => {
@@ -34,8 +35,9 @@ export function SessionChoice({ session, run }: { session: SessionKey; run: RunI
         {agent?.listing && <MenuItem icon="refresh-cw" disabled>{t('models.refreshing')}</MenuItem>}
       </Menu>
       <Menu side="top" trigger={<button type="button" className={styles.pick} aria-label={t('chat.access')} data-tone={run.permission === 'full' ? 'careful' : undefined}><Icon name={PERMISSION_ICONS[run.permission]} size={13} /><span className="cut">{permissionText(run.permission)}</span><Icon name="chevron-down" size={12} /></button>}>
-        {permissionsFor(false).map((permission: Permission) => <MenuItem key={permission} icon={PERMISSION_ICONS[permission]} hint={permissionHint(agent, permission)} checked={permission === run.permission} onClick={() => void applied(() => api.sessions.setAccess(session, permission))}>{permissionText(permission)}</MenuItem>)}
+        {PERMISSIONS.map((permission: Permission) => <MenuItem key={permission} icon={PERMISSION_ICONS[permission]} hint={permissionHint(agent, permission)} checked={permission === run.permission} onClick={() => void applied(() => api.sessions.setAccess(session, permission))}>{permissionText(permission)}</MenuItem>)}
       </Menu>
+      {run.parent === null && <TeamPicker quiet side="top" className={styles.pick} value={run.team} onChange={(team) => void attempt(() => api.sessions.setTeam(session, team))} />}
     </>
   )
 }

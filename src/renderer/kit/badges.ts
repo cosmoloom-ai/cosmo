@@ -1,5 +1,3 @@
-import type { IconName } from './icons'
-
 interface Logo {
   /** `mark`: one colour, drawn in the text's; `colour`: its own colours; `picture`: a square picture. */
   kind: 'mark' | 'colour' | 'picture'
@@ -22,7 +20,3 @@ export const AGENT_LOGOS: Record<string, Logo> = {
 
 const files = import.meta.glob<string>('../../../resources/assets/agents/*', { eager: true, query: '?url', import: 'default' })
 export const logoUrl = (file: string): string => files[`../../../resources/assets/agents/${file}`] ?? ''
-
-/** A crew's badge is an icon and a colour from these, by number (the numbers are saved: add at the end only). */
-export const CREW_ICONS: readonly IconName[] = ['users', 'rocket', 'zap', 'compass', 'flame', 'leaf', 'atom', 'anchor', 'gem', 'mountain', 'telescope', 'puzzle']
-export const CREW_COLORS = ['#ef4444', '#f97316', '#eab308', '#22c55e', '#14b8a6', '#3b82f6', '#8b5cf6', '#ec4899'] as const

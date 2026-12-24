@@ -9,7 +9,6 @@ import { carriedMessage, carryText, claudePromptParent, copyClaudeThrough, recor
 import { inside, reason } from '../util/paths'
 import { fill } from '../../shared/fill'
 import type { Launcher } from './launch'
-import type { Mail } from './mail'
 import { carryFile } from './records'
 import type { Run } from './run'
 import type { Sessions } from './sessions'
@@ -44,7 +43,6 @@ export class Branching {
   constructor(
     private readonly sessions: Sessions,
     private readonly launcher: Launcher,
-    private readonly mail: Mail,
     private readonly snapshots: Snapshots
   ) {}
 
@@ -67,10 +65,8 @@ export class Branching {
     const spec: RunSpec = {
       ...RunSpec.default(),
       title: tf(asked === null ? 'fork.title' : 'fork.side_title', { title: info.title }),
-      seat: { ...run.spec.seat, role: 'lead' },
-      cwd: info.cwd,
-      is_leader: true,
-      plain: true
+      seat: run.spec.seat,
+      cwd: info.cwd
     }
     const last = run.abilities.transcript ? kept.findLast((e) => e.key !== null && recordUuid(e.key) !== null) : undefined
     const transcript = last && this.transcript(run)
@@ -175,8 +171,7 @@ export class Branching {
     if (!sessions.runs.has(run.id) || run.user_stopped) return text
     // The agent comes back idle on what is left of the conversation, unless the user stopped it while the files went back.
     if (copy !== null) this.launcher.relaunch(run, { kind: 'resume', session, text: '' })
-    else if (run.spec.plain) this.launcher.relaunch(run, { kind: 'restart', text: '' })
-    else if (chat.queued().length > 0) this.mail.goOn(run)
+    else this.launcher.relaunch(run, { kind: 'restart', text: '' })
     return text
   }
 

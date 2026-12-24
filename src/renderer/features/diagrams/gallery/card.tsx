@@ -45,7 +45,7 @@ function Picture({ at, info }: { at: DiagramRef; info: DiagramInfo }) {
     ctx.drawImage(picture, 0, 0)
   }, [picture])
   return (
-    <div ref={box} className={styles.picture}>
+    <div ref={box} data-wave className={styles.picture}>
       {picture ? <canvas ref={canvas} aria-hidden /> : (info.error || !info.boxes) && <Icon name={info.error ? 'circle-alert' : kindIcon(info.kind)} size={24} />}
     </div>
   )
@@ -61,7 +61,7 @@ interface CardProps {
 
 export function Card({ root, info, onMenu, isRenamed, onRename }: CardProps) {
   const at = { root, key: info.key }
-  const open = (): void => goTo({ place: 'plan', view: 'diagrams', item: info.key })
+  const open = (): void => goTo({ place: 'design', view: 'diagrams', item: info.key })
   const onKeyDown = (event: KeyboardEvent): void => {
     if (event.key === 'F2') onRename(info.key)
     else if (event.key === 'Delete' || (event.key === 'Backspace' && !event.repeat)) void deleteDiagram(at, info.title)
@@ -73,7 +73,7 @@ export function Card({ root, info, onMenu, isRenamed, onRename }: CardProps) {
     <div className={styles.card} data-testid="diagram-card" data-key={info.key} onContextMenu={(event) => onMenu(event, info)}>
       <button type="button" className={styles.open} aria-label={info.title || t('diagrams.untitled')} data-card onClick={open} onKeyDown={onKeyDown}>
         <Picture at={at} info={info} />
-        {!isRenamed && <span className={styles.name}><span className="cut" data-tip={info.title} data-tip-when="cut">{info.title || t('diagrams.untitled')}</span>{info.faults > 0 && <Icon name="circle-alert" size={13} />}</span>}
+        {!isRenamed && <span className={styles.name}><span className="cut" data-tip={info.title} data-tip-when="cut">{info.title || t('diagrams.untitled')}</span>{info.news && <span className={styles.news} data-tip={t('diagrams.news')} aria-label={t('diagrams.news')} />}{info.faults > 0 && <Icon name="circle-alert" size={13} />}</span>}
       </button>
       {isRenamed && <Rename at={at} info={info} onDone={() => onRename(null)} />}
       {info.error

@@ -1,0 +1,6 @@
+.member { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px }
+.top { display: flex; align-items: center; gap: 8px }
+.role { flex: 0 1 170px; min-width: 90px; font-weight: 500 }
+.pick { flex: 1 1 300px; min-width: 0 }
+.ways { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 20px; color: var(--fg2) }
+.ways > button { margin-left: -8px }

@@ -9,7 +9,7 @@ import { Menu, MenuItem, MenuLine, SubMenu } from '../../kit/menu'
 import { VirtualList } from '../../kit/list'
 import { Note } from '../../kit/text'
 import { attempt, toast } from '../../kit/toasts'
-import { t } from '../../lib/i18n'
+import { counted, t } from '../../lib/i18n'
 import { api } from '../../lib/ipc'
 import { goTo, openOverlay } from '../../lib/nav'
 import { setPrefs, usePrefs } from '../../lib/prefs'
@@ -55,8 +55,10 @@ export function MoreMenu({ at, run, changes, steps, against, setAgainst }: MoreM
   const exportAuthors = async (): Promise<void> => {
     const json = await attempt(() => api.review.exportAuthors(key))
     if (json === undefined) return
+    const { length } = (JSON.parse(json) as { files: unknown[] }).files
+    if (!length) return void toast({ title: t('diff.ai_none') })
     await navigator.clipboard.writeText(json)
-    toast({ title: t('diff.ai_exported', { n: (JSON.parse(json) as { files: unknown[] }).files.length }), tone: 'ok' })
+    toast({ title: counted('diff.ai_exported', length), tone: 'ok' })
   }
   return (
     <>

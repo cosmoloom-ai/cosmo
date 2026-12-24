@@ -218,8 +218,10 @@ function TextDiff({ diff, loadLines, tools, box, notes, note, showAuthors, ref }
           if (split && !wrap && event.deltaX !== 0) shift.current?.scrollBy({ left: event.deltaX })
         }}
         onKeyDown={(event) => {
-          if (event.target !== event.currentTarget) return
-          if (event.key === 'Enter') openPick()
+          if (event.target !== event.currentTarget || event.key !== 'Enter') return
+          // Else the key goes on into the box it opens, as an empty line.
+          event.preventDefault()
+          openPick()
         }}
       >
         <div className={styles.all} style={{ height: total, ...(!wrap && !split && { minWidth: `max(100%, calc(${columns}ch + 90px))` }) }}>

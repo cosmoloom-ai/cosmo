@@ -30,6 +30,8 @@ export function LinkItems({ at, link }: { at: TerminalKey; link: string }) {
 interface MenuProps {
   at: TerminalKey
   screen: Screen
+  /** What it was opened on. */
+  link: string | null
   /** Right-clicks go to its program. */
   toProgram: boolean
   onToProgram: (on: boolean) => void
@@ -40,9 +42,8 @@ interface MenuProps {
 }
 
 /** Everything that can be done with a terminal, at the pointer. */
-export function TerminalMenu({ at, screen, toProgram, onToProgram, onPaste, onFind, children }: MenuProps) {
+export function TerminalMenu({ at, screen, link, toProgram, onToProgram, onPaste, onFind, children }: MenuProps) {
   const [selection] = useState(() => screen.terminal.getSelection())
-  const [link] = useState(() => screen.link)
   const copyKeys = useKeys('terminal.copyMode')
   const clear = async (): Promise<void> => void (await api.terminals.clear(at))
   const edit = async (): Promise<void> => {
@@ -58,7 +59,6 @@ export function TerminalMenu({ at, screen, toProgram, onToProgram, onPaste, onFi
       {selection && at.root !== FLOATING && <><MenuLine /><SendMenus root={at.root} text={quote(selection)} /></>}
       <MenuLine />
       <QuickMenu at={at} />
-      <PluginMenu at={at} selection={selection} />
       <MenuItem icon="eraser" onClick={() => void attempt(clear)}>{t('term.clear')}</MenuItem>
       <SubMenu icon="ellipsis" label={t('term.more')}>
         <MenuItem icon="keyboard" trail={copyKeys} onClick={() => screen.toggleCopyMode()}>{t('term.copy_mode')}</MenuItem>
@@ -89,14 +89,3 @@ function QuickMenu({ at }: { at: TerminalKey }) {
 export const QuickItems = ({ commands, onPick }: { commands: readonly QuickCommand[]; onPick: (command: QuickCommand) => void }) => commands.map((command, i) => (
   <MenuItem key={i} icon="zap" hint={command.label.trim() ? command.command : undefined} onClick={() => onPick(command)}>{command.label.trim() || command.command}</MenuItem>
 ))
-
-function PluginMenu({ at, selection }: { at: TerminalKey; selection: string }) {
-  const [actions, setActions] = useState<readonly { id: string; title: string }[]>([])
-  useEffect(() => void api.terminals.pluginActions(selection !== '').then(setActions, () => {}), [selection])
-  if (!actions.length) return null
-  return (
-    <SubMenu icon="puzzle" label={t('term.plugins')}>
-      {actions.slice(0, MOST_COMMANDS).map(({ id, title }) => <MenuItem key={id} onClick={() => void attempt(() => api.terminals.runPlugin(at, id, selection))}>{title}</MenuItem>)}
-    </SubMenu>
-  )
-}
