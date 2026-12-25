@@ -5,6 +5,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { folder, read, root, write } from '../util/sandbox'
+import { tar } from '../../../src/core/process/tar'
 import { platformKey, type Installed } from '../../../src/core/update/install'
 
 /** What the stand-in for the app writes down when it is opened. */
@@ -30,7 +31,7 @@ export const versionIn = (dir: string): string => read(path.join(dir, 'resources
 /** `dir` as a release's `.tar.gz`; with `names`, only these files of it, without the folder. */
 export function pack(dir: string, ...names: string[]): Buffer {
   const file = path.join(folder('packed'), 'app.tar.gz')
-  execFileSync('tar', ['-czf', file, '-C', ...(names.length > 0 ? [dir, ...names] : [path.dirname(dir), path.basename(dir)])])
+  execFileSync(tar(), ['-czf', file, '-C', ...(names.length > 0 ? [dir, ...names] : [path.dirname(dir), path.basename(dir)])])
   return fs.readFileSync(file)
 }
 

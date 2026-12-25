@@ -50,12 +50,13 @@ describe('a new version', () => {
     expect([versionIn(found!.staged), ready(install)?.version, beside()]).toEqual(['9.1.0', '9.1.0', ['cosmo', 'cosmo.new']])
   })
 
-  it('as an AppImage is one file, made a program', async () => {
+  // For Linux; a file of Windows has no right to run that it could be given.
+  it.skipIf(process.platform === 'win32')('as an AppImage is one file, made a program', async () => {
     const root = write(path.join(folder('apps'), 'Cosmo.AppImage'), 'old')
     install = { kind: 'appimage', root, program: root }
     const found = await put(await offer(Buffer.from('image'), { kind: 'appimage' }))
     expect(fs.readFileSync(found!.staged, 'utf8')).toBe('image')
-    if (process.platform !== 'win32') expect(fs.statSync(found!.staged).mode & 0o777).toBe(0o755)
+    expect(fs.statSync(found!.staged).mode & 0o777).toBe(0o755)
     expect(ready(install)).toEqual(found)
   })
 

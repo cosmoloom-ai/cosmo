@@ -1,0 +1,8 @@
+# The same bytes on every system: Windows would get its own line ends, and texts, notices and pictures are compared and shipped as they are.
+* text=auto eol=lf
+*.icns binary
+*.ico binary
+*.png binary
+*.ttf binary
+*.wav binary
+*.woff2 binary

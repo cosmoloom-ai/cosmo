@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { capture } from '../process'
+import { shellCommand } from '../shell_command'
 import { decodeUtf8 } from '../store/files'
 import { writeAtomic } from '../store'
 import type { Json } from './json'
@@ -86,8 +87,7 @@ export class Tools {
 
   private async command(call: string, command: string): Promise<string> {
     if (this.access !== 'all') await this.approve(call, 'run_command', command)
-    const [shell, flag] = process.platform === 'win32' ? ['cmd.exe', '/C'] : ['/bin/sh', '-c']
-    const { code, success, stdout, stderr } = await capture(shell, [flag, command], { cwd: this.root, limit: COMMAND_LIMIT_MS })
+    const { code, success, stdout, stderr } = await capture(...shellCommand(command), { cwd: this.root, limit: COMMAND_LIMIT_MS })
     const output = [stdout, stderr].map((s) => s.trimEnd()).filter(Boolean).join('\n')
     if (!success) throw new Error(`${output}\n[exit code ${code ?? 'none: stopped by a signal'}]`.trim())
     return output

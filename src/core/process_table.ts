@@ -81,7 +81,7 @@ export async function commandLines(pids: readonly number[]): Promise<Map<number,
   if (process.platform === 'linux') return linuxCommands(pids)
   if (process.platform === 'win32') {
     const filter = pids.map((pid) => `ProcessId=${pid}`).join(' OR ')
-    const script = `Get-CimInstance Win32_Process -Filter '${filter}' -Property ProcessId,CommandLine | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }`
+    const script = `Get-CimInstance Win32_Process -Filter '${filter}' -Property ProcessId,CommandLine | ForEach-Object { "$($_.ProcessId) $($_.CommandLine -replace '\\s+', ' ')" }`
     return numbered(await powershell.system.run(script, LIMIT_MS))
   }
   // `ps` fails when one of them has ended, and still lists the others.

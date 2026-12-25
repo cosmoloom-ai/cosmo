@@ -1,5 +1,6 @@
 import path from 'node:path'
 import * as process_ from '../process'
+import { tar } from '../process/tar'
 import { readJson, writeJson } from '../store'
 import { download, type Progress } from '../util/download'
 import { fields, str } from '../util/fields'
@@ -80,9 +81,6 @@ async function unpack(archive: string, into: string, signal: AbortSignal): Promi
   if (!folder || more.length > 0) throw new Error('the download is not one folder')
   return path.join(into, folder)
 }
-
-/** By its full path on Windows, where another `tar` (Git's) may come first and reads `C:` as a computer's name. */
-const tar = (): string => (process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar')
 
 async function checkCopy(copy: string, install: Installed, signal: AbortSignal): Promise<void> {
   const missing = missingIn(copy, install)

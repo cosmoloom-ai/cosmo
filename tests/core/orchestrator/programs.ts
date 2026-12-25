@@ -55,7 +55,10 @@ export const agent = (name: string, script: string): string =>
   program(name, `
 const { spawnSync } = require('child_process')
 const here = (name) => path.join(process.cwd(), name)
-const cosmo = (args, input = '') => spawnSync('cosmo', args, { input, encoding: 'utf8', shell: process.platform === 'win32' }).stdout
+// On Windows it is a batch file, which only a shell starts.
+const cosmo = (args, input = '') => (process.platform === 'win32'
+  ? spawnSync(process.execPath, [path.join(process.env.COSMO_CLI_DIR, 'cosmo.mjs'), ...args], { input, encoding: 'utf8' })
+  : spawnSync('cosmo', args, { input, encoding: 'utf8' })).stdout
 const hook = (event) => cosmo(['hook', 'claude'], JSON.stringify(event))
 const wait = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 const hold = (name) => { while (!fs.existsSync(here(name))) wait(20) }

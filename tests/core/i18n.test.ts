@@ -53,7 +53,7 @@ it('has every language say the same as English', () => {
 })
 
 it('has a text for every key the code names', () => {
-  const files = (dir: string): string[] => fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((name) => /\.tsx?$/.test(name)).map((name) => `${dir}/${name}`)
+  const files = (dir: string): string[] => fs.readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((name) => /\.tsx?$/.test(name)).map((name) => `${dir}/${name.replaceAll('\\', '/')}`)
   const [app, core] = [i18n.table('app', 'en'), i18n.table('core', 'en')]
   const textless = files('src').flatMap((file) => {
     const texts = file.startsWith('src/renderer/') ? { ...core, ...app } : core

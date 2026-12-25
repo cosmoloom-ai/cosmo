@@ -5,6 +5,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AppConfig } from '../../src/core/config'
+import { tar } from '../../src/core/process/tar'
 import { AgentKind, detect } from '../../src/core/providers'
 import { addedFrom, addOffer, type Offer, offers, offersFrom, removeDownloads } from '../../src/core/providers/agent_offers'
 import { isOwn } from '../../src/core/providers/catalog'
@@ -121,7 +122,7 @@ describe('an agent that is a download', () => {
     const dir = folder('archive')
     write(path.join(dir, inArchive), text)
     const file = path.join(folder('web'), 'load.tar.gz')
-    expect(spawnSync('tar', ['-czf', path.basename(file), '-C', dir, '.'], { cwd: path.dirname(file) }).status).toBe(0)
+    expect(spawnSync(tar(), ['-czf', path.basename(file), '-C', dir, '.'], { cwd: path.dirname(file) }).status).toBe(0)
     const bytes = fs.readFileSync(file)
     vi.stubGlobal('fetch', () => Promise.resolve(new Response(bytes)))
     return { archive: 'https://load.example/load.tar.gz', sha256: createHash('sha256').update(bytes).digest('hex') }
@@ -177,7 +178,7 @@ describe('an agent that is a download', () => {
     const dir = folder('archive')
     fs.symlinkSync('/bin/sh', path.join(dir, 'load'))
     const file = path.join(folder('web'), 'load.tar.gz')
-    spawnSync('tar', ['-czf', file, '-C', dir, '.'])
+    spawnSync(tar(), ['-czf', file, '-C', dir, '.'])
     const bytes = fs.readFileSync(file)
     vi.stubGlobal('fetch', () => Promise.resolve(new Response(bytes)))
     await expect(addOffer(offer('1.0.0', { archive: 'https://load.example/load.tar.gz', sha256: createHash('sha256').update(bytes).digest('hex') }, './load'), never)).rejects.toThrow('the download has no load')

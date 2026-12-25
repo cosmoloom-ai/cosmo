@@ -1,4 +1,5 @@
 import { root } from './sandbox'
+import { SH } from './windows'
 import { afterEach } from 'vitest'
 import { TermSession } from '../../../src/core/term'
 
@@ -14,7 +15,7 @@ afterEach(async () => {
 
 /** A shell script in a terminal of this process. */
 export const sh = (script: string, env: [string, string][] = [], history: Uint8Array | null = null): TermSession =>
-  endLater(TermSession.spawn('/bin/sh', ['-c', script], root, env, 80, 24, history))
+  endLater(TermSession.spawn(SH, ['-c', script], root, env, 80, 24, history))
 
 /** Resolves when `ready` holds, which is asked whenever the session changes. */
 export function until(session: Pick<TermSession, 'on'>, ready: () => boolean): Promise<void> {

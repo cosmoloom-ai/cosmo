@@ -29,7 +29,7 @@ export class LocalTerminal extends Terminal {
   constructor(command: Command, { cols, rows, history, options = chosenOptions() }: Start) {
     super(cols, rows, options)
     this.images = options.images ? new ImageRelay() : null
-    this.pty = new Pty(command, cols, rows, { output: (bytes) => this.output(bytes), exit: (success) => this.ended(success) })
+    this.pty = new Pty(command, cols, rows, { output: (bytes) => this.output(bytes), exit: (success) => this.ended(success) }, !!history?.length)
     if (history?.length) this.emulation.restore(cols, rows, this.look.cellSize(), Buffer.concat([history, Buffer.from(HISTORY_ENDS)]))
   }
 

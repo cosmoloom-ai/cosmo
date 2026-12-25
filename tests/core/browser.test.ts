@@ -1,5 +1,6 @@
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
+import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { isLocal, otherApp, readAddress, shownAddress, siteOf } from '../../src/core/browser/address'
 import { errorsText, marksText } from '../../src/core/browser/marks'
@@ -112,8 +113,8 @@ describe('the place in the source', () => {
     write(at('app', 'pages', '[id].vue'), '')
     write(at('secret.ts'), '')
     const names = [
-      'http://localhost:5173/src/cart.tsx?t=12', '/src/cart.tsx', 'webpack-internal:///(app-pages-browser)/./src/cart.tsx', 'turbopack:///[project]/src/cart.tsx', `/@fs${at('app', 'src', 'cart.tsx')}`,
-      `file://${at('app', 'src', 'cart.tsx')}`, at('app', 'src', 'cart.tsx'), 'webpack://shop/src/cart.tsx'
+      'http://localhost:5173/src/cart.tsx?t=12', '/src/cart.tsx', 'webpack-internal:///(app-pages-browser)/./src/cart.tsx', 'turbopack:///[project]/src/cart.tsx', `/@fs${pathToFileURL(at('app', 'src', 'cart.tsx')).pathname}`,
+      pathToFileURL(at('app', 'src', 'cart.tsx')).href, at('app', 'src', 'cart.tsx'), 'webpack://shop/src/cart.tsx'
     ]
     for (const name of names) expect(fileOf(name, at('app')), name).toBe('src/cart.tsx')
     expect(fileOf('http://localhost/pages/%5Bid%5D.vue', at('app'))).toBe('pages/[id].vue')

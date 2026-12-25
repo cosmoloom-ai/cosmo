@@ -5,6 +5,7 @@ import { configDir } from '../config/dir'
 import { logWarn } from '../store'
 import * as process_ from '../process'
 import { RunError } from '../process'
+import { system32 } from '../process/system32'
 import { reason } from '../util/paths'
 import { Machine } from './machines'
 import { remoteCommand, terminalScript } from './shell'
@@ -28,7 +29,7 @@ const LINGER_SECS = 300
 export function program(): string {
   const found = process_.which('ssh')
   if (found) return found
-  const own = path.join(process.env.SystemRoot ?? '', 'System32', 'OpenSSH', 'ssh.exe')
+  const own = system32('OpenSSH', 'ssh.exe')
   return process.platform === 'win32' && fs.existsSync(own) ? own : 'ssh'
 }
 

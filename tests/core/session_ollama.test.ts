@@ -69,7 +69,9 @@ describe('tools', () => {
 
   it('tell all that a failed command printed', async () => {
     const all = tools(folder('project'), 'all')
-    await expect(all.run('1', 'run_command', json({ command: 'echo out; echo err >&2; exit 3' }))).rejects.toThrow('out\nerr\n[exit code 3]')
+    // `cmd.exe` runs it on Windows.
+    const command = process.platform === 'win32' ? 'echo out& echo err>&2& exit 3' : 'echo out; echo err >&2; exit 3'
+    await expect(all.run('1', 'run_command', json({ command }))).rejects.toThrow(/out\r?\nerr\r?\n\[exit code 3\]/)
     await expect(all.run('2', 'read_file', json({}))).rejects.toThrow('Missing path')
   })
 })

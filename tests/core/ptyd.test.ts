@@ -1,5 +1,6 @@
 import { folder, root } from './util/sandbox'
 import { endLater, ended, shows, text, until } from './util/terminal'
+import { SH, WINDOWS } from './util/windows'
 import fs from 'node:fs'
 import net from 'node:net'
 import path from 'node:path'
@@ -32,9 +33,12 @@ async function app(dir: string): Promise<Client> {
   clients.push(client)
   return client
 }
-async function shell(client: Client, key: string, script = 'exec /bin/sh', history: Uint8Array | null = null, meta = {}): Promise<TermSession> {
-  const command = prepare('/bin/sh', ['-c', script], root, [['PS1', '$ ']])
-  return endLater(TermSession.kept(await client.spawn(key, meta, command, 80, 24, history), key, Date.now()))
+/** A session that runs `script`; without one a shell, once it is at its prompt: what is typed before would show ahead of that. */
+async function shell(client: Client, key: string, script: string | null = null, history: Uint8Array | null = null, meta = {}): Promise<TermSession> {
+  const command = prepare(SH, ['-c', script ?? `exec '${SH}'`], root, [['PS1', '$ ']])
+  const session = endLater(TermSession.kept(await client.spawn(key, meta, command, 80, 24, history), key, Date.now()))
+  if (script === null) await shows(session, '$')
+  return session
 }
 const follow = async (client: Client, key: string): Promise<TermSession> =>
   endLater(TermSession.kept(client.attach((await client.list()).find((one) => one.key === key)!, 80, 24), key, Date.now()))
@@ -47,7 +51,7 @@ describe('a session', () => {
   it('goes on without the app, and shows the next one what it did meanwhile', async () => {
     const { core: running, dir } = await core()
     const first = await app(dir)
-    const session = await shell(first, 'term-1', undefined, null, { kind: 'terminal' })
+    const session = await shell(first, 'term-1', null, null, { kind: 'terminal' })
     session.input(say('first'))
     await shows(session, '\nfirst')
     session.input(`sleep 0.3; ${say('meanwhile')}`)
@@ -55,7 +59,7 @@ describe('a session', () => {
     await vi.waitUntil(() => running.list()[0]!.attached === 0)
 
     const second = await app(dir)
-    expect(await second.list()).toMatchObject([{ key: 'term-1', exited: null, meta: { kind: 'terminal' }, attached: 0, program: '/bin/sh', cwd: root }])
+    expect(await second.list()).toMatchObject([{ key: 'term-1', exited: null, meta: { kind: 'terminal' }, attached: 0, program: SH, cwd: root }])
     const again = await follow(second, 'term-1')
     await shows(again, '\nmeanwhile')
     expect([text(again).includes('\nfirst'), again.pid()]).toEqual([true, session.pid()])
@@ -87,16 +91,16 @@ describe('a session', () => {
   it('keeps the screen it was started with', async () => {
     const { dir } = await core()
     const first = await app(dir)
-    const session = await shell(first, 'restored', undefined, Buffer.from('\x1b[1msaved-one\x1b[0m\r\nsaved-two'))
+    const session = await shell(first, 'restored', null, Buffer.from('\x1b[1msaved-one\x1b[0m\r\nsaved-two'))
     const plain = await shell(first, 'plain')
     session.input(say('new'))
     // With the prompt after it, which comes last.
-    await until(session, () => /\nnew\n./.test(text(session)))
+    await until(session, () => /\nnew\n[^]*[$#]$/.test(text(session)))
     expect(text(session)).toMatch(/^saved-one\nsaved-two\n[^]*new/)
     first.close()
     const second = await app(dir)
     const again = await follow(second, 'restored')
-    await until(again, () => /\nnew\n./.test(text(again)))
+    await until(again, () => /\nnew\n[^]*[$#]$/.test(text(again)))
     expect(text(again)).toBe(text(session))
     expect(text(plain)).not.toContain('saved')
   })
@@ -185,9 +189,10 @@ async function bare(dir: string): Promise<{ link: Link; told: [Told, Buffer][]; 
 describe('who connects', () => {
   it('needs the token, which only this user can read', async () => {
     const { dir } = await core()
-    expect([fs.statSync(dir).mode & 0o777, fs.statSync(infoFile(dir)).mode & 0o777]).toEqual([0o700, 0o600])
     const info = readInfo(dir)!
-    expect([info.protocol, info.token.length, fs.statSync(info.endpoint).mode & 0o777]).toEqual([PROTOCOL, 64, 0o600])
+    expect([info.protocol, info.token.length]).toEqual([PROTOCOL, 64])
+    // On Windows the user's own folders are closed to others.
+    if (!WINDOWS) expect([dir, infoFile(dir), info.endpoint].map((file) => fs.statSync(file).mode & 0o777)).toEqual([0o700, 0o600, 0o600])
     for (const wrong of [{ token: '0'.repeat(64) }, { token: '' }, { protocol: PROTOCOL + 1 }]) {
       fs.writeFileSync(infoFile(dir), JSON.stringify({ ...info, ...wrong }))
       await expect(connect(dir)).rejects.toThrow('the background core')
@@ -232,13 +237,15 @@ describe('who connects', () => {
     expect(later.told.map(([told]) => told)).toMatchObject([{ id: 1, data: {} }, { id: 2, error: expect.any(String) }, { id: 3, data: [] }])
   })
 
-  it('and stops reading is not cut off: it gets the screen when it reads again', async () => {
+  it('and stops reading is not cut off: it gets the screen when it reads again', { timeout: 180_000 }, async () => {
+    // More than is kept for it. The console of Windows passes on some 8,000 lines a second.
+    const lines = WINDOWS ? 300_000 : 600_000
     const { dir } = await core()
     const slow = await bare(dir)
     slow.link.trust()
     slow.link.send({ id: 1, op: 'hello', protocol: PROTOCOL, token: readInfo(dir)!.token })
     const client = await app(dir)
-    const session = await shell(client, 'flood', 'read go; yes 0123456789abcdef | head -n 600000; echo flood-over; sleep 30')
+    const session = await shell(client, 'flood', `read go; yes 0123456789abcdef | head -n ${lines}; echo flood-over; sleep 30`)
     slow.link.send({ op: 'attach', channel: 7, key: 'flood' })
     await vi.waitUntil(() => slow.told.length === 2)
     slow.socket.pause()
@@ -267,16 +274,19 @@ describe('the core', () => {
     expect(running).toHaveLength(1)
     await expect(run(dir)).rejects.toThrow(`a background core already runs in ${dir}`)
     await app(dir)
-    expect(fs.readdirSync(dir).filter((name) => name.endsWith('.sock'))).toHaveLength(1)
+    // A pipe of Windows is no file.
+    expect(fs.readdirSync(dir).filter((name) => name.endsWith('.sock'))).toHaveLength(WINDOWS ? 0 : 1)
   })
 
   it('takes the place of one that crashed', async () => {
     const dir = folder('c')
-    fs.writeFileSync(path.join(dir, 'core-0.sock'), '')
-    fs.writeFileSync(infoFile(dir), JSON.stringify({ pid: process.pid, protocol: PROTOCOL, version: '1', token: 'old', endpoint: path.join(dir, 'core-0.sock') }))
+    const endpoint = WINDOWS ? newEndpoint(dir) : path.join(dir, 'core-0.sock')
+    if (!WINDOWS) fs.writeFileSync(endpoint, '')
+    fs.writeFileSync(infoFile(dir), JSON.stringify({ pid: process.pid, protocol: PROTOCOL, version: '1', token: 'old', endpoint }))
     await core(dir)
     await app(dir)
-    expect(fs.existsSync(path.join(dir, 'core-0.sock'))).toBe(false)
+    expect(readInfo(dir)!.token).not.toBe('old')
+    expect(fs.existsSync(endpoint)).toBe(false)
   })
 
   it('has a socket whatever its folder is called', () => {

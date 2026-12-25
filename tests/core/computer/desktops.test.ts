@@ -135,8 +135,8 @@ describe('Linux', () => {
     expect(await linuxDesktop(new Fake({ permissions: { input: false } })).permissions()).toMatchObject({ accessibility: 'granted', missing: ['input', 'screenRecording'] })
   })
 
-  /** The real script with a made-up desktop behind it. */
-  describe.runIf(spawnSync('python3', ['--version']).status === 0)('its script', () => {
+  /** The real script, which is for Linux, with a made-up desktop behind it. */
+  describe.runIf(process.platform !== 'win32' && spawnSync('python3', ['--version']).status === 0)('its script', () => {
     const { DISPLAY, XDG_SESSION_TYPE } = process.env
     const helpers: Helper[] = []
     const start = (session: string): ReturnType<typeof linuxDesktop> & Record<'did' | 'endless', () => Promise<unknown>> => {

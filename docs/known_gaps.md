@@ -4,7 +4,7 @@ Take a line out when it is no longer true.
 
 ## Never tried
 
-* **Windows.** The code for it is written and its rules are tested, but the app has never run there. That includes the background core, `.cmd` programs, process trees, file locks, the key store, PowerShell scripts and computer use.
+* **The window on Windows.** GitHub tests the code there on x64 and Arm64 and packs the app (since 2026-12-25): terminals, the background core, process trees, file locks, git, PowerShell scripts, with stand-ins for the agents. Nobody has opened the app there yet, installed or updated it, used the key store or a real agent, or let one use the computer.
 * **Linux** in part only. On 2026-12-25 all tests of the code and some of the app's ran on Ubuntu 24.04 (arm64, a virtual machine without a desktop), and a hard kill of Cosmo left no agent behind. A real desktop, the packages, the key stores and computer use were not tried; the script for that was run against a made-up desktop only. Ubuntu 24.04 does not let Electron from `node_modules` use its sandbox before `chrome-sandbox` there belongs to root with the mode 4755: `npm run dev` ends at once without that.
 * **Real services**: GitLab, Azure, Linear, Jira, a real ssh server, 1Password, AWS, the models' own interfaces. Tests use stand-ins that answer like them. With the real `gh` everything that reads was tried on 2026-12-24 (pull requests, their talk, files and checks, issues, runs and the logs of jobs); nothing that writes: no pull request, comment, merge or new issue.
 * **Agents over the ACP other than Antigravity and OpenCode**: Copilot, Cursor, Kimi, Qwen, Kiro, Goose, Cline, Auggie, Devin, Vibe, Qoder, Autohand, MiniMax and Muse. Their commands are from their documentation or the protocol's registry. One that does not work falls back to its terminal. Of the agents that the protocol's registry offers besides them, none was tried. Of Grok only its models, its levels and a one-word answer were tried (2026-12-25), not a task.
@@ -29,7 +29,8 @@ Take a line out when it is no longer true.
 * What an agent left at work when its turn was over is not known of Codex, OpenCode and Antigravity in their terminals, and not of a command that hides itself (`nohup … &`): the session counts as at rest then, and an answer does not wait. Of a Claude Code in its terminal it is unknown for the rest of that turn when Cosmo itself was started again meanwhile.
 * Grok names reasoning levels for the model a session starts on, if at all: its other models are offered without one. With the sign-in that was tried it names none.
 * OpenCode does not say when a turn that it began by itself is over. Cosmo takes 15 seconds without a word for the end.
-* When Cosmo is killed hard on Windows, the system ends the agents, but a command that one of them was running may finish. That is read in the source of the library that starts them, and not tried.
+* When Cosmo is killed hard on Windows, the system ends the agents and the programs in terminals, but a command that one of them was running may finish.
+* Windows has no hangup: a program in a terminal that is closed there is ended without being asked first.
 * The browser cannot read frames of other sites, its phone size has neither touch nor the phone's name, and what a site was allowed to do holds until Cosmo is quit.
 * Mermaid: flow and sequence diagrams only.
 * The icons of single cloud services (Lambda, S3 …) are not part of Cosmo: a box shows a plain one until the vendor's own package was imported on the diagrams page. Drawings of draw.io and Visio can be neither opened nor written.

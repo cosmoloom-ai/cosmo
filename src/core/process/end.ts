@@ -16,7 +16,12 @@ export interface Ending {
 
 /** Stop a program and everything it started, also what left its process group. Resolves when that is done. */
 export async function endProgram({ pid, tree, ask, hasEnded }: Ending): Promise<void> {
-  if (process.platform === 'win32') return tree.kill()
+  if (process.platform === 'win32') {
+    // There is no way to ask there.
+    await tree.kill()
+    for (let waited = 0; waited < ENDS_ON_WINDOWS_MS && processAlive(pid); waited += 5) await sleep(5)
+    return
+  }
   // Read first: what a shell started belongs to it no longer once it ended.
   const before = await processTable(0).catch(() => null)
   if (!hasEnded()) ask(before?.get(pid)?.tpgid)
@@ -36,6 +41,7 @@ export function signal(pid: number, name: NodeJS.Signals): void {
 
 /** The system ends what is killed a moment later. */
 const ENDS_WITHIN_MS = 200
+const ENDS_ON_WINDOWS_MS = 2000
 
 /** Kill what still runs of the tree under `root`; an id that another program got meanwhile is left alone. */
 async function killRest(before: ProcessTable, root: number): Promise<void> {

@@ -86,6 +86,26 @@ describe('an agent started by hand', () => {
     expect([agents.get('t1'), session.reports().authority()]).toEqual([null, null])
   })
 
+  it('that reports itself as soon as it starts is not taken for the shell seen before it', async () => {
+    const session = follow('t1', 1)
+    await pass(2_000)
+    const report = (seq: number): boolean => session.withReports((reports) => reports.report('my-hook', 'my-bot', 'working', null, 's1', seq, null))
+    session.activity = ['working', true]
+    running.set(1, { kind: 'other' })
+    expect(report(1)).toBe(true)
+    await pass(200)
+    expect(agents.get('t1')).toMatchObject({ label: 'my-bot', state: 'working', session_id: 's1' })
+    await pass(3_000)
+    expect(agents.get('t1')).toMatchObject({ label: 'my-bot' })
+    // A word that comes when it is gone already does not bring it back for long.
+    running.delete(1)
+    session.print('$ ')
+    await pass(2_000)
+    report(2)
+    await pass(3_000)
+    expect([agents.get('t1'), session.reports().authority()]).toEqual([null, null])
+  })
+
   it('works no longer when only its output said so and stopped', async () => {
     const session = follow('t1', 1)
     running.set(1, agent({ agent: 'my-bot' }))

@@ -18,18 +18,21 @@ defaults: { run: { shell: bash } }
 
 jobs:
   cosmo:
-    name: ${{ matrix.system }}
+    name: ${{ matrix.what }} ${{ matrix.system }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
+        what: [test, pack]
+        system: [windows-x64, windows-arm64, linux-x64, linux-arm64, macos-arm64]
         include:
-          - { system: macos-arm64, runner: macos-15 }
           - { system: windows-x64, runner: windows-2022 }
+          - { system: windows-arm64, runner: windows-11-arm }
           # The oldest Ubuntu still served: what is compiled there runs on newer ones too.
           - { system: linux-x64, runner: ubuntu-22.04 }
           - { system: linux-arm64, runner: ubuntu-22.04-arm }
+          - { system: macos-arm64, runner: macos-15 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
@@ -37,13 +40,16 @@ jobs:
         with: { node-version: 26, cache: npm }
       # On Linux this compiles the terminal library; the runner has the tools for it.
       - run: npm ci
-      - run: npm run typecheck
+      - if: matrix.what == 'test'
+        run: npm run typecheck
       # Not the ones in the app's window: they take long, and run where somebody can look (`npm run test:screen`).
-      - run: npm test
-      - name: Pack
+      - if: matrix.what == 'test'
+        run: npm test
+      - if: matrix.what == 'pack'
         run: npm run dist
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: matrix.what == 'pack'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cosmo-${{ matrix.system }}
           path: |

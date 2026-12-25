@@ -38,6 +38,7 @@ async function onMac(file: string): Promise<void> {
 
 async function onWindows(file: string): Promise<void> {
   const script = `$ErrorActionPreference = 'Stop'
+Import-Module Microsoft.PowerShell.Utility
 Add-Type -AssemblyName Microsoft.VisualBasic
 $file = $env:COSMO_TRASH
 $method = if ([IO.File]::GetAttributes($file) -band [IO.FileAttributes]::Directory) { 'DeleteDirectory' } else { 'DeleteFile' }

@@ -1,10 +1,12 @@
 import { bin, program, root } from './util/sandbox'
 import { ended, endLater, sh, shows, text, until } from './util/terminal'
+import { idOf, SH, WINDOWS } from './util/windows'
 import crypto from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { probe } from '../../src/core/foreground'
+import { processTable } from '../../src/core/process_table'
 import { killAll, liveCount, setTheme, startSize, TermSession } from '../../src/core/term'
 import { allToldOf } from '../../src/core/term/pty'
 import { processAlive } from '../../src/core/util/process_alive'
@@ -29,7 +31,7 @@ describe('a program', () => {
   it('that cannot start says why', () => {
     const start = (name: string, cwd: string) => () => TermSession.spawn(name, [], cwd, [], 80, 24)
     expect(start('no-such-agent', root)).toThrow('no-such-agent')
-    expect(start('/bin/sh', path.join(root, 'nowhere'))).toThrow(`the folder ${path.join(root, 'nowhere')} does not exist`)
+    expect(start(SH, path.join(root, 'nowhere'))).toThrow(`the folder ${path.join(root, 'nowhere')} does not exist`)
     fs.writeFileSync(path.join(bin, 'plain.txt'), '')
     expect(start(path.join(bin, 'plain.txt'), root)).toThrow('plain.txt')
     expect(liveCount()).toBe(0)
@@ -41,7 +43,8 @@ describe('a program', () => {
       const session = sh('env > "$OUT"', [['OUT', path.join(root, 'env')], ['GIVEN', 'too']])
       await ended(session)
       const env = new Map(fs.readFileSync(path.join(root, 'env'), 'utf8').split('\n').map((line) => [line.split('=')[0], line.slice(line.indexOf('=') + 1)]))
-      const wanted = { TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'cosmo', FORCE_HYPERLINK: '1', COLORFGBG: '15;0', fish_handle_reflow: '0', FROM_USER: 'yes', GIVEN: 'too' }
+      // Programs of Windows ask the system for its colours.
+      const wanted = { TERM: 'xterm-256color', ...(!WINDOWS && { COLORTERM: 'truecolor' }), TERM_PROGRAM: 'cosmo', FORCE_HYPERLINK: '1', COLORFGBG: '15;0', fish_handle_reflow: '0', FROM_USER: 'yes', GIVEN: 'too' }
       expect(Object.fromEntries(Object.keys(wanted).map((name) => [name, env.get(name)]))).toEqual(wanted)
       expect(env.has('CLAUDE_CODE_FORCE_TERMINAL_IMAGES')).toBe(true)
       for (const name of ['CLAUDECODE', 'TMUX', 'WT_SESSION', 'ITERM_SESSION_ID', 'ELECTRON_RUN_AS_NODE']) expect(env.has(name), name).toBe(false)
@@ -51,11 +54,13 @@ describe('a program', () => {
   })
 
   it('gets the size of the terminal, and hears of a new one', async () => {
-    const session = sh('trap "stty size; exit" WINCH; stty size; while :; do sleep 0.05; done')
+    // Windows sends no signal.
+    const session = sh(WINDOWS ? 'stty size; read go; stty size' : 'trap "stty size; exit" WINCH; stty size; while :; do sleep 0.05; done')
     await shows(session, '24 80')
     session.resize(100, 40)
+    if (WINDOWS) session.input('\r')
     await ended(session)
-    expect([session.lines(), session.size()]).toEqual([['24 80', '40 100'], [100, 40]])
+    expect([session.lines().filter(Boolean), session.size()]).toEqual([['24 80', '40 100'], [100, 40]])
     // A new one starts like that, but never tiny.
     expect(startSize()).toEqual([100, 40])
     session.resize(5, 1)
@@ -66,9 +71,11 @@ describe('a program', () => {
 describe('input', () => {
   it('waits for a program that does not read, and nothing else does', async () => {
     const go = path.join(root, 'go')
-    const session = sh('stty raw -echo; echo ready; while [ ! -e "$GO" ]; do sleep 0.05; done; head -c 400000 | shasum', [['GO', go]])
+    // The console of Windows takes in some 7,000 characters a second.
+    const size = WINDOWS ? 20_000 : 400_000
+    const session = sh(`stty raw -echo; echo ready; while [ ! -e "$GO" ]; do sleep 0.05; done; head -c ${size} | ${WINDOWS ? 'sha1sum' : 'shasum'}`, [['GO', go]])
     await shows(session, 'ready')
-    const input = crypto.randomBytes(200_000).toString('hex')
+    const input = crypto.randomBytes(size / 2).toString('hex')
     const before = performance.now()
     for (let at = 0; at < input.length; at += 1000) session.write(input.slice(at, at + 1000))
     expect(performance.now() - before).toBeLessThan(200)
@@ -89,7 +96,7 @@ describe('input', () => {
 describe('ending', () => {
   it('takes everything along that the program started', async () => {
     // One that ignores the hangup, and one in a group of its own.
-    const session = sh("(trap '' HUP; sleep 300; sleep 300) & echo $!; set -m; sleep 301 & echo $!; trap '' HUP; echo $$; while :; do sleep 0.1; done")
+    const session = sh(`(trap '' HUP; sleep 300; sleep 300) & echo ${idOf('$!')}; set -m; sleep 301 & echo ${idOf('$!')}; trap '' HUP; echo ${idOf('$$')}; while :; do sleep 0.1; done`)
     await until(session, () => printed(session).length === 3)
     const pids = printed(session)
     expect(pids.every(processAlive)).toBe(true)
@@ -100,13 +107,33 @@ describe('ending', () => {
   })
 
   it('is heard of also when something of the program stays behind, which goes too', async () => {
-    const session = sh('sleep 300 & echo $!; echo bye')
+    const file = path.join(root, 'stays')
+    const stays = program('stays', `fs.writeFileSync(${JSON.stringify(file)}, String(process.pid)); setInterval(() => {}, 1000)`)
+    const session = sh(`'${stays}' & while [ ! -s "$FILE" ]; do sleep 0.05; done; echo bye`, [['FILE', file]])
     await ended(session)
     expect([session.tryWait(), session.lines().at(-1)]).toEqual([true, 'bye'])
-    await gone(printed(session).slice(0, 1))
+    await gone([Number(fs.readFileSync(file, 'utf8'))])
   })
 
-  it('lets a shell say goodbye first', async () => {
+  it.runIf(WINDOWS)('leaves no console behind, nor what is still in it', async () => {
+    const scripts = ['echo 1', 'read line; echo "still $line"', `sleep 300 & echo ${idOf('$!')}`, 'read line; echo "still $line"', 'exit 3']
+    const sessions = scripts.map((script) => sh(script))
+    const stay = [sessions[1]!, sessions[3]!]
+    await Promise.all(sessions.filter((one) => !stay.includes(one)).map(ended))
+    await gone(printed(sessions[2]!))
+    // Those of the others are not touched.
+    for (const one of stay) one.input('here\r')
+    await Promise.all(stay.map((one) => shows(one, 'still here')))
+    await Promise.all(stay.map(ended))
+    const consoles = async (): Promise<unknown[]> => {
+      const table = await processTable(0)
+      return table.children(process.pid).map(table.get).filter((one) => /^(conhost|OpenConsole)/i.test(one!.name))
+    }
+    await vi.waitFor(async () => expect(await consoles()).toEqual([]), { timeout: 20_000, interval: 200 })
+  })
+
+  // Windows has no hangup.
+  it.skipIf(WINDOWS)('lets a shell say goodbye first', async () => {
     const session = sh('trap "echo saved > \\"$OUT\\"; exit" HUP; echo ready; while :; do sleep 0.05; done', [['OUT', path.join(root, 'saved')]])
     await shows(session, 'ready')
     await session.kill()
@@ -182,7 +209,8 @@ it('every live terminal hears of a new theme', async () => {
   setTheme(Theme.light())
   try {
     await shows(session, '^[[?997;2n')
-    expect(text(session)).toContain('^[]11;rgb:1616/1818/1d1d')
+    // The console of Windows keeps this question to itself.
+    if (!WINDOWS) expect(text(session)).toContain('^[]11;rgb:1616/1818/1d1d')
     expect(session.with((vt) => vt.theme().bg)).toBe(Theme.light().bg)
   } finally {
     setTheme(Theme.dark())

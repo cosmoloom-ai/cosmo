@@ -89,8 +89,9 @@ describe('a real server', () => {
       console.log(JSON.stringify([server.address().port, worker.pid]))
     })`
 
+  /** Its command names the folder: Windows does not tell where a program runs. */
   async function start(): Promise<{ child: ChildProcess; port: number; worker: number }> {
-    const child = spawn(process.execPath, ['-e', SERVER], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] })
+    const child = spawn(process.execPath, ['-e', SERVER, root], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] })
     const line = await new Promise<Buffer>((go) => child.stdout.once('data', go))
     const [port, worker] = JSON.parse(line.toString()) as [number, number]
     return { child, port, worker }

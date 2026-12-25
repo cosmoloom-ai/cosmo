@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import path from 'node:path'
 import { configDir } from '../config/dir'
 import { run, which } from '../process'
+import { tar } from '../process/tar'
 import { HEADERS, download, networkReason } from '../util/download'
 import { fields, list, str, strs } from '../util/fields'
 import { inside, reason } from '../util/paths'
@@ -157,8 +158,7 @@ const isArchive = (url: string): boolean => isZip(url) || /\.(tar(\.\w+)?|tgz|tb
 
 /** With the system's own tools; `tar` reads ZIP files too, except on Linux. */
 async function unpack(archive: string, into: string, url: string, signal: AbortSignal): Promise<void> {
-  const tar = process.platform === 'win32' ? path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar'
-  const [program, args] = isZip(url) && process.platform === 'linux' ? ['unzip', ['-q', archive, '-d', into]] as const : [tar, ['-xf', archive, '-C', into]] as const
+  const [program, args] = isZip(url) && process.platform === 'linux' ? ['unzip', ['-q', archive, '-d', into]] as const : [tar(), ['-xf', archive, '-C', into]] as const
   await run(program, [...args], { cwd: into, limit: UNPACK_MS, signal }).catch((e: unknown) => {
     throw new Error(`unpacking the download: ${reason(e)}`, { cause: e })
   })

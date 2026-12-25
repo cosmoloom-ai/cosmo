@@ -1,6 +1,7 @@
 import { folder, root } from './util/sandbox'
 import { coreProgram } from './util/core_program'
 import { ended, endLater, shows, text } from './util/terminal'
+import { SH, WINDOWS } from './util/windows'
 import fs from 'node:fs'
 import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -28,7 +29,7 @@ afterEach(async () => {
 afterAll(() => term.setBackground(false))
 
 const start = async (key: string, script: string): Promise<term.TermSession> =>
-  endLater(await term.spawnKept(key, { kind: 'terminal' }, '/bin/sh', ['-c', script], root, [], 80, 24, null))
+  endLater(await term.spawnKept(key, { kind: 'terminal' }, SH, ['-c', script], root, [], 80, 24, null))
 
 it('is one file: nothing of the app is loaded while it runs, when a newer one may have taken its place', () => {
   expect(fs.readdirSync(path.dirname(main))).toEqual(['ptyd.mjs'])
@@ -64,7 +65,8 @@ it('starts with the first session, and sessions go on without the app', async ()
 })
 
 it('that is killed takes its sessions along: they are lost, not failed', async () => {
-  const session = await start('one', 'echo up; sleep 30')
+  // On Windows a program that the shell runs would go on, in the folder of the test.
+  const session = await start('one', 'echo up; read line')
   await shows(session, 'up')
   process.kill(readInfo(dir)!.pid, 'SIGKILL')
   await ended(session)
@@ -75,7 +77,8 @@ it('that is killed takes its sessions along: they are lost, not failed', async (
   expect([next.isKept(), next.lost(), text(next)]).toEqual([true, false, 'again'])
 })
 
-it('that hangs holds nobody up', async () => {
+// Nothing on Windows stops a program for a while.
+it.skipIf(WINDOWS)('that hangs holds nobody up', async () => {
   const session = await start('one', 'echo up; sleep 30')
   await shows(session, 'up')
   const { pid } = readInfo(dir)!

@@ -1,4 +1,5 @@
 import { folder } from '../util/sandbox'
+import { WINDOWS } from '../util/windows'
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -115,7 +116,8 @@ describe('a record', () => {
     expect(itemsOf(next, id).map((item) => 'text' in item && item.text)).toEqual(['one', 'other'])
   })
 
-  it('that could not be written is written later, whole', async () => {
+  // Windows lets nobody delete a file that is open.
+  it.skipIf(WINDOWS)('that could not be written is written later, whole', async () => {
     const o = await open()
     const { id, run } = addAgent(o)
     const { records } = sessionsOf(o)
@@ -130,7 +132,7 @@ describe('a record', () => {
     expect(saved(o, id)!.chat.entries).toHaveLength(2)
   })
 
-  it('is written whole into a new file when somebody deleted the old one', async () => {
+  it.skipIf(WINDOWS)('is written whole into a new file when somebody deleted the old one', async () => {
     const o = await open()
     const { id, run } = addAgent(o)
     run.chat.push({ type: 'status', text: 'one' })

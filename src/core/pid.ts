@@ -1,4 +1,5 @@
 import fsp from 'node:fs/promises'
+import { system } from './powershell'
 import { run } from './process'
 import { processAlive } from './util/process_alive'
 
@@ -7,11 +8,13 @@ export { processAlive }
 /** When process `pid` started (seconds since 1970); null when the system does not say. */
 export async function processStarted(pid: number): Promise<number | null> {
   if (!Number.isInteger(pid) || pid <= 0) return null
+  // Of itself a program knows it. Asking Windows would hold up the start of the app.
+  if (pid === process.pid) return toSeconds(Date.now() / 1000 - process.uptime())
   try {
     if (process.platform === 'linux') return await startedOnLinux(pid)
     if (process.platform === 'win32') {
       const script = `[DateTimeOffset]::new((Get-Process -Id ${pid}).StartTime).ToUnixTimeSeconds()`
-      return toSeconds(Number(await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { cwd: '.', limit: 10_000 })))
+      return toSeconds(Number(await system.run(script, 10_000)))
     }
     const text = await run('ps', ['-o', 'lstart=', '-p', String(pid)], { cwd: '/', env: { LC_ALL: 'C' }, limit: 5000 })
     return toSeconds(Date.parse(text.trim()) / 1000)

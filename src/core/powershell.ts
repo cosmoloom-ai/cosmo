@@ -1,14 +1,15 @@
 import type { ChildProcess } from 'node:child_process'
-import os from 'node:os'
 import { createInterface } from 'node:readline'
+import * as home from './home'
 import { spawn } from './process'
+import { system32 } from './process/system32'
 import { limiter } from './util/async'
 
 /** Asked for nothing this long, it ends. */
 const IDLE_MS = 60_000
 /** Compiling C# takes a second or two, more on a busy computer. */
 const PRELUDE_MS = 30_000
-const PROGRAM = 'powershell.exe'
+const PROGRAM = system32('WindowsPowerShell', 'v1.0', 'powershell.exe')
 const ARGS = ['-NoLogo', '-NoProfile', '-NonInteractive', '-Mta', '-InputFormat', 'Text', '-OutputFormat', 'Text', '-Command', '-']
 
 export class PowerShellError extends Error {
@@ -82,7 +83,8 @@ export class PowerShell {
   }
 
   private start(): ChildProcess {
-    const child = spawn(this.program, this.args, { cwd: os.tmpdir(), stdio: ['pipe', 'pipe', 'ignore'] })
+    // Windows deletes no folder that a program runs in.
+    const child = spawn(this.program, this.args, { cwd: home.real(), stdio: ['pipe', 'pipe', 'ignore'] })
     const gone = (message: string): void => {
       // One that was replaced says nothing about the script that runs now.
       if (this.child === child) this.drop(new PowerShellError('not_started', message))
@@ -122,5 +124,11 @@ function request(id: number, script: string): string {
 /** `text` as a PowerShell string. */
 export const quote = (text: string): string => `'${text.replace(/['\u2018\u2019\u201a\u201b]/g, '$&$&')}'`
 
+/**
+ * What scripts take their commands from, by name. Left to find them itself, PowerShell looks through every module of the computer, which
+ * took 24 seconds on a new one; it remembers them only when nobody stopped it meanwhile.
+ */
+export const MODULES = 'Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility, CimCmdlets'
+
 /** For the short questions about this computer (its processes, ports). */
-export const system = new PowerShell()
+export const system = new PowerShell(() => MODULES)

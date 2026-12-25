@@ -140,7 +140,7 @@ describe('listing', () => {
     const root = tree('git', { '.gitignore': '*.o\n!keep.o\n/a/**/z\nb/*\n!b/c\n**/tmp\n[Dd]ebug/\n' })
     const paths = ['x.o', 'keep.o', 'a/z', 'a/1/z', 'a/1/2/z', 'z', 'b/c/d', 'b/e/f', 'n/tmp/x', 'tmp', 'Debug/x', 'n/debug/x', 'debugger/x', 'b.txt']
     for (const p of paths) tree('git', { [p]: '' })
-    const git = (...args: string[]): string => execFileSync('git', ['-c', 'core.excludesFile=', ...args], { cwd: root, env: { ...process.env, GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1' } }).toString()
+    const git = (...args: string[]): string => execFileSync('git', ['-c', 'core.excludesFile=', ...args], { cwd: root, env: { ...process.env, GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1' } }).toString()
     git('init', '-q')
     expect(await shown(root)).toEqual(git('ls-files', '-co', '-z', '--exclude-standard').split('\0').filter(Boolean).sort())
   })
@@ -223,7 +223,7 @@ describe('file operations', () => {
     files.saveFile(link, 'new')
     expect(fs.lstatSync(link).isSymbolicLink()).toBe(true)
     expect(fs.readFileSync(real, 'utf8')).toBe('new')
-    expect(fs.statSync(real).mode & 0o777).toBe(0o755)
+    if (process.platform !== 'win32') expect(fs.statSync(real).mode & 0o777).toBe(0o755)
     fs.linkSync(real, other)
     files.saveFile(real, 'both')
     expect(fs.readFileSync(other, 'utf8'), 'both names of the file').toBe('both')

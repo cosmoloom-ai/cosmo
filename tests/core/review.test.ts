@@ -107,7 +107,8 @@ describe('throwing away', () => {
     expect(await status(root)).toEqual([])
     expect(await back()).toEqual({ left: [] })
     expect(read(root, 'a.txt')).toBe('changed\n')
-    expect(fs.statSync(path.join(root, 'dir/new.sh')).mode & 0o777).toBe(0o755)
+    // Windows has no such permissions.
+    if (process.platform !== 'win32') expect(fs.statSync(path.join(root, 'dir/new.sh')).mode & 0o777).toBe(0o755)
     expect(fs.existsSync(path.join(root, 'gone.txt'))).toBe(false)
   })
 

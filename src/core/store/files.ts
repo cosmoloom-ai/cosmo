@@ -32,9 +32,9 @@ export function replaceFile(file: string, data: string | Uint8Array, before: str
   }
   const expected = before === null ? null : toBuffer(before)
   const stat = fs.statSync(target, { throwIfNoEntry: false })
-  if (stat && stat.nlink > 1 && process.platform !== 'win32') {
+  if (stat && stat.nlink > 1) {
     if (expected && !holds(target, expected)) return false
-    writeSynced(target, target, O_WRONLY | O_TRUNC, toBuffer(data), null)
+    writeSynced(target, target, O_WRONLY, toBuffer(data), null)
     return true
   }
   return swap(target, toBuffer(data), expected, newMode)
@@ -76,6 +76,8 @@ function writeSynced(file: string, wanted: string, flags: number, data: Buffer, 
     const fd = fs.openSync(file, MAC ? flags | O_SYNC : flags, mode ?? 0o666)
     try {
       for (let at = 0; at < data.length; ) at += fs.writeSync(fd, data, at)
+      // Windows does not empty a file as it opens it for this.
+      if (!(flags & O_TRUNC)) fs.ftruncateSync(fd, data.length)
       if (mode !== null) fs.fchmodSync(fd, mode)
       if (!MAC) fs.fsyncSync(fd)
     } finally {

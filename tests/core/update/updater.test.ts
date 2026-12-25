@@ -197,7 +197,9 @@ describe('at quit', () => {
     return updater
   }
 
-  it.each([['check', 'old'], ['auto', '9.0.0']] as const)('with the setting %s, version %s is there afterwards', async (mode, version) => {
+  // On Windows the new version goes in after this process ended (`replace`, see `apply.test.ts`).
+  const afterwards = [['check', 'old'], ['auto', '9.0.0']] as const
+  it.each(process.platform === 'win32' ? afterwards.slice(0, 1) : afterwards)('with the setting %s, version %s is there afterwards', async (mode, version) => {
     const updater = await staged(mode)
     await updater.quit()
     await updater.quit()

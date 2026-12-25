@@ -15,8 +15,10 @@ import { type Coalesced, coalesce } from './util/timing'
 /** The wait before the processes are looked at again; it grows by this much with every look that found nothing new. */
 const PROBE_MS = 500
 const PROBE_MAX_MS = 1_500
-/** The table of processes a look reads may be a second old: only one this long after the last output tells for sure. */
-const PROBE_SURE_MS = 1_200
+/** The table of processes a look reads may be this old. */
+const TABLE_MS = 1_000
+/** Only a look this long after the last output tells for sure. */
+const PROBE_SURE_MS = TABLE_MS + 200
 /** A screen that keeps changing is read this often. */
 const READ_MS = 150
 /** "Working" that only recent output speaks for is looked at again. */
@@ -49,6 +51,8 @@ interface Followed {
   agent: ShellAgent | null
   /** What its shell runs, as last seen. */
   foreground: Foreground | null
+  /** That was so at this time for sure (`performance.now()`). */
+  seen_at: number
   read: Coalesced
   again: NodeJS.Timeout | undefined
   off: () => void
@@ -61,6 +65,9 @@ interface ShellAgentsEvents {
 }
 
 const STATES: Record<Activity, RunState> = { working: 'working', blocked: 'waiting', idle: 'idle' }
+
+/** Whether the shell was seen back at its prompt after an agent reported itself. One that just started reports before it is seen. */
+const hasLeft = ({ session, foreground, seen_at }: Followed): boolean => foreground?.kind === 'shell' && seen_at > (session.reports().authority()?.at ?? Infinity)
 
 /** The agent of the catalogue whose screen rules have this name, else one known by it. */
 export const kindOf = (label: string): AgentKind | null => AgentKind.all().find((kind) => catalogueLabel(kind) === label) ?? agentByName(label)
@@ -86,7 +93,7 @@ export class ShellAgents extends Emitter<ShellAgentsEvents> {
       this.probeSoon()
       read()
     })
-    const one: Followed = { shell, session, agent: null, foreground: null, read, again: undefined, off }
+    const one: Followed = { shell, session, agent: null, foreground: null, seen_at: 0, read, again: undefined, off }
     this.terminals.set(shell.id, one)
     this.last_output = performance.now()
     this.quiet = 0
@@ -151,8 +158,11 @@ export class ShellAgents extends Emitter<ShellAgentsEvents> {
       const found = await probe(asked.map(({ pid }) => pid))
       for (const { one, pid } of asked) {
         const now = found.get(pid) ?? null
-        if (this.terminals.get(one.shell.id) !== one || isDeepStrictEqual(now, one.foreground)) continue
-        news = true
+        if (this.terminals.get(one.shell.id) !== one) continue
+        one.seen_at = started - TABLE_MS
+        const same = isDeepStrictEqual(now, one.foreground)
+        if (same && !hasLeft(one)) continue
+        news ||= !same
         one.foreground = now
         this.look(one)
       }
@@ -181,8 +191,8 @@ export class ShellAgents extends Emitter<ShellAgentsEvents> {
 
   private observe(one: Followed): ShellAgent | null {
     const { session, shell, foreground } = one
-    // Back at the prompt: a reporter that never said goodbye is gone.
-    if (foreground?.kind === 'shell' && session.reports().authority()) session.withReports((reports) => reports.shellReturned())
+    // A reporter that never said goodbye.
+    if (hasLeft(one)) session.withReports((reports) => reports.shellReturned())
     const reports = session.reports()
     const report = reports.authority()
     const found = foreground?.kind === 'agent' ? foreground.value : null

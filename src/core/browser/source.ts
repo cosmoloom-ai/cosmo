@@ -20,22 +20,24 @@ export function framesOf(stack: string): Frame[] {
     .filter(({ file }) => !/node_modules|\/@vite\/|\/@react-refresh|\/\.vite\/|react-dom|jsx-(dev-)?runtime/.test(file))
 }
 
-/** The file of the worktree a tool's name means (`webpack-internal:///(app)/./src/a.tsx`, `/src/a.tsx?t=1`, `/@fs/home/me/a.vue`), relative to it. */
+/** The file of the worktree a tool's name means (`webpack-internal:///(app)/./src/a.tsx`, `/src/a.tsx?t=1`, `/@fs/home/me/a.vue`, `/@fs/C:/me/a.vue`), relative to it. */
 export function fileOf(name: string, worktree: string): string | null {
   const plain = decoded(name.replace(/^file:\/\/(?=\/)/, '').replace(/[?#].*$/, ''))
   if (name.startsWith('file://') || path.isAbsolute(plain)) {
     const file = name.startsWith('file://') ? fileURLToPath(new URL(plain, 'file://')) : plain
-    if (isSource(file, worktree)) return path.relative(worktree, file)
+    if (isSource(file, worktree)) return within(file, worktree)
   }
-  const parts = plain.replace(/^[a-z][a-z+-]*:\/{2,3}/i, '').replace(/^\/?@fs\//, '/').split('/').filter((part) => part && part !== '.' && !/^\(.*\)$/.test(part))
+  const parts = plain.replaceAll(path.sep, '/').replace(/^[a-z][a-z+-]*:\/{2,3}/i, '').replace(/^\/?@fs\//, '/').split('/').filter((part) => part && part !== '.' && !/^\(.*\)$/.test(part))
   if (parts.includes('..')) return null
   // What stands before the path is the server, or a name the tool gave the project.
   for (let from = 0; from < Math.min(parts.length, 12); from++) {
     const file = path.join(worktree, ...parts.slice(from))
-    if (isSource(file, worktree)) return path.relative(worktree, file)
+    if (isSource(file, worktree)) return within(file, worktree)
   }
   return null
 }
+
+const within = (file: string, worktree: string): string => path.relative(worktree, file).replaceAll(path.sep, '/')
 
 const decoded = (text: string): string => {
   try {

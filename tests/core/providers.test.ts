@@ -16,7 +16,7 @@ const listed = (...entries: [id: string, ...efforts: string[]][]): models.Listed
 const start = (s: ProviderSettings, model = 'default', effort: Effort = 'default', permission: Permission = 'cli', prompt = '') => AgentKind.launch(s.kind, s, model, effort, permission, prompt)
 const last = (env: Env, name: string): string | undefined => env.findLast(([key]) => key === name)?.[1]
 /** An OpenCode of this version. */
-const opencode = (version: string): string => program(`opencode-${version}`, `console.log('opencode v${version}')`)
+const opencode = (version: string, name = `opencode-${version}`, dir?: string): string => program(name, `console.log('opencode v${version}')`, dir)
 
 describe('the catalogue', () => {
   it('describes each agent once, with levels Cosmo knows', () => {
@@ -189,7 +189,12 @@ describe('OpenCode', () => {
 
   it('is asked for its version once, and again after an upgrade', async () => {
     const asked = path.join(bin, 'opencode-asked')
-    const install = (version: string) => program('opencode-up', `fs.appendFileSync(${JSON.stringify(asked)}, 'x'); console.log('${version}')`)
+    const install = (version: string): string => {
+      const file = program('opencode-up', `fs.appendFileSync(${JSON.stringify(asked)}, 'x'); console.log('${version}')`)
+      // The stand-ins of Windows are all the same program, and what they do is in a file beside it.
+      fs.utimesSync(file, new Date(), new Date())
+      return file
+    }
     const command = install('1.9.0')
     expect(await Promise.all([1, 2, 3].map(() => opencodeMajor(command)))).toEqual([1, 1, 1])
     expect(read(asked)).toBe('x')
@@ -239,9 +244,8 @@ describe('a one-shot answer', () => {
 it('finds the installed agents on PATH, all in one check', async () => {
   const usual = process.env.PATH
   const dir = folder('path')
-  const cmd = process.platform === 'win32' ? '.cmd' : ''
-  for (const name of ['claude', 'grok', 'opencode']) fs.copyFileSync(name === 'opencode' ? opencode('2.0.1') : program(name, ''), path.join(dir, name + cmd))
-  for (const name of ['claude', 'grok', 'opencode']) fs.chmodSync(path.join(dir, name + cmd), 0o755)
+  for (const name of ['claude', 'grok']) program(name, '', dir)
+  opencode('2.0.1', 'opencode', dir)
   fs.writeFileSync(path.join(dir, 'codex'), 'not a program', { mode: 0o644 })
   let news = 0
   const off = detect.onChange(() => news++)

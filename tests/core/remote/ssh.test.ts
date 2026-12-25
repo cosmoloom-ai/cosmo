@@ -212,8 +212,10 @@ describe('a port forward', () => {
 
   it('says when there is no ssh', async () => {
     vi.stubEnv('PATH', path.join(root, 'nothing'))
+    // Windows has one of its own in there.
+    vi.stubEnv('SystemRoot', root)
     forwards.start(machine('up'), 5001, 80)
-    await vi.waitFor(() => expect(forwards.state(5001)).toEqual({ kind: 'failed', value: expect.stringContaining('could not be started') }))
+    await vi.waitFor(() => expect(forwards.state(5001)).toEqual({ kind: 'failed', value: expect.stringContaining('could not be started') }), 10_000)
     forwards.stopAll()
     vi.unstubAllEnvs()
   })

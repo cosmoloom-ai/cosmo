@@ -1,5 +1,5 @@
 import { MethodError } from '../control_messages'
-import { PowerShell, PowerShellError, quote } from '../powershell'
+import { MODULES, PowerShell, PowerShellError, quote } from '../powershell'
 import { resourceText } from '../resources_dir'
 import type { Desktop, Window } from './desktop'
 import type { RawNode } from './tree'
@@ -10,7 +10,7 @@ import { press, type Stroke, typeText } from './windows_keys'
 const LIMIT_MS = 30_000
 const ASSEMBLIES = 'UIAutomationClient,UIAutomationTypes,WindowsBase,System.Drawing,Accessibility'
 
-const shell = new PowerShell(() => `Add-Type -ReferencedAssemblies ${ASSEMBLIES} -TypeDefinition ${quote(resourceText('computer/windows.cs'))}`)
+const shell = new PowerShell(() => `${MODULES}; Add-Type -ReferencedAssemblies ${ASSEMBLIES} -TypeDefinition ${quote(resourceText('computer/windows.cs'))}`)
 
 async function call(method: string, ...args: (string | number)[]): Promise<string> {
   const list = args.map((arg) => (typeof arg === 'number' ? String(arg) : quote(arg))).join(', ')

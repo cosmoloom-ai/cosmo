@@ -65,7 +65,8 @@ type Vars = readonly (readonly [string, string])[]
 /** Find `program` and work out how to start it in a terminal. Throws the reason when it cannot be started. */
 export function prepare(program: string, args: readonly string[], cwd: string, env: Vars): Command {
   const target = found(program, args, cwd, env)
-  return { program, file: target.exe, args: [...target.prefix, ...args], cwd, env: paneEnv({ ...Object.fromEntries(env), ...target.env }) }
+  // cmd.exe has its own rules for quotes: its command line goes to it as written (`shellCommand`).
+  return { program, file: target.exe, args: [...target.prefix, ...args], cwd, env: paneEnv({ ...Object.fromEntries(env), ...target.env }), verbatim: /^cmd(\.exe)?$/i.test(program) }
 }
 
 /** The same for a program that is to run on pipes. */

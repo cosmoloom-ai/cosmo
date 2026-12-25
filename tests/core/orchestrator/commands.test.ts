@@ -1,5 +1,6 @@
 import { addAgent, addEnded, eventually, open, sessionsOf, settle, stateOf, withTranscript, type Agent } from './bench'
 import { write } from '../util/repo'
+import fs from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import type { Orchestrator } from '../../../src/core/orchestrator'
 import { batchSize, isCommand } from '../../../src/core/orchestrator/commands'
@@ -22,10 +23,10 @@ describe('a command', () => {
   it('is a word after a slash that the agent has, or that no file has for its path', () => {
     expect(['/compact', ' /plugin:review the tests', '/doctor', '/review\nall of it'].map((text) => isCommand(text, none))).toEqual([true, true, true, true])
     expect(['/', '//x', '/etc/hosts is wrong', 'see /compact', '1/2'].some((text) => isCommand(text, none))).toBe(false)
-    // A folder that every system has here.
-    const folder = process.platform === 'win32' ? '/Windows is full' : '/usr is full'
-    expect(isCommand(folder, none)).toBe(false)
-    expect(isCommand(folder, new Set(['usr', 'Windows']))).toBe(true)
+    // A folder that is there: on Windows of the drive the test runs on.
+    const folder = fs.readdirSync('/').find((name) => /^[a-z]+$/i.test(name))!
+    expect(isCommand(`/${folder} is full`, none)).toBe(false)
+    expect(isCommand(`/${folder} is full`, new Set([folder]))).toBe(true)
   })
 
   it('is a batch of its own', () => {

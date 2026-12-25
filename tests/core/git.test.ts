@@ -69,6 +69,9 @@ describe('trust', () => {
 })
 
 describe('a checkout', () => {
+  /** Git writes such a name in quotes. Windows allows none in a name. */
+  const quoted = process.platform === 'win32' ? 'src/çalış x.rs' : 'src/çalış "x".rs'
+
   it('tells branch, upstream and changes in one process', async () => {
     const [dir, origin] = [repo(), tempDir()]
     sh(origin, 'init', '-q', '--bare', '-b', 'main')
@@ -77,7 +80,7 @@ describe('a checkout', () => {
     sh(dir, 'push', '-q', '-u', 'origin', 'main')
     const head = commit(dir, 'ahead', { 'c.txt': 'c\n' })
     sh(dir, 'mv', 'old name.txt', 'new name.txt')
-    write(dir, { 'b.txt': 'B\n', 'src/çalış "x".rs': 'x\n', 'src/2.rs': 'x\n' })
+    write(dir, { 'b.txt': 'B\n', [quoted]: 'x\n', 'src/2.rs': 'x\n' })
     const starts = gitStarts()
     const state = await git.checkoutState(dir)
     expect(gitStarts()).toBe(starts + 1)
@@ -91,7 +94,7 @@ describe('a checkout', () => {
         { code: ' M', path: 'b.txt', old_path: null },
         { code: 'R ', path: 'new name.txt', old_path: 'old name.txt' },
         { code: '??', path: 'src/2.rs', old_path: null },
-        { code: '??', path: 'src/çalış "x".rs', old_path: null }
+        { code: '??', path: quoted, old_path: null }
       ]
     })
     expect(state.changes.map(git.FileChange.glyph)).toEqual(['M', 'R', 'U', 'U'])

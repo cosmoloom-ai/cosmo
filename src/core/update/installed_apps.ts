@@ -1,5 +1,5 @@
-import path from 'node:path'
 import * as process_ from '../process'
+import { system32 } from '../process/system32'
 import { logWarn } from '../store'
 import { reason } from '../util/paths'
 
@@ -7,7 +7,7 @@ const KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
 const LIMIT_MS = 10_000
 
 const reg = (...args: string[]): Promise<string> =>
-  process_.run(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'reg.exe'), args, { cwd: process.env.SystemRoot ?? 'C:\\', limit: LIMIT_MS })
+  process_.run(system32('reg.exe'), args, { cwd: process.env.SystemRoot ?? 'C:\\', limit: LIMIT_MS })
 
 /** Windows' list of installed apps shows the version its setup put in; one not made by the setup has no entry. */
 export async function setVersion(install: string, version: string): Promise<void> {

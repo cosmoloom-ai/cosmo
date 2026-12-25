@@ -5,6 +5,7 @@ import { AppConfig } from '../core/config'
 import * as home from '../core/home'
 import { newId } from '../core/model'
 import { type AgentKind, AgentKind as Kind, AgentSpec } from '../core/providers'
+import { shellCommand } from '../core/shell_command'
 import { TermSession, type Viewer, type ViewMessage } from '../core/term'
 import { Emitter } from '../core/util/emitter'
 import { type AgentRun, type AgentRunState, type AuthAction, RUN_SIZE } from '../shared/agents'
@@ -42,7 +43,7 @@ export class AgentRuns extends Emitter<{ change: string }> {
   install(kind: AgentKind): AgentRun {
     const command = AgentSpec.installHint(Kind.spec(kind))
     if (!command) throw new Error(text('agents.install_from', { url: Kind.spec(kind).homepage }))
-    const [program, args]: [string, string[]] = process.platform === 'win32' ? ['cmd.exe', ['/d', '/s', '/c', command]] : ['/bin/sh', ['-c', command]]
+    const [program, args] = shellCommand(command)
     return this.open({ kind, name: Kind.label(kind), what: 'install', account: null, type: null, program, args, env: [] })
   }
 

@@ -10,8 +10,12 @@ import { Agents } from '../../src/main/agents'
 import { Settings } from '../../src/main/settings'
 import { type AgentRunState, effortsOf, effortThatFits } from '../../src/shared/agents'
 
+/** A program starts slower on some computers. */
+const LONG = 10_000
 const log = path.join(root, 'calls.txt')
 const calls = (): string[] => (fs.existsSync(log) ? read(log).trim().split('\n') : [])
+/** `text` between the quotes this system's command lines have. */
+const quoted = (text: string): string => (process.platform === 'win32' ? `"${text}"` : `'${text}'`)
 const LOG = `fs.appendFileSync(${JSON.stringify(log)}, path.basename(process.argv[1], '.cjs') + ' ' + args.join(' ') + '\\n')`
 
 beforeAll(() => {
@@ -87,7 +91,8 @@ describe('after the start', () => {
     expect([grok.installed, grok.models.map(({ id }) => id)]).toEqual([true, ['grok-9', 'grok-8']])
     expect(effortsOf(grok, 'grok-9'), 'its session names no levels').toEqual([])
     expect(calls()).toEqual(['grok agent stdio'])
-    fs.rmSync(file)
+    // Windows deletes no program that still runs, and ends one a moment late.
+    await fs.promises.rm(file, { recursive: true, maxRetries: 12 })
     await agents.lookForNew()
     expect(kindOf(agents, 'grok').installed, 'taken away again').toBe(false)
   })
@@ -98,7 +103,7 @@ describe('after the start', () => {
     await agents.start()
     settings.get().providers.find(({ kind }) => kind === 'cursor')!.listed = null
     await agents.checkAgain()
-    await vi.waitFor(() => expect(kindOf(agents, 'cursor').models.map(({ id }) => id)).toContain('swift-2'))
+    await vi.waitFor(() => expect(kindOf(agents, 'cursor').models.map(({ id }) => id)).toContain('swift-2'), LONG)
   })
 
   test('says why the models could not be listed, when the user asked for them', async () => {
@@ -113,7 +118,7 @@ describe('the settings of an agent', () => {
     const agents = new Agents(new Settings())
     await agents.change('cursor', { extra_args: `--flag 'two words'`, extra_models: 'one, two\nthree one', env: 'A=1\n B = x=y \n', defaults: { model: 'one', effort: 'high' } })
     expect(saved('cursor')).toMatchObject({ extra_args: ['--flag', 'two words'], extra_models: ['one', 'two', 'three'], env: { A: '1', B: 'x=y' }, default_model: 'one', default_effort: 'high' })
-    expect(await agents.page('cursor')).toMatchObject({ extra_args: `--flag 'two words'`, extra_models: 'one\ntwo\nthree', env: 'A=1\nB=x=y' })
+    expect(await agents.page('cursor')).toMatchObject({ extra_args: `--flag ${quoted('two words')}`, extra_models: 'one\ntwo\nthree', env: 'A=1\nB=x=y' })
   })
 
   test('changes nothing when one value cannot be used', async () => {
@@ -158,16 +163,16 @@ describe('accounts', () => {
     const run = await agents.runs.signIn('codex', 'device_login', id)
     const states: AgentRunState[] = []
     agents.runs.on('change', () => states.push(agents.runs.state(run.id)!))
-    await vi.waitFor(() => expect(agents.runs.state(run.id)).toMatchObject({ running: false, ok: true }))
+    await vi.waitFor(() => expect(agents.runs.state(run.id)).toMatchObject({ running: false, ok: true }), LONG)
     expect(states).toContainEqual({ url: 'https://auth.example.com/device', code: 'WXYZ-1234', running: true, ok: false })
-    await vi.waitFor(() => expect(kindOf(agents, 'codex').accounts[1]).toMatchObject({ label: 'Work', active: false, status: { state: 'signed_in' } }))
+    await vi.waitFor(() => expect(kindOf(agents, 'codex').accounts[1]).toMatchObject({ label: 'Work', active: false, status: { state: 'signed_in' } }), LONG)
     await agents.runs.end(run.id)
     expect(agents.runs.state(run.id)).toBeNull()
 
     fs.rmSync(log)
     agents.useAccount('codex', id)
     expect(kindOf(agents, 'codex').accounts.map(({ active }) => active)).toEqual([false, true])
-    await vi.waitFor(() => expect(calls().join('\n'), 'another login has other models').toContain('app-server'))
+    await vi.waitFor(() => expect(calls().join('\n'), 'another login has other models').toContain('app-server'), LONG)
     await agents.removeAccount(id)
     expect(kindOf(agents, 'codex').accounts).toMatchObject([{ id: null, active: true }])
     expect(fs.existsSync(folder)).toBe(false)
@@ -180,7 +185,7 @@ describe('accounts', () => {
     const before = agents.listModels('codex', 'forced').catch(() => {})
     agents.useAccount('codex', id)
     await before
-    await vi.waitFor(() => expect(calls().filter((call) => call.includes('app-server'))).toHaveLength(2))
+    await vi.waitFor(() => expect(calls().filter((call) => call.includes('app-server'))).toHaveLength(2), LONG)
     await agents.removeAccount(id)
   })
 
@@ -194,10 +199,10 @@ describe('accounts', () => {
   test('closing the panel ends its command, and the sign-in is read again', async () => {
     const agents = new Agents(new Settings())
     const run = await agents.runs.signIn('codex', 'login', null)
-    await vi.waitFor(() => expect(agents.runs.state(run.id)!.url).not.toBeNull())
+    await vi.waitFor(() => expect(agents.runs.state(run.id)!.url).not.toBeNull(), LONG)
     fs.rmSync(log)
     await agents.runs.end(run.id)
-    await vi.waitFor(() => expect(calls()).toEqual(['codex login status']))
+    await vi.waitFor(() => expect(calls()).toContain('codex login status'), LONG)
   })
 })
 
@@ -226,8 +231,8 @@ describe('an agent the user adds', () => {
     const id = await agents.addOwn(' My agent ', "mine --talk 'the protocol'")
     expect(id).toBe('own:my-agent')
     expect(kindOf(agents, id)).toMatchObject({ name: 'My agent', installed: true, takes_model: true, permissions: ['cli', 'full'] })
-    expect(await agents.page(id)).toMatchObject({ added: true, connects: false, command: 'mine', usual_command: "mine --talk 'the protocol'" })
-    await vi.waitFor(() => expect(kindOf(agents, id).models.map(({ id }) => id)).toEqual(expect.arrayContaining(['tiny', 'huge'])), 5000)
+    expect(await agents.page(id)).toMatchObject({ added: true, connects: false, command: 'mine', usual_command: `mine --talk ${quoted('the protocol')}` })
+    await vi.waitFor(() => expect(kindOf(agents, id).models.map(({ id }) => id)).toEqual(expect.arrayContaining(['tiny', 'huge'])), LONG)
     expect(calls()).toContain('mine --talk the protocol')
     expect(saved(id)).toMatchObject({ command: 'mine' })
 

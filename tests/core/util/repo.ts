@@ -1,13 +1,12 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
 import { folder } from './sandbox'
 import { workspace_trust } from '../../../src/core/config'
 
-// Never the user's git settings (a signing key, an editor, hooks).
+// Never the user's git settings (a signing key, an editor, hooks). Git knows this name on Windows too, and not the one Windows has for it.
 Object.assign(process.env, {
-  GIT_CONFIG_GLOBAL: os.devNull, GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com'
+  GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 'T', GIT_AUTHOR_EMAIL: 't@example.com', GIT_COMMITTER_NAME: 'T', GIT_COMMITTER_EMAIL: 't@example.com'
 })
 
 /** A new empty folder, by its real path; gone after the test file, with everything else it wrote. */

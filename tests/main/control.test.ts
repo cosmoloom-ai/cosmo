@@ -212,6 +212,13 @@ describe('the control API', () => {
   it('takes notes on terminals, which end, and reports of agents, the first source of which holds', async () => {
     const id = app.terminals.create(shop, { folder: shop })
     await wait(() => expect(app.terminals.session({ root: shop, id })).not.toBeNull())
+    // In the agent's place: a shell at its prompt has none.
+    const session = app.terminals.session({ root: shop, id })!
+    // PowerShell has no such program, and keeps for itself what comes before one is there.
+    session.input(process.platform === 'win32' ? `& '${process.execPath}' -e 'console.log(7); process.stdin.pipe(process.stdout)'\r` : 'echo; echo 7; cat\r')
+    await wait(() => expect(session.lines().join('\n')).toMatch(/\n7/))
+    session.input('here\r')
+    await wait(() => expect(session.lines().join('\n')).toMatch(/\nhere\nhere/))
     const noted = await ask('pane.annotate', { terminal: id, source: 'ci', title: 'Deploy', tokens: { step: '3/4' }, ttl_ms: 60_000 })
     expect(noted.notes).toEqual({ title: 'Deploy', tokens: { step: '3/4' } })
     expect((await ask('pane.annotate', { terminal: id, source: 'ci', title: 'Codex', for_agent: 'codex' })).notes.title).toBe('Deploy')

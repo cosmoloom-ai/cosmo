@@ -196,7 +196,8 @@ describe('the canvas', () => {
     expect(() => screens.writeCanvas(store)).toThrow('no screens yet')
     add('Login page')
     expect(fs.readFileSync(screens.writeCanvas(store), 'utf8')).toContain('"name":"login-page"')
-    expect(screens.fileUrl('/tmp/a b#ş.html')).toBe('file:///tmp/a%20b%23%C5%9F.html')
+    const drive = process.platform === 'win32' ? 'C:' : ''
+    expect(screens.fileUrl(`${drive}/tmp/a b#ş.html`)).toBe(`file://${drive && `/${drive}`}/tmp/a%20b%23%C5%9F.html`)
   })
 
   it('loads its page and the screens, nothing else', async () => {

@@ -349,7 +349,9 @@ describe('removing', () => {
     const root = repo()
     const folder = linked(root, 'side')
     const log = path.join(tempDir(), 'archived')
-    const cfg = { ...noSetup, archive: [`echo "$COSMO_WORKSPACE_NAME" >> "${log}"`] }
+    // `cmd.exe` runs them on Windows.
+    const name = process.platform === 'win32' ? '%COSMO_WORKSPACE_NAME%' : '"$COSMO_WORKSPACE_NAME"'
+    const cfg = { ...noSetup, archive: [`echo ${name} >> "${log}"`] }
     write(folder, { 'x.txt': '' })
     await expect(worktrees.remove(root, folder, cfg, false, false)).rejects.toThrow('uncommitted')
     expect(fs.existsSync(log)).toBe(false)

@@ -1,6 +1,10 @@
 import { spawn } from 'node:child_process'
+import { processTable } from '../process_table'
 import { logWarn } from '../store/log'
+import { reason } from '../util/paths'
+import { signal } from './end'
 import { watchNoMore, watchOver } from './guard'
+import { system32 } from './system32'
 
 const WINDOWS = process.platform === 'win32'
 const live = new Set<ProcessTree>()
@@ -11,6 +15,7 @@ const live = new Set<ProcessTree>()
  */
 export class ProcessTree {
   private readonly started = Date.now()
+  private killing = Promise.resolve()
 
   private constructor(private readonly pid: number, private readonly guarded: boolean) {
     if (live.size === 0) process.on('exit', killAll)
@@ -29,16 +34,18 @@ export class ProcessTree {
 
   /**
    * Kill what is still running. Call it when the process itself has ended too: what it left goes then. Only the first call
-   * does something, because once a group is empty its id may be given to another program.
+   * does something, because once a group is empty its id may be given to another program. Resolves when all were told to go: at
+   * once but on Windows, where another program does it.
    */
-  kill(): void {
-    if (!this.forget()) return
-    if (WINDOWS) return killOnWindows(this.pid, this.started)
+  kill(): Promise<void> {
+    if (!this.forget()) return this.killing
+    if (WINDOWS) return (this.killing = killOnWindows(this.pid, this.started))
     try {
       process.kill(-this.pid, 'SIGKILL')
     } catch {
       // Nothing left of it.
     }
+    return this.killing
   }
 
   /** Let it live on: Cosmo no longer kills it. */
@@ -59,16 +66,22 @@ function killAll(): void {
 }
 
 /** `taskkill` walks the tree from its root; when the root has ended, its children are found by their parent's id. */
-function killOnWindows(pid: number, started: number): void {
-  const orphans = `
-$from = [DateTimeOffset]::FromUnixTimeMilliseconds(${started - 1000}).LocalDateTime
-$all = Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate | Where-Object { $_.CreationDate -ge $from }
-$ids = @(${pid})
-for ($i = 0; $i -lt $ids.Count; $i++) { $ids += @($all | Where-Object { $_.ParentProcessId -eq $ids[$i] -and $ids -notcontains $_.ProcessId } | ForEach-Object { $_.ProcessId }) }
-$ids | Select-Object -Skip 1 | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }`
-  const start = (program: string, args: string[]) =>
-    spawn(program, args, { windowsHide: true, stdio: 'ignore' }).on('error', (e) => logWarn(`could not stop process ${pid}: ${e.message}`))
-  start('taskkill', ['/T', '/F', '/PID', String(pid)]).on('exit', (code) => {
-    if (code !== 0) start('powershell', ['-NoProfile', '-NonInteractive', '-Command', orphans])
+async function killOnWindows(pid: number, started: number): Promise<void> {
+  const code = await new Promise((resolve) => {
+    const child = spawn(system32('taskkill.exe'), ['/T', '/F', '/PID', String(pid)], { windowsHide: true, stdio: 'ignore' })
+    child.on('error', (e) => {
+      logWarn(`could not stop process ${pid}: ${e.message}`)
+      resolve(null)
+    })
+    child.on('exit', resolve)
   })
+  if (code === 0) return
+  try {
+    const table = await processTable(0)
+    // Older ones belong to another program that had the id before.
+    const orphans = [...table.all()].filter((one) => one.ppid === pid && one.started >= started - 1000)
+    for (const one of orphans.flatMap((orphan) => table.tree(orphan.pid))) signal(one, 'SIGKILL')
+  } catch (e) {
+    logWarn(`what process ${pid} left was not looked for: ${reason(e)}`)
+  }
 }
