@@ -1,7 +1,8 @@
 import { type KeyboardEvent, type ReactNode, useDeferredValue, useEffect, useRef, useState } from 'react'
 import { filterSlash, mentionPath, replaceToken, type SlashItem, type Token, tokenAt } from '../../../core/session/composer_text'
 import type { Recipient } from '../../../shared/launch'
-import { Icon, type IconName } from '../../kit/icon'
+import { FileIcon, FolderIcon } from '../../kit/file_icons/file_icon'
+import { Icon } from '../../kit/icon'
 import { Leaving } from '../../kit/leave'
 import { t } from '../../lib/i18n'
 import { api } from '../../lib/ipc'
@@ -9,7 +10,7 @@ import styles from './composer.module.css'
 
 interface Suggestion {
   key: string
-  icon: IconName
+  icon: ReactNode
   name: string
   detail: string
   insert: string
@@ -45,11 +46,11 @@ export function useSuggestions(session: Recipient, text: string, cursor: number,
     }
     if (isSlash) {
       if (commands.current?.of !== session.id) commands.current = { of: session.id, items: api.chat.slash(session) }
-      void commands.current.items.then((items) => show(filterSlash(items, query, SLASH_ROWS).map(({ kind, name, description, hint, insert }) => ({ key: `${kind} ${name}`, icon: kind === 'skill' ? 'sparkles' : 'terminal', name: [insert, hint].filter(Boolean).join(' '), detail: description, insert }))), () => show([]))
+      void commands.current.items.then((items) => show(filterSlash(items, query, SLASH_ROWS).map(({ kind, name, description, hint, insert }) => ({ key: `${kind} ${name}`, icon: <Icon name={kind === 'skill' ? 'sparkles' : 'terminal'} />, name: [insert, hint].filter(Boolean).join(' '), detail: description, insert }))), () => show([]))
     } else {
       void api.chat.mentions(session, query).then((files) => show(files.map(({ path, dir }) => {
         const cut = path.replace(/\/$/, '').lastIndexOf('/') + 1
-        return { key: path, icon: dir ? 'folder' : 'file', name: path.slice(cut), detail: path.slice(0, cut), insert: mentionPath(path) }
+        return { key: path, icon: dir ? <FolderIcon path={path.replace(/\/$/, '')} /> : <FileIcon path={path} />, name: path.slice(cut), detail: path.slice(0, cut), insert: mentionPath(path) }
       })), () => show([]))
     }
     return () => {
@@ -96,7 +97,7 @@ export function useSuggestions(session: Recipient, text: string, cursor: number,
           // The message box keeps the keyboard.
           onMouseDown={(event) => event.preventDefault()} onClick={() => take(item)}
         >
-          <Icon name={item.icon} size={14} /><b>{item.name}</b><span className="cut">{item.detail}</span>
+          {item.icon}<b>{item.name}</b><span className="cut">{item.detail}</span>
         </button>
       ))}
     </Leaving>

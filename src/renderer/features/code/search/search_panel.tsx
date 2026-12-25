@@ -3,6 +3,7 @@ import type { ReplaceIn } from '../../../../core/search'
 import { Button, IconButton } from '../../../kit/button'
 import { Field } from '../../../kit/field'
 import { Fold } from '../../../kit/fold'
+import { FileIcon, FolderIcon } from '../../../kit/file_icons/file_icon'
 import { Icon } from '../../../kit/icon'
 import { VirtualList } from '../../../kit/list'
 import { attempt, toast } from '../../../kit/toasts'
@@ -11,7 +12,6 @@ import { api } from '../../../lib/ipc'
 import { openFile, setCode } from '../code_state'
 import { TextToggle } from '../editor/text_toggle'
 import { folderOf, nameOf } from '../kinds'
-import { iconOf } from '../tree/file_icon'
 import styles from './search.module.css'
 import { parts, type ResultRow, useRows, useSearch } from './search_results'
 import { setSearchForm, useSearchAsked, useSearchForm } from './search_state'
@@ -109,7 +109,7 @@ export function SearchPanel({ root }: { root: string }) {
         </div>
         <div className={styles.where}>
           {form.scope && (
-            <span className={styles.scope}><Icon name="folder" size={12} /><span className="cut" data-tip={form.scope} data-tip-when="cut">{form.scope}</span><IconButton icon="x" size={18} iconSize={11} tip={t('search.all_files')} onClick={() => set({ scope: '' })} /></span>
+            <span className={styles.scope}><FolderIcon path={form.scope} size={14} /><span className="cut" data-tip={form.scope} data-tip-when="cut">{form.scope}</span><IconButton icon="x" size={18} iconSize={11} tip={t('search.all_files')} onClick={() => set({ scope: '' })} /></span>
           )}
           <button type="button" className={styles.filters} aria-expanded={form.filters} data-on={Boolean(form.include || form.exclude) || undefined} onClick={() => set({ filters: !form.filters })}><Icon name="list-filter" size={12} />{t('search.filters')}</button>
         </div>
@@ -123,7 +123,7 @@ export function SearchPanel({ root }: { root: string }) {
         {(row, i) => row.kind === 'file' ? (
           <div className={styles.file} data-picked={i === picked || undefined} {...middle(row)} onClick={() => { setPicked(i); fold(row.file.path) }} data-testid="search-file">
             <Icon name={row.folded ? 'chevron-right' : 'chevron-down'} size={12} />
-            <Icon name={iconOf(row.file.path)} size={13} />
+            <FileIcon path={row.file.path} size={14} />
             <span className={styles.name} data-tip={row.file.path}>{nameOf(row.file.path)}<small>{folderOf(row.file.path)}</small></span>
             {form.replaces && <IconButton icon="replace" size={20} iconSize={12} className={styles.act} tip={t('search.replace_file')} disabled={working} onClick={(event) => { event.stopPropagation(); void replace([{ path: row.file.path, lines: null }]) }} />}
             <span className={styles.count}>{row.file.matches.length}</span>

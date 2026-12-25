@@ -1,6 +1,7 @@
 import { type DragEvent, type KeyboardEvent, useEffect, useMemo, useRef, useState } from 'react'
 import { Button } from '../../../kit/button'
 import { Confirm } from '../../../kit/dialog'
+import { FileIcon, FolderIcon } from '../../../kit/file_icons/file_icon'
 import { Icon } from '../../../kit/icon'
 import { VirtualList } from '../../../kit/list'
 import { MenuItem, MenuLine, useContextMenu } from '../../../kit/menu'
@@ -13,7 +14,6 @@ import { PlaceItems } from '../file_menu'
 import { folderOf, isWithin, nameOf } from '../kinds'
 import { findInFiles } from '../search/search_state'
 import { createEntry, deleteEntry, duplicateEntry, importFiles, isTaken, moveEntry, renameEntry } from './file_actions'
-import { iconOf } from './file_icon'
 import { NameField } from './name_field'
 import styles from './tree.module.css'
 import { type Row, useTree } from './tree_data'
@@ -166,8 +166,9 @@ export function FileTree({ root, naming, onNaming, hidesIgnored }: TreeProps) {
 
   if (error && !rows?.length) return <Empty icon="folder-x" title={t('code.folder_unreadable')} hint={error.message} />
   if (!rows) return null
-  const name = (depth: number, now: Naming): React.ReactNode => (
+  const name = (depth: number, now: Naming, isFolder = now.kind === 'folder'): React.ReactNode => (
     <NameField
+      isFolder={isFolder}
       naming={now} depth={depth} isTaken={(text) => isTaken(names(now.folder), text, now.kind === 'rename' ? nameOf(now.path) : undefined)}
       onDone={(text) => {
         onNaming(null)
@@ -180,11 +181,13 @@ export function FileTree({ root, naming, onNaming, hidesIgnored }: TreeProps) {
     <div
       ref={box} role="tree" aria-label={t('code.files')} tabIndex={0} className={styles.tree} data-testid="file-tree" data-drop={dropAt === '' || undefined} aria-activedescendant={picked ? `file ${picked}` : undefined}
       onKeyDown={byKey} onContextMenu={(event) => openMenu(event, null)} onDragOver={(event) => over(event, null)} onDrop={(event) => drop(event, null)}
-      onDragLeave={(event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && endDrag()} onFocus={() => !codeOf(root).picked && rows[0] && pick(rows[0].path)}
+      onDragLeave={(event) => !event.currentTarget.contains(event.relatedTarget as Node | null) && endDrag()}
+      // Only for the keys: a press picks its own row, and the list must not go to its top under the pointer.
+      onFocus={(event) => event.currentTarget.matches(':focus-visible') && !codeOf(root).picked && rows[0] && pick(rows[0].path)}
     >
       {shown.length === 0 && <Empty icon="folder-open" title={t('code.empty_folder')}><Button onClick={() => onNaming({ kind: 'file', folder: '' })}>{t('code.new_file')}</Button></Empty>}
       <VirtualList folds items={shown} keyOf={(row) => ('naming' in row ? 'naming' : row.path)} rowHeight={ROW} active={index} className={styles.list}>
-        {(row) => 'naming' in row ? name(row.depth, row.naming) : naming?.kind === 'rename' && naming.path === row.path ? name(row.depth, naming) : (
+        {(row) => 'naming' in row ? name(row.depth, row.naming) : naming?.kind === 'rename' && naming.path === row.path ? name(row.depth, naming, row.dir) : (
           <div
             id={`file ${row.path}`} role="treeitem" aria-level={row.depth + 1} aria-expanded={row.dir ? row.open : undefined} aria-selected={row.path === picked} className={styles.row} draggable
             data-active={row.path === active || undefined} data-ignored={row.ignored || undefined} data-letter={row.letter ?? undefined} data-drop={(dropAt && isWithin(row.path, dropAt)) || undefined}
@@ -194,7 +197,7 @@ export function FileTree({ root, naming, onNaming, hidesIgnored }: TreeProps) {
             onDragStart={(event) => { event.dataTransfer.setData(MOVED, row.path); event.dataTransfer.setData('text/plain', row.path); event.dataTransfer.effectAllowed = 'copyMove' }}
             onDragOver={(event) => over(event, row)} onDrop={(event) => drop(event, row)} onDragEnd={endDrag}
           >
-            {row.dir ? <Icon name={row.open ? 'chevron-down' : 'chevron-right'} size={12} className={styles.fold} /> : <Icon name={iconOf(row.name)} size={14} className={styles.icon} />}
+            {row.dir ? <><Icon name={row.open ? 'chevron-down' : 'chevron-right'} size={12} className={styles.fold} /><FolderIcon path={row.path} open={row.open} /></> : <><i className={styles.fold} /><FileIcon path={row.path} /></>}
             <span className="cut grow" data-tip={row.name} data-tip-when="cut">{row.name}</span>
             {row.link && <Icon name="link" size={11} />}
             {row.letter && (row.dir ? <i className={styles.dot} /> : <b className={styles.letter} data-tip={t(`code.git_${LETTERS[row.letter] ?? 'modified'}`)}>{row.letter}</b>)}

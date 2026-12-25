@@ -37,6 +37,7 @@ What must not go wrong again is in `docs/lessons.md`; its sections K, L and S ar
 * Long lists use `VirtualList`. Typing, scrolling and dragging never wait for the main process; dragging changes styles directly and saves at the end. Nothing over 16 ms of work at once in the window.
 * Real elements: `button`, `input`, `nav`, headings. Everything clickable can be reached with Tab and has a name. `data-testid` only where a test finds it no other way.
 * Clicks on buttons do not take the keyboard from a field (`window.tsx` sees to that). A dialog gives the keyboard back when it closes.
+* A file or a folder is shown with `FileIcon` or `FolderIcon` (`kit/file_icons`), wherever it is: in the tree, a tab, a search, the chat. `names.ts` says what stands for which name; the drawings are Cosmo's own (`glyphs.ts`), the logos are files (`resources/assets/files` and `tech`). `tests/renderer/file_icons.test.ts` finds a name without a picture, one that is there twice, and a colour that cannot be read.
 * Hover labels: `data-tip="…"`, or `tip` on the kit's buttons; `Cut` for text that may not fit. Never `title`.
 * Everything that opens and closes does it with an animation, and all of them are off when the user turned them off or the system asks for less motion: `var(--quick)`, `var(--normal)`, `var(--slow)` are 0 then, and `isMoving()` (`kit/leave.tsx`) says so to code.
   * Opening is CSS: `animation: global(appear | rise | drop | slide) var(--normal) var(--ease)`.

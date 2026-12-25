@@ -1,6 +1,7 @@
 import { type DragEvent, useEffect, useState } from 'react'
 import { IconButton } from '../../kit/button'
 import { bringIntoView, useGlide } from '../../kit/glide'
+import { FileIcon } from '../../kit/file_icons/file_icon'
 import { Icon } from '../../kit/icon'
 import { Menu, MenuItem, MenuLine, useContextMenu } from '../../kit/menu'
 import { useCommand, useKeys } from '../../lib/commands'
@@ -11,7 +12,6 @@ import { PopOutItem } from '../pop_outs/elsewhere'
 import { PlaceItems } from './file_menu'
 import { folderOf, nameOf } from './kinds'
 import styles from './tabs.module.css'
-import { iconOf } from './tree/file_icon'
 
 const DRAGGED = 'application/x-cosmo-tab'
 
@@ -81,7 +81,7 @@ export function Tabs({ root }: { root: string }) {
             onContextMenu={(event) => openMenu(event, tab)} onKeyDown={(event) => { if (event.key === 'ArrowRight' || event.key === 'ArrowLeft') stepTab(root, event.key === 'ArrowRight' ? 1 : -1) }}
             onDragStart={(event) => { event.dataTransfer.setData(DRAGGED, String(tab.id)); event.dataTransfer.effectAllowed = 'move' }} onDragOver={(event) => over(event, isPast(event) ? (tabs[i + 1]?.id ?? null) : tab.id)} onDragEnd={() => setBefore(undefined)}
           >
-            <Icon name={iconOf(tab.path)} size={13} />
+            <FileIcon path={tab.path} size={14} />
             <span className="cut">{nameOf(tab.path)}{folderShown(tabs, tab) && <small>{folderShown(tabs, tab)}</small>}</span>
             <button type="button" tabIndex={-1} className={styles.close} aria-label={t('common.close')} onClick={(event) => { event.stopPropagation(); closeTabs(root, [tab.id]) }}><Unsaved root={root} path={tab.path} /><Icon name="x" size={12} /></button>
           </div>
@@ -90,7 +90,7 @@ export function Tabs({ root }: { root: string }) {
       </div>
       {isOver && (
         <Menu align="end" trigger={<IconButton icon="chevron-down" size={24} iconSize={13} tip={t('code.all_tabs')} />}>
-          {tabs.map((tab) => <MenuItem key={tab.id} icon={iconOf(tab.path)} checked={tab.id === active} hint={folderOf(tab.path) || undefined} onClick={() => showTab(root, tab.id)}>{nameOf(tab.path)}</MenuItem>)}
+          {tabs.map((tab) => <MenuItem key={tab.id} lead={<FileIcon path={tab.path} />} checked={tab.id === active} hint={folderOf(tab.path) || undefined} onClick={() => showTab(root, tab.id)}>{nameOf(tab.path)}</MenuItem>)}
         </Menu>
       )}
       {menu}

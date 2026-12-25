@@ -4,7 +4,7 @@ import { parseChord, showChord } from '../../../../shared/chord'
 import type { OverlayProps } from '../../../app/overlays'
 import { Dialog } from '../../../kit/dialog'
 import { Field } from '../../../kit/field'
-import { Icon } from '../../../kit/icon'
+import { FileIcon } from '../../../kit/file_icons/file_icon'
 import { VirtualList } from '../../../kit/list'
 import { Muted, SectionLabel } from '../../../kit/text'
 import { MAC } from '../../../lib/commands'
@@ -15,7 +15,6 @@ import { loadCode, openBeside, openFile, useCode } from '../code_state'
 import { openDoc } from '../doc'
 import { showLine } from '../editor/go_to_line'
 import { folderOf, nameOf } from '../kinds'
-import { iconOf } from '../tree/file_icon'
 import styles from './quick_open.module.css'
 
 type Row = { path: string; ignored: boolean } | { title: string }
@@ -100,7 +99,7 @@ function Open({ root, onClose }: { root: string; onClose: () => void }) {
           <VirtualList items={rows} keyOf={(row) => ('title' in row ? row.title : row.path)} rowHeight={(row) => ('title' in row ? TITLE : ROW)} active={at} role="listbox" label={t('code.open_file')} className={styles.list} style={{ height: Math.min(height, ROW * MOST) + 12 }}>
             {(row, i) => 'title' in row ? <SectionLabel className={styles.title}>{row.title}</SectionLabel> : (
               <button type="button" tabIndex={-1} role="option" aria-selected={i === at} className={styles.row} data-ignored={row.ignored || undefined} data-tip={row.path} data-tip-when="cut" onPointerMove={() => i !== picked && setPicked(i)} onClick={(event) => open(row, event)} data-testid="quick-open-row">
-                <Icon name={iconOf(row.path)} size={14} />
+                <FileIcon path={row.path} />
                 <span className={styles.name}>{nameOf(row.path)}</span>
                 <span className={styles.folder}><bdi>{folderOf(row.path)}</bdi></span>
                 {i === at && active && <span className={styles.beside}><kbd>{BESIDE}</kbd>{t('quick_open.beside')}</span>}

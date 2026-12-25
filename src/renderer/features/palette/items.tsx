@@ -6,6 +6,7 @@ import type { JumpShell, JumpTree } from '../../../shared/palette'
 import { type CommandId, SHORTCUTS } from '../../../shared/shortcuts'
 import { flat, type Work, WORK_GROUPS } from '../../../shared/work'
 import { showChord } from '../../../shared/chord'
+import { FileIcon } from '../../kit/file_icons/file_icon'
 import type { IconName } from '../../kit/icon'
 import { StatusDot } from '../../kit/status'
 import { chordsOf, currentOverrides, isOffered, MAC, runCommand } from '../../lib/commands'
@@ -120,7 +121,7 @@ export const fileItems = (root: string, { files, ignored }: QuickOpenList, asked
   const name = path.slice(cut)
   const stem = name.replace(/(?<=.)\.[^.]*$/, '')
   const fits = query && fit(query, stem) === 0 ? 0 : (fit(query, name, path) ?? (loose && asked === query ? 7 : null))
-  return fits === null ? [] : [{ id: `file ${root} ${path}`, group: 'files', root, icon: 'file', name, detail: path.slice(0, cut), fits, run: () => (openFile(root, path, { keep: true, focus: true }), goTo(useNav.getState().last[`code ${root}`] ?? { place: 'code' }, root)) }]
+  return fits === null ? [] : [{ id: `file ${root} ${path}`, group: 'files', root, lead: <FileIcon path={path} />, name, detail: path.slice(0, cut), fits, run: () => (openFile(root, path, { keep: true, focus: true }), goTo(useNav.getState().last[`code ${root}`] ?? { place: 'code' }, root)) }]
 })
 
 const settingItem = (section: string, row: string | null, label: string, fits?: number): Item => ({

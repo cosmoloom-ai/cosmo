@@ -1,0 +1,20 @@
+/* Each colour for the light and for the dark; readable on the page of every theme (`tests/renderer/file_icons.test.ts`). */
+.icon { flex: none; fill: var(--tone); stroke: var(--tone); stroke-width: 0; fill-rule: evenodd; overflow: visible }
+.icon[data-tone='slate'] { --tone: light-dark(#607586, #8fa3b3) }
+.icon[data-tone='blue'] { --tone: light-dark(#1f74d6, #4c9df3) }
+.icon[data-tone='sky'] { --tone: light-dark(#0284c0, #4fc3f7) }
+.icon[data-tone='teal'] { --tone: light-dark(#0b8c7f, #26c6b0) }
+.icon[data-tone='green'] { --tone: light-dark(#2f8f3f, #66bb6a) }
+.icon[data-tone='lime'] { --tone: light-dark(#6a8a10, #a5cf4c) }
+.icon[data-tone='yellow'] { --tone: light-dark(#b07d00, #f5ca3a) }
+.icon[data-tone='orange'] { --tone: light-dark(#d0620c, #f79a4b) }
+.icon[data-tone='red'] { --tone: light-dark(#d13c3c, #ef6560) }
+.icon[data-tone='pink'] { --tone: light-dark(#cf3b83, #ec6fa9) }
+.icon[data-tone='violet'] { --tone: light-dark(#7d4fd6, #a884f3) }
+.icon[data-tone='indigo'] { --tone: light-dark(#4f5fd9, #7c8cf8) }
+.icon[data-tone='sand'] { --tone: light-dark(#9a6b3f, #c9a27e) }
+
+.line { fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round }
+.back { opacity: 0.6 }
+.sign { --sign: light-dark(color-mix(in srgb, var(--tone) 12%, white), color-mix(in srgb, var(--tone) 22%, black)); fill: var(--sign); stroke: var(--sign) }
+.sign .line { stroke-width: 3 }

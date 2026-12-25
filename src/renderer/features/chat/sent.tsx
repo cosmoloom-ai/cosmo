@@ -1,6 +1,7 @@
 import { use, useState } from 'react'
 import type { SessionKey } from '../../../shared/session'
 import { Dialog } from '../../kit/dialog'
+import { FileIcon } from '../../kit/file_icons/file_icon'
 import { Icon } from '../../kit/icon'
 import { MarkdownHostContext } from '../../kit/markdown'
 import { t } from '../../lib/i18n'
@@ -15,7 +16,7 @@ export function SentFiles({ session, files }: { session: SessionKey; files: read
     <div className={styles.files}>
       {files.map((file) => isPicture(file)
         ? <Picture key={file} session={session} file={file} />
-        : <button key={file} type="button" className={styles.file} data-tip={file} onClick={() => open(file)}><Icon name="file" size={13} /><span className="cut">{nameOf(file)}</span></button>)}
+        : <button key={file} type="button" className={styles.file} data-tip={file} onClick={() => open(file)}><FileIcon path={file} size={14} /><span className="cut">{nameOf(file)}</span></button>)}
     </div>
   )
 }
@@ -38,7 +39,7 @@ export function SentNotes({ notes }: { notes: readonly SaidNote[] }) {
     <ul className={styles.notes}>
       {notes.map(({ path, lines, body }, i) => (
         <li key={i}>
-          <button type="button" data-tip={path} onClick={() => open(lines ? `${path}:${lines}` : path)}><Icon name="file-code" size={13} /><span className="cut">{nameOf(path)}</span><small>{lines || t('chat.whole_file')}</small></button>
+          <button type="button" data-tip={path} onClick={() => open(lines ? `${path}:${lines}` : path)}><FileIcon path={path} size={14} /><span className="cut">{nameOf(path)}</span><small>{lines || t('chat.whole_file')}</small></button>
           {body && <p>{body}</p>}
         </li>
       ))}

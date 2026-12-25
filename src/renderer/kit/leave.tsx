@@ -12,7 +12,7 @@ const NOT_COPIED = '[popover], iframe, webview, video, audio'
 
 /** By these the app finds its elements, and tests do; what only looks like one must not be found. No style asks for them. */
 const NAMES = [
-  'id', 'aria-label', 'data-testid', 'data-card', 'data-column', 'data-context', 'data-floating', 'data-glide', 'data-go', 'data-id', 'data-index', 'data-message-box', 'data-pane', 'data-path',
+  'id', 'aria-label', 'data-testid', 'data-card', 'data-column', 'data-context', 'data-floating', 'data-glide', 'data-go', 'data-icon', 'data-id', 'data-index', 'data-message-box', 'data-pane', 'data-path',
   'data-picture', 'data-row', 'data-setting', 'data-strip', 'data-task', 'data-tip'
 ]
 /** Nothing is loaded in a document that is on no screen: what a copy shows is there already, or gone. */

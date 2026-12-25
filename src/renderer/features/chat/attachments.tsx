@@ -2,6 +2,7 @@ import { type ClipboardEvent, type DragEvent, useEffect, useState } from 'react'
 import type { Recipient } from '../../../shared/launch'
 import type { SessionKey } from '../../../shared/session'
 import { IconButton } from '../../kit/button'
+import { FileIcon } from '../../kit/file_icons/file_icon'
 import { Icon } from '../../kit/icon'
 import { attempt } from '../../kit/toasts'
 import { t } from '../../lib/i18n'
@@ -28,7 +29,7 @@ export function Attachments({ session, files, onChange }: AttachmentsProps) {
     <div className={styles.files}>
       {files.map((file) => isPicture(file)
         ? <Picture key={file} session={session} file={file} onOpen={() => setOpen(file)} onRemove={() => remove(file)} />
-        : <span key={file} className={styles.file} data-tip={file}><Icon name="file" size={13} /><span className="cut">{nameOf(file)}</span><IconButton icon="x" size={22} tip={t('common.remove')} onClick={() => remove(file)} /></span>)}
+        : <span key={file} className={styles.file} data-tip={file}><FileIcon path={file} size={14} /><span className="cut">{nameOf(file)}</span><IconButton icon="x" size={22} tip={t('common.remove')} onClick={() => remove(file)} /></span>)}
       {open && (
         <Annotate
           session={session} file={open} onClose={() => setOpen(null)}

@@ -30,8 +30,9 @@ Copyright (c) 2022 OpenAI) are not shipped: Settings › Voice downloads their g
 
 The names and logos of agents and technologies are trademarks of their owners. Cosmo shows them only to name them.
 
-- **Simple Icons** 16.40.0 (https://simpleicons.org, CC0 1.0): the technologies in diagrams, and Pi, Atlassian and Ollama. The database
-  services of cloud vendors, SQL Server and Oracle are not from there: they are Cosmo's own glyph in the vendor's colour.
+- **Simple Icons** 16.40.0 (https://simpleicons.org, CC0 1.0): the technologies in diagrams, the languages and tools that files are shown
+  with, and Pi, Atlassian and Ollama. The database services of cloud vendors, SQL Server and Oracle are not from there: they are Cosmo's
+  own glyph in the vendor's colour.
 - **LobeHub Icons** 1.107.0 (https://github.com/lobehub/lobe-icons, MIT License, Copyright (c) 2023 LobeHub): most of the agents.
 - Aider, Continue, Factory (Droid), Charm (Crush), Augment Code, Codebuff, Prime Intellect, Antigma Labs and Autohand: the pictures of
   those projects' own GitHub organisations.

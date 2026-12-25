@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import type { Difference } from '../../../../core/diagrams/drift'
 import type { Diagram, Node } from '../../../../core/diagrams/model'
 import type { DiagramRef } from '../../../../shared/diagrams'
+import { FileIcon } from '../../../kit/file_icons/file_icon'
 import { Icon } from '../../../kit/icon'
 import { t } from '../../../lib/i18n'
 import { api, live, useLive } from '../../../lib/ipc'
@@ -51,7 +52,7 @@ export function CodePart({ board, doc, ids }: { board: Board; doc: Diagram; ids:
         const line = Number(/:(\d+)/.exec(path)?.[1] ?? 0)
         return (
           <button key={path} type="button" className={styles.row} disabled={!file} data-tone={file === null ? 'wait' : undefined} data-tip={file === null ? t('diagrams.no_such_code') : undefined} onClick={() => file && goTo({ place: 'code', file, ...(line > 0 && { line }) })}>
-            <Icon name={file === null ? 'file-x' : 'file-code'} size={14} /><span className="grow cut">{path}</span>
+            {file ? <FileIcon path={file} /> : <Icon name={file === null ? 'file-x' : 'file-code'} size={14} />}<span className="grow cut">{path}</span>
           </button>
         )
       })}

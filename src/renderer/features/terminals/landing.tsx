@@ -2,7 +2,7 @@ import { useRef, useState } from 'react'
 import { flat } from '../../../shared/work'
 import { Button } from '../../kit/button'
 import { Field } from '../../kit/field'
-import { Icon } from '../../kit/icon'
+import { FileIcon } from '../../kit/file_icons/file_icon'
 import { Menu } from '../../kit/menu'
 import { AgentGlyph } from '../../kit/status'
 import { Kbd } from '../../kit/text'
@@ -62,7 +62,7 @@ export function Landing({ root }: { root: string }) {
           ))}
           {files.map((file) => (
             <button key={file} type="button" onClick={() => goTo({ place: 'code', file }, root)}>
-              <Icon name="file" size={14} /><span className="cut">{file.slice(file.lastIndexOf('/') + 1)}</span><small className="cut">{file.slice(0, Math.max(file.lastIndexOf('/'), 0))}</small>
+              <FileIcon path={file} /><span className="cut">{file.slice(file.lastIndexOf('/') + 1)}</span><small className="cut">{file.slice(0, Math.max(file.lastIndexOf('/'), 0))}</small>
             </button>
           ))}
           {words && !shown.length && !files.length && <p className="dim">{t('term.find_none')}</p>}
