@@ -62,7 +62,10 @@ export function openWindow({ view, look, blur, root, page, quietly = false, ...o
     openOutside(url)
     return { action: 'deny' }
   })
-  webContents.on('will-navigate', (event) => event.preventDefault())
+  // Itself it may load again: the dev server asks for that when code changed that it cannot exchange, and without it the window is half old.
+  webContents.on('will-navigate', (event) => {
+    if (event.url !== webContents.getURL()) event.preventDefault()
+  })
   webContents.session.setPermissionRequestHandler((asking, permission, answer, { isMainFrame }) => answer(isMainFrame && isOurs(asking) && ['media', 'clipboard-sanitized-write', 'clipboard-read', 'local-fonts'].includes(permission)))
   forwardKeys(webContents)
   webContents.on('context-menu', (_, params) => showFieldMenu(params))

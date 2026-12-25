@@ -21,7 +21,7 @@ export interface AuthSpec {
   logout?: string[]
   in_agent_logout?: string
   status?: { args: string[]; format: StatusFormat }
-  /** The file the sign-in writes. It is there or not; it is never read. */
+  /** The file the sign-in writes. It is there with something in it or not; it is never read. */
   login_file?: (env: TrustEnv) => string
   /** Without the file the agent is signed out: it keeps its sign-in nowhere else. */
   only_file?: boolean

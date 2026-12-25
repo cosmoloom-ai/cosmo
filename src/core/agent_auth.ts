@@ -32,6 +32,9 @@ const commandEnv = (settings: ProviderSettings, account: string | null): Env => 
 
 const LIMIT_MS = 20_000
 
+/** Grok does not delete its file when it signs out, it leaves `{}` in it. */
+const isFilled = (file: string): boolean => (fs.statSync(file, { throwIfNoEntry: false })?.size ?? 0) > 4
+
 /** Whether the agent is signed in, by the best answer there is: its status command, its login file, a variable with a key. */
 export async function check(settings: ProviderSettings, account: string | null): Promise<AuthStatus> {
   const { kind } = settings
@@ -50,7 +53,7 @@ export async function check(settings: ProviderSettings, account: string | null):
 
   const seen = TrustEnv.forLaunch(env)
   const who = spec.who?.(seen) ?? null
-  if (who || (spec.login_file && fs.existsSync(spec.login_file(seen)))) return AuthStatus.of('signed_in', { who })
+  if (who || (spec.login_file && isFilled(spec.login_file(seen)))) return AuthStatus.of('signed_in', { who })
   const variable = spec.variables?.find((name) => seen.get(name))
   if (variable) return AuthStatus.of('signed_in', { via_env: variable })
   return AuthStatus.of(spec.only_file ? 'signed_out' : 'unknown')

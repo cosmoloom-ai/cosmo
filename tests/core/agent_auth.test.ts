@@ -80,6 +80,8 @@ describe('a check', () => {
     expect(await auth.check({ ...grok, env: new Map([['XAI_API_KEY', '']]) }, null), 'the user took it away').toEqual(AuthStatus.of('signed_out'))
     write(path.join(home, '.grok', 'auth.json'), 'not looked into')
     expect(await auth.check(grok, null)).toEqual(AuthStatus.of('signed_in'))
+    write(path.join(home, '.grok', 'auth.json'), '{}')
+    expect(await auth.check({ ...grok, env: new Map([['XAI_API_KEY', '']]) }, null), 'its sign-out empties the file and leaves it there').toEqual(AuthStatus.of('signed_out'))
   })
 
   it('names the user from records that hold no secret', async () => {

@@ -157,3 +157,16 @@ it('frames the terminal that has the keyboard, and keeps the search box inside a
   expect(seen.size).toBeGreaterThan(1)
   expect(t.errors).toEqual([])
 })
+
+it('loads itself again, and goes nowhere else (A26)', async () => {
+  await using t = await launch({ projects: { shop: {} } })
+  const { page } = t
+  await page.getByTestId('project').waitFor()
+  const at = page.url()
+  await page.evaluate(() => void (Object.assign(window, { old: true }), location.assign('https://example.com/')))
+  await page.evaluate(() => new Promise((done) => setTimeout(done, 300)))
+  expect([page.url(), await page.evaluate(() => 'old' in window)]).toEqual([at, true])
+  await Promise.all([page.waitForEvent('load'), page.evaluate(() => void setTimeout(() => location.reload()))])
+  await page.getByRole('button', { name: /^New task/ }).first().waitFor()
+  expect([page.url(), await page.evaluate(() => 'old' in window)]).toEqual([at, false])
+})
