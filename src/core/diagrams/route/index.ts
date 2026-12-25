@@ -6,12 +6,13 @@
 import { Rect } from '../geometry'
 import { labelSize } from '../labels'
 import type { Route } from '../scene/types'
+import { direct, type Pair } from './direct'
 import { placeLabels } from './label_spots'
 import { spreadLanes } from './lanes'
 import { FreeLines } from './lines'
-import { onOutline } from './outline'
+import { meets } from './outline'
 import { plainPath, polyline, simplify } from './path'
-import { chooseSides, placePorts, type Connection } from './ports'
+import { chooseSides, flowsDown, placePorts, type Connection } from './ports'
 import { findPath } from './search'
 import type { EdgeSpec, RouteBox } from './types'
 
@@ -26,14 +27,16 @@ export function routeEdges(boxes: readonly RouteBox[], specs: readonly EdgeSpec[
   const solid = boxes.filter((b) => !b.frame).map((b) => b.r)
   const routes = specs.map((s) => emptyRoute(s.label))
   const connections: Connection[] = []
+  const others: Connection[] = []
   specs.forEach((spec, edge) => {
     const from = byId.get(spec.source)
     const to = byId.get(spec.target)
     if (!from || !to) return
     if (from === to) loop(routes[edge]!, from.r)
     else if (spec.curve) bow(routes[edge]!, from.r, to.r, spec.curve, boxes)
-    else connections.push({ edge, spec, from, to })
+    else (spec.way && spec.way !== 'onward' ? others : connections).push({ edge, spec, from, to })
   })
+  if (others.length) connections.push(...others.filter(byThemselves(others, routes, boxes, fast)))
 
   const ends = placePorts(connections, chooseSides(connections))
   const lines = fast ? null : new FreeLines(solid)
@@ -42,13 +45,30 @@ export function routeEdges(boxes: readonly RouteBox[], specs: readonly EdgeSpec[
   connections.forEach(({ edge, spec, from, to }, i) => {
     const [s, t] = ends[i]!
     const pts = paths[i]!
-    if (!spec.src_pin) pts[0] = onOutline(pts[0]!, s.side, from.r, from.outline)
-    if (!spec.tgt_pin) pts[pts.length - 1] = onOutline(pts.at(-1)!, t.side, to.r, to.outline)
+    if (!spec.src_pin) pts[0] = meets(pts[0]!, s.side, from)
+    if (!spec.tgt_pin) pts[pts.length - 1] = meets(pts.at(-1)!, t.side, to)
     Object.assign(routes[edge]!, { pts, src_side: s.side, tgt_side: t.side })
   })
   if (fast) labelMiddles(routes)
   else placeLabels(routes, solid)
   return routes
+}
+
+/** Draws the edges that need no way around anything; what is left over runs at right angles. */
+function byThemselves(edges: readonly Connection[], routes: Route[], boxes: readonly RouteBox[], fast: boolean): (connection: Connection) => boolean {
+  const solid = fast ? [] : boxes.filter((b) => !b.frame).map((b) => b.r)
+  const ends = new Set(edges.flatMap(({ from, to }) => [from, to]))
+  const middle = Rect.center(Rect.bounds([...ends].map((b) => b.r))!)
+  const down = flowsDown(edges) ?? true
+  const pairs = Map.groupBy(edges, ({ from, to }) => [from.id, to.id].sort().join('\n'))
+  return (connection) => {
+    const { from, to, spec, edge } = connection
+    const same = pairs.get([from.id, to.id].sort().join('\n'))!
+    const pair: Pair = { from, to, nth: same.indexOf(connection), of: same.length }
+    const route = direct(spec.way!, pair, solid, middle, down)
+    if (route) Object.assign(routes[edge]!, route)
+    return !route
+  }
 }
 
 /** An edge from a box to itself: a loop on its right side. */

@@ -24,7 +24,7 @@ For macOS, Linux and Windows, from one code base in TypeScript and Electron. Lic
 
 **One place to look.** What waits for you, what runs, what finished, over all projects; notifications, an inbox for questions and permissions, automations on a schedule, usage and limits of every account.
 
-**Diagrams & Screens.** Ask for one in the chat: 19 kinds of diagrams, from ER to circuits, that you can go on drawing yourself; screens that run, for every device; API contracts. A note on any of them goes to the agent, and a box of a diagram leads to its code: open it, have it built, or have the two compared.
+**Diagrams & Screens.** Ask for one in the chat: 83 kinds of diagrams, from ER, UML and BPMN to logic, RTL, circuits, Gantt and floor plans, that you can go on drawing yourself; screens that run, for every device; contracts of HTTP APIs, of events and of TCP and UDP messages, byte by byte. A note on any of them goes to the agent, and a box of a diagram leads to its code: open it, have it built, or have the two compared. Switched on for a project, they follow the code by themselves.
 
 ![A screen an agent designed, with a note on it](docs/pictures/screens.png)
 
@@ -96,9 +96,9 @@ cosmo agent wait fixer --until done
 
 ```sh
 npm run typecheck
-npm test                                            # everything
-npx vitest run --project code                       # without the app
-npx vitest run --project app tests/app/chat.test.ts # one part, in the real app
+npm test                              # all without a window, in about a minute
+npm run test:screen                   # the real app in its window, as a person uses it: several minutes
+npm run test:screen -- chat.test.ts   # one part of that
 ```
 
 Tests never use your settings, your home folder or a real agent. With `COSMO_SHOTS=<folder>` the app tests leave pictures there.

@@ -6,7 +6,8 @@
 import { Rect } from '../geometry'
 import { ancestors, isContainer, parentMap, type Parents } from '../graph'
 import { Diagram, type Node, type Pos, type Size } from '../model'
-import { FRAME_PAD, FRAME_TOP, nodeSize } from '../size'
+import { Kind } from '../kinds'
+import { frameLook, nodeSize } from '../size'
 import { arrangeAll } from './arrange'
 import { boxOf, fitFrames, issues } from './frames'
 import type { Placed } from './layered'
@@ -18,6 +19,9 @@ export { boxOf, fitFrames, issues, type Issues } from './frames'
 /** `none`: the file's own places (new nodes added); `frames`: frames fitted around their members; `full`: everything placed anew. */
 export type ArrangeMode = 'none' | 'frames' | 'full'
 
+/** Layouts in which a new box cannot stand just anywhere: it is laid out with all the others. */
+const GROWN = new Set(['tree', 'mind-map', 'ring', 'branches', 'bonds'])
+
 /** Between the drawing and new nodes beside it, and between a frame's members and new ones. */
 const SIDE_GAP = 140
 const MEMBER_GAP = 48
@@ -27,7 +31,8 @@ const MEMBER_GAP = 48
  * frame next to what is already there.
  */
 export function placeMissing(d: Diagram): Diagram {
-  if (d.nodes.every((n) => !n.position)) return arrangeAll(d)
+  const layout = Kind.layout(Diagram.kind(d)) ?? ''
+  if (d.nodes.every((n) => !n.position) || (GROWN.has(layout) && d.nodes.some((n) => !n.position))) return arrangeAll(d)
   const out = structuredClone(d)
   if (d.nodes.every((n) => n.position)) return out
 
@@ -64,14 +69,15 @@ function besideAll(placed: readonly Node[]): Pos {
 function besideMembers(frame: Node, size: Size, placed: readonly Node[], parents: Parents): Pos {
   const members = Rect.bounds(placed.filter((n) => parents.get(n.id) === frame.id).map(boxOf))
   const box = boxOf(frame)
-  if (!members) return { x: box.x + FRAME_PAD, y: box.y + FRAME_TOP }
+  const { side, top } = frameLook(frame.type)
+  if (!members) return { x: box.x + side, y: box.y + top }
   const others = placed.filter((n) => n !== frame && !ancestors(parents, n.id).includes(frame.id) && !ancestors(parents, frame.id).includes(n.id)).map(boxOf)
   const spots = [
     { x: members.x, y: Rect.bottom(members) + MEMBER_GAP },
     { x: Rect.right(members) + MEMBER_GAP, y: members.y },
   ]
   const isFree = (at: Pos): boolean => {
-    const grown = Rect.union(box, Rect.inflate({ ...at, ...size }, FRAME_PAD))
+    const grown = Rect.union(box, Rect.inflate({ ...at, ...size }, side))
     return !others.some((o) => Rect.intersects(o, grown))
   }
   return spots.find(isFree) ?? spots[0]!
@@ -89,8 +95,11 @@ function laidOut(d: Diagram, nodes: readonly Node[]): Placed {
 
 /** The drawing the editor shows for a file, and how far it is from the file's own places. */
 export function arrangeForView(d: Diagram): [Diagram, ArrangeMode] {
-  if (Diagram.kind(d) === 'uml-sequence') return [structuredClone(d), 'none']
+  const kind = Diagram.kind(d)
+  if (Kind.isWhole(kind)) return [structuredClone(d), 'none']
   const view = placeMissing(d)
+  // On a plan a chair stands on the floor and a door in the wall.
+  if (Kind.layout(kind) === 'free') return [view, 'none']
   const found = issues(view)
   if (!found.overlaps.length && !found.misfit.length) return [view, 'none']
   if (!found.overlaps.length) {

@@ -58,7 +58,7 @@ export const SECTIONS: readonly Section[] = [
   { id: 'voice', icon: 'mic', group: 'tools', View: later(() => import('./sections/voice')), rows: ['voice.language', 'voice.microphone', 'voice.try', 'voice.model'] },
   {
     id: 'project', icon: 'folder', group: 'project', View: later(() => import('./sections/project')),
-    rows: ['pset.name', 'pset.look', 'pset.trust', 'project_env.vars', 'project_env.secrets', 'pset.setup', 'pset.archive', 'pset.dependencies', 'pset.include', 'pset.shared', 'side.setup_policy', 'pset.tabs', 'pset.trusted', 'settings.trust_workspaces']
+    rows: ['pset.name', 'pset.look', 'pset.trust', 'pset.update_diagrams', 'pset.update_screens', 'pset.update_contracts', 'project_env.vars', 'project_env.secrets', 'pset.setup', 'pset.archive', 'pset.dependencies', 'pset.include', 'pset.shared', 'side.setup_policy', 'pset.tabs', 'pset.trusted', 'settings.trust_workspaces']
   },
   { id: 'about', icon: 'info', group: 'end', View: later(() => import('./sections/about')), rows: ['about.version', 'about.settings', 'about.log', 'about.worktrees', 'about.licences'] }
 ]

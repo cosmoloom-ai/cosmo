@@ -4,6 +4,7 @@ import { PIN_STUB, pinBox } from '../../../../core/diagrams/hw'
 import { Kind } from '../../../../core/diagrams/kinds'
 import { Diagram, type Pos } from '../../../../core/diagrams/model'
 import { distance } from '../../../../core/diagrams/route/path'
+import { terminals } from '../../../../core/diagrams/terminals'
 import type { NodeBox, Route } from '../../../../core/diagrams/scene/types'
 
 /** What is at a place of the drawing. */
@@ -24,11 +25,12 @@ const PIN_REACH = 7
 const FRAME_HEAD = 32
 const FRAME_BORDER = 6
 
-/** The pins of the parts of a circuit, where their lines start. */
+/** The pins of parts and the terminals of symbols, where their lines start. */
 export function pinsOf(d: Diagram, boxes: ReadonlyMap<string, NodeBox>): { id: string; pin: string; at: Pos }[] {
-  return d.nodes.filter((n) => n.type === 'part' || n.type === 'ip').flatMap((n) => {
+  return d.nodes.flatMap((n) => {
     const r = boxes.get(n.id)?.r
     if (!r) return []
+    if (n.type !== 'part' && n.type !== 'ip') return terminals(n, r).map(({ name, x, y }) => ({ id: n.id, pin: name, at: { x, y } }))
     return pinBox(n).pins.map(({ name, side, x, y }) => {
       const out = { l: [-PIN_STUB, 0], r: [PIN_STUB, 0], t: [0, -PIN_STUB], b: [0, PIN_STUB] }[side]
       return { id: n.id, pin: name, at: { x: r.x + x + out[0]!, y: r.y + y + out[1]! } }

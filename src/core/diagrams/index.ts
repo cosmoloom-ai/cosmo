@@ -1,5 +1,5 @@
 /**
- * Diagrams: files of nodes and edges (`model`) of 20 kinds (`kinds`), laid out (`layout`), drawn as a list of shapes (`scene`) and
+ * Diagrams: files of nodes and edges (`model`) of many kinds (`kinds`), laid out (`layout`), drawn as a list of shapes (`scene`) and
  * exported (`svg`, `mermaid`). This module also reads and writes the files, so a window imports the single modules instead: all but
  * `files`, `prompt`, `icons` and `import` run without Node.
  */

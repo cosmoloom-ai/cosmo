@@ -1,5 +1,6 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { Difference } from '../../../core/diagrams/drift'
+import { Kind } from '../../../core/diagrams/kinds'
 import { Diagram, type Pos } from '../../../core/diagrams/model'
 import type { DiagramNote } from '../../../shared/diagrams'
 import { PageHead } from '../../app/page_head'
@@ -31,7 +32,7 @@ import { PopOutItem } from '../pop_outs/elsewhere'
 import { deleteDiagram, duplicateDiagram } from './files'
 import { buildIt, compareIt } from './inspector/code_part'
 import { Inspector } from './inspector/inspector'
-import { kindIcon } from './looks'
+import { KindIcon } from './looks'
 import { problemsOf } from './model/problems'
 import { rectToScreen } from './model/view'
 import own from './open_diagram.module.css'
@@ -122,7 +123,7 @@ export function OpenDiagram({ root, item }: { root: string; item: string }) {
       }>
         {back}
         <Title value={doc.title} onChange={(title) => editor.change((d) => void (d.title = title))} />
-        <span className={own.kind}><Icon name={kindIcon(doc.kind)} size={13} /><span className="cut">{t(`dkind.${Diagram.kind(doc)}`)}</span></span>
+        <span className={own.kind}><KindIcon kind={doc.kind} size={13} /><span className="cut">{t(`dkind.${Diagram.kind(doc)}`)}</span></span>
         {problems > 0 && (
           <button type="button" className={own.problems} data-testid="diagram-problem-count" onClick={() => { editor.select([]); if (!details) toggleDetails() }}><Icon name="circle-alert" size={13} />{t(problems === 1 ? 'diagrams.problem_one' : 'diagrams.problems', { n: problems })}</button>
         )}
@@ -204,7 +205,7 @@ function More({ tools: { board }, editor, doc, drift, packs, onAsk }: { drift: r
   }
   return (
     <>
-      {doc.kind !== 'uml-sequence' && <MenuItem icon="wand-sparkles" disabled={doc.nodes.length < 2} onClick={() => actions.arranged(board)}>{t('diagrams.auto_layout')}</MenuItem>}
+      {!Kind.isWhole(Diagram.kind(doc)) && <MenuItem icon="wand-sparkles" disabled={doc.nodes.length < 2} onClick={() => actions.arranged(board)}>{t('diagrams.auto_layout')}</MenuItem>}
       <MenuItem icon="sparkles" disabled={doc.nodes.length === 0} onClick={() => buildIt(editor.ref, [])}>{t('diagrams.build_all')}</MenuItem>
       <MenuItem icon="git-compare" disabled={doc.nodes.length === 0} onClick={() => compareIt(editor.ref, doc, [], drift)}>{t(drift.length > 0 ? 'diagrams.drift_fix' : 'diagrams.compare')}</MenuItem>
       <MenuItem icon="message-square-plus" onClick={() => onAsk({ kind: 'note', on: null, note: null })}>{t('diagrams.add_note')}</MenuItem>

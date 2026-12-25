@@ -1,6 +1,9 @@
 import * as contracts from '../core/contracts'
 import * as diagrams from '../core/diagrams'
 import * as screens from '../core/screens'
+import { type Choices, PARTS } from '../core/design_updates/choices'
+import { call } from './app'
+import { choice, Usage } from './command'
 import { type Context, pad, type Words } from './context'
 
 // What Diagrams & Screens shows, from the files of the workspace.
@@ -51,4 +54,12 @@ export async function listContracts(c: Context): Promise<void> {
     if (all.length === 0) c.say('No API contracts.')
     for (const { rel, spec } of all) c.say(`${rel}  ${spec}`)
   })
+}
+
+/** What follows the code of the project by itself; with a kind and `on` or `off` it is changed. */
+export async function autoUpdate(c: Context, { words: [part, to] }: Words): Promise<void> {
+  if (part !== undefined && to === undefined) throw new Usage()
+  const change = part === undefined ? {} : { part: choice('kind', part, PARTS), on: choice('state', to!, ['on', 'off']) === 'on' }
+  const now: Choices = await call(c, 'design.updates', change)
+  c.answer(now, () => PARTS.forEach((one) => c.say(`${pad(one, 10)} ${now[one] ? 'on' : 'off'}`)))
 }

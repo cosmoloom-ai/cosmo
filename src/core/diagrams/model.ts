@@ -116,6 +116,36 @@ export interface NodeData {
   ports?: Opt<Port[]>
   clockDomain?: Opt<string>
   frequency?: Fact<string>
+  /** What is measured or named beside it: "10 kΩ", "42 %". */
+  value?: Fact<string>
+  /** Days, or any other words for a time that sort: "2027-01-15". */
+  start?: Opt<string>
+  end?: Opt<string>
+  /** In the unit of the diagram; null: nobody has estimated it. */
+  duration?: Fact<number>
+  /** Percent done. */
+  progress?: Opt<number>
+  /** A heading that rows of a plan stand under. */
+  section?: Opt<string>
+  /** Pairs in lines: "Jan 12", "0 Idle". */
+  points?: Opt<string[]>
+  /** A message in bytes, a field in a line: `uint32 no little "number"`. */
+  fields?: Opt<string[]>
+  /** Height in a rack, and the lowest unit it takes. */
+  units?: Opt<number>
+  slot?: Opt<number>
+  /** gitflow: the branch a commit is on. */
+  branch?: Opt<string>
+  /** pipeline: what an instruction does in each cycle, from `cycle` on. */
+  stages?: Opt<string[]>
+  cycle?: Opt<number>
+  owner?: Opt<string>
+  /** What an event, a gateway or a task of a process is: timer, message, parallel. */
+  marker?: Opt<string>
+  /** Venn: the sets that share it. */
+  sets?: Opt<string[]>
+  /** Degrees, by quarters. */
+  rotation?: Opt<number>
 }
 
 export interface EdgeData {
@@ -124,7 +154,7 @@ export interface EdgeData {
   targetCardinality?: Opt<string>
   trigger?: Opt<string>
   guard?: Opt<string>
-  /** Sequence diagrams: 1-based position of the message. */
+  /** Sequence and communication diagrams: 1-based position of the message. */
   order?: Opt<number>
   messageType?: Opt<string>
   fragment?: Opt<string>
@@ -140,6 +170,8 @@ export interface EdgeData {
   clockDomain?: Opt<string>
   /** How a clock-domain crossing is synchronised. */
   cdc?: Opt<string>
+  /** How much flows. */
+  value?: Fact<number>
 }
 
 /** nn-architecture: the model as a whole. */

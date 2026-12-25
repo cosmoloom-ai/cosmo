@@ -216,6 +216,12 @@ export const METHODS: readonly Method[] = [
   { name: 'task.stop', summary: 'Stop it.', params: [FROM, TASK], returns: '{}' },
   { name: 'project.look_up', summary: 'Where things are in the project of a session, and what was decided and done there.', params: [FROM, ['find', 'string', true, 'a path, a name in the code, or words']], returns: 'text' },
   { name: 'project.decide', summary: 'Keep a decision about the project of a session.', params: [FROM, ['title', 'string', true, 'what was decided'], ['why', 'string', false, 'the reason'], ['files', 'array', false, 'paths it is about']], returns: '{}' },
+  {
+    name: 'design.updates',
+    summary: 'What of Diagrams & Screens Cosmo brings up to date by itself when the code of a project changes; with `part` and `on` turns it on or off.',
+    params: [WS_OPT, ['part', 'string', false, 'diagrams, screens or contracts'], ['on', 'boolean', false, 'costs tokens after each change of the code']],
+    returns: '{diagrams, screens, contracts, can}'
+  },
   { name: 'agent.list', summary: 'Agent sessions (of one workspace, or of all).', params: [WS_OPT], returns: '{agents}' },
   { name: 'agent.get', summary: 'One agent session.', params: [AGENT], returns: 'agent' },
   {

@@ -56,6 +56,22 @@ const menu = async ({ page }: TestApp, row = 5, column = 6): Promise<void> => {
 }
 const key = (mac: string, other: string): string => (MAC ? mac : other)
 
+it('opens what a terminal showed in the editor the user named, beside it', async () => {
+  await using t = await launch({ projects: PROJECT, trusted: true })
+  const done = await outside(t)
+  // Stands in for an editor: it shows the file and stays.
+  await t.app.evaluate(() => void (process.env.EDITOR = 'tail -f'))
+  await open(t)
+  await run(t, 'clear; echo "one $((1 + 1))"', 'one 2')
+  await menu(t)
+  await item(t, 'More').hover()
+  await item(t, 'Edit scrollback').click()
+  await soon(() => layout(t)).toBe('row(1 2)')
+  const { terminals } = await list(t)
+  await soon(() => call<string[]>(t, 'terminals.lines', { root: rootOf(t), id: terminals[1]!.id }, 200)).toContain('one 2')
+  expect(await done()).toEqual([])
+})
+
 it('does with what is on the screen what the menu offers', async () => {
   await using t = await launch({ projects: PROJECT, trusted: true })
   const { page } = t

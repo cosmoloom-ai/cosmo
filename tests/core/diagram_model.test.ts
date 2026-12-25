@@ -94,7 +94,7 @@ describe('the rules of a kind', () => {
       'a-gone: an end is missing',
       'a-c: edge type "uses" is not part of this kind',
     ])
-    expect(problems(diagram('mind-map', []))).toEqual(['unknown kind "mind-map"'])
+    expect(problems(diagram('spider', []))).toEqual(['unknown kind "spider"'])
     for (const kind of Kind.all()) if (kind !== 'dataflow') expect(problems(sample(kind)), kind).toEqual([])
   })
 
@@ -113,11 +113,12 @@ describe('the rules of a kind', () => {
   })
 
   it('every kind belongs to a group and has a name', () => {
-    expect(Kind.all()).toHaveLength(20)
+    expect(Kind.all()).toHaveLength(83)
     for (const kind of Kind.all()) {
       expect(Kind.fromId(kind)).toBe(kind)
       expect(Group.all()).toContain(Kind.group(kind))
     }
+    for (const group of Group.all()) expect(Kind.all().some((kind) => Kind.group(kind) === group), group).toBe(true)
     expect(Kind.fromId('toString')).toBeNull()
   })
 })
@@ -182,7 +183,7 @@ it('what the window imports needs no Node', () => {
       enter(fs.existsSync(`${target}.ts`) ? `${target}.ts` : path.join(target, 'index.ts'))
     }
   }
-  for (const name of ['model', 'kinds', 'graph', 'rules', 'members', 'ids', 'blank', 'layout/index', 'route/index', 'scene/index', 'size', 'text', 'svg', 'nn', 'hw', 'mermaid', 'icons/match', 'icons/svg', 'icon_names']) enter(path.join(core, `diagrams/${name}.ts`))
+  for (const name of ['model', 'kinds', 'graph', 'rules', 'members', 'ids', 'blank', 'shapes', 'terminals', 'layout/index', 'route/index', 'scene/index', 'size', 'text', 'svg', 'nn', 'hw', 'mermaid', 'icons/match', 'icons/svg', 'icon_names']) enter(path.join(core, `diagrams/${name}.ts`))
   enter(path.join(core, 'mermaid_parse.ts'))
   expect(seen.size).toBeGreaterThan(40)
 })

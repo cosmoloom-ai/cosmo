@@ -1,5 +1,5 @@
 import type { Ink } from '../../../../core/diagrams/scene/types'
-import type { Palette } from '../../../../core/diagrams/svg'
+import { SERIES_COLORS, type Palette } from '../../../../core/diagrams/svg'
 import { luminance } from '../../../../shared/theme'
 import type { Theme } from '../../../lib/theme'
 
@@ -16,7 +16,8 @@ export const lookOf = ({ dark, colors: c }: Theme): Look => ({
   dark,
   colors: {
     fg: c.fg, fg2: c.fg2, fg3: c.fg3, fg4: c.fg4, bg: c.sheet, card: c.card, sunk: c.sunk, line: c.line, line_strong: c['line-strong'], accent: c.accent, accent_text: c['accent-text'],
-    ok: c.done, warn: c['t-orange'], danger: c.err, blue: c['t-blue'], orange: c['t-orange'], violet: c['t-violet'], rose: c.lane3, edge: dark ? EDGE.dark : EDGE.light, note: dark ? '#e0b354' : '#c98f12'
+    ok: c.done, warn: c['t-orange'], danger: c.err, blue: c['t-blue'], orange: c['t-orange'], violet: c['t-violet'], rose: c.lane3, edge: dark ? EDGE.dark : EDGE.light, note: dark ? '#e0b354' : '#c98f12',
+    ...SERIES_COLORS[dark ? 'dark' : 'light']
   }
 })
 

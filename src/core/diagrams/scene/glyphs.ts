@@ -3,6 +3,7 @@
 import * as tech from '../../tech'
 import { matchTech } from '../icon_names'
 import type { Node } from '../model'
+import { lookOf } from '../shapes'
 import type { Opts } from './options'
 import { lucide } from './painter'
 import type { Icon } from './types'
@@ -66,5 +67,6 @@ export function nodeGlyph(n: Node, opts: Opts): Icon | null {
   if (mlRole != null) return lucide(roleIcon(mlRole))
   if (category != null) return lucide(categoryIcon(category))
   if (provider != null) return lucide(provider === 'on-prem' ? 'building-2' : 'cloud')
-  return technology != null ? lucide('box') : null
+  const look = lookOf(n.type)
+  return look?.glyph ? lucide(look.icon) : technology != null ? lucide('box') : null
 }

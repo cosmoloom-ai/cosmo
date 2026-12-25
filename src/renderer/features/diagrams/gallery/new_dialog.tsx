@@ -5,15 +5,17 @@ import { Group, Kind } from '../../../../core/diagrams/kinds'
 import { Diagram } from '../../../../core/diagrams/model'
 import { Button } from '../../../kit/button'
 import { Dialog } from '../../../kit/dialog'
+import { Field } from '../../../kit/field'
 import { Icon } from '../../../kit/icon'
 import { Select } from '../../../kit/menu'
 import { toast } from '../../../kit/toasts'
 import { t } from '../../../lib/i18n'
 import { api } from '../../../lib/ipc'
 import { goTo } from '../../../lib/nav'
+import { plain } from '../../../lib/plain'
 import { ChatPicker, showChat, useChat } from '../../design/chat'
 import { engine } from '../engine/client'
-import { kindIcon } from '../looks'
+import { KindIcon } from '../looks'
 import styles from './new_dialog.module.css'
 
 export interface NewOptions {
@@ -117,7 +119,7 @@ export function NewDialog({ root, options, onClose }: { root: string; options: N
     let first: string | null = null
     for (const kind of kinds.length ? kinds : (['freeform'] as const)) {
       const label = title || t(kind === 'freeform' ? 'diagrams.untitled' : Kind.key(kind))
-      const made = await api.diagrams.create(root, `${kind} ${title}`.trim(), kind === 'freeform' ? emptyCanvas(label) : blank(kind, label))
+      const made = await api.diagrams.create(root, `${kind} ${title}`.trim(), kind === 'freeform' ? emptyCanvas(label) : blank(kind, label, t))
       first ??= made
     }
     return () => first && toDiagram(first)
@@ -178,21 +180,34 @@ export function NewDialog({ root, options, onClose }: { root: string; options: N
 }
 
 function Kinds({ kinds, onToggle }: { kinds: readonly Kind[]; onToggle: (kind: Kind) => void }) {
-  const groups = useMemo(() => Group.all().map((group) => ({ group, list: Kind.all().filter((kind) => Kind.group(kind) === group) })), [])
+  const [query, setQuery] = useState('')
+  const groups = useMemo(() => {
+    const words = plain(query).split(/\s+/).filter(Boolean)
+    const found = Kind.all().filter((kind) => {
+      const text = plain(`${t(Kind.key(kind))} ${t(`${Kind.key(kind)}.desc`)} ${t(Group.key(Kind.group(kind)))} ${Kind.tag(kind)} ${kind}`)
+      return words.every((word) => text.includes(word))
+    })
+    return Group.all().map((group) => ({ group, list: found.filter((kind) => Kind.group(kind) === group) })).filter(({ list }) => list.length > 0)
+  }, [query])
+  const only = groups.length === 1 && groups[0]!.list.length === 1 ? groups[0]!.list[0]! : null
   return (
     <div className={styles.kinds}>
-      {groups.map(({ group, list }) => (
-        <section key={group}>
-          <h3>{t(Group.key(group))}</h3>
-          <div className={styles.grid}>
-            {list.map((kind) => (
-              <button key={kind} type="button" role="checkbox" aria-checked={kinds.includes(kind)} className={styles.kind} data-tip={t(`${Kind.key(kind)}.desc`)} data-testid={`diagram-kind-${kind}`} onClick={() => onToggle(kind)}>
-                <Icon name={kindIcon(kind)} size={16} /><span className="cut">{t(Kind.key(kind))}</span>{kinds.includes(kind) && <Icon name="check" size={14} />}
-              </button>
-            ))}
-          </div>
-        </section>
-      ))}
+      <Field icon="search" className={styles.search} value={query} onChange={setQuery} placeholder={t('diagrams.kind_search', { n: Kind.all().length })} aria-label={t('diagrams.kind_search', { n: Kind.all().length })} data-testid="diagram-kind-search" onEnter={() => only && onToggle(only)} />
+      <div className={styles.list}>
+        {!groups.length && <p className={styles.none}>{t('diagrams.kind_none')}</p>}
+        {groups.map(({ group, list }) => (
+          <section key={group}>
+            <h3>{t(Group.key(group))}</h3>
+            <div className={styles.grid}>
+              {list.map((kind) => (
+                <button key={kind} type="button" role="checkbox" aria-checked={kinds.includes(kind)} className={styles.kind} data-tip={t(`${Kind.key(kind)}.desc`)} data-testid={`diagram-kind-${kind}`} onClick={() => onToggle(kind)}>
+                  <KindIcon kind={kind} size={16} /><span className="cut">{t(Kind.key(kind))}</span>{kinds.includes(kind) && <Icon name="check" size={14} />}
+                </button>
+              ))}
+            </div>
+          </section>
+        ))}
+      </div>
     </div>
   )
 }
@@ -205,7 +220,7 @@ function Found({ source, name, format, onFormat }: { source: Source; name: strin
   const about = diagram ? t('diagrams.counts', { boxes: diagram.nodes.length, links: diagram.edges.length }) : kind ? t(Kind.key(kind)) : t('diagrams.paste_formats')
   return (
     <div className={styles.found} data-testid="diagram-found">
-      <Icon name={kind ? kindIcon(kind) : 'file-text'} size={20} />
+      {kind ? <KindIcon kind={kind} size={20} /> : <Icon name="file-text" size={20} />}
       <div><b className="cut">{name ?? title}</b><small>{name ? `${title} · ${about}` : about}</small></div>
       {name !== null && !diagram && <Select name={t('diagrams.format')} className={styles.format} value={format} placeholder={t('diagrams.format')} options={Format.all().map((one) => ({ value: one, label: Format.name(one) }))} onChange={onFormat} />}
     </div>

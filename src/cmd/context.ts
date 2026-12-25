@@ -64,6 +64,12 @@ export class Context {
     return fs.existsSync(this.store.root())
   }
 
+  /** The files of the workspace it runs in. Elsewhere it would make a `.cosmo` folder that no Cosmo reads. */
+  workspaceStore(): Store {
+    if (!this.inWorkspace()) throw new Error('not in a Cosmo workspace: no .cosmo folder here or above, and COSMO_WORKSPACE is not set')
+    return this.store
+  }
+
   say(line = ''): void {
     this.io.out(`${line}\n`)
   }

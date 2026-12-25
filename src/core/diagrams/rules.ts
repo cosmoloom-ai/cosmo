@@ -3,6 +3,7 @@
 import { nameEdges } from './ids'
 import { Kind } from './kinds'
 import { Diagram } from './model'
+import { symbolOf } from './shapes'
 
 /** Something a file does against the rules of its kind. */
 export interface Fault {
@@ -40,7 +41,9 @@ const SENTENCES: Record<Fault['code'], (fault: Fault) => string> = {
 export const problems = (d: Diagram): string[] => faults(d).map((fault) => SENTENCES[fault.code](fault))
 
 /** Drawn without words. */
-const UNLABELLED = new Set(['initial', 'final', 'fork', 'join', 'merge'])
+const UNLABELLED = new Set(['initial', 'final', 'fork', 'join', 'merge', 'atom', 'image', 'panel', 'blank-panel'])
+/** May it stay without a name? */
+export const isNameless = (type: string): boolean => UNLABELLED.has(type) || symbolOf(type) !== null
 
 /** Known types, unique ids, labels, edges only between boxes that exist. */
 export function normalize(d: Diagram): void {
@@ -58,7 +61,7 @@ export function normalize(d: Diagram): void {
     }
     ids.add(n.id)
     if (!rules.nodes.includes(n.type)) n.type = rules.nodes[0]!
-    if (!n.label.trim() && !UNLABELLED.has(n.type)) n.label = n.id
+    if (!n.label.trim() && !isNameless(n.type)) n.label = n.id
   })
   for (const n of d.nodes) if (n.data.contains) n.data.contains = n.data.contains.filter((id) => ids.has(id) && id !== n.id)
   d.edges = d.edges.filter((e) => ids.has(e.source) && ids.has(e.target))

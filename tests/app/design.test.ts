@@ -46,6 +46,57 @@ it('shows a contract as operations and schemas, with its source beside it', asyn
   expect(t.errors).toEqual([])
 })
 
+/** What two programs send each other over UDP, as an agent writes it. */
+const PACKETS = `packets: 1.0
+info: { title: Motor control, version: 1.0.0, description: What the panel and the motor say to each other. }
+endian: little
+endpoints:
+  control: { protocol: udp, address: 192.168.1.20, port: 5005 }
+types:
+  Header: |
+    uint32 no little "bu veri numarasi"
+messages:
+  SetSpeed:
+    id: 0x01
+    endpoint: control
+    from: panel
+    to: motor
+    summary: Sets the speed
+    fields: |
+      Header header -
+      int8 control - "control"
+      float32 speed little "rad/s"
+  State:
+    id: 0x02
+    endpoint: control
+    from: motor
+    to: panel
+    fields: |
+      Header header -
+      uint8:1 running -
+      uint8:7 error -
+      uint8 length -
+      uint8[length] text - "UTF-8"
+`
+
+it('shows what is sent over TCP and UDP as tables of bytes', async () => {
+  await using t = await open((at) => fs.writeFileSync(path.join(at, 'contracts/motor.packets.yaml'), PACKETS))
+  const { page } = t
+  await openView(page, 'Contracts')
+  await page.getByRole('heading', { name: 'Motor control' }).waitFor()
+  await t.shot('design-packets')
+  await page.getByRole('main').getByRole('button', { name: /SetSpeed/ }).first().click()
+  const row = (name: string) => page.getByRole('row').filter({ has: page.getByRole('cell', { name, exact: true }) })
+  await expect.poll(() => row('no').innerText()).toMatch(/0[\s\S]*uint32[\s\S]*no[\s\S]*little[\s\S]*bu veri numarasi/)
+  await expect.poll(() => row('control').innerText()).toMatch(/4[\s\S]*int8[\s\S]*control/)
+  await t.shot('design-packets-message')
+  await t.shotOther('design-packets-message')
+  await page.getByRole('main').getByRole('button', { name: /State/ }).first().click()
+  await expect.poll(() => row('text').innerText()).toMatch(/uint8\[length\]/)
+  await t.shot('design-packets-bits')
+  expect(t.errors).toEqual([])
+})
+
 it('says what is wrong with a contract, and where', async () => {
   await using t = await open((at) => {
     fs.writeFileSync(path.join(at, 'contracts/openapi.yaml'), 'openapi: 3.1.0\ninfo:\n  title: Klinik\n paths: {}\n')

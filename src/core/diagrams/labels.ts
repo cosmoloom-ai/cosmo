@@ -18,6 +18,14 @@ export function edgeText(e: Edge): string | null {
     case 'clock':
     case 'reset':
       return hwEdgeText(e)
+    case 'call':
+    case 'reply':
+      return [e.data.order != null && `${e.data.order}:`, e.label].filter(Boolean).join(' ') || null
+    case 'wire':
+    case 'bus':
+    case 'data':
+    case 'control':
+      return [e.label, e.data.width != null && `[${e.data.width}]`].filter(Boolean).join(' ') || null
     case 'skip':
     case 'attention':
     case 'relationship':

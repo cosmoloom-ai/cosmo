@@ -2,6 +2,7 @@
 
 import { isSideways, Rect, type Side } from '../geometry'
 import { isotonic } from '../layout/coordinates'
+import { faceOf } from './outline'
 import type { EdgeSpec, End, RouteBox } from './types'
 
 /** Between ends on one side. */
@@ -33,7 +34,7 @@ const gaps = (a: Rect, b: Rect): { x: number; y: number } => ({
 })
 
 /** Does the drawing mostly run down (or up) rather than sideways? Null when neither. */
-function flowsDown(connections: readonly Connection[]): boolean | null {
+export function flowsDown(connections: readonly Connection[]): boolean | null {
   let down = 0
   let across = 0
   for (const { from, to } of connections) {
@@ -47,14 +48,14 @@ function flowsDown(connections: readonly Connection[]): boolean | null {
 /** The facing sides of every pair: the way the drawing runs where both ways are open, else the way they are further apart. */
 export function chooseSides(connections: readonly Connection[]): Sides[] {
   const down = flowsDown(connections)
-  return connections.map(({ spec, from: { r: a }, to: { r: b } }) => {
+  return connections.map(({ spec, from: { r: a, only: leave }, to: { r: b, only: enter } }) => {
     const gap = gaps(a, b)
     const dx = Math.abs(a.x + a.w / 2 - b.x - b.w / 2)
     const dy = Math.abs(a.y + a.h / 2 - b.y - b.h / 2)
     const wantsDown = gap.x < 0 ? true : gap.y < 0 ? false : (down ?? dx * 0.8 <= dy)
     const goesDown = (spec.downward && b.y > a.y + a.h / 2) || (wantsDown ? gap.y >= ROOM || gap.y >= gap.x : gap.x < ROOM && gap.y > gap.x)
-    const [from, to] = goesDown ? vertical(a, b) : horizontal(a, b)
-    return [spec.src_pin?.side ?? from, spec.tgt_pin?.side ?? to]
+    const [from, to]: Sides = spec.way === 'onward' ? ['r', 'l'] : goesDown ? vertical(a, b) : horizontal(a, b)
+    return [spec.src_pin?.side ?? leave ?? from, spec.tgt_pin?.side ?? enter ?? to]
   })
 }
 
@@ -78,7 +79,9 @@ interface Port {
 const middle = (s: BoxSide): number => (s.from + s.to) / 2
 
 /** Edges keep off the corners, and close to the tips of diamonds and the crests of round shapes. */
-function usable({ r, outline }: RouteBox, side: Side): BoxSide {
+function usable(box: RouteBox, side: Side): BoxSide {
+  const { outline } = box
+  const r = faceOf(box)
   const [start, length] = isSideways(side) ? [r.y, r.h] : [r.x, r.w]
   const inset = outline === 'rect' ? Math.min(16, length / 4) : length / 4
   return { from: start + inset, to: start + length - inset, ports: [] }

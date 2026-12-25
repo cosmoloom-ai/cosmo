@@ -1,4 +1,5 @@
 import { type ReactNode, useRef } from 'react'
+import { Kind } from '../../../../core/diagrams/kinds'
 import { Diagram } from '../../../../core/diagrams/model'
 import type { DiagramNote } from '../../../../shared/diagrams'
 import { IconButton } from '../../../kit/button'
@@ -76,9 +77,9 @@ const ALIGN: readonly { how: 'left' | 'center' | 'right' | 'top' | 'middle' | 'b
   { how: 'top', icon: 'align-start-horizontal' }, { how: 'middle', icon: 'align-center-horizontal' }, { how: 'bottom', icon: 'align-end-horizontal' }
 ]
 
-/** For several at once. In a sequence the places are those of its order. */
+/** For several at once. What is drawn from its data has no places to line up. */
 function Many({ board, doc, nodes }: { board: Board; doc: Diagram; nodes: readonly string[] }) {
-  const isFree = doc.kind !== 'uml-sequence'
+  const isFree = !Kind.isWhole(Diagram.kind(doc))
   return (
     <div className={styles.fields}>
       {isFree && nodes.length > 1 && (
@@ -91,7 +92,7 @@ function Many({ board, doc, nodes }: { board: Board; doc: Diagram; nodes: readon
       )}
       <div className={styles.rows}>
         {nodes.length > 0 && <Row icon="copy" onClick={() => actions.duplicateSelected(board)}>{t('diagrams.duplicate')}</Row>}
-        {isFree && nodes.length > 0 && frameType(doc) && <Row icon="group" onClick={() => actions.group(board)}>{t('diagrams.group')}</Row>}
+        {nodes.length > 0 && frameType(doc) && <Row icon="group" onClick={() => actions.group(board)}>{t('diagrams.group')}</Row>}
         <Row icon="trash" onClick={() => actions.removeSelected(board)}>{t('common.delete')}</Row>
       </div>
     </div>

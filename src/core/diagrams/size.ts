@@ -3,28 +3,40 @@
  * descriptions instead of overlapping.
  */
 
+import { ownSize } from './contents'
+import { BODY, BODY_LH, CODE, PAD, SUB, SUB_LH, TITLE, TITLE_LH } from './fonts'
 import { isContainer } from './graph'
 import { pinBox } from './hw'
 import { memberText } from './members'
 import type { Node, Size } from './model'
 import { paramsText } from './nn'
-import { truncate, width, wrap, type Font } from './text'
+import { insetsOf, isExact, lookOf, wordsOf } from './shapes'
+import { truncate, width, wrap } from './text'
+
+export * from './fonts'
 
 /** Room between a frame and its members: sides and bottom, and the top with its title. */
 export const FRAME_PAD = 28
 export const FRAME_TOP = 40
+
+interface FrameLook {
+  side: number
+  top: number
+  /** With nothing in it. */
+  empty: Size
+}
+const FRAME: FrameLook = { side: FRAME_PAD, top: FRAME_TOP, empty: { w: 420, h: 260 } }
+const BOARD: FrameLook = { side: 14, top: 40, empty: { w: 248, h: 160 } }
+const FRAME_LOOKS: Record<string, FrameLook> = {
+  column: BOARD, section: BOARD, activity: BOARD, lane: { side: 24, top: 36, empty: { w: 900, h: 150 } }, rack: { side: 34, top: 40, empty: { w: 368, h: 240 } },
+  room: { side: 5, top: 5, empty: { w: 250, h: 200 } }, 'browser-window': { side: 1, top: 40, empty: { w: 720, h: 460 } }, 'phone-screen': { side: 8, top: 34, empty: { w: 290, h: 560 } }, panel: { side: 10, top: 10, empty: { w: 240, h: 140 } },
+}
+/** The room a frame keeps around its members. */
+export const frameLook = (type: string): FrameLook => FRAME_LOOKS[type] ?? FRAME
 export const LAYER_W = 240
 /** Where a person's card starts below the head. */
 export const PERSON_HEAD = 30
 
-export const TITLE: Font = { size: 12.5, bold: true }
-export const SUB: Font = { size: 10, mono: true }
-export const BODY: Font = { size: 11 }
-export const CODE: Font = { size: 11, mono: true }
-export const TITLE_LH = 17
-export const SUB_LH = 14
-export const BODY_LH = 15
-export const PAD = 10
 /** Height of the logo row of a card, and of the badges at the bottom of any box. */
 export const GLYPH_H = 34
 export const BADGE_H = 24
@@ -33,7 +45,7 @@ const clamp = (v: number, min: number, max: number): number => Math.min(max, Mat
 const isBlank = (s: string | null | undefined): boolean => !s?.trim()
 
 const hasBadges = (n: Node): boolean => !!(n.data.security?.length || n.data.standards?.length || n.data.code?.length)
-const hasGlyph = (n: Node): boolean => n.data.provider != null || n.data.tech != null || n.data.mlRole != null
+const hasGlyph = (n: Node): boolean => n.data.provider != null || n.data.tech != null || n.data.mlRole != null || lookOf(n.type)?.glyph === true
 const badgesHeight = (n: Node): number => (hasBadges(n) ? BADGE_H : 0)
 
 /** The drawing a free canvas's shape borrows: a rounded box is drawn as a state, an ellipse as a use case, a diamond as a decision. */
@@ -57,8 +69,11 @@ const NAMED_TYPES = new Set(['system', 'container', 'component', 'external-syste
 /** Card text of a box `w` wide; `typeName` is the type as the user reads it. */
 export function cardText(n: Node, w: number, typeName: string): CardText {
   const inner = w - 2 * PAD
-  const { technology, responsibilities } = n.data
-  const sub = technology ? `${typeName} · ${technology}` : NAMED_TYPES.has(n.type) ? typeName : null
+  const { technology, responsibilities, service, value } = n.data
+  const look = lookOf(n.type)
+  // Beside its icon a device says what it is; what it is made of says more.
+  const facts = [service || technology, look?.form && value].filter(Boolean).join(' · ')
+  const sub = facts ? (look?.form || service ? facts : `${typeName} · ${facts}`) : NAMED_TYPES.has(n.type) || look?.named ? typeName : null
   return {
     title: wrap(n.label, TITLE, inner, 2),
     sub: sub && truncate(sub, SUB, inner),
@@ -162,23 +177,33 @@ const NODE_SIZE: Record<string, (n: Node) => Size> = {
   ip: pinBox,
 }
 
+/** A box with an outline of its own around the words of a card. */
+function formSize(n: Node): Size {
+  const look = lookOf(n.type)
+  const w = look?.w === undefined ? 220 : typeof look.w === 'number' ? look.w : clamp(Math.ceil(width(n.label, TITLE)) + 2 * (PAD + insetsOf(look.form, 0).side) + 4, ...look.w)
+  const { side, top, bottom } = insetsOf(look?.form, w)
+  return { w, h: Math.round(Math.max(look?.h ?? 84, cardHeight(cardText(wordsOf(n), w - 2 * side, n.type)) + top + bottom)) }
+}
+
 /** Drawn size of a node in diagram units. */
 export function nodeSize(n: Node): Size {
-  if (isContainer(n)) return n.data.size ?? { w: 420, h: 260 }
-  const { w, h } = NODE_SIZE[shapeOf(n.type)]?.(n) ?? { w: 220, h: card(n, 220, 84) }
+  if (isContainer(n)) return n.data.size ?? frameLook(n.type).empty
+  if (isExact(n.type) && n.data.size) return { w: Math.max(4, n.data.size.w), h: Math.max(4, n.data.size.h) }
+  const { w, h } = NODE_SIZE[shapeOf(n.type)]?.(n) ?? ownSize(n) ?? formSize(n)
   const own = isResizable(n) ? n.data.size : null
   return own ? { w: Math.max(w, own.w), h: Math.max(h, own.h) } : { w, h }
 }
 
 /** The plain shapes of a free canvas. They hold their words whatever size they are given. */
-const FREE_SHAPES = new Set(['box', 'rounded', 'ellipse', 'diamond', 'note'])
+const FREE_SHAPES = new Set(['box', 'rounded', 'ellipse', 'diamond', 'hexagon', 'triangle', 'parallelogram', 'cloud', 'document', 'note', 'interconnect', 'figure', 'chevron', 'ribbon'])
 
 /** Whether the user sets its size: frames and plain shapes. Every other box is as large as what is in it. */
-export const isResizable = (n: Node): boolean => isContainer(n) || FREE_SHAPES.has(n.type)
+export const isResizable = (n: Node): boolean => isContainer(n) || FREE_SHAPES.has(n.type) || isExact(n.type)
 
 /** Data a new node of its type starts with. */
 export function seedData(n: Node): void {
   const d = n.data
+  if (isContainer(n)) d.contains = []
   switch (n.type) {
     case 'screen':
       d.elements = []
@@ -186,9 +211,14 @@ export function seedData(n: Node): void {
     case 'entity':
       d.columns = [{ name: 'id', type: 'uuid', pk: true }]
       break
-    case 'zone':
-    case 'trust-boundary':
-      d.contains = []
+    case 'packet':
+      d.fields = ['uint32 no little "number of the message"', 'int8 control - "what to do"']
+      break
+    case 'instruction':
+      Object.assign(d, { cycle: 1, stages: ['IF', 'ID', 'EX', 'MEM', 'WB'] })
+      break
+    case 'figure':
+      d.value = '42 %'
       break
     case 'part':
       d.part = 'other'

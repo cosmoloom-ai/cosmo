@@ -10,7 +10,7 @@ import { SECTIONS } from './table'
 
 /** What changes nothing, by the group's name: open to a session that only plans. Everything that is not here is closed to it. */
 const LOOKS: Record<string, string> = {
-  '': 'ask wait inbox guide ports doctor search usage help version', terminal: 'list show read wait', agent: 'installed list show read wait get explain manifests', task: 'list read',
+  '': 'ask wait inbox guide ports doctor search usage database help version', terminal: 'list show read wait', agent: 'installed list show read wait get explain manifests', task: 'list read',
   worktree: 'list current', repo: 'list show', machine: 'list status hosts wsl ports', mcp: 'list', config: 'path defaults check', keys: 'path', api: 'snapshot', session: 'snapshot',
   workspace: 'list get cleanup', tab: 'list get', pane: 'list current get layout edges geometry neighbor read wait-output', integration: 'status', layout: 'export', app: 'status ls commands',
   automation: 'list show history', sparse: 'list show', computer: 'permissions capabilities list-apps list-windows get-app-state wait',

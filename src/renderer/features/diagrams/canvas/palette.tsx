@@ -4,12 +4,12 @@ import { seedData } from '../../../../core/diagrams/size'
 import { boxOf } from '../../../../core/diagrams/layout/frames'
 import type { PackIcon } from '../../../../shared/diagrams'
 import { Field } from '../../../kit/field'
-import { Icon } from '../../../kit/icon'
 import { Menu, useCloseMenu } from '../../../kit/menu'
 import { t } from '../../../lib/i18n'
 import { api } from '../../../lib/ipc'
+import { plain } from '../../../lib/plain'
 import * as actions from '../editor/actions'
-import { typeIcon } from '../looks'
+import { TypeIcon } from '../looks'
 import { typeName } from '../model/edits'
 import type { Tools } from './canvas'
 import { findLogos, Logo, logoTitle } from './logo'
@@ -26,7 +26,7 @@ interface Item {
 }
 
 /** The box that shows a logo or a vendor's icon, in this kind of diagram. */
-const boxType = (d: Diagram): string | undefined => ['service', 'container', 'component', 'box', 'node', 'participant', 'process', 'system'].find((type) => actions.partsOf(d).nodes.includes(type))
+const boxType = (d: Diagram): string | undefined => ['service', 'container', 'component', 'box', 'node', 'participant', 'process', 'system', 'server', 'device', 'iso-service', 'module', 'medallion'].find((type) => actions.partsOf(d).nodes.includes(type))
 
 const MOST_LOGOS = 30
 
@@ -39,7 +39,7 @@ function Items({ tools, doc }: { tools: Tools; doc: Diagram }) {
   const close = useCloseMenu()
   const [query, setQuery] = useState('')
   const [icons, setIcons] = useState<PackIcon[]>([])
-  const words = query.trim().toLocaleLowerCase()
+  const words = plain(query.trim())
   const type = boxType(doc)
   useEffect(() => {
     if (!words || !type) return setIcons([])
@@ -48,7 +48,7 @@ function Items({ tools, doc }: { tools: Tools; doc: Diagram }) {
     return () => { isLate = true }
   }, [words, type])
 
-  const parts = actions.partsOf(doc).nodes.map((one): Item => ({ id: one, type: one, name: typeName(one), picture: <Icon name={typeIcon(one)} size={20} /> })).filter(({ name, id }) => `${name} ${id}`.toLocaleLowerCase().includes(words))
+  const parts = actions.partsOf(doc).nodes.map((one): Item => ({ id: one, type: one, name: typeName(one), picture: <TypeIcon type={one} size={20} /> })).filter(({ name, id }) => plain(`${name} ${id}`).includes(words))
   const logos = type ? findLogos(words).slice(0, words ? MOST_LOGOS : 12).map((slug): Item => ({ id: `logo ${slug}`, type, name: logoTitle(slug), label: logoTitle(slug), data: { tech: logoTitle(slug) }, picture: <Logo slug={slug} /> })) : []
   const vendors = type ? icons.map((icon): Item => ({ id: `icon ${icon.provider} ${icon.icon}`, type, name: icon.name, label: icon.name, data: { provider: icon.provider, icon: icon.icon }, picture: <img src={icon.url} alt="" /> })) : []
   const add = (item: Item, at?: Pos): void => {

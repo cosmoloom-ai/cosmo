@@ -5,8 +5,10 @@ import { domainInk } from '../hw'
 import type { Node } from '../model'
 import { formatCount, repeatText } from '../nn'
 import { width } from '../text'
+import { rackFrame } from './boards'
 import type { Drawing } from './options'
-import { BORDER, box, dashed, ink, line, lucide, tint } from './painter'
+import { BORDER, box, dashed, ink, line, lucide, RULE, tint } from './painter'
+import { seriesInk } from './series'
 import type { Icon, Ink, Paint, Stroke } from './types'
 
 /** Frames of a circuit by what they group. */
@@ -62,11 +64,67 @@ function look({ kind, opts }: Drawing, n: Node): FrameLook {
   }
 }
 
+type Draw = (drawing: Drawing, n: Node, r: Rect) => void
+
+/** The title of a frame at the left, or in its middle. */
+const title = ({ paint }: Drawing, n: Node, { x, y, w }: Rect, align: 'left' | 'center' = 'left'): void => paint.text(x + 14, y + 10, w - 28, n.label, { size: 12, weight: 'bold', align })
+
+/** Frames with a look of their own. */
+const DRAW: Record<string, Draw> = {
+  package: drawPackage,
+  rack: rackFrame,
+  lane(drawing, n, r) {
+    drawing.paint.rect(r, 4, tint('sunk', 0.3), BORDER)
+    title(drawing, n, r)
+  },
+  column: board,
+  activity: board,
+  section(drawing, n, r) {
+    board(drawing, n, r)
+    const color = seriesInk(drawing.d.nodes.filter((one) => one.type === 'section').indexOf(n))
+    drawing.paint.rect(box(r.x + 14, r.y + 30, 26, 3), 1.5, ink(color))
+  },
+  structure(drawing, n, r) {
+    drawing.paint.rect(r, 4, ink('card'), BORDER)
+    title(drawing, n, r, 'center')
+  },
+  /** The walls are the border; what stands in it says no more than its name. */
+  room({ paint }, n, r) {
+    paint.rect(r, 0, ink('card'), line(ink('fg2'), 5))
+    paint.text(r.x + 14, r.y + 12, r.w - 28, n.label, { size: 12, weight: 'bold' })
+    if (n.data.value) paint.text(r.x + 14, r.y + 29, r.w - 28, n.data.value, { size: 10.5, ink: 'fg3' })
+  },
+  'browser-window'({ paint }, n, r) {
+    paint.rect(r, 10, ink('card'), BORDER)
+    paint.line(r.x, r.y + 38, Rect.right(r), r.y + 38, RULE)
+    for (const [i, color] of (['danger', 'warn', 'ok'] as const).entries()) paint.ellipse(box(r.x + 14 + i * 16, r.y + 14, 10, 10), tint(color, 0.75))
+    const bar = box(r.x + 72, r.y + 8, Math.max(40, r.w - 90), 22)
+    paint.rect(bar, 11, ink('sunk'))
+    paint.text(bar.x + 12, bar.y + 4, bar.w - 24, n.data.route || n.label, { size: 11, ink: 'fg3' })
+  },
+  'phone-screen'({ paint }, n, r) {
+    paint.rect(r, 30, ink('card'), line(ink('fg3'), 3))
+    paint.text(r.x + 26, r.y + 10, r.w - 52, n.label, { size: 10.5, weight: 'medium', align: 'center', ink: 'fg3' })
+    if (r.w > 120) paint.rect(box(r.x + r.w / 2 - 34, Rect.bottom(r) - 10, 68, 4), 2, ink('fg4'))
+  },
+  panel({ paint }, _, r) {
+    paint.rect(r, 10, ink('card'), BORDER)
+  },
+}
+
+/** A column of cards, with how many there are. */
+function board(drawing: Drawing, n: Node, r: Rect): void {
+  const { paint } = drawing
+  paint.rect(r, 10, tint('sunk', 0.7), RULE)
+  const count = drawing.kind === 'kanban' ? String(n.data.contains?.length ?? 0) + (n.data.value ? ` / ${n.data.value}` : '') : ''
+  const w = count ? width(count, { size: 11, mono: true }) + 2 : 0
+  paint.text(r.x + 14, r.y + 10, r.w - 36 - w, n.label, { size: 12.5, weight: 'bold' })
+  if (count) paint.text(Rect.right(r) - 14 - w, r.y + 11, w, count, { size: 11, mono: true, ink: 'fg3', align: 'right' })
+}
+
 export function drawFrame(drawing: Drawing, n: Node, r: Rect): void {
-  if (n.type === 'package') {
-    drawPackage(drawing, n, r)
-    return
-  }
+  const own = Object.hasOwn(DRAW, n.type) ? DRAW[n.type] : null
+  if (own) return own(drawing, n, r)
   const { paint } = drawing
   const { fill, border, icon, color, text = 'fg2', chips } = look(drawing, n)
   paint.rect(r, 14, fill, border)

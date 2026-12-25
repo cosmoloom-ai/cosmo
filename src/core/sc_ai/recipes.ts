@@ -15,10 +15,11 @@ const ACTIONS = {
   fixCommitFailure: { key: 'recipe.fix_commit', variables: ['basePrompt'] },
   resolveConflicts: { key: 'recipe.resolve_conflicts', variables: ['basePrompt'] },
   fixChecks: { key: 'recipe.fix_checks', variables: ['basePrompt'] },
-  resolveComments: { key: 'recipe.resolve_comments', variables: ['basePrompt'] }
+  resolveComments: { key: 'recipe.resolve_comments', variables: ['basePrompt'] },
+  updateDesigns: { key: 'recipe.update_designs', variables: ['basePrompt'] }
 } as const
 
-/** The Source Control actions an agent can run. */
+/** What Cosmo asks an agent for by itself: in source control, and for Diagrams & Screens. */
 export type Action = keyof typeof ACTIONS
 
 export const Action = {
@@ -26,7 +27,7 @@ export const Action = {
   key: (action: Action): string => ACTIONS[action].key,
   variables: (action: Action): readonly string[] => ACTIONS[action].variables,
   /** Answers with text (a draft) rather than starting an agent in the worktree. */
-  isText: (action: Action): boolean => action === 'commitMessage' || action === 'pullRequest'
+  isText: (action: Action): boolean => action === 'commitMessage' || action === 'pullRequest' || action === 'updateDesigns'
 }
 
 /** How one action runs. What is null falls through: repository, then global, then Cosmo's default (the default agent, `{basePrompt}`). */

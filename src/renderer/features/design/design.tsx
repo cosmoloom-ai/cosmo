@@ -4,7 +4,9 @@ import { laterView } from '../../app/page_head'
 import { Segments } from '../../kit/choice'
 import { Icon } from '../../kit/icon'
 import { Menu, MenuItem } from '../../kit/menu'
+import { Busy } from '../../kit/status'
 import { t } from '../../lib/i18n'
+import { live, useLive } from '../../lib/ipc'
 import { goTo, type DesignView } from '../../lib/nav'
 import styles from './design.module.css'
 import { VIEWS } from './views'
@@ -22,7 +24,8 @@ const Screens = laterView(async () => ({ default: (await import('./screens/scree
 
 /** Diagrams & Screens: what agents drew and designed in chats, and the API contracts of the project. */
 export function DesignPage({ workspace: { root }, page: { view, item } }: PageProps<'design'>) {
-  const head = <ViewSwitch view={view} />
+  const running = useLive(live.designUpdates.state, root)?.running
+  const head = <><ViewSwitch view={view} />{running && <Busy>{t('updates.running')}</Busy>}</>
   const props: ViewProps = { root, item, head }
   return (
     <>

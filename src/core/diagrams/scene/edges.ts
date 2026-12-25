@@ -17,8 +17,11 @@ export type Head =
   | 'open'
   | 'filled'
   | 'triangle'
+  | 'triangle_filled'
   | 'diamond'
   | 'diamond_filled'
+  /** A small open circle: where a message begins. */
+  | 'circle'
   // ends of a relationship
   | Cardinality
 
@@ -31,6 +34,10 @@ export interface EdgeStyle {
   src_card: string | null
   tgt_card: string | null
   curve: 'l' | 'r' | null
+  /** Lines beside each other: a double bond. */
+  strands?: 2 | 3
+  /** Widening towards its end, as one piece or in bars. */
+  wedge?: 'solid' | 'bars'
 }
 
 /** Says a crow's foot the same without text? */
@@ -48,10 +55,27 @@ const HEADS: Record<string, Head> = {
   line: 'none',
 }
 
+/** Types that differ in more than their heads: how wide the line is, its colour and what it ends with. */
+const LINES: Record<string, { width?: number; ink?: Ink; end?: Head; start?: Head; dash?: readonly [number, number] }> = {
+  follows: { width: 2.4 }, merges: { width: 2.4 },
+  threatens: { ink: 'danger', end: 'filled', width: 1.5 }, mitigates: { ink: 'ok', width: 1.5 },
+  link: { width: 1.6 }, wireless: { ink: 'accent', dash: [2, 4], width: 1.8 }, tunnel: { ink: 'violet', dash: [8, 4], width: 2 },
+  tcp: { width: 1.6, end: 'filled' }, udp: { width: 1.6, end: 'filled' }, serial: { ink: 'orange', width: 1.6, end: 'filled' },
+  joins: { width: 1.6 }, extension: { end: 'triangle_filled' }, call: { end: 'filled' }, reply: { end: 'open' },
+  'sequence-flow': { end: 'filled' }, 'message-flow': { start: 'circle', end: 'triangle' },
+  push: { width: 4, dash: [9, 5], end: 'filled' }, pull: { width: 1.8, end: 'filled' }, pipe: { width: 2.4, end: 'filled' }, 'instrument-line': { width: 1.2 },
+  bus: { width: 3.4 }, data: { width: 1.6, end: 'filled' }, control: { ink: 'warn', end: 'filled' }, power: { ink: 'danger', width: 2, end: 'filled' }, forwarding: { ink: 'orange', width: 1.6, end: 'filled' },
+  wire: { width: 1.5 }, after: { end: 'filled' }, branch: { width: 1.5 }, assists: { width: 1.3 },
+}
+/** Lines without a direction. */
+const PLAIN_ENDS = new Set(['follows', 'merges', 'link', 'wireless', 'tunnel', 'joins', 'instrument-line', 'bus', 'wire', 'branch', 'assists'])
+/** How many lines a bond has. */
+const STRANDS: Record<string, 2 | 3> = { 'double-bond': 2, 'triple-bond': 3 }
+
 const netWidth = (bus: string | null | undefined): number => (bus === 'power' ? 2.6 : bus == null || bus === 'GPIO' || bus === 'other' ? 1.3 : 1.7)
 const NET_DASH: Record<string, [number, number]> = { 'SWD/JTAG': [5, 3], clock: [5, 3], RF: [2, 3] }
 
-export function edgeStyle(e: Edge, crossing: Crossing | undefined, t: Opts['t']): EdgeStyle {
+export function edgeStyle(e: Edge, crossing: Crossing | undefined, t: Opts['t'], color: Ink | null = null): EdgeStyle {
   const d = e.data
   const style: EdgeStyle = { stroke: line(ink('edge'), 1.3), start: 'none', end: 'none', label: edgeText(e), src_card: null, tgt_card: null, curve: null }
   switch (e.type) {
@@ -84,14 +108,24 @@ export function edgeStyle(e: Edge, crossing: Crossing | undefined, t: Opts['t'])
         tgt_card: written(d.targetCardinality),
       }
     }
+    case 'cable':
+      return { ...style, stroke: line(ink('blue'), 2), curve: 'r' }
+    case 'single-bond':
+    case 'double-bond':
+    case 'triple-bond':
+      return { ...style, stroke: line(ink('fg'), 1.6), ...(STRANDS[e.type] && { strands: STRANDS[e.type] }) }
+    case 'wedge-bond':
+    case 'hashed-bond':
+      return { ...style, stroke: line(ink('fg'), 1.6), wedge: e.type === 'wedge-bond' ? 'solid' : 'bars' }
     default: {
       const asynchronous = e.type === 'publish' || e.type === 'subscribe'
       const strong = e.type === 'request' || e.type === 'dataflow'
+      const own = Object.hasOwn(LINES, e.type) ? LINES[e.type]! : null
       return {
         ...style,
-        stroke: { paint: ink(asynchronous ? 'warn' : 'edge'), width: strong ? 1.6 : 1.3, dash: DASHED_EDGES.has(e.type) ? [5, 4] : null },
-        start: e.type === 'composition' ? 'diamond_filled' : e.type === 'aggregation' ? 'diamond' : 'none',
-        end: HEADS[e.type] ?? 'open',
+        stroke: { paint: ink(color ?? own?.ink ?? (asynchronous ? 'warn' : 'edge')), width: own?.width ?? (strong ? 1.6 : 1.3), dash: own?.dash ?? (DASHED_EDGES.has(e.type) ? [5, 4] : null) },
+        start: e.type === 'composition' ? 'diamond_filled' : e.type === 'aggregation' ? 'diamond' : (own?.start ?? 'none'),
+        end: own?.end ?? HEADS[e.type] ?? (PLAIN_ENDS.has(e.type) ? 'none' : 'open'),
         src_card: d.sourceCardinality || null,
         tgt_card: d.targetCardinality || null,
       }
@@ -100,15 +134,11 @@ export function edgeStyle(e: Edge, crossing: Crossing | undefined, t: Opts['t'])
 }
 
 /** How far a line stops before its end, so that it does not show through the head. */
-const HEAD_LENGTH: Partial<Record<Head, number>> = { triangle: 12, diamond: 15, diamond_filled: 15, filled: 8 }
+const HEAD_LENGTH: Partial<Record<Head, number>> = { triangle: 12, triangle_filled: 12, circle: 8, diamond: 15, diamond_filled: 15, filled: 8 }
 
-/** The line of an edge. */
-export function drawLine(paint: Painter, style: EdgeStyle, { pts, curve }: Route): void {
+/** The line of an edge, its corners as round as `radius`. */
+export function drawLine(paint: Painter, style: EdgeStyle, { pts, curve }: Route, radius: number): void {
   if (pts.length < 2) return
-  if (curve) {
-    paint.path(curvePath(pts), null, style.stroke)
-    return
-  }
   const shortened = pts.slice()
   const shorten = (i: number, by: number, atTarget: boolean): void => {
     const d = endDirection(pts, atTarget)
@@ -119,7 +149,26 @@ export function drawLine(paint: Painter, style: EdgeStyle, { pts, curve }: Route
   }
   shorten(0, HEAD_LENGTH[style.start] ?? 0, false)
   shorten(pts.length - 1, HEAD_LENGTH[style.end] ?? 0, true)
-  paint.path(roundedPath(shortened, 7), null, style.stroke)
+  if (style.wedge) return drawWedge(paint, style, pts[0]!, pts.at(-1)!)
+  const way = curve ? curvePath(shortened) : roundedPath(shortened, radius)
+  if (!style.strands) return paint.path(way, null, style.stroke)
+  const [a, b] = [pts[0]!, pts.at(-1)!]
+  const far = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y))
+  const by = { x: -(b.y - a.y) / far, y: (b.x - a.x) / far }
+  for (const off of style.strands === 2 ? [-2.4, 2.4] : [-4.2, 0, 4.2]) paint.line(a.x + by.x * off, a.y + by.y * off, b.x + by.x * off, b.y + by.y * off, style.stroke)
+}
+
+/** A bond towards the reader, or away. */
+function drawWedge(paint: Painter, { wedge, stroke }: EdgeStyle, a: Pos, b: Pos): void {
+  const far = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y))
+  const by = { x: (-(b.y - a.y) / far) * 5, y: ((b.x - a.x) / far) * 5 }
+  if (wedge === 'solid') return paint.polygon([a, { x: b.x + by.x, y: b.y + by.y }, { x: b.x - by.x, y: b.y - by.y }], stroke.paint)
+  const bars = Math.max(4, Math.round(far / 6))
+  for (let i = 1; i <= bars; i++) {
+    const t = i / bars
+    const c = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
+    paint.line(c.x + by.x * t, c.y + by.y * t, c.x - by.x * t, c.y - by.y * t, stroke)
+  }
 }
 
 /** The mark at the end of an edge: `tip` on the box, `dir` (unit vector) into it. */
@@ -137,8 +186,14 @@ export function drawHead(paint: Painter, head: Head, tip: Pos, dir: Pos, stroke:
       paint.polygon([tip, back(10, 4.5), back(10, -4.5)], color, line(color, 1))
       return
     case 'triangle':
-      paint.polygon([tip, back(13, 7), back(13, -7)], ink('bg'), line(color, 1.4))
+    case 'triangle_filled':
+      paint.polygon([tip, back(13, 7), back(13, -7)], head === 'triangle' ? ink('bg') : color, line(color, 1.4))
       return
+    case 'circle': {
+      const c = back(4, 0)
+      paint.ellipse(box(c.x - 4, c.y - 4, 8, 8), ink('bg'), line(color, 1.3))
+      return
+    }
     case 'diamond':
     case 'diamond_filled':
       paint.polygon([tip, back(8, 5), back(16, 0), back(8, -5)], head === 'diamond' ? ink('bg') : color, line(color, 1.4))
@@ -168,6 +223,7 @@ function headRoom(head: Head): number {
     case 'filled':
       return 10
     case 'triangle':
+    case 'triangle_filled':
       return 15
     default:
       return 24

@@ -1,6 +1,8 @@
 import { readingsIn } from '../../../core/diagrams'
 import { currentBranch, headCommit } from '../../../core/git'
+import { PARTS } from '../../../core/design_updates'
 import { knowledge } from '../../../core/knowledge'
+import { invalid } from '../../../core/pane_api/errors'
 import type { Desk, Methods, Params } from '../method'
 
 /** `project.…`: what Cosmo knows about the project an agent works in. */
@@ -12,6 +14,16 @@ export function projectMethods({ app, rooms }: Desk): Methods {
     return { root, run, cwd: run.cwd || root }
   }
   return {
+    async 'design.updates'(params, request) {
+      const root = rooms.workspace(params.text('workspace'), request.workspace)
+      const [named, on] = [params.text('part'), params.get('on')]
+      if (named !== null) {
+        const part = PARTS.find((one) => one === named)
+        if (!part || typeof on !== 'boolean') throw invalid(`\`part\` is one of ${PARTS.join(', ')}, and \`on\` is true or false`)
+        await app.designUpdates.choose(root, part, on)
+      }
+      return app.designUpdates.choices(root)
+    },
     async 'project.look_up'(params) {
       const { root, cwd } = asking(params)
       const find = params.need('find')

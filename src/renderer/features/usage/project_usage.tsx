@@ -9,22 +9,13 @@ import { agentName } from '../../lib/agent_names'
 import { compact, dollars, whole } from '../../lib/format'
 import { t } from '../../lib/i18n'
 import { api, live, useLive } from '../../lib/ipc'
-import { kindOf, total } from './usage_chart'
+import { daysSince, kindOf, total } from './usage_chart'
 import { Totals } from './usage_totals'
 import styles from './usage.module.css'
 
 const EVER = 'ever'
 const PERIODS = ['7', '30', '90', EVER] as const
 type Period = (typeof PERIODS)[number]
-/** For all time the chart begins with the first use, but shows no more than a year and no less than a week. */
-const [LEAST, MOST] = [7, 365]
-
-function daysSince(first: string | undefined): number {
-  const [year, month, day] = (first ?? '').split('-').map(Number)
-  const days = first ? Math.round((Date.now() - new Date(year!, month! - 1, day).getTime()) / 86_400_000) + 1 : 0
-  return Math.min(MOST, Math.max(LEAST, days))
-}
-
 /** What the agents used in this project: how much each of them, and what that costs. */
 export default function ProjectUsage({ head, root }: { head: ReactNode; root: string }) {
   const [period, setPeriod] = useState<Period>('30')

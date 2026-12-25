@@ -207,7 +207,7 @@ describe('a one-shot answer', () => {
     const cwd = folder('work')
     const env = new Map([['MINE', 'x']])
     const ask = async (kind: AgentKind, model: string) => JSON.parse(await complete(settings(kind, { command: echo(`echo-${kind}`), env, extra_args: ['--extra'] }), model, 'What?', cwd))
-    expect(await ask('claude_code', 'opus')).toEqual({ args: ['-p', '--output-format', 'text', '--model', 'opus', '--permission-mode', 'plan', '--disable-slash-commands', '--strict-mcp-config', '--extra'], input: 'What?', cwd, mine: 'x' })
+    expect(await ask('claude_code', 'opus')).toEqual({ args: ['-p', '--output-format', 'text', '--model', 'opus', '--permission-mode', 'plan', '--tools', 'Read,Grep,Glob', '--disable-slash-commands', '--strict-mcp-config', '--extra'], input: 'What?', cwd, mine: 'x' })
     expect((await ask('codex', 'default')).args).toEqual(['exec', '--sandbox', 'read-only', '--skip-git-repo-check', '--extra', '-'])
     expect((await ask('opencode', 'a/b')).args).toEqual(['run', '--agent', 'plan', '--archived', '--model', 'a/b', '--extra'])
     expect(await ask('antigravity', 'gemini-3-pro')).toMatchObject({ args: ['--mode', 'plan', '--model', 'gemini-3-pro', '--extra', '--print=What?'], input: '' })

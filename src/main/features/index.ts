@@ -10,6 +10,8 @@ import { chatFeature } from './chat'
 import { contractsFeature } from './contracts'
 import { crashFeature } from './crash'
 import { computerFeature } from './computer'
+import { databasesFeature } from './databases'
+import { designUpdatesFeature } from './design_updates'
 import { diagramsFeature } from './diagrams'
 import { emulatorFeature } from './emulator'
 import { editorSettingsFeature } from './editor_settings'
@@ -58,6 +60,8 @@ export const createFeatures = (app: App, ready: Promise<void>) => ({
   contracts: contractsFeature(app),
   crash: crashFeature(),
   computer: computerFeature(app),
+  databases: databasesFeature(app),
+  designUpdates: designUpdatesFeature(app),
   diagrams: diagramsFeature(app),
   emulator: emulatorFeature(app),
   editorSettings: editorSettingsFeature(),

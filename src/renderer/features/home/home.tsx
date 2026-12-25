@@ -19,17 +19,19 @@ import styles from './home.module.css'
 const Activity = laterView(() => import('../activity/activity'))
 const Automations = laterView(() => import('../automations/automations'))
 const Board = laterView(() => import('../board/board'))
+const Databases = laterView(() => import('../databases/databases'))
 const History = laterView(() => import('../history/history'))
 const ProjectUsage = laterView(() => import('../usage/project_usage'))
-const VIEWS: readonly HomeView[] = ['now', 'board', 'activity', 'history', 'automations', 'usage']
+const VIEWS: readonly HomeView[] = ['now', 'board', 'activity', 'history', 'automations', 'usage', 'database']
 
-/** Home: what matters now, the worktrees by their status, what happened, old conversations, what happens by itself, and what the agents used. */
+/** Home: what matters now, the worktrees by their status, what happened, old conversations, what happens by itself, what the agents used, and what Cosmo keeps. */
 export function Home({ workspace: { root }, page: { view } }: PageProps<'home'>) {
   const head = <Segments label={t('place.home')} value={view} onChange={(next) => goTo({ place: 'home', view: next })} items={VIEWS.map((value) => ({ value, label: t(`home.view.${value}`) }))} />
   if (view === 'now') return <Now head={head} />
   if (view === 'board') return <Board head={head} root={root} />
   if (view === 'activity') return <Activity head={head} />
   if (view === 'usage') return <ProjectUsage head={head} root={root} />
+  if (view === 'database') return <Databases key={root} head={head} root={root} />
   return view === 'history' ? <History head={head} root={root} /> : <Automations head={head} root={root} />
 }
 

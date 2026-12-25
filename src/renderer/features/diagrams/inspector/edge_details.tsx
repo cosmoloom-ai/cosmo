@@ -1,6 +1,7 @@
 import { BUSES, IFACES, pinNames } from '../../../../core/diagrams/hw'
 import { Kind } from '../../../../core/diagrams/kinds'
 import { Diagram, type Edge, type EdgeData } from '../../../../core/diagrams/model'
+import { terminalNames } from '../../../../core/diagrams/terminals'
 import { Button, IconButton } from '../../../kit/button'
 import { Icon } from '../../../kit/icon'
 import { t, textOr } from '../../../lib/i18n'
@@ -28,8 +29,8 @@ export function EdgeDetails({ board, doc, edge }: { board: Board; doc: Diagram; 
   const known = (value: string | null | undefined, all: readonly string[]) => [...new Set([...(value ? [value] : []), ...all])].map((one) => ({ value: one, label: one }))
   const pin = (end: 'source' | 'target') => {
     const node = end === 'source' ? source : target
-    const names = node ? pinNames(node) : []
-    if (!Kind.isHardware(kind) || !names.length) return null
+    const names = !node ? [] : Kind.isHardware(kind) ? pinNames(node) : terminalNames(node)
+    if (!names.length) return null
     const name = end === 'source' ? 'sourcePin' : 'targetPin'
     return <ChoiceRow label={t(`diagrams.f_${end}_pin`)} value={edge.data[name] ?? ''} options={[{ value: '', label: t('diagrams.pin_none') }, ...known(edge.data[name], names)]} onChange={(value) => set({ [name]: value || undefined })} />
   }

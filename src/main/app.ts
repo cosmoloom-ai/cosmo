@@ -14,6 +14,7 @@ import { runAutomations } from './automations'
 import { Browsers } from './browser'
 import { ComputerUse } from './computer_use'
 import { Control } from './control'
+import { DesignUpdates } from './design_updates'
 import { Emulators } from './emulators'
 import { Files } from './files'
 import { Git } from './git'
@@ -50,7 +51,8 @@ export class App {
   readonly files: Files = new Files(this.messages, () => this.workspaces)
   readonly window = new MainWindow(this.prefs)
   readonly browsers: Browsers = new Browsers(this)
-  readonly workspaces: Workspaces = new Workspaces(this.prefs, this.settings, this.messages, [this.sessions, this.terminals, this.files, this.browsers])
+  readonly designUpdates = new DesignUpdates(this.settings, this.sessions, this.messages)
+  readonly workspaces: Workspaces = new Workspaces(this.prefs, this.settings, this.messages, [this.sessions, this.terminals, this.files, this.browsers, this.designUpdates])
   readonly git = new Git(this.workspaces, this.sessions, this.settings)
   readonly machines = new Machines(this.workspaces, this.terminals)
   readonly ports = new Ports(this)

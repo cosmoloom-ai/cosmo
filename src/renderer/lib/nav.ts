@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { LaunchPlace } from '../../shared/launch'
 import type { Page, Place } from '../../shared/page'
 import { popKey } from '../../shared/pop_outs'
+import type { Action } from '../../shared/recipes'
 import type { NewTree } from '../../shared/worktrees'
 import type { DraftCard } from '../features/chat/cards'
 import { ALONE } from './alone'
@@ -50,8 +51,8 @@ export interface Overlays {
   keymap: object
   inbox: object
   ports: object
-  /** How agents write commit messages and repair. */
-  recipes: object
+  /** How agents write commit messages and repair. `action`: the one to show first. */
+  recipes: { action?: Action }
   resources: object
   emulator: object
   quickOpen: object

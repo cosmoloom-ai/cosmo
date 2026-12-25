@@ -66,7 +66,8 @@ it('keeps a session at the top when it is pinned, and renames, starts again and 
   const row = (name: string) => tasks.getByRole('button', { name: new RegExp(name) })
   for (const title of ['Oldest task', 'Middle task', 'Newest task']) {
     await start(t, 'shop', title, title)
-    await row(title).waitFor({ timeout: 20_000 })
+    // Whoever ends last stands above the others: they are not to overtake each other.
+    await expect.poll(() => row(title).textContent(), { timeout: 20_000 }).toContain('Finished')
   }
   await expect.poll(rows).toEqual(['Newest task', 'Middle task', 'Oldest task'])
 

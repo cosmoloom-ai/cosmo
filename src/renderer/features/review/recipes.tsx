@@ -19,14 +19,15 @@ import styles from './recipes.module.css'
 
 const EMPTY: Recipe = { agent: null, model: null, effort: null, template: null }
 const NAMES: Record<Action, string> = {
-  commitMessage: 'recipe.commit_message', pullRequest: 'recipe.pull_request', fixCommitFailure: 'recipe.fix_commit', resolveConflicts: 'recipe.resolve_conflicts', fixChecks: 'recipe.fix_checks', resolveComments: 'recipe.resolve_comments'
+  commitMessage: 'recipe.commit_message', pullRequest: 'recipe.pull_request', fixCommitFailure: 'recipe.fix_commit', resolveConflicts: 'recipe.resolve_conflicts', fixChecks: 'recipe.fix_checks', resolveComments: 'recipe.resolve_comments',
+  updateDesigns: 'recipe.update_designs'
 }
 
 /** Who writes commit messages and pull requests, who repairs what fails, and in which words they are asked: for every project, or for this one. */
-export default function Recipes({ onClose }: { onClose: () => void }) {
+export default function Recipes({ action = 'commitMessage', onClose }: { action?: Action; onClose: () => void }) {
   const root = useRoot()
   const [book, setBook] = useState<RecipeBook>()
-  const [chosen, setChosen] = useState<Action>('commitMessage')
+  const [chosen, setChosen] = useState(action)
   const [mine, setMine] = useState(false)
   const read = useCallback(() => attempt(async () => setBook(await api.recipes.book(root))), [root])
   useEffect(() => void read(), [read])

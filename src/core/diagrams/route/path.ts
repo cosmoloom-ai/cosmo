@@ -19,7 +19,7 @@ export function sampleCubic([a, b, c, d]: readonly Pos[], n: number): Pos[] {
 }
 
 /** The path of a route as a polyline (curves sampled). */
-export const polyline = (r: Route): readonly Pos[] => (r.curve ? sampleCubic(r.pts, 24) : r.pts)
+export const polyline = (r: Pick<Route, 'pts' | 'curve'>): readonly Pos[] => (r.curve ? sampleCubic(r.pts, 24) : r.pts)
 
 function toSegment(p: Pos, a: Pos, b: Pos): number {
   const dx = b.x - a.x

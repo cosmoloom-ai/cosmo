@@ -1,0 +1,26 @@
+.view { flex: 1; display: flex; min-height: 0; border-top: 1px solid var(--line) }
+.none { flex: 1; display: grid; place-content: center; min-height: 0; padding: 24px 24px 88px }
+
+.list { flex: none; display: flex; flex-direction: column; gap: 16px; width: 232px; min-height: 0; padding: 12px 8px 12px 12px; border-right: 1px solid var(--line); overflow-y: auto }
+.list h2 { display: flex; align-items: center; gap: 8px; padding: 0 10px 6px; font-size: var(--small); font-weight: 500; color: var(--fg3) }
+.list svg { flex: none; color: var(--fg3) }
+.list h2 > span, .item > span { flex: 1; min-width: 0; text-align: left }
+.list small { flex: none; font-size: var(--micro); font-weight: 400; color: var(--fg3); font-variant-numeric: tabular-nums }
+.list p { padding: 0 10px; font-size: var(--small); line-height: 18px; color: var(--err); overflow-wrap: anywhere }
+.item { display: flex; align-items: center; gap: 8px; width: 100%; height: 32px; padding: 0 10px; border-radius: 8px }
+.item:hover { background: var(--hover) }
+.item[aria-current='page'] { background: var(--active) }
+
+.pane { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0 }
+.bar { flex: none; display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 12px 0 20px }
+.bar b { font-weight: 600 }
+.bar small { flex: none; font-size: var(--small); color: var(--fg3); font-variant-numeric: tabular-nums }
+.bar > :last-child { flex: 0 1 220px; min-width: 120px }
+
+.value { flex: 0 0 42%; display: flex; flex-direction: column; min-height: 0; border-top: 1px solid var(--line); background: var(--sunk) }
+.value header { flex: none; display: flex; align-items: center; gap: 10px; height: 40px; padding: 0 8px 0 20px }
+.value header code { font: 500 var(--small) / 1 var(--mono) }
+.value header small, .value footer { font-size: var(--small); color: var(--fg3) }
+.value pre { flex: 1; min-height: 0; margin: 0; padding: 4px 20px 16px; font: 400 var(--small) / 19px var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; user-select: text }
+.value footer { flex: none; padding: 8px 20px; border-top: 1px solid var(--line) }
+.value > :not(header, pre, footer) { padding: 4px 20px }

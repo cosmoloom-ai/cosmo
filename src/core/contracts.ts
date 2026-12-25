@@ -1,4 +1,4 @@
-/** API contracts: the OpenAPI and AsyncAPI files of a workspace, read to be shown. Nothing is validated; what a file lacks is left out. */
+/** API contracts: the OpenAPI, AsyncAPI and packet files of a workspace, read to be shown. Nothing is validated; what a file lacks is left out. */
 
 import type { Dirent } from 'node:fs'
 import fs from 'node:fs/promises'
@@ -6,6 +6,7 @@ import path from 'node:path'
 import { readAsyncApi } from './contracts/asyncapi'
 import type { Doc, Spec } from './contracts/doc'
 import { readOpenApi } from './contracts/openapi'
+import { readPackets } from './contracts/packets'
 import { get } from './contracts/value'
 import { mapLimit } from './util/async'
 
@@ -25,7 +26,7 @@ const MAX_FILES = 500
 const EXTENSION = /\.(ya?ml|json)$/i
 const AT_ROOT = /^(openapi|asyncapi|swagger).*\.(ya?ml|json)$/i
 /** The key that says what a file is. */
-const KIND = /(?:^|[{,]\s*)(["']?)(openapi|swagger|asyncapi)\1\s*:/im
+const KIND = /(?:^|[{,]\s*)(["']?)(openapi|swagger|asyncapi|packets)\1\s*:/im
 
 /** The contracts in `contracts/` and the folders in it, then `openapi.*`, `asyncapi.*` and `swagger.*` at the root. */
 export async function list(root: string): Promise<ContractFile[]> {
@@ -50,7 +51,7 @@ async function specOf(file: string): Promise<Spec | null> {
     try {
       const { buffer, bytesRead } = await handle.read(Buffer.alloc(16_384), 0, 16_384, 0)
       const kind = KIND.exec(buffer.toString('utf8', 0, bytesRead))?.[2]!.toLowerCase()
-      return kind === 'asyncapi' ? 'asyncapi' : kind ? 'openapi' : 'other'
+      return kind === 'asyncapi' || kind === 'packets' ? kind : kind ? 'openapi' : 'other'
     } finally {
       await handle.close()
     }
@@ -71,7 +72,8 @@ export async function parse(text: string): Promise<Doc> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) throw new Error('not an API contract (no top-level mapping)')
   if (get(value, 'asyncapi') !== undefined) return { ...readAsyncApi(value), repaired }
   if (get(value, 'openapi') !== undefined || get(value, 'swagger') !== undefined) return { ...(await readOpenApi(value)), repaired }
-  throw new Error('neither an OpenAPI nor an AsyncAPI document')
+  if (get(value, 'packets') !== undefined) return { ...readPackets(value), repaired }
+  throw new Error('neither an OpenAPI nor an AsyncAPI document, nor one of packets')
 }
 
 async function valueOf(text: string): Promise<{ value: unknown; repaired: number[] }> {

@@ -14,8 +14,7 @@ const dollars = (usd: number | null): string => (usd === null ? 'price not known
 
 /** What the agents used in the project the command runs in, as Cosmo shows it too. */
 async function ofProject(c: Context, days: number): Promise<stats.Stats> {
-  if (!c.inWorkspace()) throw new Error('not in a Cosmo workspace: no .cosmo folder here or above, and COSMO_WORKSPACE is not set')
-  const db = new SessionDb(c.store.runsDir())
+  const db = new SessionDb(c.workspaceStore().runsDir())
   try {
     return await new ProjectUsage(c.root, () => AppConfig.worktreeBase(AppConfig.load()), db).read(days)
   } finally {

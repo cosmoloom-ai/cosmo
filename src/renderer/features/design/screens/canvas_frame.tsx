@@ -26,6 +26,8 @@ export interface CanvasExtra {
   selected: string | null
   notes: { id: string; screen: string; n: number; x: number | null; y: number | null }[]
   note: string | null
+  /** The clickable areas are marked. */
+  hotspots: boolean
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string'
@@ -54,7 +56,7 @@ function read(data: unknown): FromCanvas | null {
 export function CanvasFrame({ state, extra, onMessage, ref }: { state: ScreensState; extra: CanvasExtra; onMessage: (message: FromCanvas) => void; ref: Ref<CanvasCalls> }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const [ready, setReady] = useState(false)
-  const { colors } = useSyncExternalStore(onTheme, currentTheme)
+  const { dark, colors } = useSyncExternalStore(onTheme, currentTheme)
   const said = useRef(onMessage)
   useEffect(() => {
     said.current = onMessage
@@ -75,7 +77,7 @@ export function CanvasFrame({ state, extra, onMessage, ref }: { state: ScreensSt
   // The shortcuts of the app work while the keyboard is in a screen.
   useCommand('keys.press', (key) => void frame.current?.dispatchEvent(new KeyboardEvent('keydown', { ...(key as ScreenKey), bubbles: true, cancelable: true })))
   // The page knows a few colours: the ink marks what is chosen, for the accent colour is only for what waits for the user.
-  const theme = useMemo(() => ({ bg: colors.sheet, dot: colors['line-strong'], fg: colors.fg, muted: colors.fg3, accent: colors.fg2, chrome: colors.card, line: colors.active }), [colors])
+  const theme = useMemo(() => ({ bg: colors.sheet, dot: colors['line-strong'], fg: colors.fg, muted: colors.fg3, accent: colors.fg2, chrome: colors.card, line: colors.active, shade: `rgba(0, 0, 0, ${dark ? 0.45 : 0.14})` }), [dark, colors])
   useEffect(() => {
     if (ready) send('update', { ...state.canvas, ...extra, bare: true, theme })
   }, [ready, state.canvas, extra, theme])

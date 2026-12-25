@@ -102,19 +102,20 @@ export function ungroup(board: Board): void {
 
 export function align(board: Board, how: edits.Alignment): void {
   const { doc, nodes } = selected(board)
-  if (doc?.kind !== 'uml-sequence') board.editor.change((d) => edits.align(d, nodes, how))
+  if (doc && !Kind.isWhole(Diagram.kind(doc))) board.editor.change((d) => edits.align(d, nodes, how))
 }
 export function distribute(board: Board, axis: 'x' | 'y'): void {
   const { doc, nodes } = selected(board)
-  if (doc?.kind !== 'uml-sequence') board.editor.change((d) => edits.distribute(d, nodes, axis))
+  if (doc && !Kind.isWhole(Diagram.kind(doc))) board.editor.change((d) => edits.distribute(d, nodes, axis))
 }
 
-/** Moves the selection a little; in a sequence diagram to the next place. */
+/** Moves the selection a little; where the order gives the places, to the next one. */
 export function nudge(board: Board, dx: number, dy: number): void {
   const { doc, nodes, edges } = selected(board)
   if (!doc) return
-  if (doc.kind === 'uml-sequence') {
-    const [id, by] = edges.length ? [edges[0]!, Math.sign(dy)] : [nodes[0], Math.sign(dx)]
+  if (Kind.isWhole(Diagram.kind(doc))) {
+    const isSequence = doc.kind === 'uml-sequence'
+    const [id, by] = isSequence && edges.length ? [edges[0]!, Math.sign(dy)] : [nodes[0], Math.sign(isSequence ? dx : dx || dy)]
     if (id && by) board.editor.change((d) => edits.reorder(d, id, edits.placeInRow(d, id) + by))
     return
   }

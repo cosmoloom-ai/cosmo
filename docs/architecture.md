@@ -11,6 +11,7 @@ One page for whoever wants to know where something is and why it is so. The deta
 | Window | `src/renderer` | React, no Node; reaches only `src/main/features` |
 | Programs | `src/core/ptyd` | a small process that holds terminals and agents, so that they go on when the window or the app is closed |
 | Index | `src/core/knowledge` | a thread that reads the code of the open projects; it ends when nobody asked for a minute |
+| Databases | `src/core/databases` | a thread for each question that Home's Session DB view asks; it opens them read-only |
 | Tools for agents | `src/core/mcp/server` | a small program beside each agent, with Cosmo's tools; it talks to the app over a local socket |
 | Command | `src/cmd` | `cosmo`, for agents, scripts and people |
 

@@ -15,11 +15,13 @@ export const Method = ({ name, whole }: { name: string; whole?: boolean }) => <s
 
 /** One operation as a page: what it is for, what it takes and what it answers. */
 export function Operation({ op }: { op: Op }) {
-  const { method, path, id, summary, description, deprecated, params, request, responses, messages } = op
+  const { method, path, id, summary, description, deprecated, params, request, responses, messages, way } = op
+  const isPacket = messages.some(({ packet }) => packet)
   return (
     <article className={styles.column}>
       <h1 className={styles.path}><Method name={method} whole /><code className="selectable">{path}</code>{deprecated && <Tag tone="wait">{t('contracts.deprecated')}</Tag>}</h1>
       {summary && <p className={styles.summary}>{summary}</p>}
+      {isPacket && (id || way) && <p className={styles.facts}>{id && <code className="selectable">{id}</code>}{id && way && ' · '}{way}</p>}
       <Links op={op} />
       {description && <Markdown text={description} />}
       {params.length > 0 && (
@@ -28,7 +30,7 @@ export function Operation({ op }: { op: Op }) {
         </Part>
       )}
       {request.map((body, at) => <Part key={at} title={t('contracts.request')} note={body.title}><Fields body={body} /></Part>)}
-      {messages.map((body, at) => <Part key={at} title={t('contracts.message')} note={body.title}><Fields body={body} /></Part>)}
+      {messages.map((body, at) => <Part key={at} title={t(isPacket ? 'contracts.fields' : 'contracts.message')} note={body.title}><Fields body={body} /></Part>)}
       {responses.length > 0 && <h2 className={styles.big}>{t('contracts.responses')}</h2>}
       {responses.map(({ status, description: says, bodies }) => (
         <details key={status} className={styles.response} open={/^2/.test(status)}>
@@ -36,7 +38,7 @@ export function Operation({ op }: { op: Op }) {
           {bodies.length ? bodies.map((body, at) => <div key={at}>{bodies.length > 1 && <h3>{body.title}</h3>}<Fields body={body} /></div>) : <p className={styles.nothing}>{t('contracts.no_body')}</p>}
         </details>
       ))}
-      {id && <p className={styles.facts}>{t('contracts.operation_id')}: <code className="selectable">{id}</code></p>}
+      {id && !isPacket && <p className={styles.facts}>{t('contracts.operation_id')}: <code className="selectable">{id}</code></p>}
     </article>
   )
 }
@@ -57,9 +59,27 @@ function Row({ name, type, required, note, end, depth = 0 }: { name: string; typ
 }
 
 /** The fields of a schema, those of an object inside it further in. */
-export function Fields({ body: { lines } }: { body: Body }) {
+export function Fields({ body: { lines, packet } }: { body: Body }) {
+  if (packet?.fields.length) return <Bytes packet={packet} />
   if (!lines.length) return <p className={styles.nothing}>{t('contracts.no_fields')}</p>
   return <div className={styles.fields}>{lines.map(({ depth, name, ty, required, note }, at) => <Row key={at} depth={depth} name={name} type={ty} required={required} note={note} />)}</div>
+}
+
+/** The fields of a message in bytes, each with its place in it. */
+function Bytes({ packet: { fields, size } }: { packet: NonNullable<Body['packet']> }) {
+  return (
+    <table className={styles.bytes}>
+      <thead><tr>{['offset', 'size', 'type', 'name', 'byte_order', 'description'].map((key) => <th key={key}>{t(`contracts.${key}`)}</th>)}</tr></thead>
+      <tbody>
+        {fields.map(({ offset, size: own, type, name, endian, note, depth }, at) => (
+          <tr key={at}>
+            <td>{offset}</td><td>{own}</td><td><code>{type}</code></td><td style={{ paddingLeft: 10 + depth * 16 }}><code>{name}</code></td><td>{endian ? t(`contracts.${endian}`) : '–'}</td><td>{note}</td>
+          </tr>
+        ))}
+      </tbody>
+      <tfoot><tr><td colSpan={6}>{t('contracts.total_bytes', { size })}</td></tr></tfoot>
+    </table>
+  )
 }
 
 /** Where it is drawn, and where it is in the code. */

@@ -42,6 +42,17 @@ export function fillDays(rows: readonly DayRow[], count: number, today = new Dat
   })
 }
 
+/** For all time the chart begins with the first use, but shows no more than a year and no less than a week. */
+const [LEAST, MOST] = [7, 365]
+
+/** The days from the first use to today, both counted. From midnight to midnight: the hour of the day must not add one, nor a change of the clocks. */
+export function daysSince(first: string | undefined, today = new Date()): number {
+  const [year, month, day] = (first ?? '').split('-').map(Number)
+  const midnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()
+  const days = first ? Math.round((midnight - new Date(year!, month! - 1, day).getTime()) / 86_400_000) + 1 : 0
+  return Math.min(MOST, Math.max(LEAST, days))
+}
+
 /** The next round number: the top line of the chart. */
 export function roundUp(n: number): number {
   const power = 10 ** Math.floor(Math.log10(Math.max(1, n)))

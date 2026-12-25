@@ -1,12 +1,16 @@
 import { describe, expect, it } from 'vitest'
+import { Kind } from '../../src/core/diagrams/kinds'
+import { arrangeAll } from '../../src/core/diagrams/layout'
 import type { Diagram } from '../../src/core/diagrams/model'
+import { lookOf } from '../../src/core/diagrams/shapes'
 import { around, patched, redrawn, stretch, toDrawn } from '../../src/renderer/features/diagrams/engine/drawn'
 import { addNode, align, connect, copy, distribute, group, move, paste, readClip, remove, resize, reverse, ungroup } from '../../src/renderer/features/diagrams/model/edits'
 import { edgeFields, nodeFields } from '../../src/renderer/features/diagrams/model/fields'
 import { frameAt, hitTest, within } from '../../src/renderer/features/diagrams/model/hit'
 import { snapMove } from '../../src/renderer/features/diagrams/model/snap'
 import { fitView, isNotch, reveal, toWorld, wheelMove, zoomAt } from '../../src/renderer/features/diagrams/model/view'
-import { diagram, edge, node, scene } from '../core/util/diagram'
+import { iconPath } from '../../src/renderer/features/diagrams/paint/icons'
+import { diagram, edge, node, sample, scene } from '../core/util/diagram'
 
 const at = (id: string, x: number, y: number, more = {}) => ({ ...node(id, 'box', more), position: { x, y } })
 const three = (): Diagram => diagram('freeform', [at('a', 0, 0), at('b', 400, 0), at('c', 0, 260)], [edge('a', 'b', 'arrow')])
@@ -178,4 +182,15 @@ describe('a drawing that is changed in part', () => {
     const line = toDrawn(scene(three())).parts.find(({ what }) => what === 'line')!
     expect(JSON.stringify(redrawn(line, pts, false).items)).toContain('50')
   })
+})
+
+it('every icon a drawing, a kind or a type names can be painted', () => {
+  const names = new Set<string>()
+  for (const kind of Kind.all()) {
+    names.add(Kind.icon(kind))
+    for (const type of Kind.rules(kind).nodes) names.add(lookOf(type)?.icon ?? 'box')
+    for (const i of scene(arrangeAll(sample(kind))).items) if (i.kind === 'icon' && i.icon.kind === 'lucide') names.add(i.icon.name)
+  }
+  expect(names.size).toBeGreaterThan(100)
+  expect([...names].filter((name) => !iconPath({ kind: 'lucide', name })?.d)).toEqual([])
 })

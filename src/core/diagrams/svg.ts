@@ -13,6 +13,12 @@ export interface Palette {
   dark: boolean
 }
 
+/** Colours for things of one kind beside each other. They hold for every theme: each step was checked against its ground and its neighbours. */
+export const SERIES_COLORS = {
+  light: { s1: '#257de0', s2: '#f47230', s3: '#00b894', s4: '#f2a600', s5: '#ee7fac', s6: '#008a17', s7: '#6a4ce2', s8: '#ec4647' },
+  dark: { s1: '#338ced', s2: '#e76624', s3: '#00a888', s4: '#d28e05', s5: '#e24d8b', s6: '#0aac23', s7: '#9887ef', s8: '#eb6263' },
+} as const
+
 const LIGHT: Palette = {
   colors: {
     fg: '#111111',
@@ -35,6 +41,7 @@ const LIGHT: Palette = {
     rose: '#c2457a',
     edge: '#827d77',
     note: '#d99a0a',
+    ...SERIES_COLORS.light,
   },
   background: '#ffffff',
   dark: false,
@@ -62,6 +69,7 @@ const DARK: Palette = {
     rose: '#e57aa6',
     edge: '#989693',
     note: '#f0b44a',
+    ...SERIES_COLORS.dark,
   },
   background: '#141414',
   dark: true,

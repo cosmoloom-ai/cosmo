@@ -3,17 +3,17 @@
  * activation bars for calls being served, combined fragments (alt / else, opt, loop, par) as labelled boxes, notes to the right.
  */
 
-import { fragmentRuns, splitFragment, type Operand } from './fragments'
-import { Rect } from './geometry'
-import { sortedMessages } from './graph'
-import type { Diagram, Edge, Node } from './model'
-import { nodeSize, TITLE } from './size'
-import { drawHead, type Head } from './scene/edges'
-import { note } from './scene/flow'
-import { typeName, type Opts } from './scene/options'
-import { BORDER, box, dashed, ink, line, lucide, Painter, roundedPath, tint } from './scene/painter'
-import type { NodeBox, Route, Scene } from './scene/types'
-import { truncate, width } from './text'
+import { fragmentRuns, splitFragment, type Operand } from '../fragments'
+import { Rect } from '../geometry'
+import { sortedMessages } from '../graph'
+import type { Diagram, Edge, Node } from '../model'
+import { nodeSize, TITLE } from '../size'
+import { drawHead, type Head } from '../scene/edges'
+import { note } from '../scene/flow'
+import { typeName, type Opts } from '../scene/options'
+import { BORDER, box, dashed, ink, line, lucide, Painter, roundedPath, tint } from '../scene/painter'
+import type { NodeBox, Route, Scene } from '../scene/types'
+import { truncate, width } from '../text'
 
 const PAD = 40
 const HEAD_Y = 20

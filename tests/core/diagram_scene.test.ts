@@ -4,16 +4,19 @@ import { describe, expect, it } from 'vitest'
 import { blank, emptyCanvas } from '../../src/core/diagrams/blank'
 import { Rect } from '../../src/core/diagrams/geometry'
 import { Kind } from '../../src/core/diagrams/kinds'
-import { arrangeAll } from '../../src/core/diagrams/layout'
+import { arrangeAll, arrangeForView, issues } from '../../src/core/diagrams/layout'
 import type { Diagram } from '../../src/core/diagrams/model'
-import { problems } from '../../src/core/diagrams/rules'
+import { isNameless, problems } from '../../src/core/diagrams/rules'
 import { build, categoryIcon, roleIcon, type Prim, type Scene } from '../../src/core/diagrams/scene'
 import { Palette, pngScale, toSvg } from '../../src/core/diagrams/svg'
 import { truncate, width, wrap } from '../../src/core/diagrams/text'
+import { table } from '../../src/core/i18n'
 import { diagram, edge, fixture, node, sample, scene } from './util/diagram'
 import { advances } from './util/font'
 
 const t = (key: string): string => key
+/** Known by their form: they begin without a name. */
+const CIRCLES = new Set(['start-event', 'end-event', 'gateway', 'commit'])
 const texts = (s: Scene): string[] => s.items.flatMap((i) => (i.kind === 'text' ? [i.text] : []))
 type Text = Extract<Prim, { kind: 'text' }>
 const extentOf = (i: Text): Rect => {
@@ -115,13 +118,21 @@ describe('the drawing', () => {
     expect(s.items.some((i) => i.kind === 'icon' && i.icon.kind === 'tech' && i.icon.slug === 'mongodb')).toBe(true)
   })
 
-  it.each(Kind.all())('%s starts with two connected boxes', (kind) => {
-    const d = blank(kind, 'New')
-    expect(d).toMatchObject({ kind, title: 'New' })
-    expect(d.nodes).toHaveLength(2)
-    expect(d.edges).toHaveLength(1)
-    expect(problems(d)).toEqual([])
-    expect(scene(arrangeAll(d)).boxes.size).toBe(2)
+  it.each(Kind.all())('%s starts with a small drawing that follows its rules', (kind) => {
+    for (const language of ['en', 'tr']) {
+      const words = table('core', language)
+      const d = blank(kind, 'New', (key) => words[key] ?? `no words for ${key}`)
+      expect(d).toMatchObject({ kind, title: 'New' })
+      expect(d.nodes.length).toBeGreaterThan(1)
+      expect(d.nodes.length).toBeLessThan(15)
+      expect(problems(d)).toEqual([])
+      expect(d.nodes.filter((n) => n.label.startsWith('no words') || (!n.label && !isNameless(n.type) && !CIRCLES.has(n.type)))).toEqual([])
+      const [view] = arrangeForView(d)
+      // on a free page a door lies on its wall
+      if (Kind.layout(kind) !== 'free') expect(issues(view)).toEqual({ overlaps: [], misfit: [] })
+      expect(scene(view).boxes.size).toBe(d.nodes.length)
+      expect(toSvg(scene(view), Palette.light(), '', null, () => null).svg).not.toMatch(/NaN|undefined|Infinity/)
+    }
   })
 
   it('takes a vendor’s icon before a logo, a logo before a role, a role before a category', () => {
@@ -224,7 +235,7 @@ describe('the exported picture', () => {
 
 describe('parts of a drawing', () => {
   it('say which shapes belong to which box or edge, and leave none out', () => {
-    for (const kind of Kind.all().filter((k) => k !== 'uml-sequence')) {
+    for (const kind of Kind.all().filter((k) => !Kind.isWhole(k))) {
       const d = arrangeAll(sample(kind))
       const s = scene(d)
       let at = 0

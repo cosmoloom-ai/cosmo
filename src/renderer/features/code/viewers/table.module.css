@@ -11,6 +11,7 @@
 .row[data-at] .number { color: var(--fg2) }
 .head, .cell { position: absolute; top: 0; height: 100%; display: flex; align-items: center; gap: 4px; padding: 0 12px; border-bottom: 1px solid var(--line) }
 .head { background: var(--sheet); font-weight: 600 }
+.head[data-sorts] { cursor: pointer }
 .cell { color: var(--fg2) }
 .head > span, .cell > span { flex: 1 }
 .cell[data-numeric] > span { text-align: right; font-variant-numeric: tabular-nums }

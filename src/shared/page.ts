@@ -1,4 +1,4 @@
-export type HomeView = 'now' | 'board' | 'activity' | 'history' | 'automations' | 'usage'
+export type HomeView = 'now' | 'board' | 'activity' | 'history' | 'automations' | 'usage' | 'database'
 export type DesignView = 'diagrams' | 'screens' | 'contracts'
 export type GitView = 'changes' | 'history' | 'pulls' | 'issues' | 'ci'
 

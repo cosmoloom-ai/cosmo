@@ -10,7 +10,7 @@ import * as actions from '../editor/actions'
 import type { EditorState } from '../editor/editor'
 import { copyMermaid, exportDiagram } from '../export'
 import { buildIt } from '../inspector/code_part'
-import { typeIcon } from '../looks'
+import { TypeIcon } from '../looks'
 import { frameType, typeName } from '../model/edits'
 import { lookOf } from '../paint/look'
 import type { Tools } from './canvas'
@@ -35,14 +35,14 @@ export function CanvasMenu({ tools: { board, gestures }, state: { doc, nodes, ed
     return (
       <>
         <SubMenu icon="plus" label={t('diagrams.add')}>
-          {Kind.rules(Diagram.kind(doc)).nodes.map((type) => <MenuItem key={type} icon={typeIcon(type)} onClick={() => actions.add(board, type, { at })}>{typeName(type)}</MenuItem>)}
+          {Kind.rules(Diagram.kind(doc)).nodes.map((type) => <MenuItem key={type} lead={<TypeIcon type={type} />} onClick={() => actions.add(board, type, { at })}>{typeName(type)}</MenuItem>)}
         </SubMenu>
         <MenuItem icon="clipboard-paste" trail={key('V')} onClick={() => void actions.pasteCopied(board, at)}>{t('diagrams.paste')}</MenuItem>
         <MenuItem icon="message-square-plus" onClick={() => onNote(null)}>{t('diagrams.add_note')}</MenuItem>
         <MenuLine />
         <MenuItem icon="square-dashed" trail={key('A')} onClick={() => actions.selectAll(board)}>{t('diagrams.select_all')}</MenuItem>
         <MenuItem icon="scan" trail={MAC ? '⇧1' : 'Shift 1'} onClick={() => board.fit()}>{t('diagrams.fit')}</MenuItem>
-        {doc.kind !== 'uml-sequence' && <MenuItem icon="wand-sparkles" disabled={doc.nodes.length < 2} onClick={() => actions.arranged(board)}>{t('diagrams.auto_layout')}</MenuItem>}
+        {!Kind.isWhole(Diagram.kind(doc)) && <MenuItem icon="wand-sparkles" disabled={doc.nodes.length < 2} onClick={() => actions.arranged(board)}>{t('diagrams.auto_layout')}</MenuItem>}
       </>
     )
   }
@@ -60,7 +60,7 @@ export function CanvasMenu({ tools: { board, gestures }, state: { doc, nodes, ed
           <MenuItem icon="plus" trail={key('D')} onClick={() => actions.duplicateSelected(board)}>{t('diagrams.duplicate')}</MenuItem>
         </>
       )}
-      {nodes.length > 0 && frameType(doc) && doc.kind !== 'uml-sequence' && <MenuItem icon="group" trail={key('G')} onClick={() => actions.group(board)}>{t('diagrams.group')}</MenuItem>}
+      {nodes.length > 0 && frameType(doc) && <MenuItem icon="group" trail={key('G')} onClick={() => actions.group(board)}>{t('diagrams.group')}</MenuItem>}
       {node && isContainer(node) && <MenuItem icon="ungroup" trail={key('G', true)} onClick={() => actions.ungroup(board)}>{t('diagrams.ungroup')}</MenuItem>}
       <MenuLine />
       <MenuItem icon="trash" danger trail={MAC ? '⌫' : 'Del'} onClick={() => actions.removeSelected(board)}>{t('common.delete')}</MenuItem>

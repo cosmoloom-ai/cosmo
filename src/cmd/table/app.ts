@@ -200,7 +200,19 @@ const DESIGNS: Group[] = [
       command({ name: 'rm|remove', usage: '<name>', takes: 1, run: async (c, a) => (await designs()).removeScreen(c, a) })
     ]
   },
-  { name: 'contract|contracts', compact: true, commands: [command({ name: '[list|ls]', run: async (c) => (await designs()).listContracts(c) })] }
+  { name: 'contract|contracts', compact: true, commands: [command({ name: '[list|ls]', run: async (c) => (await designs()).listContracts(c) })] },
+  {
+    name: '',
+    commands: [
+      command({
+        name: 'auto-update',
+        usage: '[diagrams|screens|contracts on|off]',
+        about: 'what of these follows the code of this project by itself: after a change an agent corrects it, which costs tokens',
+        takes: [0, 2],
+        run: async (c, a) => (await designs()).autoUpdate(c, a)
+      })
+    ]
+  }
 ]
 
 /** The workspace's own things, and what needs the running app. */
@@ -303,6 +315,14 @@ export const APP: Section = {
           about: 'tokens the agents used, on this computer or in this project, what they cost, and how much of the limits is left',
           flags: { days: 'count', project: 'switch' },
           run: async (c, a) => (await import('../usage')).usage(c, a)
+        }),
+        command({
+          name: 'database',
+          usage: '[<table>] [--find TEXT] [--from N] [--limit N] [--file NAME]',
+          about: 'what Cosmo keeps about this project: its databases with their tables, or the rows of a table',
+          takes: [0, 1],
+          flags: { find: 'text', from: 'count', limit: 'count', file: 'text' },
+          run: async (c, a) => (await import('../databases')).database(c, a)
         })
       ]
     },

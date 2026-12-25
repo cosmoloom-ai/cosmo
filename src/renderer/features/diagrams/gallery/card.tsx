@@ -11,7 +11,7 @@ import { api } from '../../../lib/ipc'
 import { goTo } from '../../../lib/nav'
 import { currentTheme, onTheme } from '../../../lib/theme'
 import { deleteDiagram, duplicateDiagram } from '../files'
-import { kindIcon } from '../looks'
+import { KindIcon } from '../looks'
 import styles from './gallery.module.css'
 import { knownPicture, wantPicture } from './thumbnails'
 
@@ -46,7 +46,7 @@ function Picture({ at, info }: { at: DiagramRef; info: DiagramInfo }) {
   }, [picture])
   return (
     <div ref={box} data-wave className={styles.picture}>
-      {picture ? <canvas ref={canvas} aria-hidden /> : (info.error || !info.boxes) && <Icon name={info.error ? 'circle-alert' : kindIcon(info.kind)} size={24} />}
+      {picture ? <canvas ref={canvas} aria-hidden /> : (info.error ? <Icon name="circle-alert" size={24} /> : !info.boxes && <KindIcon kind={info.kind} size={24} />)}
     </div>
   )
 }
@@ -78,7 +78,7 @@ export function Card({ root, info, onMenu, isRenamed, onRename }: CardProps) {
       {isRenamed && <Rename at={at} info={info} onDone={() => onRename(null)} />}
       {info.error
         ? <div className={styles.about} data-tone="err"><span className="cut" data-tip={info.error} data-tip-when="cut">{t('diagrams.open_failed')}</span></div>
-        : <div className={styles.about}><Icon name={kindIcon(info.kind)} size={12} /><span className="cut">{t('diagrams.kind_ago', { kind: t(`dkind.${info.kind}`), ago: ago(info.changed) })}</span></div>}
+        : <div className={styles.about}><KindIcon kind={info.kind} size={12} /><span className="cut">{t('diagrams.kind_ago', { kind: t(`dkind.${info.kind}`), ago: ago(info.changed) })}</span></div>}
       <Menu align="end" trigger={<IconButton icon="ellipsis" size={26} className={styles.more} tip={t('diagrams.more')} />}><CardMenu root={root} info={info} onRename={onRename} /></Menu>
     </div>
   )

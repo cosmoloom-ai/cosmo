@@ -3,7 +3,7 @@
 import { RectIndex, Rect } from '../geometry'
 import { ancestors, isContainer, parentMap } from '../graph'
 import type { Diagram, Node } from '../model'
-import { FRAME_PAD, FRAME_TOP, nodeSize } from '../size'
+import { frameLook, nodeSize } from '../size'
 
 /** The box of a node; one without a position is at (0, 0). */
 export function boxOf(n: Node): Rect {
@@ -30,10 +30,11 @@ export function fitFrames(d: Diagram, only: ReadonlySet<string> | null = null): 
       f.position ??= { x: 0, y: 0 }
       continue
     }
-    const x = Math.round(around.x - FRAME_PAD)
-    const y = Math.round(around.y - FRAME_TOP)
+    const { side, top } = frameLook(f.type)
+    const x = Math.round(around.x - side)
+    const y = Math.round(around.y - top)
     f.position = { x, y }
-    f.data.size = { w: Math.round(Rect.right(around) + FRAME_PAD) - x, h: Math.round(Rect.bottom(around) + FRAME_PAD) - y }
+    f.data.size = { w: Math.round(Rect.right(around) + side) - x, h: Math.round(Rect.bottom(around) + side) - y }
   }
 }
 

@@ -198,7 +198,7 @@ export class Gestures {
     return {
       start: () => {
         if (doc?.kind === 'uml-sequence') return dragInRow(board, hit.id, p, (to) => editor.change((d) => reorder(d, hit.id, to)))
-        return hit.kind === 'edge' ? null : dragBoxes(board, editor.state.nodes, p)
+        return hit.kind === 'edge' || (doc && Kind.isWhole(Diagram.kind(doc))) ? null : dragBoxes(board, editor.state.nodes, p)
       },
       // One of several was pressed and not moved: now it is the only one, or with Shift no longer one of them.
       click: () => { if (isTaken) select(adds ? list.filter((id) => id !== hit.id) : [hit.id]) }

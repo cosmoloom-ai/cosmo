@@ -59,7 +59,7 @@ describe('recipes', () => {
     expect(recipePrompt(Recipe.default(), 'BASE', [])).toBe('BASE')
     const template = { ...Recipe.default(), template: 'A {basePrompt} on {branch} {unknown} {not a var} {' }
     expect(recipePrompt(template, 'B {branch}', [['branch', 'main']])).toBe('A B {branch} on main {unknown} {not a var} {')
-    expect(Action.ALL.filter(Action.isText)).toEqual(['commitMessage', 'pullRequest'])
+    expect(Action.ALL.filter(Action.isText)).toEqual(['commitMessage', 'pullRequest', 'updateDesigns'])
     expect(Action.variables('fixChecks')).toEqual(['basePrompt'])
   })
 

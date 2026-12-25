@@ -1,10 +1,11 @@
 /** What can be written about a box, a line and a diagram, each as text. */
 
 import { hwEdgeText, IFACES, linesToPins, linesToPorts, pinsToLines, portsToLines } from '../../../../core/diagrams/hw'
-import { Kind } from '../../../../core/diagrams/kinds'
+import { type Group, Kind } from '../../../../core/diagrams/kinds'
 import { columnsToText, linesToList, membersToText, textToColumns, textToMembers } from '../../../../core/diagrams/members'
 import { Diagram, type Edge, type EdgeData, type ModelInfo, type Node, type NodeData } from '../../../../core/diagrams/model'
 import { formatCount, linesToParams, paramsToLines, parseCount } from '../../../../core/diagrams/nn'
+import { symbolOf } from '../../../../core/diagrams/shapes'
 
 export interface FieldOf<T> {
   /** `diagrams.f_<key>` is its label. */
@@ -46,6 +47,20 @@ function list(key: string, name: Name<NodeData>, options: { form?: 'lines' | 'co
   })
 }
 
+/** A number in `data`; what is no number is not taken over. */
+function number<D extends object>(key: string, name: Name<D>, options: { fact?: boolean } = {}): FieldOf<{ data: D }> {
+  return {
+    key,
+    read: text<D>(key, name, options).read,
+    write: ({ data }, value) => {
+      const typed = value.trim().replace(',', '.')
+      if (!typed) delete data[name]
+      else if (options.fact && typed === UNKNOWN) Object.assign(data, { [name]: null })
+      else if (Number.isFinite(Number(typed))) Object.assign(data, { [name]: Number(typed) })
+    }
+  }
+}
+
 /** Something in `data` with a notation of its own. */
 const shaped = (key: string, look: { form?: 'lines' | 'code'; isExtra?: boolean }, read: (data: NodeData) => string, write: (data: NodeData, value: string) => void): FieldOf<Node> =>
   ({ key, ...look, read: ({ data }) => read(data), write: ({ data }, value) => write(data, value) })
@@ -76,15 +91,52 @@ const MEMBERS = [
   shaped('methods', { form: 'code' }, ({ methods }) => membersToText(methods ?? [], true), (data, value) => { data.methods = value.trim() ? textToMembers(value, true) : undefined })
 ]
 
+const VALUE = n('value', 'value', { fact: true })
+const TAGS = list('tags', 'elements')
+const OWNER = n('owner', 'owner')
+const START = n('start', 'start')
+const UNTIL = n('until', 'end')
+const DURATION = number<NodeData>('duration', 'duration', { fact: true })
+const POINTS = list('points', 'points', { form: 'code' })
+const IN_RACK = [TECHNOLOGY, number<NodeData>('units', 'units'), number<NodeData>('slot', 'slot'), DESCRIPTION]
+const same = <T>(types: string, fields: T): Record<string, T> => Object.fromEntries(types.split(' ').map((type) => [type, fields]))
+
+/** Types that say the same wherever they stand. */
+const FIELDS: Readonly<Record<string, readonly FieldOf<Node>[]>> = {
+  ...same('commit release', [n('branch', 'branch'), DESCRIPTION]),
+  branch: [DESCRIPTION], library: [n('version', 'technology'), DESCRIPTION],
+  ...same('threat mitigation requirement test-case', [NUMBER, DESCRIPTION]),
+  packet: [NUMBER, list('bytes', 'fields', { form: 'code' }), DESCRIPTION],
+  rack: [number<NodeData>('units', 'units'), DESCRIPTION], ...same('server-unit switch-unit patch-panel storage-unit firewall-unit ups pdu shelf blank-panel', IN_RACK),
+  ...same('stereotype metaclass sysml-block constraint production-step', [ELEMENTS, DESCRIPTION]),
+  lifeline: [list('states', 'values'), list('changes', 'points', { form: 'code' })], stage: [n('unit', 'value')], 'choreography-task': [list('parties', 'elements')],
+  ...same('risk outcome', [n('probability', 'value', { fact: true }), DESCRIPTION]),
+  ...same('processor core cache memory accelerator controller peripheral power-supply clock-source transceiver display plug-connector chip', [TECHNOLOGY, VALUE, DESCRIPTION]),
+  instruction: [list('stages', 'stages'), number<NodeData>('cycle', 'cycle')],
+  ...same('card story user-step', [TAGS, OWNER, DESCRIPTION]), column: [n('limit', 'value')], ...same('entry section activity', [DESCRIPTION]),
+  job: [START, UNTIL, DURATION, number<NodeData>('progress', 'progress'), OWNER, n('phase', 'section'), DESCRIPTION],
+  milestone: [START, n('phase', 'section'), DESCRIPTION], 'pert-task': [DURATION, DESCRIPTION], event: [START, DESCRIPTION], period: [START, UNTIL, n('row', 'section'), DESCRIPTION],
+  position: [n('does', 'technology'), DESCRIPTION],
+  ...same('bars line area', [POINTS]), slice: [VALUE], set: [ELEMENTS], shared: [ELEMENTS],
+  figure: [VALUE], medallion: [NUMBER], ...same('text-field dropdown', [VALUE]), ...same('item-list nav-bar', [ELEMENTS]), 'browser-window': [n('route', 'route')], room: [n('space', 'value')],
+  ...same('inventory tank pump valve control-valve heat-exchanger reactor distillation-column compressor filter mixer resistor capacitor inductor diode led transistor mosfet op-amp voltage-source current-source battery fuse lamp motor crystal switch', [VALUE, DESCRIPTION]),
+}
+
 const LABEL_ONLY = new Set(['initial', 'final', 'fork', 'join', 'merge', 'text'])
-const PLAIN = new Set(['decision', 'choice', 'usecase', 'start', 'end', 'action', 'note', 'actor'])
+/** Groups whose boxes are about code. */
+const ABOUT_CODE = new Set<Group>(['architecture', 'cloud', 'uml_structure', 'uml_behaviour', 'data', 'flow', 'hardware', 'ml', 'ux'])
+const PLAIN = new Set(['decision', 'choice', 'usecase', 'start', 'end', 'action', 'note', 'actor', 'connector'])
 /** Types whose rows can be about a cloud service. */
 const CLOUD = new Set(['service', 'database', 'queue', 'api-gateway', 'container', 'component', 'client'])
-const CLOUD_KINDS = new Set(['high-level', 'microservice', 'uml-deployment'])
+const CLOUD_KINDS = new Set<Kind>(['high-level', 'microservice', 'uml-deployment', 'aws', 'azure', 'gcp', 'ibm-cloud', 'sap', 'salesforce', 'citrix', 'veeam'])
 
 /** The fields that make a type what it is. */
 function ownFields(kind: Kind, type: string, isFrame: boolean): FieldOf<Node>[] {
   const isHardware = Kind.isHardware(kind)
+  const own = FIELDS[type]
+  if (own) return [...own]
+  // A gate, a chair: its name and how it is turned are all there is to say.
+  if (symbolOf(type)) return []
   if (isFrame) {
     return [
       n('scope', 'scope'), TECHNOLOGY, ...(isHardware ? [n('voltage', 'voltage', { fact: true }), n('clock_domain', 'clockDomain'), n('frequency', 'frequency', { fact: true })] : []),
@@ -139,7 +191,12 @@ export function nodeFields(d: Diagram, node: Node, isFrame: boolean): FieldOf<No
   if (!isFrame && CLOUD.has(type) && CLOUD_KINDS.has(kind)) {
     for (const [key, name] of [['provider', 'provider'], ['service', 'service'], ['category', 'category'], ['ml_role', 'mlRole'], ['icon', 'icon']] as const) fields.push(n(key, name, { isExtra: true }))
   }
-  if (kind !== 'freeform' && !LABEL_ONLY.has(type) && type !== 'note') fields.push(list('security', 'security', { isExtra: true }), list('standards', 'standards', { isExtra: true }), list('code', 'code', { form: 'code', isExtra: true }))
+  if (type === 'shared') {
+    const sets = d.nodes.filter((one) => one.type === 'set')
+    const idOf = (words: string): string => sets.find(({ label }) => label === words)?.id ?? words
+    fields.push(shaped('sets', { form: 'lines' }, (data) => (data.sets ?? []).map((id) => sets.find((one) => one.id === id)?.label || id).join('\n'), (data, value) => { data.sets = linesToList(value)?.map(idOf) ?? undefined }))
+  }
+  if (kind !== 'freeform' && ABOUT_CODE.has(Kind.group(kind)) && !symbolOf(type) && !LABEL_ONLY.has(type) && type !== 'note') fields.push(list('security', 'security', { isExtra: true }), list('standards', 'standards', { isExtra: true }), list('code', 'code', { form: 'code', isExtra: true }))
   return fields
 }
 
@@ -148,7 +205,11 @@ const CARDINALITIES = [e('src_card', 'sourceCardinality'), e('tgt_card', 'target
 const E_TECHNOLOGY = e('e_technology', 'technology')
 const NET = e('net', 'net')
 
+const WIDTH = [e('width', 'width', { fact: true })]
+const ORDER = [number<EdgeData>('order', 'order')]
+
 const EDGE_FIELDS: Record<string, readonly FieldOf<Edge>[]> = {
+  ...same('wire bus data control', WIDTH), ...same('call reply', ORDER), amount: [number<EdgeData>('amount', 'value')], stimulus: [number<EdgeData>('time', 'value')],
   association: CARDINALITIES, aggregation: CARDINALITIES, composition: CARDINALITIES, relationship: CARDINALITIES,
   transition: [e('trigger', 'trigger'), e('guard', 'guard')],
   flow: [e('guard', 'guard')],

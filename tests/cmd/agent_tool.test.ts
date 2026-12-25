@@ -101,7 +101,7 @@ describe('a session that only plans', () => {
   const OPEN = [
     'ask', 'wait', 'inbox', 'guide', 'terminal list', 'terminal show', 'terminal read', 'terminal wait', 'agent installed', 'agent list', 'agent show', 'agent read', 'agent wait', 'task list', 'task read',
     'worktree list', 'repo list', 'repo show', 'ports', 'doctor', 'diagram list', 'diagram show', 'screen list', 'contract list', 'machine list', 'machine status', 'machine hosts', 'machine wsl',
-    'machine ports', 'mcp list', 'search', 'usage', 'config path', 'config defaults', 'config check', 'keys path', 'api snapshot', 'workspace list', 'workspace get', 'tab list', 'tab get', 'pane list',
+    'machine ports', 'mcp list', 'search', 'usage', 'database', 'config path', 'config defaults', 'config check', 'keys path', 'api snapshot', 'workspace list', 'workspace get', 'tab list', 'tab get', 'pane list',
     'pane current', 'pane get', 'pane layout', 'pane edges', 'pane geometry', 'pane neighbor', 'pane read', 'pane wait-output', 'agent get', 'agent explain', 'agent manifests', 'integration status',
     'layout export', 'session snapshot', 'app status', 'app ls', 'app commands', 'automation list', 'automation show', 'automation history', 'worktree current', 'workspace cleanup preview',
     'workspace cleanup report', 'sparse list', 'sparse show', 'computer permissions', 'computer capabilities', 'computer list-apps', 'computer list-windows', 'computer get-app-state', 'computer wait',
@@ -144,6 +144,9 @@ describe('what the window shows, by command', () => {
   it('what the agents used, a page put before the user, a session ended', async () => {
     expect(await good('usage --days 1')).toContain('Last 1 days: 0 tokens')
     expect(await good('usage --project')).toContain('Last 7 days in this project: 0 tokens')
+    expect(await good('database')).toMatch(/^sessions\.db .*bytes\n {2}entries +0 rows\n {2}sessions +0 rows\n {2}usage +0 rows$/)
+    expect(await good('database usage --find opus')).toBe('agent\tconversation\tturn\tday\tmodel\tinput\toutput\tcache_read\tcache_write\tcost\n0 of 0 rows')
+    expect(await bad('database notes')).toContain('no table notes')
     expect(JSON.parse(await good('usage --json'))).toMatchObject({ days: [], models: [], total: { tokens: 0 } })
     app.answers = { 'page.show': {}, 'agent.stop': {} }
     expect([await good('app show diagrams .cosmo/diagrams/shop.json'), await good('app show board'), await good('agent stop r-1')]).toEqual(['On screen now: diagrams .cosmo/diagrams/shop.json', 'On screen now: board', 'Done.'])

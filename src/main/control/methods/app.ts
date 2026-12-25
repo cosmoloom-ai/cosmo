@@ -17,7 +17,7 @@ import { missing } from '../rooms'
 const PROTOCOL = 2
 const PAGES: Record<string, Page> = {
   home: { place: 'home', view: 'now' }, board: { place: 'home', view: 'board' }, activity: { place: 'home', view: 'activity' }, history: { place: 'home', view: 'history' },
-  automations: { place: 'home', view: 'automations' }, usage: { place: 'home', view: 'usage' }, diagrams: { place: 'design', view: 'diagrams' }, screens: { place: 'design', view: 'screens' },
+  automations: { place: 'home', view: 'automations' }, usage: { place: 'home', view: 'usage' }, database: { place: 'home', view: 'database' }, diagrams: { place: 'design', view: 'diagrams' }, screens: { place: 'design', view: 'screens' },
   contracts: { place: 'design', view: 'contracts' }, code: { place: 'code' }, changes: { place: 'git', view: 'changes' }, commits: { place: 'git', view: 'history' },
   pulls: { place: 'git', view: 'pulls' }, issues: { place: 'git', view: 'issues' }, ci: { place: 'git', view: 'ci' }, terminals: { place: 'terminals', shell: null }, browser: { place: 'browser' }
 }

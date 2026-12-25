@@ -1,8 +1,11 @@
 import { useState } from 'react'
+import { quartersOf } from '../../../../core/diagrams/contents'
 import { isContainer, membersOf, parentMap } from '../../../../core/diagrams/graph'
 import { IP_TYPES, PART_KINDS } from '../../../../core/diagrams/hw'
 import { Kind } from '../../../../core/diagrams/kinds'
 import { Diagram, type Node } from '../../../../core/diagrams/model'
+import { EVENTS, GATEWAYS, TASKS } from '../../../../core/diagrams/scene/shapes'
+import { lookOf, symbolOf } from '../../../../core/diagrams/shapes'
 import { seedData } from '../../../../core/diagrams/size'
 import { Segments } from '../../../kit/choice'
 import { IconButton } from '../../../kit/button'
@@ -15,7 +18,15 @@ import { type FieldOf, nodeFields } from '../model/fields'
 import styles from './inspector.module.css'
 import { ChoiceRow, LogoRow, TextRow } from './parts'
 
-const LOGO_LESS = new Set(['class', 'interface', 'enum', 'entity', 'initial', 'final', 'fork', 'join', 'merge', 'decision', 'choice', 'note', 'text', 'usecase', 'state', 'start', 'end', 'action', 'actor', 'layer', 'block', 'part', 'ip', 'screen', 'person'])
+/** Drawings of their own that have room for a logo. */
+const LOGO_TYPES = new Set(['system', 'container', 'component', 'external-system', 'external-entity', 'database', 'datastore', 'queue', 'package', 'node', 'artifact', 'client', 'api-gateway', 'service', 'process', 'broker', 'participant', 'user', 'box', 'rounded', 'ellipse', 'diamond', 'server-unit', 'switch-unit', 'storage-unit', 'firewall-unit', 'medallion', 'image'])
+const hasLogo = (type: string): boolean => LOGO_TYPES.has(type) || !['sheet', undefined].includes(lookOf(type)?.form)
+/** What a box can be beyond its type. */
+const MARKERS: Readonly<Record<string, readonly string[]>> = {
+  'start-event': ['none', ...EVENTS], 'intermediate-event': ['none', ...EVENTS], 'end-event': ['none', ...EVENTS], task: ['none', ...TASKS], gateway: GATEWAYS, button: ['primary', 'secondary']
+}
+const TURNS = ['0', '90', '180', '270'] as const
+const markName = (mark: string): string => textOr(`dmark.${mark}`, mark)
 const PLATFORMS = ['web', 'mobile', 'desktop'] as const
 
 /** The names of parts and blocks; the ones without a word of their own as they are written. */
@@ -43,6 +54,8 @@ export function NodeDetails({ board, doc, node }: { board: Board; doc: Diagram; 
     if (Object.keys(n.data).length === 0) seedData(n)
   })
   const [first, ...rest] = fields.filter(({ isExtra }) => !isExtra)
+  const marks = MARKERS[node.type]
+  const isSequence = doc.kind === 'uml-sequence'
   return (
     <>
       <div className={styles.fields}>
@@ -56,8 +69,11 @@ export function NodeDetails({ board, doc, node }: { board: Board; doc: Diagram; 
             <Segments label={t('diagrams.f_platform')} value={(node.data.platform ?? '') as (typeof PLATFORMS)[number]} items={PLATFORMS.map((value) => ({ value, label: t(`diagrams.${value}`) }))} onChange={(platform) => change((n) => void (n.data.platform = platform))} />
           </div>
         )}
-        {!isFrame && !LOGO_LESS.has(node.type) && <LogoRow value={node.data.tech ?? null} onChange={(title) => change((n) => void (n.data.tech = title ?? undefined))} />}
+        {!isFrame && hasLogo(node.type) && <LogoRow value={node.data.tech ?? null} onChange={(title) => change((n) => void (n.data.tech = title ?? undefined))} />}
+        {marks && <ChoiceRow label={t('diagrams.f_marker')} value={node.data.marker || marks[0]!} options={marks.map((mark) => ({ value: mark, label: markName(mark) }))} onChange={(mark) => change((n) => void (n.data.marker = mark === marks[0] ? undefined : mark))} />}
+        {(node.type === 'checkbox' || node.type === 'toggle') && <ChoiceRow label={t('diagrams.f_state')} value={node.data.value ? 'on' : 'off'} options={['off', 'on'].map((mark) => ({ value: mark, label: markName(mark) }))} onChange={(state) => change((n) => void (n.data.value = state === 'on' ? 'on' : undefined))} />}
         {rest.map(row)}
+        {symbolOf(node.type) && !marks && <ChoiceRow label={t('diagrams.f_rotation')} value={TURNS[quartersOf(node)]!} options={TURNS.map((turn) => ({ value: turn, label: `${turn}°` }))} onChange={(turn) => change((n) => void (n.data.rotation = Number(turn) || undefined))} />}
         {filled.map(row)}
         {frames.length > 0 && (
           <ChoiceRow
@@ -69,10 +85,10 @@ export function NodeDetails({ board, doc, node }: { board: Board; doc: Diagram; 
           />
         )}
       </div>
-      {doc.kind === 'uml-sequence' && node.type !== 'note' && (
+      {Kind.isWhole(Diagram.kind(doc)) && node.type !== 'note' && (
         <div className={styles.ends}>
-          <IconButton icon="arrow-left" tip={t('diagrams.move_left')} onClick={() => change((_, d) => reorder(d, node.id, placeInRow(d, node.id) - 1))} />
-          <IconButton icon="arrow-right" tip={t('diagrams.move_right')} onClick={() => change((_, d) => reorder(d, node.id, placeInRow(d, node.id) + 1))} />
+          <IconButton icon={isSequence ? 'arrow-left' : 'arrow-up'} tip={t(isSequence ? 'diagrams.move_left' : 'diagrams.move_up')} onClick={() => change((_, d) => reorder(d, node.id, placeInRow(d, node.id) - 1))} />
+          <IconButton icon={isSequence ? 'arrow-right' : 'arrow-down'} tip={t(isSequence ? 'diagrams.move_right' : 'diagrams.move_down')} onClick={() => change((_, d) => reorder(d, node.id, placeInRow(d, node.id) + 1))} />
         </div>
       )}
       {extra.length > filled.length && (

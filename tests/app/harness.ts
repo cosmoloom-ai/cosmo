@@ -69,7 +69,8 @@ export function writeProgram(bin: string, name: string, script: string): void {
 
 /**
  * The environment of the app in a test. It must never start an agent of whoever runs the tests, nor touch their sign-ins and keychain:
- * PATH has only the stand-ins and the system's own programs, and the shell that is asked for the user's PATH says nothing.
+ * PATH has only the stand-ins and the system's own programs, and the shell that is asked for the user's PATH says nothing. Their editor
+ * stays out too: Cosmo opens files in it.
  */
 function environment(home: string, programs: Record<string, string>): Record<string, string> {
   const bin = path.join(home, 'bin')
@@ -83,7 +84,7 @@ function environment(home: string, programs: Record<string, string>): Record<str
   }
   // Nor the user's git settings: their name, a signing key, a helper that knows their passwords.
   fs.writeFileSync(path.join(home, 'gitconfig'), '[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n')
-  const kept = Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !AGENT_VARIABLES.test(entry[0]) && entry[0].toUpperCase() !== 'PATH')
+  const kept = Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !AGENT_VARIABLES.test(entry[0]) && !['PATH', 'EDITOR', 'VISUAL'].includes(entry[0].toUpperCase()))
   return {
     ...Object.fromEntries(kept),
     // A packaged Cosmo listens to no variable of ours about the home folder: without this it would write into the one of whoever runs the tests.

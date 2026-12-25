@@ -1,6 +1,6 @@
 .nav { flex: none; display: flex; flex-direction: column; gap: 2px; width: 280px; min-height: 0; padding: 0 0 12px 12px }
 .nav > :global(button) { margin-right: 8px }
-.nav > span { margin: 0 8px 4px 0 }
+.nav > span { margin: 4px 8px 6px 0 }
 .entries { flex: 1; min-height: 0 }
 .entries :global(.mono) { font-size: 12px }
 .entries button { width: calc(100% - 8px); min-height: 30px; height: 30px }
@@ -45,6 +45,16 @@
 .type { color: var(--fg3); font-size: 12px; overflow-wrap: anywhere }
 .note { color: var(--fg2); overflow-wrap: anywhere }
 .field small { color: var(--fg3); font-size: var(--small) }
+/* A message in bytes. What comes first is told in numbers, what it means has the rest of the width. */
+.bytes { width: 100%; border-collapse: collapse; font-size: 12.5px; user-select: text; cursor: text }
+.bytes :is(th, td) { padding: 6px 10px; border-top: 1px solid var(--line); text-align: left; vertical-align: top; white-space: nowrap }
+.bytes th { border-top: 0; color: var(--fg3); font-size: var(--small); font-weight: 500 }
+.bytes :is(th, td):nth-child(-n + 2) { width: 1%; padding-left: 0; color: var(--fg3); font-variant-numeric: tabular-nums }
+.bytes td:nth-child(3) code { color: var(--t-blue) }
+.bytes td:nth-child(4) code { font-weight: 600 }
+.bytes td:nth-child(5) { color: var(--fg3) }
+.bytes td:last-child { width: 100%; color: var(--fg2); white-space: normal; overflow-wrap: anywhere }
+.bytes tfoot td { color: var(--fg3); font-size: var(--small) }
 .nothing { padding: 4px 0; color: var(--fg3) }
 
 .response { border-radius: 10px; background: var(--sunk) }

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import { PassThrough } from 'node:stream'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MethodError, Server } from '../../src/core/control'
+import { Kind } from '../../src/core/diagrams/kinds'
 import { Access, Serve } from '../../src/core/mcp/server'
 import * as screens from '../../src/core/screens'
 import { Store } from '../../src/core/store'
@@ -124,11 +125,13 @@ describe('the tools', () => {
 
 describe('the workspace’s files', () => {
   it('diagrams are drawn as the guide says, and an answer says what is wrong', async () => {
-    expect((await call('design_guide', { what: 'diagram' })).text).toContain('- erd: ')
+    const { tools } = (await ask('tools/list')).result as { tools: { name: string; description: string }[] }
+    expect(tools.find(({ name }) => name === 'design_guide')!.description).toContain(`(${Kind.all().length} kinds: `)
+    expect((await call('design_guide', { what: 'diagram' })).text).toContain('- data: erd, ')
     const guide = (await call('design_guide', { what: 'diagram', kind: 'erd' })).text
     const example = guide.split('\n').find((line) => line.startsWith('{"version"'))!
     expect(JSON.parse(example)).toMatchObject({ kind: 'erd', nodes: [{ type: 'entity' }] })
-    expect(await failure('design_guide', { what: 'diagram', kind: 'poem' })).toContain('- erd: ')
+    expect(await failure('design_guide', { what: 'diagram', kind: 'poem' })).toContain('- data: erd, ')
     // As agents write them: flags for keys, an id twice, an edge to nowhere.
     const columns = [{ name: 'id', type: 'uuid', pk: true, fk: false }, { name: 'tenant_id', type: 'uuid', fk: true }, { name: 'role_id', type: 'uuid', fk: { table: 'roles', column: 'id' } }]
     const nodes = [{ id: 'users', type: 'entity', label: 'users', data: { columns } }, { id: 'roles', type: 'entity', label: 'roles' }]

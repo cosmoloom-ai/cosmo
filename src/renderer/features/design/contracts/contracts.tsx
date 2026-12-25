@@ -22,6 +22,7 @@ import shared from '../design.module.css'
 import styles from './contracts.module.css'
 import { entriesOf, type Entry, entryKey, lineOf } from './find'
 import { Fields, Method, Operation } from './operation'
+import { Updated } from '../updated'
 
 const CodeField = later(async () => ({ default: (await import('../../code/editor/code_field')).CodeField }))
 const ROW = 30
@@ -48,11 +49,13 @@ export function Contracts({ root, item, head }: ViewProps) {
           <Empty icon="braces" title={t('contracts.empty')} hint={t('contracts.empty_hint')}>
             <div className={shared.start}>
               <Button kind="primary" onClick={() => askAgent(t('contracts.design_prefill'))}>{t('contracts.design')}</Button>
+              <Button kind="ghost" onClick={() => askAgent(t('contracts.packets_prefill'))}>{t('contracts.packets')}</Button>
               <Button kind="ghost" onClick={() => askAgent(t('contracts.from_code_prefill'))}>{t('contracts.from_code')}</Button>
             </div>
           </Empty>
         </div>
       )}
+      {file && <Updated key={`updated ${file.rel}`} root={root} part="contracts" rel={file.rel} />}
       {file && contract && <Contract key={file.rel} files={files!} broken={broken ?? []} file={file} contract={contract} source={source} onSource={setSource} />}
     </>
   )
@@ -73,7 +76,8 @@ function Contract({ files, broken, file, contract: { text, doc, error, line: wro
   const [chosen, setChosen] = useState<string | null>(null)
   const search = useRef<HTMLInputElement>(null)
   const wanted = useDeferredValue(query)
-  const entries = useMemo(() => (doc ? entriesOf(doc, wanted, t(doc.spec === 'asyncapi' ? 'contracts.messages' : 'contracts.schemas')) : []), [doc, wanted])
+  const shapes = t(doc?.spec === 'packets' ? 'contracts.types' : doc?.spec === 'asyncapi' ? 'contracts.messages' : 'contracts.schemas')
+  const entries = useMemo(() => (doc ? entriesOf(doc, wanted, shapes) : []), [doc, wanted, shapes])
   const every = useMemo(() => (doc ? entriesOf(doc, '', '') : []), [doc])
   const entry = every.find(({ key }) => key === chosen) ?? null
   const at = entries.findIndex(({ key }) => key === chosen)
@@ -136,7 +140,7 @@ function Overview({ doc, file, onLine, onOpen }: { doc: Doc; file: ContractFile;
   return (
     <article className={styles.column}>
       <h1 className={styles.name}>{doc.title || file.name}</h1>
-      <p className={styles.facts}>{[doc.spec_version, doc.version, counted('contracts.operations', doc.op_count), doc.schemas.length ? counted('contracts.n_schemas', doc.schemas.length) : ''].filter(Boolean).join(' · ')}</p>
+      <p className={styles.facts}>{[doc.spec_version, doc.version, counted(doc.spec === 'packets' ? 'contracts.n_messages' : 'contracts.operations', doc.op_count), doc.schemas.length ? counted(doc.spec === 'packets' ? 'contracts.n_types' : 'contracts.n_schemas', doc.schemas.length) : ''].filter(Boolean).join(' · ')}</p>
       {doc.repaired.length > 0 && (
         <Note tone="wait">
           <p>{t('contracts.repaired', { lines: doc.repaired.slice(0, 12).join(', ') + (doc.repaired.length > 12 ? '…' : '') })}</p>
@@ -144,7 +148,7 @@ function Overview({ doc, file, onLine, onOpen }: { doc: Doc; file: ContractFile;
         </Note>
       )}
       {doc.description && <Markdown text={doc.description} />}
-      {doc.servers.length > 0 && <section className={styles.part}><h2>{t('contracts.servers')}</h2>{doc.servers.map((server) => <code key={server} className="selectable">{server}</code>)}</section>}
+      {doc.servers.length > 0 && <section className={styles.part}><h2>{t(doc.spec === 'packets' ? 'contracts.endpoints' : 'contracts.servers')}</h2>{doc.servers.map((server) => <code key={server} className="selectable">{server}</code>)}</section>}
       {doc.sections.map(({ title, description, ops }, at) => (
         <section key={title} className={styles.part}>
           {title && <h2>{title}</h2>}

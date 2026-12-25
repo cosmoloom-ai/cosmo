@@ -64,7 +64,7 @@ it('stays quick with a large contract, many screens and many diagrams', async ()
   }
   await page.getByTestId('new-task').waitFor()
   expect((await open('Contracts', { selector: 'h1', text: 'Large API' })).took).toBeLessThan(2500)
-  const search = page.getByRole('textbox', { name: 'Search operations and schemas' })
+  const search = page.getByRole('textbox', { name: 'Search operations, messages and schemas' })
   await search.click()
   const found = await measured(t, () => search.pressSequentially('thing299', { delay: 25 }), { selector: 'nav code, nav .mono', text: '/things0/', gone: true })
   tell('Contracts: longest stop while searching', found.still)

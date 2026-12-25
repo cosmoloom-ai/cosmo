@@ -65,7 +65,7 @@ export const placeItems = (): Item[] => (Object.keys(PLACES) as MainPlace[]).map
   id: `place ${place}`, group: 'places', icon: PLACES[place], name: t(`place.${place}`), about: inEnglish(`place.${place}`), run: () => goToPlace(place)
 }))
 
-const HOME_VIEWS: readonly { id: HomeView; icon: IconName }[] = [{ id: 'board', icon: 'square-kanban' }, { id: 'activity', icon: 'activity' }, { id: 'history', icon: 'clock' }, { id: 'automations', icon: 'repeat' }, { id: 'usage', icon: 'gauge' }]
+const HOME_VIEWS: readonly { id: HomeView; icon: IconName }[] = [{ id: 'board', icon: 'square-kanban' }, { id: 'activity', icon: 'activity' }, { id: 'history', icon: 'clock' }, { id: 'automations', icon: 'repeat' }, { id: 'usage', icon: 'gauge' }, { id: 'database', icon: 'database' }]
 const GIT_VIEWS: readonly { id: GitView; icon: IconName; label: string }[] = [
   { id: 'changes', icon: 'file-diff', label: 'git.changes' }, { id: 'history', icon: 'git-commit-horizontal', label: 'git.history' }, { id: 'pulls', icon: 'git-pull-request', label: 'git.pulls' },
   { id: 'issues', icon: 'circle-dot', label: 'git.issues' }, { id: 'ci', icon: 'circle-check', label: 'git.ci' }

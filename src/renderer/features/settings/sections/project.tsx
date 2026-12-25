@@ -1,4 +1,5 @@
 import type { WorkspaceInfo } from '../../../../shared/app'
+import type { Part } from '../../../../shared/design_updates'
 import type { ProjectSettings, WorktreeScripts } from '../../../../shared/settings'
 import { Button } from '../../../kit/button'
 import { Segments } from '../../../kit/choice'
@@ -8,6 +9,7 @@ import { Empty } from '../../../kit/text'
 import { attempt, toast } from '../../../kit/toasts'
 import { t } from '../../../lib/i18n'
 import { api, live, useLive } from '../../../lib/ipc'
+import { openOverlay } from '../../../lib/nav'
 import { usePrefs } from '../../../lib/prefs'
 import { Tile } from '../../workspaces/switcher'
 import { askTrust } from '../../workspaces/trust'
@@ -32,6 +34,7 @@ function Page({ workspace }: { workspace: WorkspaceInfo }) {
   return (
     <SettingsPage title={useWorkspaceName(workspace)}>
       <SettingGroup><Identity workspace={workspace} shown={settings?.shown ?? root} /><Trust workspace={workspace} /></SettingGroup>
+      <Updates root={root} />
       {settings && <><Variables root={root} vars={settings.vars} /><Secrets root={root} secrets={settings.secrets} /><Worktrees root={root} settings={settings} /></>}
       <Trusted />
     </SettingsPage>
@@ -77,6 +80,25 @@ function Trust({ workspace: { root, trusted } }: { workspace: WorkspaceInfo }) {
         ? <Button small onClick={() => attempt(() => api.workspaces.setTrusted(root, false))}>{t('pset.untrust')}</Button>
         : <Button small onClick={trust}>{t('project.trust')}</Button>}
     </Setting>
+  )
+}
+
+/** What follows the code of this project by itself. */
+function Updates({ root }: { root: string }) {
+  const choices = useLive(live.designUpdates.choices, root)
+  if (!choices) return null
+  const row = (part: Part) => (
+    <SwitchSetting
+      name={`pset.update_${part}`} hint={t(choices.can ? `pset.update_${part}_hint` : 'pset.updates_cannot')} disabled={!choices.can} on={choices.can && choices[part]}
+      onChange={(on) => void attempt(() => api.designUpdates.choose(root, part, on))}
+    />
+  )
+  return (
+    <SettingGroup title={t('place.design')} hint={t('pset.updates_hint')} action={<Button small onClick={() => openOverlay('recipes', { action: 'updateDesigns' })}>{t('pset.updates_agent')}</Button>}>
+      {row('diagrams')}
+      {row('screens')}
+      {row('contracts')}
+    </SettingGroup>
   )
 }
 

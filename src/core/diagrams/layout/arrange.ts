@@ -5,11 +5,12 @@ import { isInterruptEdge } from '../hw'
 import { Kind } from '../kinds'
 import { edgeText, labelSize } from '../labels'
 import { Diagram, type Edge, type Pos, type Size } from '../model'
-import { FRAME_PAD, FRAME_TOP, nodeSize } from '../size'
+import { frameLook, nodeSize } from '../size'
 import { fitFrames } from './frames'
 import type { Link } from './graph'
 import type { Flow } from './layered'
 import { arrangeBoxes } from './pack'
+import { arrangePattern } from './patterns'
 import { fitZoom } from './screen'
 
 /** Where the whole drawing starts. */
@@ -32,6 +33,8 @@ function ordersBoxes(kind: Kind, e: Edge): boolean {
 
 /** One frame (or the whole drawing) with what is directly in it. */
 interface Level {
+  /** Its type, for the room it keeps around them. */
+  type: string
   members: string[]
   links: Link[]
 }
@@ -40,13 +43,14 @@ interface Level {
 function levels(d: Diagram): Map<string, Level> {
   const kind = Diagram.kind(d)
   const parents = parentMap(d)
-  const out = new Map<string, Level>([[ROOT, { members: [], links: [] }]])
+  const out = new Map<string, Level>([[ROOT, { type: '', members: [], links: [] }]])
   const place = new Map<string, number>()
+  const typeOf = new Map(d.nodes.map((n) => [n.id, n.type]))
   for (const n of d.nodes) {
     if (place.has(n.id)) continue
     const frame = parents.get(n.id) ?? ROOT
     let level = out.get(frame)
-    if (!level) out.set(frame, (level = { members: [], links: [] }))
+    if (!level) out.set(frame, (level = { type: typeOf.get(frame)!, members: [], links: [] }))
     place.set(n.id, level.members.push(n.id) - 1)
   }
   for (const e of d.edges) {
@@ -81,7 +85,8 @@ function arrange(levelOf: Map<string, Level>, sizeOf: Map<string, Size>, flow: F
     const sizes = members.map((id) => {
       if (!levelOf.has(id)) return sizeOf.get(id)!
       const inner = visit(id)
-      return { w: inner.w + 2 * FRAME_PAD, h: inner.h + FRAME_TOP + FRAME_PAD }
+      const { side, top } = frameLook(levelOf.get(id)!.type)
+      return { w: inner.w + 2 * side, h: inner.h + top + side }
     })
     const placed = arrangeBoxes(sizes, links, flow)
     members.forEach((id, i) => at.set(id, placed.at[i]!))
@@ -93,7 +98,9 @@ function arrange(levelOf: Map<string, Level>, sizeOf: Map<string, Size>, flow: F
       const p = at.get(id)!
       p.x += x
       p.y += y
-      if (levelOf.has(id)) settle(id, p.x + FRAME_PAD, p.y + FRAME_TOP)
+      if (!levelOf.has(id)) continue
+      const { side, top } = frameLook(levelOf.get(id)!.type)
+      settle(id, p.x + side, p.y + top)
     }
   }
   settle(ROOT, ORIGIN, ORIGIN)
@@ -116,13 +123,26 @@ function askedDirection(d: Diagram): { horizontal: boolean; reversed: boolean } 
   }
 }
 
-/** A copy with every node placed anew and every frame around its members. A sequence diagram has no places to give. */
+/** A copy with every node placed anew and every frame around its members. What is drawn from its data has no places to give. */
 export function arrangeAll(d: Diagram): Diagram {
   const out = structuredClone(d)
   const kind = Diagram.kind(d)
-  if (kind === 'uml-sequence' || !d.nodes.length) return out
+  if (Kind.isWhole(kind) || !d.nodes.length) return out
+  const layout = Kind.layout(kind)
+  if (layout && layout !== 'free') {
+    const places = arrangePattern(d, layout)
+    const [left, top] = [Math.min(...[...places.values()].map((p) => p.x)), Math.min(...[...places.values()].map((p) => p.y))]
+    for (const n of out.nodes) {
+      const { x, y, w, h } = places.get(n.id)!
+      n.position = { x: Math.round(x - left + ORIGIN), y: Math.round(y - top + ORIGIN) }
+      if (w !== undefined && h !== undefined) n.data.size = { w: Math.round(w), h: Math.round(h) }
+    }
+    return out
+  }
 
-  const levelOf = levels(d)
+  // Instructions stand below each other, so that their cycles do too.
+  const rows = d.nodes.filter((n) => n.type === 'instruction')
+  const levelOf = levels(rows.length ? { ...d, nodes: d.nodes.filter((n) => n.type !== 'instruction') } : d)
   const sizeOf = new Map(d.nodes.map((n) => [n.id, nodeSize(n)]))
   const asked = askedDirection(d)
   if (asked?.reversed) for (const { links } of levelOf.values()) for (const l of links) [l.from, l.to] = [l.to, l.from]
@@ -132,9 +152,14 @@ export function arrangeAll(d: Diagram): Diagram {
   const spacing = isModel ? MODEL_SPACING : isHardware ? HARDWARE_SPACING : SPACING
   const horizontal = asked?.horizontal ?? Kind.horizontal(kind)
   let drawing = arrange(levelOf, sizeOf, { ...spacing, horizontal })
-  if (!asked && !isModel && !isHardware && fitZoom(drawing.size) * BETTER < 1) {
+  if (!asked && !isModel && !isHardware && Kind.lines(kind) !== 'onward' && fitZoom(drawing.size) * BETTER < 1) {
     const turned = arrange(levelOf, sizeOf, { ...spacing, horizontal: !horizontal })
     if (fitZoom(turned.size) > fitZoom(drawing.size) * BETTER) drawing = turned
+  }
+  let below = rows.length < d.nodes.length ? ORIGIN + drawing.size.h + 40 : ORIGIN
+  for (const n of rows) {
+    drawing.at.set(n.id, { x: ORIGIN, y: below })
+    below += sizeOf.get(n.id)!.h + 4
   }
   for (const n of out.nodes) n.position = drawing.at.get(n.id)!
   fitFrames(out)

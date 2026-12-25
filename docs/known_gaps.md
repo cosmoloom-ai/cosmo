@@ -32,6 +32,7 @@ Take a line out when it is no longer true.
 * When Cosmo is killed hard on Windows, the system ends the agents, but a command that one of them was running may finish. That is read in the source of the library that starts them, and not tried.
 * The browser cannot read frames of other sites, its phone size has neither touch nor the phone's name, and what a site was allowed to do holds until Cosmo is quit.
 * Mermaid: flow and sequence diagrams only.
+* The icons of single cloud services (Lambda, S3 …) are not part of Cosmo: a box shows a plain one until the vendor's own package was imported on the diagrams page. Drawings of draw.io and Visio can be neither opened nor written.
 * The index of a project knows the names in TypeScript, JavaScript, Python, Go, Rust, Java, C, C++ and PHP, and the headings of Markdown; of other languages only the paths and words of their files.
 * PDF files have no search and no links. Files over 5 MB can be read, not edited. The editor has no small map.
 * About 140 reasons of errors are English only: codes, and what agents read.

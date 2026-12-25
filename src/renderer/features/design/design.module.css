@@ -8,6 +8,10 @@
   .view { display: flex }
 }
 
+/* What Cosmo changed by itself, over what it changed. */
+.updated { flex: none; display: flex; align-items: center; gap: 8px; min-height: 36px; margin: 0 16px 8px; padding: 3px 4px 3px 14px; border-radius: 12px; background: var(--raised); color: var(--fg2); font-size: var(--small) }
+.updated > svg { flex: none; color: var(--fg3) }
+
 /* A page of text and rows: one column in the middle. */
 .column { display: flex; flex-direction: column; width: 100%; max-width: 768px; min-height: 100%; margin: 0 auto; padding: 24px 24px 64px }
 .back { margin-left: -8px }

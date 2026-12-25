@@ -6,7 +6,7 @@ import { distance, routeEdges, type EdgeSpec, type RouteBox } from '../../src/co
 import { onOutline } from '../../src/core/diagrams/route/outline'
 import { straighten } from '../../src/core/diagrams/route/path'
 import type { Route } from '../../src/core/diagrams/scene'
-import { diagram, edge, fixture, labelRect, node, sample, scene, unreadable } from './util/diagram'
+import { diagram, edge, fixture, isRouted, labelRect, node, sample, scene, unreadable } from './util/diagram'
 
 const box = (id: string, x: number, y: number, w: number, h: number): RouteBox => ({ id, r: { x, y, w, h }, frame: false, outline: 'rect' })
 const spec = (label: string | null, source = 'a', target = 'b'): EdgeSpec => ({ source, target, label, src_pin: null, tgt_pin: null, curve: null, downward: false })
@@ -20,7 +20,7 @@ describe('drawings read well', () => {
     expect(unreadable(arrangeForView(fixture('data-flow-placed'))[0])).toEqual([])
   })
 
-  it.each(Kind.all().filter((k) => k !== 'uml-sequence'))('%s with every box and edge it has', (kind) => {
+  it.each(Kind.all().filter(isRouted))('%s with every box and edge it has', (kind) => {
     expect(unreadable(arrangeAll(sample(kind)))).toEqual([])
   })
 

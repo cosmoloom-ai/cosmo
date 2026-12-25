@@ -87,7 +87,9 @@ export const screensFeature = (app: App) => {
       }, (root, changed) => {
         const stops = [
           app.workspaces.get(root).ws.events.on('change', ({ domain, ids }) => domain === 'design' && (!ids.length || ids.some((id) => HOLDS_SCREENS.test(id))) && changed()),
-          local.on('drawn', (at) => at === root && changed())
+          local.on('drawn', (at) => at === root && changed()),
+          // The words in the page are in the language of the app.
+          app.settings.on('change', changed)
         ]
         return () => stops.forEach((stop) => stop())
       }),

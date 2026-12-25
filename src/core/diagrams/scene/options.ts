@@ -1,5 +1,5 @@
 import type { Kind } from '../kinds'
-import type { Node } from '../model'
+import type { Diagram, Node } from '../model'
 import type { Painter } from './painter'
 
 /** How a drawing is made. */
@@ -17,6 +17,15 @@ export interface Drawing {
   paint: Painter
   kind: Kind
   opts: Opts
+  d: Diagram
+  /** What was found out about the whole diagram: see `once`. */
+  known: Map<unknown, unknown>
+}
+
+/** Something about the whole diagram that many boxes ask for, found out once in a drawing. */
+export function once<T>({ d, known }: Drawing, find: (d: Diagram) => T): T {
+  if (!known.has(find)) known.set(find, find(d))
+  return known.get(find) as T
 }
 
 /** The text of a key, or `fallback` when the language files have none. */

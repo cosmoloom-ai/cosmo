@@ -4,6 +4,7 @@
  * foreign key as `true`): what can be read is read, what cannot is left out, and fields that are not in a table are kept.
  */
 
+import { fieldText } from '../packets'
 import { nameEdges } from './ids'
 import { textToColumns, textToMembers } from './members'
 import type { Column, Diagram, Edge, EdgeData, Member, ModelInfo, Node, NodeData, NumOrStr, Pin, Port, Pos, Size } from './model'
@@ -87,6 +88,14 @@ const size: Reader = (value) => {
   const [w, h] = Array.isArray(value) ? [number(value[0]), number(value[1])] : isObject(value) ? [number(value.w), number(value.h)] : []
   return w === undefined || h === undefined ? undefined : ({ w, h } satisfies Size)
 }
+
+/** Fields of a message: lines, one text of several, or mappings. */
+const packetFields: Reader = (value) =>
+  (Array.isArray(value) ? value : [value]).flatMap((item) => {
+    if (!isObject(item)) return (text(item) ?? '').split('\n').filter((line) => line.trim())
+    const part = (...names: string[]): string => names.map((n) => text(item[n])).find(Boolean) ?? ''
+    return part('type') && part('name') ? [fieldText({ type: part('type'), name: part('name'), endian: part('endian'), note: part('description', 'note') })] : []
+  })
 
 const object: Reader = (value) => (isObject(value) ? value : undefined)
 const any: Reader = (value) => value
@@ -175,6 +184,23 @@ const NODE_DATA: Record<keyof NodeData, Field> = {
   ports: field(parts(PORT, { name: '', dir: '' }, named({ dir: 'in' }))),
   clockDomain: field(text),
   frequency: fact(text),
+  value: fact(text),
+  start: field(text),
+  end: field(text),
+  duration: fact(number),
+  progress: field(number),
+  section: field(text),
+  points: field(list),
+  fields: field(packetFields),
+  units: field(number),
+  slot: field(number),
+  branch: field(text),
+  stages: field(list),
+  cycle: field(number),
+  owner: field(text),
+  marker: field(text),
+  sets: field(list),
+  rotation: field(number),
 }
 
 const EDGE_DATA: Record<keyof EdgeData, Field> = {
@@ -197,6 +223,7 @@ const EDGE_DATA: Record<keyof EdgeData, Field> = {
   frequency: fact(text),
   clockDomain: field(text),
   cdc: field(text),
+  value: fact(number),
 }
 
 const MODEL: Record<keyof ModelInfo, Field> = {

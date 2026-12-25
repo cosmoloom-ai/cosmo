@@ -30,6 +30,15 @@ export type Ink =
   | 'edge'
   /** Sticky notes. */
   | 'note'
+  /** Things of one kind beside each other: see `series`. */
+  | 's1'
+  | 's2'
+  | 's3'
+  | 's4'
+  | 's5'
+  | 's6'
+  | 's7'
+  | 's8'
 
 export interface Paint {
   ink: Ink

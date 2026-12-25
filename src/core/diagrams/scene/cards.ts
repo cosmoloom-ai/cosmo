@@ -3,6 +3,7 @@
 import { Rect } from '../geometry'
 import type { Node } from '../model'
 import { BADGE_H, BODY, BODY_LH, cardHeight, cardText, GLYPH_H, PAD, PERSON_HEAD, SUB, SUB_LH, TITLE, TITLE_LH } from '../size'
+import { lookOf } from '../shapes'
 import { truncate, width } from '../text'
 import { nodeGlyph } from './glyphs'
 import { typeName, type Drawing } from './options'
@@ -19,20 +20,20 @@ function cardPaint({ kind }: Drawing, n: Node): { fill: Paint; border: Stroke } 
 }
 
 /** The centred text of a card inside `area`, with its logo above and its badges below; `fromTop` when something else stands below it. */
-function cardBody({ paint, opts }: Drawing, n: Node, area: Rect, fromTop = false): void {
+export function cardBody({ paint, opts }: Drawing, n: Node, area: Rect, fromTop = false): void {
   const text = cardText(n, area.w, typeName(opts.t, n.type))
   const x = area.x + PAD
   const w = area.w - 2 * PAD
   let y = area.y + PAD + (fromTop ? 0 : Math.max(0, (area.h - cardHeight(text)) / 2))
   if (text.glyph) {
     const icon = nodeGlyph(n, opts)
-    if (icon) paint.icon(box(area.x + area.w / 2 - 12, y, 24, 24), icon, ink('fg2'))
+    if (icon) paint.icon(box(area.x + area.w / 2 - 12, y, 24, 24), icon, ink(lookOf(n.type)?.ink ?? 'fg2'))
     y += GLYPH_H
   }
   y = paint.lines(x, y, w, text.title, TITLE_LH, { size: TITLE.size, weight: 'bold', align: 'center' })
-  const sub = n.data.service || text.sub
-  if (sub) {
-    paint.text(x, y + 1, w, sub, { size: SUB.size, mono: true, ink: 'fg3', align: 'center' })
+  // Its name may say already what it is.
+  if (text.sub && text.sub.toLowerCase() !== n.label.trim().toLowerCase()) {
+    paint.text(x, y + 1, w, text.sub, { size: SUB.size, mono: true, ink: 'fg3', align: 'center' })
     y += SUB_LH + 2
   }
   if (text.body.length) paint.lines(x, y + 6, w, text.body, BODY_LH, { size: BODY.size, ink: 'fg2', align: 'center' })

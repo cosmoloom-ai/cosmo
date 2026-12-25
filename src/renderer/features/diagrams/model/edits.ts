@@ -6,11 +6,10 @@ import { uniqueId } from '../../../../core/diagrams/ids'
 import { Kind } from '../../../../core/diagrams/kinds'
 import { boxOf } from '../../../../core/diagrams/layout/frames'
 import { Diagram, type Edge, type Node, type NodeData, type Pos } from '../../../../core/diagrams/model'
-import { FRAME_PAD, FRAME_TOP, isResizable, seedData } from '../../../../core/diagrams/size'
+import { frameLook, isResizable, seedData } from '../../../../core/diagrams/size'
 import { t, textOr } from '../../../lib/i18n'
 import { GRID_STEP } from './snap'
 
-const NEW_FRAME = { w: 420, h: 260 }
 /** Between a box and a new one beside it. */
 const GAP = 40
 
@@ -46,8 +45,8 @@ export function addNode(d: Diagram, type: string, at: Pos, { label, data, beside
   Object.assign(node.data, data)
   if (type === 'process') node.data.number = String(d.nodes.filter((n) => n.type === 'process').length + 1)
   if (type === 'datastore') node.data.number = `D${d.nodes.filter((n) => n.type === 'datastore').length + 1}`
-  if (isContainer(node)) node.data.size = { ...NEW_FRAME }
-  if (Diagram.kind(d) !== 'uml-sequence') {
+  if (isContainer(node)) node.data.size ??= { ...frameLook(type).empty }
+  if (!Kind.isWhole(Diagram.kind(d))) {
     const { w, h } = boxOf(node)
     const corner = { x: at.x - w / 2, y: at.y - h / 2 }
     node.position = beside && !isContainer(node) ? freePlace(d, corner, { w, h }) : { x: onGrid(corner.x), y: onGrid(corner.y) }
@@ -114,13 +113,13 @@ export function move(d: Diagram, ids: readonly string[], dx: number, dy: number)
 function frameUnder(d: Diagram, n: Node, inside: ReadonlySet<string>): string | null {
   const box = boxOf(n)
   const c = Rect.center(box)
-  const around = d.nodes.filter((f) => isContainer(f) && f.id !== n.id && !inside.has(f.id)).map((f) => ({ id: f.id, r: boxOf(f) }))
-  return around.filter(({ r }) => Rect.contains(r, c.x, c.y) && r.w * r.h > box.w * box.h).sort((a, b) => a.r.w * a.r.h - b.r.w * b.r.h)[0]?.id ?? null
+  const frames = d.nodes.filter((f) => isContainer(f) && f.id !== n.id && !inside.has(f.id)).map((f) => ({ id: f.id, r: boxOf(f) }))
+  return frames.filter(({ r }) => Rect.contains(r, c.x, c.y) && r.w * r.h > box.w * box.h).sort((a, b) => a.r.w * a.r.h - b.r.w * b.r.h)[0]?.id ?? null
 }
 
 /** Puts boxes into the frames they lie in now. */
 function settleInFrames(d: Diagram, ids: readonly string[]): void {
-  if (d.kind === 'uml-sequence') return
+  if (Kind.isWhole(Diagram.kind(d))) return
   const parents = parentMap(d)
   const chosen = new Set(ids)
   const touched = new Set<string>()
@@ -141,6 +140,12 @@ export function putInto(d: Diagram, id: string, frame: string | null): void {
   if (into) into.data.contains = [...(into.data.contains ?? []), id]
 }
 
+/** A frame of this type around its members. */
+function around(type: string, { x, y, w, h }: Rect): Rect {
+  const { side, top } = frameLook(type)
+  return { x: x - side, y: y - top, w: w + 2 * side, h: h + top + side }
+}
+
 /** Makes frames large enough for what is in them; never smaller than the user made them. */
 export function growFrames(d: Diagram, only: ReadonlySet<string> | null = null): void {
   const parents = parentMap(d)
@@ -149,7 +154,7 @@ export function growFrames(d: Diagram, only: ReadonlySet<string> | null = null):
   for (const frame of d.nodes.filter((n) => isContainer(n) && (!wanted || wanted.has(n.id))).sort((a, b) => deepest(b) - deepest(a))) {
     const members = Rect.bounds(d.nodes.filter((n) => parents.get(n.id) === frame.id && n.position).map(boxOf))
     if (!members) continue
-    const needed = { x: members.x - FRAME_PAD, y: members.y - FRAME_TOP, w: members.w + 2 * FRAME_PAD, h: members.h + FRAME_TOP + FRAME_PAD }
+    const needed = around(frame.type, members)
     const all = frame.position ? Rect.union(boxOf(frame), needed) : needed
     frame.position = { x: Math.round(all.x), y: Math.round(all.y) }
     frame.data.size = { w: Math.round(all.w), h: Math.round(all.h) }
@@ -160,7 +165,7 @@ export function growFrames(d: Diagram, only: ReadonlySet<string> | null = null):
 export function leastSize(d: Diagram, id: string): Rect | null {
   const parents = parentMap(d)
   const members = Rect.bounds(d.nodes.filter((n) => parents.get(n.id) === id).map(boxOf))
-  return members && { x: members.x - FRAME_PAD, y: members.y - FRAME_TOP, w: members.w + 2 * FRAME_PAD, h: members.h + FRAME_TOP + FRAME_PAD }
+  return members && around(Diagram.node(d, id)!.type, members)
 }
 
 export function resize(d: Diagram, id: string, to: Rect): void {
@@ -172,10 +177,11 @@ export function resize(d: Diagram, id: string, to: Rect): void {
   if (frame) growFrames(d, new Set([frame]))
 }
 
+const FRAME_TYPES = ['zone', 'trust-boundary', 'package', 'system', 'block', 'lane', 'column', 'section', 'activity', 'rack', 'structure', 'room', 'panel']
 /** The type a new frame has in this kind of diagram; null when it knows none. */
 export const frameType = (d: Diagram): string | null => {
   const { nodes } = Kind.rules(Diagram.kind(d))
-  return ['zone', 'trust-boundary', 'package', 'system', 'block'].find((type) => nodes.includes(type)) ?? null
+  return Kind.isWhole(Diagram.kind(d)) ? null : (FRAME_TYPES.find((type) => nodes.includes(type)) ?? null)
 }
 
 /** Draws a frame around boxes and returns its id. */
@@ -184,9 +190,9 @@ export function group(d: Diagram, ids: readonly string[]): string | null {
   const parents = parentMap(d)
   const chosen = new Set(ids)
   const outer = nodesOf(d, ids).filter((n) => !ancestors(parents, n.id).some((id) => chosen.has(id)))
-  if (!type || !outer.length || d.kind === 'uml-sequence') return null
-  const around = parents.get(outer[0]!.id)
-  const shared = around && outer.every((n) => parents.get(n.id) === around) ? around : null
+  if (!type || !outer.length) return null
+  const first = parents.get(outer[0]!.id)
+  const shared = first && outer.every((n) => parents.get(n.id) === first) ? first : null
   const frame: Node = { id: uniqueId('group', Diagram.takenIds(d)), type, label: t('diagrams.new_group'), data: { contains: [] } }
   for (const n of outer) putInto(d, n.id, null)
   frame.data.contains = outer.map((n) => n.id)

@@ -14,7 +14,7 @@ it('shows the diagrams by what they are, and finds, names, copies and deletes th
   await openGallery(t)
   await until(async () => expect((await titles(t)).length).toBe(4))
   await card(t, 'ideas').locator('canvas').waitFor()
-  expect(await page.getByRole('heading', { level: 2 }).allInnerTexts()).toEqual(['Architecture', 'UML behaviour', 'Others'])
+  expect(await page.getByRole('heading', { level: 2 }).allInnerTexts()).toEqual(['Architecture', 'UML behaviour', 'Screens and drawings', 'Others'])
   await until(async () => expect(await card(t, 'broken').innerText()).toContain('could not be read'))
   await t.shot('diagrams-gallery')
 

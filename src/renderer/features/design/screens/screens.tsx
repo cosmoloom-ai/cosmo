@@ -17,10 +17,13 @@ import { AskBar, DEVICE_ICONS } from './ask_bar'
 import { type CanvasCalls, type CanvasExtra, CanvasFrame, type FromCanvas } from './canvas_frame'
 import { Details } from './details'
 import styles from './screens.module.css'
+import { Updated } from '../updated'
 
 const NO_NOTES: readonly ScreenNote[] = []
 const NOTHING: Record<string, ScreenNote[]> = {}
 const USUAL = ''
+/** Set while the clickable areas are shown: whoever wants to see them wants it in every screen. */
+const SHOWS_AREAS = 'screens show areas'
 
 export const showScreen = (name: string | undefined): void => goTo({ place: 'design', view: 'screens', item: name })
 
@@ -38,7 +41,7 @@ function Canvas({ root, state, item, head }: ViewProps & { state: ScreensState }
   const [selected, setSelected] = useState<string | null>(null)
   const [device, setDevice] = useState<Device | null>(null)
   const [look, setLook] = useState(USUAL)
-  const [hot, setHot] = useState(false)
+  const [hot, setHot] = useState(() => localStorage.getItem(SHOWS_AREAS) !== null)
   const [picking, setPicking] = useState(false)
   const [details, setDetails] = useState(false)
   const [note, setNote] = useState<string | null>(null)
@@ -64,14 +67,19 @@ function Canvas({ root, state, item, head }: ViewProps & { state: ScreensState }
   }
   useEffect(() => {
     if (!ready) return
-    if (open) canvas.current?.call('show', { name: open.name, device, state: look, hot, picking })
+    if (open) canvas.current?.call('show', { name: open.name, device, state: look, picking })
     else canvas.current?.call('fullscreen', null)
-  }, [ready, open?.name, device, look, hot, picking])
+  }, [ready, open?.name, device, look, picking])
 
   const extra = useMemo<CanvasExtra>(() => ({
-    selected, note,
+    selected, note, hotspots: hot,
     notes: Object.entries(notes).flatMap(([screen, list]) => list.map(({ id, at }, n) => ({ id, screen, n: n + 1, x: at?.x ?? null, y: at?.y ?? null })))
-  }), [selected, note, notes])
+  }), [selected, note, hot, notes])
+  const areas = <Areas on={hot} onChange={(on) => {
+    setHot(on)
+    if (on) localStorage.setItem(SHOWS_AREAS, '1')
+    else localStorage.removeItem(SHOWS_AREAS)
+  }} />
 
   const hear = (message: FromCanvas): void => {
     const known = 'name' in message && message.name !== null ? find(message.name) : null
@@ -101,12 +109,13 @@ function Canvas({ root, state, item, head }: ViewProps & { state: ScreensState }
           <>
             <IconButton icon="message-square-plus" tip={t('screens.add_note')} pressed={picking} onClick={() => setPicking(!picking)} />
             <IconButton icon="panel-right" tip={t('screens.details')} pressed={details} onClick={() => setDetails(!details)} />
-            <ScreenMenu root={root} screen={open} hot={hot} onHot={() => setHot(!hot)} onReload={() => canvas.current?.call('reload')} />
+            <ScreenMenu root={root} screen={open} onReload={() => canvas.current?.call('reload')} />
           </>
         }>
           <IconButton className={shared.back} icon="arrow-left" tip={t('screens.all')} style={{ order: -1 }} onClick={() => showScreen(undefined)} />
           <Segments label={t('screens.size')} value={device ?? open.device} onChange={(next) => setDevice(next === open.device ? null : next)} items={state.devices.map(({ id, w, h }) => ({ value: id, icon: DEVICE_ICONS[id], tip: `${t(`screens.${id}`)} · ${w} × ${h}` }))} />
           {open.states.length > 0 && <Select bare name={t('screens.state')} value={look} onChange={setLook} options={[{ value: USUAL, label: t('screens.usual') }, ...open.states.map((value) => ({ value, label: value }))]} />}
+          {areas}
         </PageHead>
       ) : (
         <PageHead controls={
@@ -114,8 +123,9 @@ function Canvas({ root, state, item, head }: ViewProps & { state: ScreensState }
             {about && <><Button small kind="ghost" onClick={() => showScreen(about.name)}>{t('common.open')}</Button><ScreenMenu root={root} screen={about} /></>}
             {!about && <Menu align="end" trigger={<IconButton icon="ellipsis" tip={t('work.actions')} />}><MenuItem icon="external-link" onClick={() => void attempt(() => api.screens.openCanvas(root))}>{t('screens.open_browser')}</MenuItem></Menu>}
           </>
-        }>{head}</PageHead>
+        }>{head}{areas}</PageHead>
       )}
+      {open && <Updated key={open.name} root={root} part="screens" rel={`.cosmo/ui/${open.name}.html`} />}
       <div className={styles.split}>
         <div className={styles.stage}>
           <CanvasFrame ref={canvas} state={state} extra={extra} onMessage={hear} />
@@ -128,7 +138,12 @@ function Canvas({ root, state, item, head }: ViewProps & { state: ScreensState }
   )
 }
 
-function ScreenMenu({ root, screen, hot, onHot, onReload }: { root: string; screen: ScreenInfo; hot?: boolean; onHot?: () => void; onReload?: () => void }) {
+/** Shows where the screens can be clicked. */
+const Areas = ({ on, onChange }: { on: boolean; onChange: (on: boolean) => void }) => (
+  <Button small kind="ghost" icon="mouse-pointer-click" className={styles.areas} aria-pressed={on} aria-label={t('screens.hotspots')} tip={t('screens.hotspots')} onClick={() => onChange(!on)}><span>{t('screens.areas')}</span></Button>
+)
+
+function ScreenMenu({ root, screen, onReload }: { root: string; screen: ScreenInfo; onReload?: () => void }) {
   const remove = async (): Promise<void> => {
     const kept = await attempt(() => api.screens.remove(root, screen.name))
     if (!kept) return
@@ -137,7 +152,6 @@ function ScreenMenu({ root, screen, hot, onHot, onReload }: { root: string; scre
   }
   return (
     <Menu align="end" trigger={<IconButton icon="ellipsis" tip={t('work.actions')} />}>
-      {onHot && <MenuItem icon="mouse-pointer-click" checked={hot} onClick={onHot}>{t('screens.hotspots')}</MenuItem>}
       {onReload && <MenuItem icon="rotate-cw" onClick={onReload}>{t('screens.reload')}</MenuItem>}
       <MenuItem icon="square-pen" onClick={() => buildIt(screen)}>{t('screens.build')}</MenuItem>
       <MenuItem icon="external-link" onClick={() => void attempt(() => api.screens.openInBrowser(root, screen.name))}>{t('screens.open_browser')}</MenuItem>

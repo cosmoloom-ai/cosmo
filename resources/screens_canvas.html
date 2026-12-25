@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Cosmo · Screens</title>
 <style>
-  :root { --bg: #101010; --dot: #303030; --fg: #f7f4ed; --muted: #989693; --accent: #ff621c; --chrome: #1e1e1e; --line: #373737; }
+  :root { --bg: #101010; --dot: #303030; --fg: #f7f4ed; --muted: #989693; --accent: #ff621c; --chrome: #1e1e1e; --line: #373737; --shade: rgba(0,0,0,.45); }
   * { box-sizing: border-box; }
   html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg);
     font: 13px/1.3 Geist, "Segoe UI", system-ui, -apple-system, sans-serif; user-select: none; }
@@ -25,9 +25,9 @@
   .open:hover { background: var(--line); color: var(--fg); }
   .open svg { width: 14px; height: 14px; }
   .body { position: relative; border-radius: 14px; overflow: hidden; background: #fff;
-    box-shadow: 0 0 0 1px var(--line), 0 18px 50px rgba(0,0,0,.45); }
+    box-shadow: 0 0 0 1px var(--line), 0 14px 36px var(--shade); }
   .frame.mobile .body { border-radius: 28px; }
-  .frame.selected .body { box-shadow: 0 0 0 3px var(--accent), 0 18px 50px rgba(0,0,0,.45); }
+  .frame.selected .body { box-shadow: 0 0 0 3px var(--accent), 0 14px 36px var(--shade); }
   .frame.selected .title { color: var(--accent); }
   iframe { display: block; border: 0; background: #fff; }
   /* While the canvas pans or a frame moves, the pages must not take the pointer. */
@@ -47,7 +47,7 @@
     align-items: center; gap: 6px; padding: 0 10px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .browser .url svg { width: 12px; height: 12px; flex: none; color: #989693; }
   .bar { position: absolute; display: flex; align-items: center; gap: 2px; padding: 4px;
-    background: var(--chrome); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+    background: var(--chrome); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 24px var(--shade); }
   #bar { left: 16px; bottom: 16px; }
   .bar button { all: unset; min-width: 30px; height: 28px; padding: 0 6px; display: grid; place-items: center;
     border-radius: 7px; color: var(--fg); cursor: pointer; font-size: 14px; }
@@ -83,26 +83,34 @@
   .switch .track::after { content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; transition: left .15s; }
   .switch input:checked + .track { background: var(--accent); }
   .switch input:checked + .track::after { left: 14px; }
-  #legend { display: none; gap: 10px; flex: none; font-size: 11px; color: var(--muted); white-space: nowrap; }
+  /* What the marks of the clickable areas mean: in a corner of the canvas, above a single screen in a strip of its own. */
+  #legend { position: absolute; top: 12px; right: 16px; z-index: 12; display: none; gap: 14px; height: 28px; padding: 0 12px; border-radius: 9px;
+    background: var(--chrome); box-shadow: 0 0 0 1px var(--line), 0 4px 14px color-mix(in srgb, var(--shade) 50%, transparent); font-size: 12px; white-space: nowrap; pointer-events: none; }
   body.hot #legend { display: flex; }
-  #legend span { display: flex; align-items: center; gap: 5px; }
-  #legend i { width: 10px; height: 10px; border-radius: 3px; display: block; }
+  body.hot.picking #legend { display: none; }
+  body.full #legend { right: auto; left: 50%; transform: translateX(-50%); }
+  body.full:not(.bare) #legend { top: 64px; }
+  body.hot #fstage { padding-top: 36px; }
+  #legend span { display: flex; align-items: center; gap: 7px; }
+  #legend i { width: 14px; height: 12px; border-radius: 3px; border: 2px solid; }
+  #legend #lact { border-style: dashed; }
   #fstage { flex: 1; min-height: 0; position: relative; display: grid; place-items: center; overflow: hidden; }
   #fbox { position: relative; }
   #fdev { position: absolute; left: 0; top: 0; transform-origin: 0 0; background: #fff; overflow: hidden; border-radius: 12px;
-    box-shadow: 0 0 0 1px var(--line), 0 24px 60px rgba(0,0,0,.5); }
-  #fdev.mobile { border-radius: 36px; box-shadow: 0 0 0 10px #090909, 0 0 0 11px var(--line), 0 24px 60px rgba(0,0,0,.5); }
-  #fdev.tablet { border-radius: 24px; box-shadow: 0 0 0 12px #090909, 0 0 0 13px var(--line), 0 24px 60px rgba(0,0,0,.5); }
+    box-shadow: 0 0 0 1px var(--line), 0 14px 36px var(--shade); }
+  #fdev.mobile { border-radius: 36px; box-shadow: 0 0 0 10px #090909, 0 0 0 11px var(--line), 0 14px 36px var(--shade); }
+  #fdev.tablet { border-radius: 24px; box-shadow: 0 0 0 12px #090909, 0 0 0 13px var(--line), 0 14px 36px var(--shade); }
   #fscale { position: absolute; right: 14px; bottom: 12px; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
   #toast { position: absolute; left: 50%; top: 64px; transform: translateX(-50%); padding: 8px 14px; border-radius: 8px;
     background: var(--chrome); border: 1px solid var(--line); color: var(--fg); font-size: 12px; box-shadow: 0 6px 24px rgba(0,0,0,.35);
     opacity: 0; transition: opacity .2s; pointer-events: none; z-index: 20; }
   #toast.show { opacity: 1; }
-  @media (max-width: 760px) { #legend, #fdevice { display: none !important; } }
+  @media (max-width: 760px) { #fdevice { display: none; } }
   /* Inside Cosmo the app's own bar stands above the page. */
-  body.bare #ftop, body.bare #hint { display: none; }
-  /* What is on show ends above the field where changes are asked for. */
-  body.bare #fstage { margin-bottom: 104px; }
+  body.bare #ftop, body.bare #hint, body.bare #hotbtn { display: none; }
+  /* What is on show ends above the field where changes are asked for; its shadow falls on the same ground. */
+  body.bare #fstage { padding-bottom: 104px; }
+  body.bare #fscale { bottom: 103px; }
   @media (max-width: 1060px) { body.bare #bar { top: 12px; bottom: auto; } }
   /* What the user wants an agent to know about a place. */
   .pin { position: absolute; width: 24px; height: 24px; margin: -24px 0 0 0; display: grid; place-items: center; border-radius: 12px 12px 12px 3px; background: var(--fg); color: var(--bg);
@@ -116,8 +124,9 @@
 <div id="stage"><div id="world"></div></div>
 <div id="bar" class="bar">
   <button id="out"></button><button id="zoom">100%</button><button id="in"></button>
-  <span class="sep"></span><button id="fit"></button>
+  <span class="sep"></span><button id="fit"></button><button id="hotbtn"></button>
 </div>
+<div id="legend"><span><i id="lnav"></i><b id="lnavt" style="font-weight:500"></b></span><span><i id="lact"></i><b id="lactt" style="font-weight:500"></b></span></div>
 <div id="hint"></div>
 <div id="empty"></div>
 <div id="full">
@@ -128,7 +137,6 @@
     <span class="grow"></span>
     <div class="seg" id="fdevices"></div>
     <label class="switch" id="fhot"><input type="checkbox" id="fhotbox"><span class="track"></span><span id="fhotlabel"></span></label>
-    <div id="legend"><span><i id="lnav"></i><b id="lnavt" style="font-weight:500"></b></span><span><i id="lact"></i><b id="lactt" style="font-weight:500"></b></span></div>
   </div>
   <div id="fstage"><div id="fbox"><div id="fdev"></div></div><div id="fscale"></div></div>
 </div>
@@ -151,6 +159,7 @@ const ICON = {
   minus: '<path d="M5 12h14"/>', plus: '<path d="M12 5v14M5 12h14"/>', fit: '<path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/>',
   expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>', x: '<path d="M18 6 6 18M6 6l12 12"/>',
   left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>', reload: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  point: '<path d="M14 4.1 12 6M5.1 8l-2.9-.8M6 12l-1.9 2M7.2 2.2 8 5.1"/><path d="M9 9.7a.5.5 0 0 1 .7-.6l11 4.5a.5.5 0 0 1 0 1l-4.3 1.2a1 1 0 0 0-.7.7l-1.2 4.2a.5.5 0 0 1-1 .1z"/>',
   lock: '<rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/>',
 };
 const svg = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${ICON[name]}</svg>`;
@@ -164,6 +173,8 @@ const $ = (id) => document.getElementById(id);
 let data = { screens: [] }, view = { x: 40, y: 80, z: 0.5 }, selected = null;
 // Fitted to the screens until the user pans or zooms (a resize refits then).
 let auto = true;
+// Whether the clickable areas are marked, in every screen.
+let hot = false;
 const frames = new Map();
 
 const send = (msg) => { if (window.ipc && window.ipc.postMessage) window.ipc.postMessage(JSON.stringify(msg)); };
@@ -240,7 +251,7 @@ function build() {
   body.className = "body";
   el.append(head, body);
   world.appendChild(el);
-  const f = { el, head, body, frame: null, bar: null, s: null };
+  const f = { el, head, body, frame: null, bar: null, s: null, marks: null };
   const open = document.createElement("button");
   open.className = "open";
   open.innerHTML = svg("expand");
@@ -304,6 +315,9 @@ function render() {
   $("out").title = label("zoomOut");
   $("in").title = label("zoomIn");
   $("fit").title = label("fit");
+  $("hotbtn").title = label("hotspots");
+  $("lnavt").textContent = label("hotNav");
+  $("lactt").textContent = label("hotAction");
   $("zoom").title = label("actual");
   if (auto) fit();
   apply();
@@ -544,6 +558,8 @@ function wireCanvasFrame(f) {
   }, true);
   doc.addEventListener("submit", (e) => formSubmit(e, (to) => { select(to, true); focusOn(byName(to)); }), true);
   doc.addEventListener("keydown", (e) => { if (e.key === "Escape") key(e); });
+  if (f.marks) f.marks.disconnect();
+  f.marks = keepMarked(doc);
 }
 
 /** An in-page link (`#section`, `javascript:`) does its own thing. */
@@ -580,7 +596,7 @@ function toast(text) {
 
 // ---- full screen: one screen as a clickable prototype ------------------------
 
-const full = { name: null, v: null, history: [], at: -1, device: null, state: "", hot: false, picking: false, frame: null, bar: null, observer: null };
+const full = { name: null, v: null, history: [], at: -1, device: null, state: "", picking: false, frame: null, bar: null, marks: null };
 
 /** Open a screen full screen (`null` closes it). */
 function fullscreen(name) {
@@ -592,7 +608,7 @@ function fullscreen(name) {
     full.device = null;
     full.v = null;
     document.body.classList.remove("full");
-    if (full.observer) full.observer.disconnect();
+    if (full.marks) full.marks.disconnect();
     $("fdev").innerHTML = "";
     full.frame = full.bar = null;
     send({ type: "fullscreen", name: null });
@@ -642,8 +658,6 @@ function showFull(load) {
   $("fback").title = label("back");
   $("ffwd").title = label("forward");
   $("fhotlabel").textContent = label("hotspots");
-  $("lnavt").textContent = label("hotNav");
-  $("lactt").textContent = label("hotAction");
   const seg = $("fdevices");
   seg.innerHTML = "";
   for (const d of data.devices || []) {
@@ -684,9 +698,10 @@ function showFull(load) {
   if (load || full.v !== s.v) full.frame.setAttribute("src", `${encodeURIComponent(s.name)}.html?v=${s.v}&full=${Date.now()}${full.state ? `#state=${encodeURIComponent(full.state)}` : ""}`);
   full.v = s.v;
   // Fit the device in the view, never larger than its real size.
-  const area = $("fstage");
+  const area = $("fstage"), around = getComputedStyle(area);
+  const room = area.clientHeight - parseFloat(around.paddingTop) - parseFloat(around.paddingBottom);
   const w = dev.w, h = dev.h + (web ? BROWSER_H : 0), pad = dev.id === "mobile" || dev.id === "tablet" ? 64 : 40;
-  const z = Math.min(1, (area.clientWidth - pad) / w, (area.clientHeight - pad) / h);
+  const z = Math.min(1, (area.clientWidth - pad) / w, (room - pad) / h);
   box.style.width = w + "px";
   box.style.height = h + "px";
   box.style.transform = `scale(${z})`;
@@ -777,19 +792,24 @@ function wireFullFrame() {
       if (byName(to)) go(to, true);
       else toast(label("missing").replace("{name}", to));
     } else if (a && !isLocal(a.getAttribute("href"))) { e.preventDefault(); openOutside(a.getAttribute("href")); }
-    else if (!full.hot && !interactive(el)) flash(doc);
+    else if (!hot && !interactive(el)) flash(doc);
   }, true);
   doc.addEventListener("submit", (e) => formSubmit(e, (to) => go(to, true)), true);
   doc.addEventListener("keydown", (e) => { if (e.key === "Escape") key(e); });
-  if (full.observer) full.observer.disconnect();
+  if (full.marks) full.marks.disconnect();
+  full.marks = keepMarked(doc);
+}
+
+/** Marks a page that was loaded, and again when it changes (a tab, a dialog), once per burst. */
+function keepMarked(doc) {
   let pending = 0;
-  full.observer = new MutationObserver(() => {
-    if (!full.hot || pending) return;
-    // The page changed (a tab, a dialog): mark again, once per burst.
-    pending = setTimeout(() => { pending = 0; mark(doc, true); }, 150);
+  const observer = new MutationObserver(() => {
+    if (!hot || pending) return;
+    pending = setTimeout(() => { pending = 0; mark(doc, hot); }, 150);
   });
-  if (doc.body) full.observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
-  mark(doc, full.hot);
+  if (doc.body) observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "hidden"] });
+  mark(doc, hot);
+  return observer;
 }
 
 // What counts as clickable: links, controls, ARIA widgets, handlers, and
@@ -811,8 +831,8 @@ function hotStyle(doc) {
   // Drawn inside each element (a negative offset), so a clipping parent
   // cannot hide it; the tint is a layer over the element's own background.
   st.textContent = `
-[data-cosmo-hot]{outline:2px solid ${HOT_ACT}!important;outline-offset:-2px!important;background-image:linear-gradient(${HOT_ACT}26,${HOT_ACT}26)!important}
-[data-cosmo-hot="nav"]{outline-color:${HOT_NAV}!important;background-image:linear-gradient(${HOT_NAV}2e,${HOT_NAV}2e)!important}`;
+[data-cosmo-hot]{outline:2px dashed ${HOT_ACT}!important;outline-offset:-2px!important;background-image:linear-gradient(${HOT_ACT}26,${HOT_ACT}26)!important}
+[data-cosmo-hot="nav"]{outline:2px solid ${HOT_NAV}!important;background-image:linear-gradient(${HOT_NAV}2e,${HOT_NAV}2e)!important}`;
   (doc.head || doc.documentElement).appendChild(st);
 }
 
@@ -847,15 +867,18 @@ let flashTimer = 0;
 function flash(doc) {
   mark(doc, true);
   clearTimeout(flashTimer);
-  flashTimer = setTimeout(() => { if (!full.hot) mark(doc, false); }, 700);
+  flashTimer = setTimeout(() => { if (!hot) mark(doc, false); }, 700);
 }
 
+/** Marks the clickable areas of all screens, or no longer. */
 function setHot(on) {
-  full.hot = on;
+  if (on === hot) return;
+  hot = on;
   $("fhotbox").checked = on;
+  $("hotbtn").style.background = on ? "var(--line)" : "";
   document.body.classList.toggle("hot", on);
-  mark(docOf(full.frame), on);
-  send({ type: "hotspots", on });
+  for (const f of frames.values()) mark(docOf(f.frame), on);
+  if (full.frame) { mark(docOf(full.frame), on); showFull(false); }
 }
 
 $("fclose").innerHTML = svg("x");
@@ -865,8 +888,9 @@ $("fclose").onclick = () => fullscreen(null);
 $("fback").onclick = () => step(-1);
 $("ffwd").onclick = () => step(1);
 $("fhotbox").addEventListener("change", (e) => setHot(e.target.checked));
-$("lnav").style.background = HOT_NAV;
-$("lact").style.background = HOT_ACT;
+$("hotbtn").innerHTML = svg("point");
+$("hotbtn").onclick = () => setHot(!hot);
+for (const [id, colour] of [["lnav", HOT_NAV], ["lact", HOT_ACT]]) Object.assign($(id).style, { borderColor: colour, background: `${colour}2e` });
 
 function setTheme(t) {
   if (!t) return;
@@ -879,24 +903,20 @@ window.cosmo = {
     document.body.classList.toggle("bare", !!next.bare);
     setTheme(next.theme);
     if (next.selected !== undefined) selected = next.selected;
-    if (next.hotspots !== undefined && next.hotspots !== full.hot) {
-      full.hot = !!next.hotspots;
-      $("fhotbox").checked = full.hot;
-      document.body.classList.toggle("hot", full.hot);
-    }
     render();
+    if (next.hotspots !== undefined) setHot(!!next.hotspots);
   },
   select(name) { select(name, false); },
   focus(name) { focusOn(byName(name)); },
   fullscreen(name) { fullscreen(name); },
-  /** One screen as Cosmo's own bar wants it: its device (null: its own), its state, its clickable areas marked, a place being chosen for a note. */
-  show({ name, device, state, hot, picking }) {
+  /** One screen as Cosmo's own bar wants it: its device (null: its own), its state, a place being chosen for a note. */
+  show({ name, device, state, picking }) {
     const isNew = full.name !== name;
     const other = isNew || full.state !== (state || "");
     full.device = device || null;
     full.state = state || "";
     full.picking = !!picking;
-    if (hot !== undefined && hot !== full.hot) setHot(hot);
+    document.body.classList.toggle("picking", full.picking);
     if (isNew) { full.state = state || ""; fullscreen(name); } else showFull(other);
   },
   back() { step(-1); },

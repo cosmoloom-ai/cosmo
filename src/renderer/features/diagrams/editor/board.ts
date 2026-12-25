@@ -1,4 +1,5 @@
 import { Rect } from '../../../../core/diagrams/geometry'
+import { Kind } from '../../../../core/diagrams/kinds'
 import { Diagram, type Pos, type Size } from '../../../../core/diagrams/model'
 import { build } from '../../../../core/diagrams/scene'
 import type { NodeBox, Route } from '../../../../core/diagrams/scene/types'
@@ -125,7 +126,7 @@ export class Board {
         this.isAhead = false
         this.isBehind = false
         this.shown = { ...drawn, doc }
-        this.pins = doc.kind === 'hw-schematic' || doc.kind === 'fpga-block' ? pinsOf(doc, drawn.boxes) : []
+        this.pins = pinsOf(doc, drawn.boxes)
         this.settleView(drawn.extent, doc)
         if (this.wantsFit) this.fit()
         this.wantsFit = false
@@ -170,7 +171,7 @@ export class Board {
   /** Draws what a change touched at once, with quick lines; the whole drawing follows. */
   private drawAhead(before: Diagram, after: Diagram): void {
     const { shown } = this
-    if (!shown || after.kind === 'uml-sequence') return
+    if (!shown || Kind.isWhole(Diagram.kind(after))) return
     const kept = Diagram.takenIds(after)
     const gone = new Set([...Diagram.takenIds(before)].filter((id) => !kept.has(id)))
     const changed = new Set(changedIds(before, after))

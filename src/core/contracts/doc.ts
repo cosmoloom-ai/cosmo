@@ -1,6 +1,8 @@
 /** A contract as its page shows it. */
 
-export type Spec = 'openapi' | 'asyncapi' | 'other'
+import type { PacketLayout } from '../packets'
+
+export type Spec = 'openapi' | 'asyncapi' | 'packets' | 'other'
 
 /** One row of a schema's list of fields. */
 export interface Line {
@@ -15,6 +17,8 @@ export interface Line {
 export interface Body {
   title: string
   lines: Line[]
+  /** A message in bytes has a table of them instead of `lines`. */
+  packet?: PacketLayout
 }
 
 export interface Param {
@@ -31,7 +35,8 @@ export interface Response {
   bodies: Body[]
 }
 
-/** An HTTP operation, or one of AsyncAPI on a channel (`method` is SEND or RECEIVE, before version 3 PUBLISH or SUBSCRIBE; CHANNEL: one nobody uses). */
+/** An HTTP operation, or one of AsyncAPI on a channel (`method` is SEND or RECEIVE, before version 3 PUBLISH or SUBSCRIBE; CHANNEL: one nobody uses), or a message in bytes
+ * (`method` is its protocol, `path` its name). */
 export interface Op {
   method: string
   path: string
@@ -43,6 +48,8 @@ export interface Op {
   request: Body[]
   responses: Response[]
   messages: Body[]
+  /** Who sends a message in bytes to whom. */
+  way?: string
   /** `<diagram>#<node>` where it is drawn. */
   diagrams: string[]
   /** `<file>:<line>` where it is in the code. */

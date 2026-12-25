@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises'
 import * as diagrams from '../../diagrams'
 import { designGuide, GUIDES } from '../../design_guide'
+import { Kind } from '../../diagrams/kinds'
 import * as screens from '../../screens'
 import { reason } from '../../util/paths'
 import { choice, required, text, texts, tool, ToolError } from './tool'
@@ -10,8 +11,8 @@ import { choice, required, text, texts, tool, ToolError } from './tool'
 export const FILE_TOOLS = [
   tool({
     name: 'design_guide',
-    description:
-      'How to make a diagram (ER, class, sequence, architecture, …), a UI screen or an API contract, and which there are.',
+    // With their number: a chat that goes on after an update of Cosmo still has the old list in it.
+    description: `How to make a diagram (${Kind.all().length} kinds: ER, sequence, cloud, RTL, …), a UI screen or an API contract.`,
     params: { what: required(choice(GUIDES, 'what to make')), kind: text('of a diagram, e.g. erd; without it: which there are') },
     read_only: true,
     run: ({ what, kind }, { store }) => designGuide(store, what, kind)

@@ -12,7 +12,7 @@ export function entriesOf(doc: Doc, query: string, schemas: string): Entry[] {
   const words = query.toLocaleLowerCase().split(/\s+/).filter(Boolean)
   const has = (text: string): boolean => words.every((word) => text.toLocaleLowerCase().includes(word))
   const sections = doc.sections.flatMap(({ title, ops }, at): Entry[] => {
-    const found = ops.map((op, n) => [op, n] as const).filter(([op]) => has(`${op.method} ${op.path} ${op.id} ${op.summary} ${title}`))
+    const found = ops.map((op, n) => [op, n] as const).filter(([op]) => has(`${op.method} ${op.path} ${op.id} ${op.summary} ${op.way ?? ''} ${title} ${op.messages.flatMap(({ packet }) => packet?.fields.map(({ name }) => name) ?? []).join(' ')}`))
     return found.length ? [...(title ? [{ kind: 'title', key: `title ${at}`, label: title } as const] : []), ...found.map(([op, n]): Entry => ({ kind: 'op', key: entryKey(op, at, n), op }))] : []
   })
   const shared = doc.schemas.flatMap(({ title }, at): Entry[] => (has(title) ? [{ kind: 'schema', key: `schema ${title}`, at, label: title }] : []))
@@ -26,7 +26,7 @@ export function lineOf(source: string, entry: Entry): number | null {
   const lines = source.split('\n')
   const key = (name: string): RegExp => new RegExp(`^\\s*(["']?)${escape(name)}\\1\\s*:`)
   if (entry.kind === 'schema') {
-    const from = Math.max(0, lines.findIndex((line) => /^\s*["']?(schemas|messages|definitions)["']?\s*:/.test(line)))
+    const from = Math.max(0, lines.findIndex((line) => /^\s*["']?(schemas|messages|definitions|types)["']?\s*:/.test(line)))
     const at = lines.findIndex((line, n) => n >= from && key(entry.label).test(line))
     return at < 0 ? null : at + 1
   }

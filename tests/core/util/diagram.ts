@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { Rect } from '../../../src/core/diagrams/geometry'
-import { ancestors, parentMap } from '../../../src/core/diagrams/graph'
+import { ancestors, isContainer, parentMap } from '../../../src/core/diagrams/graph'
 import { Kind } from '../../../src/core/diagrams/kinds'
 import { Diagram, type Edge, type EdgeData, type Node, type NodeData, type Pos } from '../../../src/core/diagrams/model'
 import { build, type Route, type Scene } from '../../../src/core/diagrams/scene'
@@ -38,6 +38,39 @@ function filled(type: string, i: number): NodeData {
       return { ipType: 'module', ports: [{ name: 'p0', dir: 'in' }, { name: 'p1', dir: 'out' }], clockDomain: `clk${i % 2}` }
     case 'state':
       return { entry: 'open()', exit: 'close()' }
+    case 'packet':
+      return { number: '0x01', fields: ['uint32 no little "number of the message"', 'int8 control -', 'uint8[4] reserved -'] }
+    case 'commit':
+    case 'release':
+      return { branch: NAMES[0] }
+    case 'server-unit':
+    case 'storage-unit':
+      return { units: 2, technology: 'R760' }
+    case 'lifeline':
+      return { values: ['Busy', 'Idle'], points: ['0 Idle', `${2 + i} Busy`, `${5 + i} Idle`] }
+    case 'job':
+    case 'task':
+      return { duration: 1 + (i % 4), progress: 25 * (i % 5), owner: 'Ada', section: `Phase ${i % 3}` }
+    case 'event':
+    case 'period':
+      return { start: `2027-0${1 + (i % 6)}`, end: `2027-0${3 + (i % 6)}` }
+    case 'bars':
+    case 'line':
+    case 'area':
+      return { points: ['Jan 12', `Feb ${15 + i}`, 'Mar 9.5'] }
+    case 'slice':
+    case 'figure':
+      return { value: String(10 + i) }
+    case 'instruction':
+      return { stages: ['IF', 'ID', 'EX'], cycle: 1 + (i % 3) }
+    case 'set':
+      return { elements: ['Colour', 'Type'] }
+    case 'shared':
+      return { sets: ['n0', 'n2'] }
+    case 'gateway':
+      return { marker: 'parallel' }
+    case 'resistor':
+      return { value: '10 kΩ', rotation: 90 * (i % 4) }
     default:
       return { technology: 'Node.js' }
   }
@@ -51,8 +84,9 @@ export function sample(kind: Kind, boxes = 14, links = 20): Diagram {
     return Math.floor((seed / 2 ** 32) * n)
   }
   const rules = Kind.rules(kind)
-  const frame = rules.nodes.find((t) => t === 'zone' || t === 'trust-boundary')
-  const types = rules.nodes.filter((t) => t !== frame)
+  const frames = rules.nodes.filter((type) => isContainer(node('', type)))
+  const [frame] = frames
+  const types = rules.nodes.filter((type) => !frames.includes(type))
   const nodes = Array.from({ length: boxes }, (_, i) => {
     const type = types[i % types.length]!
     return node(`n${i}`, type, filled(type, i), { label: NAMES[(i * 7) % NAMES.length]!, ...(i % 3 === 0 && { description: 'Keeps what customers asked for and tells others when it changes.' }) })
@@ -62,7 +96,7 @@ export function sample(kind: Kind, boxes = 14, links = 20): Diagram {
     if (a === b || edges.some((e) => e.source === `n${a}` && e.target === `n${b}`)) return
     const i = edges.length
     const type = rules.edges[i % rules.edges.length]!
-    const data: EdgeData = kind === 'uml-sequence' ? { order: i + 1, messageType: ['sync', 'reply', 'async'][i % 3] } : { sourceCardinality: '1', targetCardinality: '0..*', sourcePin: 'P1', targetPin: 'P0' }
+    const data: EdgeData = kind === 'uml-sequence' ? { order: i + 1, messageType: ['sync', 'reply', 'async'][i % 3] } : { sourceCardinality: '1', targetCardinality: '0..*', sourcePin: 'P1', targetPin: 'P0', value: i + 1 }
     edges.push({ ...edge(`n${a}`, `n${b}`, type, data), ...(i % 2 === 0 && { label: ['asks for', 'gönderir', 'publishes changes'][i % 3] }) })
   }
   for (let i = 1; i < boxes && edges.length < links; i++) add(Math.max(0, i - 1 - random(Math.min(i, 12))), i)
@@ -82,6 +116,9 @@ const inside = (r: Rect, outer: Rect): boolean => Rect.contains(outer, r.x, r.y)
 
 /** Does an upright or level line run through the inside of a box? */
 const runsThrough = (a: Pos, b: Pos, r: Rect): boolean => Rect.intersects(Rect.inflate(Rect.spanning(a, b), 0.01), Rect.inflate(r, -0.5))
+
+/** Kinds whose boxes Cosmo places where there is room for them and their lines. */
+export const isRouted = (kind: Kind): boolean => !Kind.isWhole(kind) && Kind.layout(kind) !== 'free'
 
 /** Everything that makes a drawing hard to follow, as readable lines. */
 export function unreadable(d: Diagram): string[] {
