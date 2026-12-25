@@ -2,7 +2,8 @@
  * The script of a stand-in for the agents Cosmo is connected to. Its arguments say which language it speaks: Claude Code's, Codex's or the ACP. What it
  * does is the same in all three, and its first word of a message says what. Started without them it is in its terminal.
  *
- * `mood`: `trust`: its terminal asks, after a moment, whether the folder is trusted; `signed_out`; `silent`: it never answers; `broken`: it ends at once; `stubborn`: it does not end a turn when it is told to.
+ * `mood`: `trust`: its terminal asks, after a moment, whether the folder is trusted; `signed_out`; `silent`: it never answers; `broken`: it ends at once; `stubborn`: it does not end a turn when it is told to;
+ * `deaf`: it works on when nobody listens to it any more, as the real ones do in the middle of a turn.
  * `hands`: a function that does what each message says instead, and returns its answer.
  */
 export const connectedScript = (mood = '', hands = 'null'): string => `const mood = ${JSON.stringify(mood)}\nconst hands = ${hands}\n${SCRIPT}`
@@ -24,7 +25,7 @@ const until = async (file) => { while (!fs.existsSync(path.join(process.env.COSM
 const COMMANDS = [{ name: 'compact', description: 'Make room' }, { name: 'tidy', description: 'Tidy up' }]
 
 const language = args.includes('-p') ? claude : args.includes('app-server') ? codex : args.includes('acp') ? acp : null
-note({ started: args, language: language?.name ?? 'terminal', cache: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL ?? null })
+note({ started: args, pid: process.pid, language: language?.name ?? 'terminal', cache: process.env.CLAUDE_CODE_PROMPT_CACHE_TTL ?? null })
 if (!language) {
   process.stdout.write('IN TERMINAL ' + args.join(' ') + '\n❯ ')
   if (mood === 'trust') setTimeout(() => process.stdout.write('\x1b[2J\x1b[HTrust this folder?\n› 1. Trust and continue\n  2. Back\n'), 1500)
@@ -38,7 +39,8 @@ if (!language) {
     const message = JSON.parse(line)
     note(message)
     if (mood !== 'silent') hear(message)
-  }).on('close', () => process.exit(0))
+  }).on('close', () => mood === 'deaf' || process.exit(0))
+  if (mood === 'deaf') process.stdout.on('error', () => {})
 }
 
 /** The turn under way: what steers it, and what stops it. */
@@ -90,6 +92,11 @@ async function work(words, me) {
       await until(more)
       me.reply('it is there')
       return end('done')
+    case 'share':
+      // Claude Code only: a helper of its own goes on when the turn is over, until that file is there.
+      void me.share(more)
+      me.reply('shared it')
+      return end('done')
     case 'die':
       process.stderr.write('out of memory\n')
       process.exit(3)
@@ -119,7 +126,25 @@ function claude() {
     say({ type: 'control_request', request_id, request: { subtype: 'can_use_tool', tool_name: name, input } })
   })
   let model = valueOf('--model') ?? 'standard'
+  const begin = () => say({ type: 'system', subtype: 'init', session_id: session, model, apiKeySource: 'none' })
+  /** What works in the background: a helper of its own, and a server that never ends. */
+  let helper = null
+  const tellTasks = () => say({ type: 'system', subtype: 'background_tasks_changed', tasks: [
+    ...(helper ? [helper] : []), { task_id: 'b1', task_type: 'local_bash', description: 'Serve the page' }
+  ] })
   const me = {
+    share: async (file) => {
+      const mine = helper = { task_id: 'a1', task_type: 'local_agent', description: 'Look around' }
+      tellTasks()
+      await until(file)
+      if (helper !== mine) return
+      helper = null
+      tellTasks()
+      // It dies without a word: Claude is not told, and begins no turn.
+      if (file === 'dies') return
+      begin()
+      void work('from its helper', me)
+    },
     ask: async (command) => (await request('Bash', { command })).behavior === 'allow',
     plan: async () => { const { behavior, message } = await request('ExitPlanMode', { plan: 'All is well.' }); return behavior + ': ' + message },
     question: async (question, options) => {
@@ -157,6 +182,10 @@ function claude() {
       const { subtype } = message.request
       const account = mood === 'signed_out' ? { tokenSource: 'none', apiProvider: 'firstParty' } : { apiProvider: 'firstParty', subscriptionType: 'max' }
       if (subtype === 'set_model') model = message.request.model
+      if (subtype === 'interrupt' && helper) {
+        helper = null
+        tellTasks()
+      }
       say({ type: 'control_response', response: { subtype: 'success', request_id: message.request_id, response: subtype === 'initialize' ? { account, commands: COMMANDS.map((one) => ({ ...one, argumentHint: '' })) } : {} } })
       if (subtype === 'interrupt') stop()
     } else if (message.type === 'user') {
@@ -166,7 +195,7 @@ function claude() {
         taken()
         return turn.steer(words)
       }
-      say({ type: 'system', subtype: 'init', session_id: session, model, apiKeySource: 'none' })
+      begin()
       taken()
       void work(words, me)
     }

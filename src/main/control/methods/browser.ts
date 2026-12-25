@@ -1,10 +1,11 @@
 import { MethodError, type Request } from '../../../core/control'
 import { RunState, type RunInfo } from '../../../core/orchestrator'
 import { specOf } from '../../../core/providers/specs'
+import { fields, list } from '../../../core/util/fields'
 import { inside } from '../../../core/util/paths'
 import type { AgentUse, Caller } from '../../browser/agent'
 import { COMMANDS } from '../../browser/agent_commands'
-import type { Desk, Methods, Params } from '../method'
+import { type Desk, type Methods, Params } from '../method'
 
 /** `cosmo browser …`: an agent works in the browser of its own task, in front of the user. */
 export function browserMethods({ app }: Desk): Methods {
@@ -30,8 +31,15 @@ export function browserMethods({ app }: Desk): Methods {
     return { use: app.browsers.useOf({ root: nearest.root, cwd: nearest.cwd }), caller: { session: '', agent: '', name: 'cosmo browser', mayAct: !careful } }
   }
 
-  return Object.fromEntries(Object.keys(COMMANDS).map((name) => [`browser.${name}`, (params: Params, request: Request, gone: AbortSignal) => {
+  const single: Methods = Object.fromEntries(Object.keys(COMMANDS).map((name) => [`browser.${name}`, (params: Params, request: Request, gone: AbortSignal) => {
     const { use, caller } = who(params, request)
     return use.run(caller, name, params, gone)
   }]))
+  return {
+    ...single,
+    'browser.steps': (params, request, gone) => {
+      const { use, caller } = who(params, request)
+      return use.steps(caller, list(params.get('steps'), fields).map(({ action, ...rest }) => ({ action: String(action), params: new Params(rest) })), gone)
+    }
+  }
 }

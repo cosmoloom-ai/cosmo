@@ -189,9 +189,8 @@ it('changes when and where an automation runs, starts it, and starts one again',
     title: 'Hourly look', workspace: path.join(home, 'klinik'), run_in: 'new_worktree', catch_up_minutes: 30, gate: { command: 'false' }, when: { rule: 'FREQ=HOURLY;BYMINUTE=5', zone: 'Europe/Lisbon' }
   })
 
-  const heading = page.getByRole('main').getByRole('heading', { name: 'Hourly look' })
-  if (!(await heading.count())) await page.getByRole('button', { name: /Hourly look/ }).first().click()
-  await heading.waitFor()
+  // What was made just now opens by itself.
+  await page.getByRole('main').getByRole('heading', { name: 'Hourly look' }).waitFor()
   await page.getByText('Hourly at :05').first().waitFor()
   await page.getByText('No runs yet.').waitFor()
   await page.getByRole('button', { name: 'Edit', exact: true }).click()

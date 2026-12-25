@@ -22,8 +22,8 @@ describe('an address', () => {
   ])('%j is %s', (typed, url) => expect(readAddress(typed)).toBe(url))
 
   it('is of this computer only when the host is', () => {
-    expect(['http://localhost:1/', 'https://a.localhost/', 'http://127.0.0.9/', 'http://[::1]/', 'http://0.0.0.0:3/'].every(isLocal)).toBe(true)
-    expect(['http://localhost.example.com/', 'http://127.0.0.1.example.com/', 'file:///etc/passwd', 'https://example.com/?localhost', 'x'].some(isLocal)).toBe(false)
+    expect(['http://localhost:1/', 'https://a.localhost/', 'http://127.0.0.9/', 'http://[::1]/', 'http://0.0.0.0:3/', 'blob:http://127.0.0.1:8191/f053'].every(isLocal)).toBe(true)
+    expect(['http://localhost.example.com/', 'http://127.0.0.1.example.com/', 'file:///etc/passwd', 'https://example.com/?localhost', 'blob:https://example.com/f053', 'x'].some(isLocal)).toBe(false)
   })
 
   it('is shown short, and a site without encryption says so', () => {

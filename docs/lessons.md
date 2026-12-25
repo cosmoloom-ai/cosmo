@@ -93,7 +93,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 
 - **R1** A message the agent never showed is "unconfirmed", not sent; it goes again only by `sendAgain`. (delivery: "that the agent never shows is not confirmed…")
 - **R2** A card says allowed or denied when the agent took the answer; one its hook did not wait for goes to the prompt, and nowhere when there is none. Requests are matched by tool and input. (permissions: "that its hook let go" (3), "that another tool’s end does not concern stays open")
-- **R3** An agent that left a program running does not sleep, and says which. (background: "says what still runs, and does not sleep before that is over", "is looked at once more right before it sleeps")
+- **R3** An agent that left a program running does not sleep, and says which. (background: "says what still runs, and does not sleep before that is over", "is looked at once more right before it sleeps") Helpers of its own that go on after its turn keep it at work. (connected: "are waited for, with what they find…")
 - **R4** Only waiting for the model can be a stall; the record tells, not the spinner. (time_rules: "that waits for the model for long is stuck, though its spinner turns…")
 - **R5** What an agent can do is asked of `session/abilities.ts`, never of its name. (turn_cut: "is in its session; the rest is refused with the reason")
 - **R6** On a usage limit nothing is typed, however the turn ended, and the limit is saved with the session. (limits: "holds what waits for the agent…", "is remembered by the next Cosmo…"; accounts: "opens a queue that a usage limit holds…")
@@ -103,6 +103,8 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **R10** After a limit one session of an account goes first; the next follows when its turn went well. (limits: "wakes the sessions of an account one after the other")
 - **R12** Work that went wrong is told as that, with why, and never as done. (delegation: "that went wrong says so, with why")
 - **R14** A stop also ends the command that was running, where the agent itself does not. (link: "ends what a turn still runs when the user stops it…")
+- **R15** A signal ends Cosmo in order and asks nobody; after a hard kill or a crash no agent goes on with its turn. (process: "leaves nothing behind that works on by itself…"; main/start_end: "ends in order by %s, and asks nobody")
+- **R16** A warning that cannot be written is not warned about: without its terminal the background core would have done nothing else any more. (process: the same)
 
 ## P · Processes, control socket, MCP
 
@@ -121,6 +123,9 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **P13** The folder on the command line may be relative or start with `~`; one that is no folder is reported. (ddf6630)
 - **P14** `certificate-error` is answered after the event, not in it: for a request a page makes behind its back, Electron still reads what the answer frees, and the whole app ends without a word. (browser_edges: "shows a certificate that is not valid…")
 - **P15** What the window can do and an agent has no way of its own for (unlike files and git) has a `cosmo` command, and with it agents can do it over MCP (`app`); not so accounts, and settings that would give an agent more rights. A command that only looks is entered in `LOOKS` (`src/cmd/agent_tool.ts`); without that a session that only plans cannot use it. (agent_tool.test)
+- **P16** A page an agent works in is never hidden, also when no window shows it: the engine draws a hidden one once a second, and with Cosmo behind a window that fills the screen a picture of it never came (20 s each, and all that waited behind it). It stands outside of the window and reaches into its corner by two points, which its round corner leaves empty. While the agent works it counts as seen and as focused (`hold`): else a page that comes up behind another program's window paints nothing, and until its first paint the engine throws every press away, without a word. Playwright starts the engine so that this cannot be seen: it is tried in the app itself. (browser_agent: "keeps the page drawn…")
+- **P17** In `replMode` the engine gives a promise back instead of waiting for it. (agent_tools: "gives an agent the browser with its tabs…")
+- **P18** What an agent does in the browser costs a request of the model for every call, with the whole talk in it: several steps go into one call, the answer says once what came of them, and a picture is in the answer and need not be read from a file. (mcp_browser: "does several steps in one call…", "brings a picture with the answer…")
 
 ## U · Updates, start, quit, packages
 

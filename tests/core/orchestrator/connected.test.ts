@@ -1,10 +1,10 @@
-import { folder, program } from '../util/sandbox'
+import { folder, home, program } from '../util/sandbox'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { eventually, itemsOf, open, runOf, stateOf } from './bench'
+import { eventually, itemsOf, open, runOf, sessionsOf, stateOf } from './bench'
 import { connectedScript } from './connected_agent'
-import { AGENTS, configured, heard, resting, says, spec, start, texts } from './connected_bench'
+import { AGENTS, configured, heard, resting, says, sent, spec, start, texts } from './connected_bench'
 import { AppConfig } from '../../../src/core/config'
 import { t } from '../../../src/core/i18n'
 import * as inbox from '../../../src/core/inbox'
@@ -229,6 +229,70 @@ describe('Claude Code, connected', () => {
     await eventually(() => runOf(o, id).proc.link?.isOpen).toBe(true)
     o.sendFromChat(id, 'another', false)
     await eventually(() => says(o, id)).toEqual(['heard first', 'heard another'])
+  })
+})
+
+describe('helpers that Claude Code starts by itself', () => {
+  const waits = { state: 'waiting_on_agent', waiting_for: ['Look around'] }
+
+  it('are waited for, with what they find, before the session rests; messages go through meanwhile', async () => {
+    const { o, id } = await start('claude_code', 'share found')
+    const notices: string[] = []
+    o.on('notice', ({ kind }) => notices.push(kind))
+    await eventually(() => o.run(id)).toMatchObject(waits)
+    expect(says(o, id)).toEqual(['shared it'])
+    o.sendFromChat(id, 'and you?', false)
+    await eventually(() => says(o, id)).toEqual(['shared it', 'heard and you?'])
+    await eventually(() => o.run(id)).toMatchObject(waits)
+    expect(notices).toEqual([])
+    fs.writeFileSync(path.join(o.workspace.root, 'found'), '')
+    // The server it left running keeps nobody waiting.
+    await resting(o, id)
+    expect(says(o, id)).toEqual(['shared it', 'heard and you?', 'heard from its helper'])
+    expect(o.run(id)!.waiting_for).toEqual([])
+    expect(notices).toEqual(['finished'])
+  })
+
+  it('end when the user stops the session, and it goes on after that', async () => {
+    const { o, id } = await start('claude_code', 'share never')
+    await eventually(() => o.run(id)).toMatchObject(waits)
+    await o.interrupt(id)
+    await resting(o, id)
+    expect(texts(o, id, 'status')).toContain(t('chat.interrupted'))
+    expect(runOf(o, id).proc.stop_asked).toBeNull()
+    o.sendFromChat(id, 'go on', false)
+    await eventually(() => says(o, id)).toEqual(['shared it', 'heard go on'])
+    await resting(o, id)
+  })
+
+  it('that die unheard are not waited for longer than a moment', async () => {
+    const { o, id } = await start('claude_code', 'share dies')
+    await eventually(() => o.run(id)).toMatchObject(waits)
+    fs.writeFileSync(path.join(o.workspace.root, 'dies'), '')
+    const { link } = runOf(o, id).proc
+    await eventually(() => link!.goesOn).toBe(true)
+    expect(stateOf(o, id)).toBe('waiting_on_agent')
+    // As if that moment was over.
+    link!.quietFor = () => 5000
+    sessionsOf(o).wake(runOf(o, id))
+    await resting(o, id)
+  })
+
+  it('use the tokens of the session: a limit ends them, too', async () => {
+    const o = await open(folder('ws'), Object.assign(configured(), { helper_max_tokens: 1000 }))
+    const id = o.start(spec('claude_code', 'hello'))
+    await resting(o, id)
+    const { id: task } = await o.delegate(id, { task: 'share never', title: 'Cart', to: null, agent: null, model: null, effort: null, worktree: false, after: [] })
+    await eventually(() => o.run(task)).toMatchObject(waits)
+    // Its lead has no answer while they work.
+    expect(o.run(id)).toMatchObject({ state: 'waiting_on_agent', waiting_for: ['Cart'] })
+    const usage = { input_tokens: 5000, output_tokens: 0 }
+    fs.appendFileSync(runOf(o, task).transcript(path.join(home, '.claude'))!, `${JSON.stringify({ type: 'assistant', uuid: 'u1', requestId: 'r1', message: { id: 'u1', role: 'assistant', model: 'claude-opus-5-6', content: [], usage } })}\n`)
+    await eventually(() => sent(o, 'You have used')).toContain('5K of the 1K tokens')
+    await eventually(() => o.run(task)).toMatchObject(waits)
+    Object.assign((o as unknown as { budgets: object }).budgets, { looked: new WeakMap() })
+    await eventually(() => texts(o, id, 'message').join()).toContain('Cosmo ended its turn at its limit of 1K tokens')
+    await resting(o, task)
   })
 })
 

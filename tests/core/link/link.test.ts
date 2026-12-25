@@ -409,6 +409,31 @@ describe('Claude Code', () => {
     expect(t.signals.at(-1)).toEqual({ kind: 'turn_failed', value: 'Overloaded' })
   })
 
+  it('says what its own helpers do, and that it goes on when one is done', async () => {
+    const t = await opened()
+    const works = (task_id: string, more: object = {}): object => ({ task_id, task_type: 'local_agent', description: `Look at ${task_id}`, ...more })
+    const now = async (...tasks: object[]): Promise<[readonly string[], boolean]> => {
+      t.wire.says({ type: 'system', subtype: 'background_tasks_changed', tasks })
+      await settled()
+      return [t.link.helpers, t.link.goesOn]
+    }
+    const [server, watcher, inner] = [works('c', { task_type: 'local_bash' }), works('d', { ambient: true }), works('e', { parent_task_id: 'a' })]
+    t.wire.says(init(), { type: 'result', subtype: 'success', is_error: false, result: '' })
+    expect(await now(works('a'), works('b'), inner, server, watcher)).toEqual([['Look at a', 'Look at b', 'Look at e'], false])
+    // A command that ends, and the helper of a helper, are nothing it goes on for.
+    expect(await now(works('a'), works('b'), watcher)).toEqual([['Look at a', 'Look at b'], false])
+    expect(await now(works('b'))).toEqual([['Look at b'], true])
+    t.wire.says(init())
+    await settled()
+    expect(t.link).toMatchObject({ inTurn: true, goesOn: false })
+    // The next one is done while it works: it is told in that turn, or begins one after it.
+    expect(await now()).toEqual([[], true])
+    t.wire.says({ type: 'user', message: { role: 'user', content: '<task-notification>\n<task-id>b</task-id>' } })
+    await settled()
+    expect(t.link).toMatchObject({ inTurn: true, goesOn: false })
+    expect(items(t.chat)).toEqual([])
+  })
+
   it('leaves out what its subagents say', async () => {
     const t = await opened()
     t.wire.says({ type: 'assistant', uuid: 'u', parent_tool_use_id: 't', message: { id: 'm', content: [{ type: 'text', text: 'not mine' }] } })

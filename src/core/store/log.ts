@@ -9,6 +9,9 @@ const MAX_BYTES = 1 << 20
 /** Older logs kept: `cosmo.log.1`, `cosmo.log.2`. */
 const KEEP = 2
 
+// The terminal this program was started from is gone, or nobody reads there any more: warning about that would fail the same way, without end.
+process.stderr.on('error', () => {})
+
 /** How much is logged: `COSMO_LOG=off|warn|debug`. */
 export function logLevel(): LogLevel {
   switch ((process.env.COSMO_LOG ?? '').trim().toLowerCase()) {

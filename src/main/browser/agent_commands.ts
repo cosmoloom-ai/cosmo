@@ -23,6 +23,8 @@ export interface Command {
 /** The most characters of a snapshot, and of what a script gives back. */
 const [OUTLINE, RESULT] = [12_000, 10_000]
 const [WAIT_MS, LONGEST_WAIT_MS] = [10_000, 120_000]
+/** A script may wait for something itself. */
+const SCRIPT_MS = 20_000
 /** A page of any length fits into a picture up to here. */
 const TALLEST = 12_000
 
@@ -202,7 +204,7 @@ export const COMMANDS: Record<string, Command> = {
       })
       const area = box ?? (isFull ? { x: 0, y: 0, width: all.width, height: Math.min(TALLEST, all.height) } : { x: seen.pageX, y: seen.pageY, width: seen.clientWidth, height: seen.clientHeight })
       if (area.width < 1 || area.height < 1) throw new MethodError('not_visible', 'the element is not visible')
-      const { data } = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: isFull || box !== null, clip: { ...area, scale: 1 } }, 20_000)
+      const { data } = await cdp.send<{ data: string }>('Page.captureScreenshot', { format: 'png', captureBeyondViewport: isFull || box !== null, clip: { ...area, scale: 1 } })
       // One point of the page is one of the picture: more only costs whoever looks at it.
       const taken = nativeImage.createFromBuffer(Buffer.from(data, 'base64'))
       const [width, height] = [Math.round(area.width), Math.round(area.height)]
@@ -235,7 +237,7 @@ export const COMMANDS: Record<string, Command> = {
     async run(use) {
       const code = use.params.need('code')
       use.say('run', code.length > 80 ? `${code.slice(0, 80)}…` : code)
-      const value = await use.orDialog(use.cdp.evaluate(code, { gesture: true })).catch((e: Error) => {
+      const value = await use.orDialog(use.cdp.evaluate(code, { gesture: true, limit: SCRIPT_MS })).catch((e: Error) => {
         throw new MethodError('script_failed', `the script failed: ${JSON.stringify(e.message.slice(0, 600))}`)
       })
       const text = value === undefined ? 'undefined' : typeof value === 'string' ? value : JSON.stringify(value, null, 1)
@@ -252,11 +254,13 @@ const hint = async (use: Use): Promise<string> => {
 
 /** Where to press, once the element is in view and nothing lies over it. */
 async function place(use: Use, node: number): Promise<{ x: number; y: number }> {
-  let at = await use.cdp.call(node, pointOf)
+  let at = await use.cdp.call(node, pointOf, 'nearest')
+  // A bar that stays at the edge covers what was scrolled only just into view.
+  if ('covered' in at) at = await use.cdp.call(node, pointOf, 'center')
   // Things slide in; what covers it may be on its way out.
   for (let tries = 0; !('x' in at) && tries < 5; tries++) {
     await sleep(100)
-    at = await use.cdp.call(node, pointOf)
+    at = await use.cdp.call(node, pointOf, 'nearest')
   }
   if ('x' in at) return at
   throw 'covered' in at ? new MethodError('covered', `something lies over it: ${JSON.stringify(at.covered)}`) : new MethodError('not_visible', 'the element is not visible')

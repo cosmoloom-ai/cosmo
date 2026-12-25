@@ -57,5 +57,11 @@ export const BROWSER_METHODS: readonly Method[] = [
     params: [['all', 'boolean', false, 'other messages too'], ['requests', 'boolean', false, 'what its scripts asked for instead'], ['clear', 'boolean', false, 'forget them after'], session],
     returns: `{page, ${PAGE}}`
   },
+  {
+    name: 'browser.steps',
+    summary: 'Several of these, one after the other; the first that does not go ends them.',
+    params: [['steps', 'array', true, '{action, …what it takes}: action is the name of one of these methods without `browser.`'], session],
+    returns: `{steps: [{action, …what it answers}], stopped: {action, why, left}, changed, ${PAGE}}`
+  },
   { name: 'browser.evaluate', summary: 'Run JavaScript in the page.', params: [['code', 'string', true, 'an expression; a promise is waited for'], session], returns: `{page, ${PAGE}}` }
 ]

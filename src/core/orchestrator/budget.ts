@@ -28,6 +28,9 @@ export async function spentBy(run: Run): Promise<Spent | null> {
 /** `250k`, `1.5M`: as an agent reads it, or in the user's language. */
 export const amount = (tokens: number, language = 'en'): string => new Intl.NumberFormat(language, { notation: 'compact', maximumFractionDigits: 1 }).format(tokens)
 
+/** In a turn, or its agent's own helpers are at work. */
+const isSpending = ({ info, ownHelpers }: Run): boolean => info.state === 'working' || (info.state === 'waiting_on_agent' && ownHelpers.length > 0)
+
 /** Holds helpers to the tokens they may use. Without a limit nothing is read here. */
 export class Budgets {
   private readonly looked = new WeakMap<Run, number>()
@@ -45,7 +48,7 @@ export class Budgets {
   apply(): void {
     for (const run of this.sessions.live()) {
       if (run.spec.max_tokens === 0) continue
-      if (run.info.state !== 'working') {
+      if (!isSpending(run)) {
         this.answered(run)
         continue
       }
@@ -66,6 +69,7 @@ export class Budgets {
 
   /** Whether it only writes since it is over its limit: to cut that off would save little, and lose its answer. */
   private isAnswering(run: Run, total: number): boolean {
+    if (run.ownHelpers.length > 0) return false
     const entries = run.chat.entries()
     const tools = entries.filter(({ item }) => item.type === 'tool_call').length
     const over = this.answering.get(run)
@@ -83,7 +87,7 @@ export class Budgets {
       sessions.save(run)
     }
     const spent = await spentBy(run)
-    if (spent === null || sessions.closed || run.info.state !== 'working') return
+    if (spent === null || sessions.closed || !isSpending(run)) return
     const most = run.spec.max_tokens
     const total = Tokens.total(spent.tokens)
     const used = total - run.counted_from

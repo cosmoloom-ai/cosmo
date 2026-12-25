@@ -71,6 +71,38 @@ exports[`claude > becomes chat > signals 1`] = `
 ]
 `;
 
+exports[`claude_helpers > becomes chat > chat 1`] = `
+[
+  "user_message Do two things in one message: use the Agent tool with run_in…",
+  "tool Agent Look around → ok",
+  "tool Bash sleep 600 → ok",
+  "agent_text started",
+  "user_message Answer with the one word hi.",
+  "agent_text hi",
+  "agent_text reported",
+  "user_message Again: use the Agent tool with run_in_background true, subag…",
+  "tool Agent Look again → ok",
+  "agent_text started",
+  "status Interrupted",
+]
+`;
+
+exports[`claude_helpers > becomes chat > signals 1`] = `
+[
+  "turn_started",
+  "ready",
+  "session_id",
+  "turn_ended",
+  "turn_started",
+  "turn_ended",
+  "turn_started",
+  "turn_ended",
+  "turn_started",
+  "turn_ended",
+  "interrupted",
+]
+`;
+
 exports[`codex > becomes chat > chat 1`] = `
 [
   "user_message Create a file hello.txt that holds the word hello by applyin…",

@@ -112,6 +112,40 @@ it('lets an agent check its work in the browser the user sees, until the user ta
   expect(t.errors).toEqual([])
 })
 
+it('keeps the page drawn that an agent works in while nobody sees it, and leaves the keyboard and the window alone', async () => {
+  await using t = await launch(shop(DRIVEN))
+  const { page } = t
+  await start(t, 'Server', 'Serve it')
+  await goTo(t, 'Server')
+  await page.getByText('The shop is served.').waitFor({ timeout: 20_000 })
+  const agent = await driven(t, 'Check')
+  await agent('open')
+  const box = page.getByRole('main').getByRole('textbox').last()
+  await box.fill('Half a')
+  await agent('evaluate', 'window.drawn = 0; (function draw() { drawn++; requestAnimationFrame(draw) })()')
+  await agent('type', '--selector', 'input', 'MAY')
+  await agent('click', '--selector', '#buy')
+  // The engine draws a page that it holds for unseen once a second, and no picture of it comes.
+  await agent('evaluate', 'drawn = 0; from = performance.now()')
+  await page.waitForTimeout(1000)
+  expect(Number(/rate(\d+)/.exec(await agent('evaluate', '"rate" + Math.round(drawn * 1000 / (performance.now() - from))'))![1])).toBeGreaterThan(15)
+  expect(await agent('screenshot')).toContain('height: 800')
+  // It counts as the one with the keyboard, too; without that the engine throws presses away while the window is behind another program's.
+  expect(await agent('evaluate', '"focus " + document.hasFocus()')).toContain('focus true')
+  await page.keyboard.type(' word')
+  expect(await box.inputValue()).toBe('Half a word')
+
+  // It touches only the corner of the window, with a corner that is round; opened, it is in its place.
+  const view = pageView(t)
+  expect(await view.place()).toEqual({ x: -1278, y: -798, width: 1280, height: 800, visible: true })
+  await goTo(t, 'Check')
+  await page.getByRole('main').getByRole('button', { name: /Browser$/ }).click()
+  await expect.poll(async () => (await view.place()).x).toBeGreaterThan(0)
+  expect(await view.evaluate('document.querySelector("#note").textContent')).toBe('Order 1042 is on its way')
+  await agent()
+  expect(t.errors).toEqual([])
+})
+
 it('lets a session that plans only look, and each one only into the browser of its own task', async () => {
   await using t = await launch({ ...shop(DRIVEN), prepare: (home) => void repository(path.join(home, 'shop')) })
   const { page } = t

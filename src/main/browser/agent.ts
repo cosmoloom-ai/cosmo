@@ -8,7 +8,7 @@ import { type Limiter, limiter, sleep } from '../../core/util/async'
 import { type AxNode, changes, type Outline, outline, upTo } from '../../core/browser/outline'
 import { inside } from '../../core/util/paths'
 import type { Ask, Deed, DeedKind, Starts } from '../../shared/browser'
-import type { Params } from '../control/method'
+import { Params } from '../control/method'
 import { isAllowedFile } from './guard'
 import { settled } from './hands'
 import { type Command, COMMANDS } from './agent_commands'
@@ -42,20 +42,46 @@ export class AgentUse {
   constructor(readonly browser: TaskBrowser, readonly starts: () => Promise<Starts>, readonly filesDir: (session: string) => string) {}
 
   run(caller: Caller, name: string, params: Params, gone: AbortSignal): Promise<object> {
-    const command = COMMANDS[name]
-    if (!command) throw new MethodError('unknown_method', `unknown method \`browser.${name}\``)
-    if (command.acts && !caller.mayAct) throw new MethodError('only_looking', 'this session may only look (plan): snapshot, screenshot, console and wait. What has to be opened or pressed, the user does.')
+    const command = this.command(caller, name)
     return this.turn(() => this.one(caller, command, params, gone))
   }
 
-  private async one(caller: Caller, command: Command, params: Params, gone: AbortSignal): Promise<object> {
+  /** Several commands, one after the other; one that does not go ends them. What came of them all is told once. */
+  steps(caller: Caller, steps: readonly { action: string; params: Params }[], gone: AbortSignal): Promise<object> {
+    if (steps.length === 0) throw invalid('`steps` is a list of actions')
+    // Whether they may be done is known before the first is.
+    const commands = steps.map(({ action }) => this.command(caller, action))
+    return this.turn(async () => {
+      const whole = new Use(this, caller, new Params({}), gone)
+      const done: object[] = []
+      for (const [i, { action, params }] of steps.entries()) {
+        try {
+          done.push({ action, ...(await this.one(caller, commands[i]!, params, gone, true)) })
+        } catch (e) {
+          if (!(e instanceof MethodError)) throw e
+          const stopped = { action, why: `${e.message} (${e.code})`, left: steps.length - i - 1 }
+          return this.browser.acting?.paused ? { steps: done, stopped } : whole.outcome({ steps: done, stopped })
+        }
+      }
+      return whole.outcome({ steps: done })
+    })
+  }
+
+  private command(caller: Caller, name: string): Command {
+    const command = Object.hasOwn(COMMANDS, name) ? COMMANDS[name] : undefined
+    if (!command) throw new MethodError('unknown_method', `unknown method \`browser.${name}\``)
+    if (command.acts && !caller.mayAct) throw new MethodError('only_looking', 'this session may only look (plan): snapshot, screenshot, console and wait. What has to be opened or pressed, the user does.')
+    return command
+  }
+
+  private async one(caller: Caller, command: Command, params: Params, gone: AbortSignal, isStep = false): Promise<object> {
     const { browser } = this
     const paused = (): void => {
       if (browser.acting?.paused) throw new MethodError('user_has_browser', 'the user has taken the browser over. Leave it to them and go on with something else, or end your turn and say what you wanted to check.')
     }
     paused()
     if (gone.aborted) throw new MethodError('timeout', 'nobody waits any more')
-    const use = new Use(this, caller, params, gone)
+    const use = new Use(this, caller, params, gone, isStep)
     try {
       if (!command.opens) await use.ready(command.answersDialog ?? false)
       const answer = await command.run(use)
@@ -84,10 +110,11 @@ export class AgentUse {
 
 /** One command at work. */
 export class Use {
-  private errorsBefore = 0
+  private readonly errorsBefore: ReadonlyMap<Tab, number>
 
-  constructor(private readonly desk: AgentUse, readonly caller: Caller, readonly params: Params, readonly gone: AbortSignal) {
-    this.errorsBefore = this.browser.active?.log.errors ?? 0
+  /** `isStep`: one of several. What came of them is told once, at their end. */
+  constructor(private readonly desk: AgentUse, readonly caller: Caller, readonly params: Params, readonly gone: AbortSignal, private readonly isStep = false) {
+    this.errorsBefore = new Map(this.browser.tabs.map((tab) => [tab, tab.log.everErrors]))
   }
 
   get browser(): TaskBrowser {
@@ -168,7 +195,7 @@ export class Use {
 
   async need(): Promise<number> {
     const node = await this.target()
-    if (node === null) throw invalid('`ref`, `selector` or `text_of` is required')
+    if (node === null) throw invalid('which element? Name it by its reference (e12), a CSS selector or a text it shows')
     return node
   }
 
@@ -217,6 +244,7 @@ export class Use {
    * would ask for the whole page after every press.
    */
   async outcome(more: object = {}): Promise<object> {
+    if (this.isStep) return this.answer(more)
     const { browser, desk } = this
     const tab = browser.active
     if (!tab?.contents || tab.failure || browser.asks.dialogOf(tab) || !this.isOpenTo(tab.url)) return this.answer(more)
@@ -233,8 +261,10 @@ export class Use {
     const { browser } = this
     const tab = browser.active
     if (!tab) return more
+    if (this.isStep) return { ...more, ...(tab.failure && { failed: tab.failure.code }) }
     const dialog = browser.asks.dialogOf(tab)
-    const errors = Math.max(0, tab.log.errors - this.errorsBefore) || (tab.log.errors < this.errorsBefore ? tab.log.errors : 0)
+    // What a page wrote that is gone again is not in the console any more.
+    const errors = Math.min(tab.log.errors, tab.log.everErrors - (this.errorsBefore.get(tab) ?? 0))
     return {
       ...more, url: tab.url, title: tab.title, ...(tab.failure && { failed: tab.failure.code }), ...(tab.loading && { loading: true }), ...(errors > 0 && { new_errors: errors }),
       ...(dialog && { dialog: { type: dialog.dialog, text: dialog.text } }), ...(browser.tabs.length > 1 && { tabs: browser.tabs.map(({ id, url, title }) => ({ id, url, title, active: id === tab.id })) })

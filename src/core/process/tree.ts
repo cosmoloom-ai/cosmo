@@ -1,5 +1,6 @@
 import { spawn } from 'node:child_process'
 import { logWarn } from '../store/log'
+import { watchNoMore, watchOver } from './guard'
 
 const WINDOWS = process.platform === 'win32'
 const live = new Set<ProcessTree>()
@@ -11,13 +12,19 @@ const live = new Set<ProcessTree>()
 export class ProcessTree {
   private readonly started = Date.now()
 
-  private constructor(private readonly pid: number) {}
+  private constructor(private readonly pid: number, private readonly guarded: boolean) {
+    if (live.size === 0) process.on('exit', killAll)
+    live.add(this)
+    if (guarded) watchOver(pid)
+  }
 
   static contain(pid: number): ProcessTree {
-    const tree = new ProcessTree(pid)
-    if (live.size === 0) process.on('exit', killAll)
-    live.add(tree)
-    return tree
+    return new ProcessTree(pid, false)
+  }
+
+  /** For a program that works on when nobody listens to it any more: it is stopped also when Cosmo itself is killed, or crashes. */
+  static guard(pid: number): ProcessTree {
+    return new ProcessTree(pid, true)
   }
 
   /**
@@ -42,6 +49,7 @@ export class ProcessTree {
   private forget(): boolean {
     const held = live.delete(this)
     if (held && live.size === 0) process.off('exit', killAll)
+    if (held && this.guarded) watchNoMore(this.pid)
     return held
   }
 }

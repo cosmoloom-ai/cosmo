@@ -2,6 +2,8 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { claude } from './agents'
+import { connectedScript } from '../core/orchestrator/connected_agent'
+import { processAlive } from '../../src/core/pid'
 import { launch, type TestApp } from './harness'
 
 /** Works for a long time. */
@@ -84,4 +86,39 @@ it('ends at once when nothing runs', async () => {
   const gone = ended(t)
   await quit(t)
   expect(await gone).toBeLessThan(3000)
+})
+
+it.runIf(process.platform !== 'win32')('ends in order by a signal, asking nobody, and leaves no agent behind when it is killed hard', async () => {
+  const script = connectedScript('deaf')
+  await using t = await launch({ connected: true, trusted: true, projects: { shop: {} }, programs: { claude: script }, prefs: ASKS })
+  const root = path.join(t.home, 'shop')
+  /** The process of the agent, once it is in a turn. */
+  const agent = async (not = 0): Promise<number> => {
+    const find = (): number => {
+      const file = path.join(root, 'heard.jsonl')
+      const heard = fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').map((line) => JSON.parse(line) as { pid?: number, language?: string, type?: string }) : []
+      const at = heard.findLastIndex(({ language }) => language === 'claude')
+      return heard.slice(at + 1).some(({ type }) => type === 'user') && heard[at]!.pid !== not ? heard[at]!.pid! : 0
+    }
+    await expect.poll(find, { timeout: 20_000 }).toBeGreaterThan(0)
+    return find()
+  }
+  await t.page.evaluate((root) => window.cosmo.call('sessions.start', [root, { title: 'Move the checkout', prompt: 'talk', placement: 'main' }]), root)
+  const first = await agent()
+  const gone = ended(t)
+  t.app.process().kill('SIGTERM')
+  expect(await gone).toBeLessThan(6000)
+  expect(t.app.process().exitCode).toBe(0)
+  expect(processAlive(first)).toBe(false)
+
+  // The session is there again, and works on when it is told to.
+  await using again = await launch({ connected: true, projects: { shop: {} }, home: t.home, programs: { claude: script } })
+  await again.page.getByRole('navigation').getByText('Move the checkout').click()
+  const box = again.page.getByRole('textbox', { name: 'Message to Claude Code' })
+  await box.fill('talk')
+  await box.press('Enter')
+  const second = await agent(first)
+  expect(processAlive(second)).toBe(true)
+  again.app.process().kill('SIGKILL')
+  await expect.poll(() => processAlive(second)).toBe(false)
 })

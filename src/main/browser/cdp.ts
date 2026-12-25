@@ -76,7 +76,14 @@ export class Cdp {
 
   /** The value of an expression in the page. */
   async evaluate<T>(expression: string, { limit = LIMIT_MS, gesture = false }: { limit?: number; gesture?: boolean } = {}): Promise<T> {
-    const { result, exceptionDetails } = await this.send<Evaluated>('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true, userGesture: gesture, replMode: true }, limit)
+    // `replMode` allows `await` and the same `const` twice, but a promise comes back from it as an object without a value: it is waited for by itself.
+    let { result, exceptionDetails } = await this.send<Evaluated>('Runtime.evaluate', { expression, awaitPromise: true, userGesture: gesture, replMode: true }, limit)
+    const { objectId } = result
+    if (objectId && !exceptionDetails) {
+      if (result.subtype === 'promise') ({ result, exceptionDetails } = await this.send<Evaluated>('Runtime.awaitPromise', { promiseObjectId: objectId, returnByValue: true }, limit))
+      else if (result.type === 'object' && result.subtype !== 'node') ({ result, exceptionDetails } = await this.send<Evaluated>('Runtime.callFunctionOn', { objectId, functionDeclaration: 'function () { return this }', returnByValue: true }, limit))
+      this.try('Runtime.releaseObject', { objectId })
+    }
     if (exceptionDetails) throw new Error(problemOf(exceptionDetails))
     // What is not data (a function, an element) has at least a description.
     return (result.value === undefined && result.description !== undefined ? result.description : result.value) as T
@@ -84,7 +91,7 @@ export class Cdp {
 }
 
 interface Evaluated {
-  result: { value?: unknown; description?: string }
+  result: { type?: string; subtype?: string; objectId?: string; value?: unknown; description?: string }
   exceptionDetails?: Problem
 }
 interface Problem {

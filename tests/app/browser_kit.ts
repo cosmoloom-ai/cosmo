@@ -28,7 +28,8 @@ export function pageView({ app }: TestApp, where: 'main' | 'page' = 'main'): Pag
     const window = BrowserWindow.getAllWindows().find((one) => one.webContents.getURL().includes('view=${where}'))
     if (!window) throw new Error('no window')
     const views = window.contentView.children.filter((view) => view.webContents && view.webContents !== window.webContents)
-    const view = views.find((view) => view.getVisible()) ?? views.at(-1)
+    // One that only an agent uses is nearly outside of the window.
+    const view = views.find((view) => view.getVisible() && view.getBounds().x >= 0) ?? views.at(-1)
     if (!view) throw new Error('no page')
     const contents = view.webContents`
   const click = (x: number, y: number): Promise<void> => inMain(`

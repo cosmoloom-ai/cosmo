@@ -329,6 +329,11 @@ export class Run {
     return RunState.isBusy(this.info.state) || this.info.state === 'queued'
   }
 
+  /** What its agent has helpers of its own do, in its own program. That goes on when its turn is over. */
+  get ownHelpers(): readonly string[] {
+    return this.proc.link?.helpers ?? []
+  }
+
   /** What Cosmo can know of its agent and do with it. Of a record on another machine it sees nothing. */
   get abilities(): Abilities {
     const all = abilitiesOf(this.info.agent, this.proc.link?.protocol)

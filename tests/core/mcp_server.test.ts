@@ -78,7 +78,7 @@ describe('the tools', () => {
       expect(inputSchema, name).toMatchObject({ type: 'object', properties: {}, additionalProperties: false })
       for (const [key, param] of Object.entries<Record<string, any>>(inputSchema.properties)) {
         expect(['string', 'integer', 'boolean', 'object', 'array'], `${name}.${key}`).toContain(param.type)
-        if (param.type === 'array') expect(param.items.type).toBe('string')
+        if (param.type === 'array') expect(['string', 'object']).toContain(param.items.type)
       }
       expect(Object.keys(inputSchema.properties)).toEqual(expect.arrayContaining(inputSchema.required ?? []))
     }

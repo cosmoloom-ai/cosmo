@@ -153,7 +153,7 @@ export class TaskBrowser extends Emitter<Events> implements TabHost {
   private show(tab: Tab | null): void {
     if (this.active === tab) return
     this.endPointing()
-    this.active?.show(false, false)
+    this.active?.rest()
     this.active = tab
     this.used = performance.now()
     if (tab?.url && this.place) tab.wake()
@@ -291,8 +291,8 @@ export class TaskBrowser extends Emitter<Events> implements TabHost {
     const { active, place } = this
     if (!active) return
     const visible = place !== null && !this.covered && !this.away && !active.failure && active.url !== ''
-    active.settle(this.last, this.look, visible ? this.cut : 0)
-    active.show(visible, (place !== null && this.covered) || this.isUsed, this.isUsed && place === null)
+    active.hold(this.isUsed)
+    active.settle(this.last, this.look, visible ? this.cut : 0, visible ? 'shown' : this.isUsed ? 'aside' : place !== null && this.covered ? 'covered' : 'resting')
   }
 
   /** The keyboard goes to the page, also when it comes on screen only in a moment. False: there is none to go to. */

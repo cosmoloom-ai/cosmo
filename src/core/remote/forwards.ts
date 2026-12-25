@@ -37,7 +37,7 @@ export const on = (name: 'change', listener: (change: Change) => void): (() => v
 export function start(machine: Machine, local: number, remote: number): void {
   stop(local)
   const child = process_.spawn(program(), forwardArgs(machine, local, remote), { cwd: os.tmpdir(), stdio: ['ignore', 'ignore', 'pipe'] })
-  const tunnel: Tunnel = { machine: machine.id, tree: child.pid === undefined ? null : ProcessTree.contain(child.pid), running: true, said: '' }
+  const tunnel: Tunnel = { machine: machine.id, tree: child.pid === undefined ? null : ProcessTree.guard(child.pid), running: true, said: '' }
   tunnels.set(local, tunnel)
   watch(child, tunnel, local)
   events.emit('change', { local })

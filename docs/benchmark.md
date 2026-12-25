@@ -64,3 +64,20 @@ All passed every hidden test, but for one that the first app missed in both roun
 * **Divided, Cosmo is ahead**: the agent that divides the work does a part itself, so five agents do what the others need six for, and with a third fewer answers.
 * **Dividing costs more than one agent**, here 54 % for less than half the time. That is why one agent is the default.
 * **It is no final set.** Cosmo was corrected on these tasks, there were few rounds, and nobody scored how the code reads.
+
+## The browser tool, measured on 2026-12-25
+
+One task, Claude Opus 5.6 at high effort: sign in to a running web application, fill in three forms, then look at a picture of six pages, each in a wide window and at the size of a phone, and write down what is wrong. Two rounds each, Cosmo before and after the work on the tool (P16, P17 and P18 in `lessons.md`), its window behind another one that fills the screen, as when the user does something else meanwhile.
+
+| | Before | After |
+| --- | --- | --- |
+| Time | 941 s, 877 s | 146 s, 102 s |
+| Cost | $1.73, $1.90 | $1.22, $0.88 |
+| Tokens | 2.6 M, 3.3 M | 1.1 M, 0.6 M |
+| Answers of the model | 36, 46 | 19, 10 |
+| Pictures that never came | 26, 23 | none |
+
+* The four reports name largely the same faults. Most have a small one or two that the others lack, those from before the work, too: the check did not get worse, and it is not shown that it got better.
+* Each picture that never came was waited for for 20 seconds, and the agent tried again. The tokens are saved by `steps` (about eight in a call) and by pictures that come with the answer.
+* The first round of "after" still had a fault that swallowed presses; the second is without it.
+* This is the hard case. With Cosmo's window in front its pages were drawn before, too; how much is gained there was not measured with an agent.

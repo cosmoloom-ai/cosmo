@@ -1,3 +1,4 @@
+import fs from 'node:fs/promises'
 import type { Readable, Writable } from 'node:stream'
 import { sleep } from '../../util/async'
 import { reason } from '../../util/paths'
@@ -10,7 +11,7 @@ import { PROJECT_TOOLS } from './project_tools'
 import { listResources, readResource } from './resources'
 import { Session } from './session'
 import { DELEGATE, TASK_TOOLS } from './task_tools'
-import type { Tool } from './tool'
+import { Illustrated, type Tool } from './tool'
 
 export { Access } from '../access'
 
@@ -199,13 +200,29 @@ export class Serve {
     }
     const args = params.arguments ?? {}
     if (!isObject(args)) throw new RpcError(INVALID_PARAMS, '`arguments` is not an object')
-    const result = (text: string, isError: boolean) => ({ content: [{ type: 'text', text }], isError })
+    const result = (text: string, isError: boolean, pictures: object[] = []) => ({ content: [{ type: 'text', text }, ...pictures], isError })
     try {
-      return result(textOf(await tool.call(args, this.session, signal)), false)
+      const value = await tool.call(args, this.session, signal)
+      return value instanceof Illustrated ? result(value.text, false, await picturesOf(value.pictures)) : result(textOf(value), false)
     } catch (e) {
       return result(reason(e), true)
     }
   }
+}
+
+/** More than this in one answer is left to be read from the files. */
+const MOST_PICTURE_BYTES = 3_000_000
+
+async function picturesOf(files: readonly string[]): Promise<object[]> {
+  const found: object[] = []
+  let room = MOST_PICTURE_BYTES
+  for (const file of files) {
+    const bytes = await fs.readFile(file).catch(() => null)
+    if (!bytes || bytes.length > room) continue
+    room -= bytes.length
+    found.push({ type: 'image', data: bytes.toString('base64'), mimeType: /\.png$/i.test(file) ? 'image/png' : 'image/jpeg' })
+  }
+  return found
 }
 
 /** Why a request stopped, when the client asked for it. */

@@ -50,6 +50,17 @@ export const FIRST_PLACE: Rect = { x: 0, y: 0, width: 1280, height: 800 }
 
 const PRELOAD = path.join(import.meta.dirname, '../preload/page.cjs')
 
+/**
+ * Where a page is: on screen; `aside`, at work for an agent without a place there; `covered` for a moment by something of Cosmo's, a still picture
+ * in its place; or at rest.
+ */
+export type Standing = 'shown' | 'aside' | 'covered' | 'resting'
+/**
+ * So much of a page that is `aside` reaches into the corner of its window, where its own round corner leaves nothing to be seen of it. A page wholly
+ * outside, or hidden, the engine draws once a second at most, and a picture of it may never come.
+ */
+const CORNER = 2
+
 type RunDialog = (info: { dialogType: 'alert' | 'confirm' | 'prompt'; messageText: string; defaultPromptText: string }, answer: (ok: boolean, text: string) => void) => void
 
 /** One page of a browser. Its web contents exist only while it is needed: put to sleep, a tab is its address and history. */
@@ -70,8 +81,8 @@ export class Tab extends Emitter<Events> {
   private asleep: { entries: NavigationEntry[]; index: number } | null = null
   private readonly crashes: number[] = []
   private pressed = -Infinity
-  /** A view that is not on screen does not tell its page its size, but an agent works in it. */
-  private isUnseen = false
+  private standing: Standing = 'resting'
+  private isHeld = false
   private cut = 0
   /** The window the page is a child of. */
   private parent: BaseWindow | null = null
@@ -116,7 +127,8 @@ export class Tab extends Emitter<Events> {
   private take(view: WebContentsView): void {
     this.view = view
     this.told = ''
-    this.isUnseen = false
+    this.standing = 'resting'
+    this.isHeld = false
     // Pages count on white where they paint nothing.
     view.setBackgroundColor('#ffffff')
     view.setVisible(false)
@@ -339,11 +351,38 @@ export class Tab extends Emitter<Events> {
   // ---- on screen -------------------------------------------------------------------
 
   /** Where it is in the window, and how it is looked at. `cut`: this much of its lower end is not shown, though the page does not change its size. */
-  settle(place: Rect, look: Look, cut: number): void {
+  settle(place: Rect, look: Look, cut: number, standing: Standing): void {
     this.place = place
     this.look = look
     this.cut = cut
+    this.stand(standing)
     this.apply()
+  }
+
+  private stand(standing: Standing): void {
+    const { view, contents } = this
+    if (!view || !contents || standing === this.standing) return
+    this.standing = standing
+    // The order matters: a page that is told to rest while it is on screen stays hidden to itself for good.
+    if (standing !== 'resting') contents.setBackgroundThrottling(false)
+    view.setVisible(standing === 'shown' || standing === 'aside')
+    if (standing === 'resting') contents.setBackgroundThrottling(true)
+  }
+
+  /**
+   * While an agent works in it, the page counts as seen and as the one with the keyboard. Else one that comes up while Cosmo is wholly behind another
+   * program's window paints nothing, and until it has painted the engine throws away every press.
+   */
+  hold(on: boolean): void {
+    if (!this.contents || on === this.isHeld) return
+    this.isHeld = on
+    this.cdp!.try('Emulation.setFocusEmulationEnabled', { enabled: on })
+  }
+
+  /** Another tab is on screen now. */
+  rest(): void {
+    this.hold(false)
+    this.stand('resting')
   }
 
   get fitted() {
@@ -354,10 +393,12 @@ export class Tab extends Emitter<Events> {
     if (!this.view || !this.contents) return
     const { cut } = this
     const { view, width, height, scale } = this.fitted
+    const seen = Math.max(1, view.height - cut)
+    const at = this.standing === 'aside' ? { x: CORNER - view.width, y: CORNER - seen } : { x: this.place.x + view.x, y: this.place.y + view.y }
     this.view.setBorderRadius(ROUND)
-    this.view.setBounds({ x: this.place.x + view.x, y: this.place.y + view.y, width: view.width, height: Math.max(1, view.height - cut) })
+    this.view.setBounds({ ...at, width: view.width, height: seen })
     const { device, scheme, zoom } = this.look
-    const isPlain = device === 'full' && zoom === 100 && cut <= 0 && !this.isUnseen
+    const isPlain = device === 'full' && zoom === 100 && cut <= 0
     const size = isPlain ? null : { width, height, scale, mobile: device !== 'full', deviceScaleFactor: device === 'full' ? 0 : device === 'phone' ? 3 : 2 }
     const told = JSON.stringify([size, scheme])
     if (told === this.told || (this.told === '' && isPlain && scheme === 'system')) return
@@ -365,19 +406,6 @@ export class Tab extends Emitter<Events> {
     if (size) this.cdp!.try('Emulation.setDeviceMetricsOverride', size)
     else this.cdp!.try('Emulation.clearDeviceMetricsOverride')
     this.cdp!.try('Emulation.setEmulatedMedia', { features: scheme === 'system' ? [] : [{ name: 'prefers-color-scheme', value: scheme }] })
-  }
-
-  /** `awake`: the page works as if it was seen (an agent uses it, or something lies over it for a moment); else a hidden one rests. `isUnseen`: it is used without a place on screen. */
-  show(visible: boolean, awake: boolean, isUnseen = false): void {
-    const contents = this.contents
-    if (!this.view || !contents) return
-    // The order matters: a page that is told to rest while it is on screen stays hidden to itself for good.
-    if (visible || awake) contents.setBackgroundThrottling(false)
-    this.view.setVisible(visible)
-    if (!visible && !awake) contents.setBackgroundThrottling(true)
-    if (isUnseen === this.isUnseen) return
-    this.isUnseen = isUnseen
-    this.apply()
   }
 
   sleep(): void {

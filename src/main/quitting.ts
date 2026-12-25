@@ -1,4 +1,4 @@
-import { app as electron, dialog, powerMonitor } from 'electron'
+import { app as electron, BrowserWindow, dialog, powerMonitor } from 'electron'
 import { logWarn } from '../core/store'
 import * as term from '../core/term'
 import { sleep } from '../core/util/async'
@@ -12,6 +12,8 @@ import { text } from './text'
 const QUIT_MS = 5_000
 /** The background core has this long to say what it runs; after that it is asked for as if it ran something. */
 const CORE_MS = 1_000
+/** After a signal a page has this long to write what is not saved. One that the signal ended, too, never closes by itself. */
+const PAGES_MS = 1_000
 
 /**
  * The end of Cosmo. Closing the window, the menu, a key, the menu bar and an update that is to go in all come here: while something
@@ -21,6 +23,7 @@ export class Quitting extends Emitter<{ change: void }> {
   /** What the window asks now. */
   question: QuitQuestion | null = null
   private how: QuitHow | null = null
+  private finishing = false
   private closed = false
 
   constructor(
@@ -52,10 +55,14 @@ export class Quitting extends Emitter<{ change: void }> {
     electron.on('will-quit', (event) => {
       if (this.closed) return
       event.preventDefault()
+      if (this.finishing) return
+      this.finishing = true
       void this.finish()
     })
     // The computer goes down: nobody is there to answer, and it does not wait.
     powerMonitor.on('shutdown', () => (this.how ??= this.normal()))
+    // `kill`, Ctrl+C where it was started, or that terminal closes. Electron itself would ask.
+    for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.on(signal, () => this.endUnasked())
   }
 
   /** The user wants to quit. */
@@ -79,6 +86,14 @@ export class Quitting extends Emitter<{ change: void }> {
     this.emit('change')
     if (how) this.end(how)
     else this.app.updater.stay()
+  }
+
+  /** Nobody is there to answer. */
+  private endUnasked(): void {
+    if (!this.how) this.end(this.normal())
+    setTimeout(() => {
+      for (const window of BrowserWindow.getAllWindows()) window.destroy()
+    }, PAGES_MS)
   }
 
   private normal(): QuitHow {

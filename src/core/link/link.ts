@@ -54,7 +54,8 @@ export class Link extends Emitter<{ change: void; exit: boolean }> {
   /** As of the last delivery: what is in the chat. `state`: null while it is the adapter's own. */
   private readonly told: { seen: number; sent: string[]; state: object | null }
   private fresh = true
-  private was_in_turn = false
+  /** What it was at then. */
+  private was: { in_turn: boolean; helpers: readonly string[]; goes_on: boolean } = { in_turn: false, helpers: [], goes_on: false }
   private readonly born = performance.now()
   /** When the agent said something last. */
   private heard_at = this.born
@@ -96,7 +97,18 @@ export class Link extends Emitter<{ change: void; exit: boolean }> {
 
   /** A turn is over once what was said in it is in the chat. */
   get inTurn(): boolean {
-    return this.adapter.inTurn || (this.timer !== undefined && this.was_in_turn)
+    return this.adapter.inTurn || (this.timer !== undefined && this.was.in_turn)
+  }
+
+  /** What the agent has helpers of its own do, also when its turn is over. Like a turn, their work is over once that is in the chat. */
+  get helpers(): readonly string[] {
+    if (this.wire.exited !== null) return []
+    return this.timer === undefined ? this.adapter.helpers : this.was.helpers
+  }
+
+  /** One of them is done, and the agent is to begin a turn by itself for that. */
+  get goesOn(): boolean {
+    return this.adapter.goesOn || (this.timer !== undefined && this.was.goes_on)
   }
 
   /** For the record of the session. What came in since the last delivery is not in the chat yet, and not in here. */
@@ -206,7 +218,7 @@ export class Link extends Emitter<{ change: void; exit: boolean }> {
     if (!this.deliver) return
     Object.assign(this.told, { seen: this.wire.number, sent: [...this.wire.unsure], state: null })
     this.fresh = true
-    this.was_in_turn = this.adapter.inTurn
+    this.was = { in_turn: this.adapter.inTurn, helpers: this.adapter.helpers, goes_on: this.adapter.goesOn }
     const { out } = this.adapter
     const [ops, signals] = [out.takeOps(), out.takeSignals()]
     if (ops.length > 0 || signals.length > 0) this.deliver(ops, signals)

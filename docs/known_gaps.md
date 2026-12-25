@@ -25,6 +25,9 @@ Take a line out when it is no longer true.
 * The MCP servers of the user's list go to Claude Code, Codex, OpenCode, Copilot and Amp, and to every agent that is connected over the ACP. Any other agent in its terminal gets none: it reads only its own files.
 * An agent the user adds is connected or does not run: it has no terminal of its own, does not run on another machine, and signs in with its own command only. Those of the registry whose download has no checksum cannot be fetched by Cosmo.
 * Automations run while Cosmo runs, and not after it was quit.
+* Which helpers of its own still work when its turn is over is known of a connected Claude Code only. In its terminal, and with Codex and the agents over the ACP, the session counts as at rest then.
+* A helper whose turn ends while a command it started still runs in the background counts as done: its answer goes to the session that asked then, and what it says after the command does not. Cosmo cannot tell a long test from a server, which never ends.
+* On Windows nothing ends the agents when Cosmo itself is killed or crashes: one in the middle of its turn finishes it. Elsewhere the guard does (R15), and a command that an agent runs in a process group of its own ends if the agent takes it along, as Claude Code does.
 * The browser cannot read frames of other sites, its phone size has neither touch nor the phone's name, and what a site was allowed to do holds until Cosmo is quit.
 * Mermaid: flow and sequence diagrams only.
 * The index of a project knows the names in TypeScript, JavaScript, Python, Go, Rust, Java, C, C++ and PHP, and the headings of Markdown; of other languages only the paths and words of their files.

@@ -49,6 +49,16 @@ export abstract class Adapter<State extends object = object> {
   /** A turn runs. */
   abstract readonly inTurn: boolean
 
+  /** What it has helpers of its own do. They work on when its turn is over, and it takes messages meanwhile. */
+  get helpers(): readonly string[] {
+    return []
+  }
+
+  /** One of them is done, and the turn that the agent begins by itself for that has not begun. */
+  get goesOn(): boolean {
+    return false
+  }
+
   /** The agent's own record of the session, where it says which file that is. */
   get record(): string | null {
     return null

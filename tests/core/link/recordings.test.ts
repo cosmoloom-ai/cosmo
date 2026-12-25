@@ -12,6 +12,8 @@ import type { ChatItem, Signal } from '../../../src/core/session/types'
 
 // Real conversations with the agents, recorded line by line, without what is personal in them. In each the user asked for the same: a new
 // file (allowed), a command, a second message in the running turn where that is possible, and a long answer that was stopped.
+// `claude_helpers`: Claude Code starts a helper of its own and a command that does not end, takes a message meanwhile, goes on by itself when
+// the helper is done, and is stopped while a second one works.
 
 interface Line {
   way: '<' | '>'
@@ -49,6 +51,7 @@ function hear(lines: readonly Line[], make: (state: object, put: (text: string) 
 
 const AGENTS = {
   claude: { make: (state: object, put: (text: string) => void) => new ClaudeAdapter({ ...claudeState(), ...state }, put), state: claudeState },
+  claude_helpers: { make: (state: object, put: (text: string) => void) => new ClaudeAdapter({ ...claudeState(), ...state }, put), state: claudeState },
   codex: { make: (state: object, put: (text: string) => void) => new CodexAdapter({ ...codexState(), ...state }, put), state: codexState },
   agy: { make: (state: object, put: (text: string) => void) => new AcpAdapter({ ...acpState(), ...state }, put), state: acpState },
   opencode: { make: (state: object, put: (text: string) => void) => new AcpAdapter({ ...acpState(), ...state }, put), state: acpState }

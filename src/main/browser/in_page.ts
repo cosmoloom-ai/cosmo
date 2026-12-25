@@ -19,9 +19,9 @@ export function byText(wanted: string, isField: boolean): Element | null {
   return (isField && !best?.matches('input, textarea, select') && best?.closest('label')?.control) || best
 }
 
-/** Puts the middle of an element on screen and says where it is, or what lies over it. */
-export function pointOf(this: Element): { x: number; y: number } | { covered: string } | { hidden: true } {
-  this.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+/** Puts the middle of an element on screen and says where it is, or what lies over it. `block`: how far it scrolls for that. */
+export function pointOf(this: Element, block: 'nearest' | 'center'): { x: number; y: number } | { covered: string } | { hidden: true } {
+  this.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' })
   const boxes = [...this.getClientRects()].filter((box) => box.width > 0 && box.height > 0)
   const box = boxes[0]
   if (!box) return { hidden: true }

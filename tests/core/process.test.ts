@@ -1,7 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { folder } from './util/sandbox'
+import { folder, write } from './util/sandbox'
+import { spawn } from 'node:child_process'
+import { built } from './util/core_program'
 import * as proc from '../../src/core/process'
 import { batchCommandLine, parseCmdShim, pathForCmd } from '../../src/core/process/windows'
 import { processAlive, processStarted, startedBy } from '../../src/core/pid'
@@ -58,6 +60,60 @@ describe('run', () => {
     expect(await proc.run('sh', ['-c', 'sleep 3 & echo done'], dir)).toBe('done\n')
     expect(performance.now() - from).toBeLessThan(1500)
   })
+})
+
+it.runIf(unix)('leaves nothing behind that works on by itself, also when it is killed hard', async () => {
+  const at = folder()
+  const main = write(path.join(at, 'main.ts'), `
+import { createInterface } from 'node:readline'
+import { spawn, ProcessTree } from ${JSON.stringify(path.resolve('src/core/process'))}
+import { logWarn } from ${JSON.stringify(path.resolve('src/core/store'))}
+let errors = 0
+process.on('uncaughtException', (e) => (errors++, logWarn(e.message)))
+const trees = new Map()
+createInterface({ input: process.stdin }).on('line', (line) => {
+  const [word, name, script] = line.split('|')
+  if (word === 'start') trees.set(name, ProcessTree.guard(spawn('sh', ['-c', script], { cwd: ${JSON.stringify(at)}, stdio: 'ignore' }).pid))
+  if (word === 'release') trees.get(name).release()
+  if (word === 'warn') logWarn('something')
+  if (word === 'errors') console.log(errors)
+})`)
+  const cosmo = spawn(process.execPath, [await built(main, 'guarded')], { env: { ...process.env, COSMO_CONFIG_DIR: at }, stdio: 'pipe' })
+  let said = ''
+  cosmo.stdout.on('data', (data: Buffer) => (said += data.toString()))
+  const has = async (file: string): Promise<string> => {
+    await expect.poll(() => fs.existsSync(path.join(at, file)) && fs.readFileSync(path.join(at, file), 'utf8').trim(), { timeout: 5000 }).toBeTruthy()
+    return fs.readFileSync(path.join(at, file), 'utf8').trim()
+  }
+  const start = async (name: string, before: string): Promise<number[]> => {
+    cosmo.stdin.write(`start|${name}|${before}; sleep 60 & echo $$ $! > ${name}; while :; do sleep 0.05; done\n`)
+    return (await has(name)).split(' ').map(Number)
+  }
+  const guards = async (): Promise<number[]> => (await proc.run('ps', ['-axo', 'pid=,ppid=,command='], at)).split('\n').map((line) => line.trim().split(/\s+/))
+    .filter(([, parent, ...command]) => Number(parent) === cosmo.pid && command.includes('cosmo-guard')).map(([pid]) => Number(pid))
+
+  const polite = await start('polite', 'trap "echo yes > asked; exit" TERM')
+  const [guard] = await guards()
+  // The guard itself was ended: the next program brings another one, for the first program, too.
+  process.kill(guard!, 'SIGKILL')
+  await expect.poll(guards).toEqual([])
+  const stubborn = await start('stubborn', 'trap "" TERM')
+  const free = await start('free', ':')
+  cosmo.stdin.write('release|free\n')
+  expect(await guards()).toHaveLength(1)
+
+  // Nobody reads its warnings any more: they are no reason for more of them.
+  cosmo.stderr.destroy()
+  cosmo.stdin.write('warn\nwarn\n')
+  await sleep(100)
+  cosmo.stdin.write('errors\n')
+  await expect.poll(() => said).toBe('0\n')
+
+  cosmo.kill('SIGKILL')
+  await expect.poll(() => [...polite, ...stubborn].filter(processAlive), { timeout: 5000 }).toEqual([])
+  expect(await has('asked')).toBe('yes')
+  expect(free.map(processAlive)).toEqual([true, true])
+  process.kill(-free[0]!, 'SIGKILL')
 })
 
 it('gives children a clean environment', async () => {

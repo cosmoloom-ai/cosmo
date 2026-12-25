@@ -3,6 +3,11 @@ import type { Session } from './session'
 /** A tool's failure in words, told to the agent as the call's result (`isError`). */
 export class ToolError extends Error {}
 
+/** A result with pictures beside its text, by where they are: the agent sees them without a request more. */
+export class Illustrated {
+  constructor(readonly text: string, readonly pictures: readonly string[]) {}
+}
+
 type Raw = Record<string, unknown>
 
 /** One parameter: its JSON Schema and how its value is read. */
@@ -23,7 +28,7 @@ interface ToolSpec<P extends Params> {
   read_only: boolean
   /** Stays open in Plan mode, though it does not only read. */
   in_plan?: boolean
-  /** The result: text as it is, anything else as JSON. `signal` aborts when nobody waits for the answer any more. */
+  /** The result: text as it is (or `Illustrated`), anything else as JSON. `signal` aborts when nobody waits for the answer any more. */
   run(args: Args<P>, session: Session, signal: AbortSignal): unknown
 }
 
@@ -111,6 +116,10 @@ export function texts(description: string): Param<string[]> {
   const any = optional({ type: 'array', items: { type: 'string' } }, description, (raw) => (Array.isArray(raw) && raw.every((one) => typeof one === 'string') ? raw.filter((one) => one.trim()) : null), 'a list of texts')
   return { ...any, read: (raw, name) => any.read(raw, name) ?? [] }
 }
+
+/** A list of objects. */
+export const objects = (description: string) =>
+  optional({ type: 'array', items: { type: 'object' } }, description, (raw) => (Array.isArray(raw) && raw.every((one) => typeof one === 'object' && one !== null && !Array.isArray(one)) ? (raw as Raw[]) : null), 'a list of objects')
 
 export const choice = <T extends string>(values: readonly T[], description: string) =>
   optional({ type: 'string', enum: values }, description, (raw) => values.find((v) => v === String(raw).trim().toLowerCase()) ?? null, `one of ${values.join(', ')}`)

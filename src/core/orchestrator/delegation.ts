@@ -346,9 +346,10 @@ const hasChanges = (run: Run): boolean => (run.spec.placement === 'worktree' && 
 
 const owing = (sessions: Sessions, run: Run): Run[] => sessions.children(run).filter((helper) => helper.owes)
 
-/** Whether `run` waits for others; their titles are shown with it. An answer it was not given yet counts. */
+/** Whether `run` waits for others, its agent's own helpers too; their titles are shown with it. An answer it was not given yet counts. */
 export function waitsForHelpers(sessions: Sessions, run: Run): boolean {
-  const titles = run.checking.length > 0 ? run.checking : owing(sessions, run).filter((helper) => standingOf(helper) !== 'rests').map((helper) => helper.info.title)
+  const others = run.checking.length > 0 ? run.checking : owing(sessions, run).filter((helper) => standingOf(helper) !== 'rests').map((helper) => helper.info.title)
+  const titles = [...others, ...run.ownHelpers]
   if (titles.join('\n') !== run.info.waiting_for.join('\n')) {
     run.info.waiting_for = titles
     sessions.show(run)

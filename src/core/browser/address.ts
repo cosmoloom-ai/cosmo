@@ -9,7 +9,8 @@ const parse = (url: string): URL | null => URL.parse(url)
 const isLocalHost = (host: string): boolean => host === 'localhost' || host.endsWith('.localhost') || host === '[::1]' || host === '0.0.0.0' || /^127\.\d+\.\d+\.\d+$/.test(host)
 
 export function isLocal(url: string): boolean {
-  const { protocol, hostname } = parse(url) ?? {}
+  // What a page made itself (`blob:`) is from where the page is.
+  const { protocol, hostname } = parse(url.replace(/^blob:/i, '')) ?? {}
   return (protocol === 'http:' || protocol === 'https:') && isLocalHost(hostname!)
 }
 

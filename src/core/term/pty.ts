@@ -60,7 +60,7 @@ export class Pty {
     running.add(this)
     this.pid = this.pty.pid
     this.grid = `${cols}x${rows}`
-    this.tree = ProcessTree.contain(this.pid)
+    this.tree = ProcessTree.guard(this.pid)
     this.input = WINDOWS ? null : new Input(this.pty)
     this.pty.onData((data) => events.output(typeof data === 'string' ? Buffer.from(data) : data))
     if (!WINDOWS) keepLastOutput(this.pty)

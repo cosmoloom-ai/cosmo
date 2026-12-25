@@ -25,11 +25,11 @@ it('only `home.ts` asks the system where the home folder is, so tests and a seco
 
 it('programs start through `process.ts`; what starts one itself opens no window on Windows (P1)', () => {
   const direct = files.filter((file) => /^import \{[^}]*\bspawn\b[^}]*\} from 'node:child_process'/m.test(text.get(file)!))
-  // The new version of the app itself, and a program only Linux has.
-  const visible = ['core/update/apply.ts', 'core/workspace/lock.ts']
+  // The guard, which Windows has not; the new version of the app itself, and a program only Linux has.
+  const visible = ['core/process/guard.ts', 'core/update/apply.ts', 'core/workspace/lock.ts']
   expect(direct.filter((file) => !text.get(file)!.includes('windowsHide: true')).toSorted()).toEqual(visible)
   expect(direct.toSorted()).toEqual([
-    'core/automations/precheck.ts', 'core/process.ts', 'core/process/tree.ts', 'core/ptyd/start.ts', 'core/update/apply.ts', 'core/wire/local.ts',
+    'core/automations/precheck.ts', 'core/process.ts', 'core/process/guard.ts', 'core/process/tree.ts', 'core/ptyd/start.ts', 'core/update/apply.ts', 'core/wire/local.ts',
     'core/workspace/lock.ts', 'main/features/terminals.ts'
   ])
 })

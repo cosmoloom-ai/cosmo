@@ -9,7 +9,7 @@ import { Quitting } from '../../src/main/quitting'
 import { titleOf } from '../../src/main/window_title'
 import { Emitter } from '../../src/core/util/emitter'
 
-const system = vi.hoisted(() => ({ app: null as unknown as EventEmitter & { quit: () => void }, ended: 0, ask: vi.fn(async () => ({ response: 1 })), kept: [] as unknown[] | Promise<unknown[]>, local: 0 }))
+const system = vi.hoisted(() => ({ app: null as unknown as EventEmitter & { quit: () => void }, ended: 0, ask: vi.fn(async () => ({ response: 1 })), kept: [] as unknown[] | Promise<unknown[]>, local: 0, windows: [] as { destroy(): void }[] }))
 vi.mock('electron', async () => {
   const { EventEmitter } = await import('node:events')
   const event = () => ({ stopped: false, preventDefault(this: { stopped: boolean }) { this.stopped = true } })
@@ -25,15 +25,19 @@ vi.mock('electron', async () => {
     }
   })
   system.app = app
-  return { app, dialog: { showMessageBox: system.ask }, powerMonitor: new EventEmitter() }
+  return { app, BrowserWindow: { getAllWindows: () => system.windows }, dialog: { showMessageBox: system.ask }, powerMonitor: new EventEmitter().setMaxListeners(0) }
 })
 vi.mock('../../src/core/term', () => ({ localLiveCount: () => system.local, keptSessions: async () => system.kept }))
 
 describe('the end of Cosmo', () => {
+  const signals = new EventEmitter()
   beforeEach(() => {
     system.app.removeAllListeners()
-    Object.assign(system, { ended: 0, kept: [], local: 0 })
+    signals.removeAllListeners()
+    const on = vi.spyOn(process, 'on').mockImplementation(((name: string, heard: () => void) => (signals.on(name, heard), process)) as typeof process.on)
+    Object.assign(system, { ended: 0, kept: [], local: 0, windows: [] })
     system.ask.mockClear()
+    return () => on.mockRestore()
   })
 
   function setup({ agents = 0, terminals = 0, background = false, asks = true, crashed = false, close = async (): Promise<boolean> => true } = {}) {
@@ -122,6 +126,33 @@ describe('the end of Cosmo', () => {
     expect(system.ask).toHaveBeenCalledOnce()
     expect(quitting.question).toBeNull()
     expect(closed[0]).toBe('stop')
+  })
+
+  it.each(['SIGTERM', 'SIGINT', 'SIGHUP'])('ends in order by %s, and asks nobody', async (signal) => {
+    const { quitting, closed, quit } = setup({ agents: 1, background: signal === 'SIGHUP' })
+    // Also when it asks already.
+    if (signal === 'SIGINT') quit()
+    signals.emit(signal)
+    // Once more, and the user quits, too.
+    signals.emit(signal)
+    quit()
+    await ends()
+    expect(system.ask).not.toHaveBeenCalled()
+    expect(quitting.isEnding).toBe(true)
+    expect(closed).toEqual([signal === 'SIGHUP' ? 'leave' : 'stop', 'update'])
+  })
+
+  it('does not wait for a page that the signal ended, too', async () => {
+    vi.useFakeTimers()
+    const page = { destroy: vi.fn() }
+    setup()
+    system.windows = [page]
+    signals.emit('SIGTERM')
+    await vi.advanceTimersByTimeAsync(900)
+    expect(page.destroy).not.toHaveBeenCalled()
+    await vi.advanceTimersByTimeAsync(200)
+    vi.useRealTimers()
+    expect(page.destroy).toHaveBeenCalledOnce()
   })
 
   it('ends after a few seconds whatever hangs', async () => {

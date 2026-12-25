@@ -110,7 +110,10 @@ export class Lifecycle {
     this.end(run, t('chat.stopped'))
   }
 
-  /** End the running turn, and those of the sessions that work for it. They stay, and what waits for their agents waits for the user. */
+  /**
+   * End the running turn, what its agent's own helpers do, and the turns of the sessions that work for it. They stay, and what waits for
+   * their agents waits for the user.
+   */
   async interrupt(run: Run): Promise<void> {
     const helpers = this.sessions.children(run).filter((helper) => helper.owes && helper.busy)
     for (const helper of helpers) helper.owes = false
@@ -119,8 +122,8 @@ export class Lifecycle {
   }
 
   private async endTurn(run: Run): Promise<void> {
-    const { proc, info } = run
-    const atWork = info.state === 'working' || info.state === 'waiting' || proc.wait_until !== null
+    const { proc, info, ownHelpers } = run
+    const atWork = info.state === 'working' || info.state === 'waiting' || proc.wait_until !== null || ownHelpers.length > 0
     // At rest the same key means something else.
     if (!atWork || !proc.alive) return
     if (proc.link) return this.interruptLink(run, proc.link)

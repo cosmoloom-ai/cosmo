@@ -40,6 +40,8 @@ it('starts one in a worktree, and shows the terminal of an agent from the same m
   await item(t, 'In worktree').hover()
   await item(t, 'fix-cart').click()
   await soon(async () => (await list(t)).terminals.map(({ folder }) => path.basename(folder))).toEqual(['shop', 'fix-cart'])
+  // Its tab moves the button, and an open menu with it: away from the pointer.
+  await page.getByTestId('terminals').getByRole('tab').nth(1).waitFor()
   await menu.first().click()
   await item(t, 'Show an agent').hover()
   await item(t, 'Count letters').click()

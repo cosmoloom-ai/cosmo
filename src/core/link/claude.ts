@@ -21,6 +21,15 @@ interface Asked {
   questions: { request: string; question: string; answer: string | null }[]
 }
 
+/** A helper of Claude's own that works in the background. */
+interface Helper {
+  id: string
+  /** What it does, in a few words. */
+  title: string
+  /** Another helper started it, and hears of its end. */
+  inner: boolean
+}
+
 export interface ClaudeState {
   /** How many requests Cosmo made. */
   calls: number
@@ -45,15 +54,21 @@ export interface ClaudeState {
   spoke: boolean
   /** It is meant to judge by itself what is safe. Not every account, model and company has that mode. */
   judges: boolean
+  helpers: Helper[]
+  /** One of them ended, and Claude has not been told: it begins a turn for that, or hears of it in the one that runs. */
+  owed: boolean
 }
 
 export const claudeState = (): ClaudeState => ({
   calls: 0, open: {}, session: null, ready: false, turn: false, message: null, whole: 0, live: {}, window: 0, asked: [], limit: null, told_key: false,
-  spoke: false, judges: false
+  spoke: false, judges: false, helpers: [], owed: false
 })
 
 /** How the lines begin that are only pieces of a reply. */
 export const CLAUDE_PASSING = ['{"type":"stream_event"']
+
+/** What works by itself and tells Claude when it is done. A command left running (`local_bash`) may be a server, which never is. */
+const HELPERS = new Set(['local_agent', 'remote_agent', 'local_workflow'])
 
 const MODES: Record<Permission, string> = { cli: 'default', inherit: 'default', plan: 'plan', auto: 'auto', full: 'bypassPermissions' }
 
@@ -68,6 +83,14 @@ export class ClaudeAdapter extends Adapter<ClaudeState> {
 
   get inTurn(): boolean {
     return this.state.turn
+  }
+
+  override get helpers(): readonly string[] {
+    return this.state.helpers.map(({ title }) => title)
+  }
+
+  override get goesOn(): boolean {
+    return this.state.owed
   }
 
   // ---- what Cosmo wants ----
@@ -172,7 +195,9 @@ export class ClaudeAdapter extends Adapter<ClaudeState> {
       case 'stream_event':
         return isOwn ? this.piece(message.event ?? {}) : undefined
       case 'user':
-        return isOwn && !message.isSynthetic ? anyRecord(message, out) : undefined
+        if (!isOwn) return
+        if (text(message.message?.content).startsWith('<task-notification>')) this.state.owed = false
+        return message.isSynthetic ? undefined : anyRecord(message, out)
       case 'assistant':
         return isOwn ? this.block(message) : undefined
       case 'rate_limit_event': {
@@ -198,7 +223,18 @@ export class ClaudeAdapter extends Adapter<ClaudeState> {
       return this.opened(failed ? text(error) : null, response?.account ?? {})
     }
     if (failed && asked === 'set_permission_mode' && state.judges) return this.judgesNot()
-    if (failed && asked !== 'interrupt') this.out.status(null, tf('link.not_set', { error: text(error) }))
+    if (asked === 'interrupt') return this.stopped()
+    if (failed) this.out.status(null, tf('link.not_set', { error: text(error) }))
+  }
+
+  /** A stop ends the helpers, too, and Claude begins no turn for them. Without a turn that runs nothing else says that it is over. */
+  private stopped(): void {
+    const { state, out } = this
+    if (state.owed && !state.turn) {
+      out.status(null, t('chat.interrupted'))
+      out.signal({ kind: 'interrupted' })
+    }
+    state.owed = false
   }
 
   private opened(problem: string | null, account: Json): void {
@@ -226,12 +262,23 @@ export class ClaudeAdapter extends Adapter<ClaudeState> {
       }
       case 'compact_boundary':
         return out.status(`c:${text(message.uuid)}:0:s`, t('link.compacted'))
+      case 'background_tasks_changed':
+        return this.helpersAre(items(message.tasks))
     }
+  }
+
+  /** All that runs in the background now. */
+  private helpersAre(tasks: readonly Json[]): void {
+    const { state } = this
+    const all = tasks.filter((one) => HELPERS.has(text(one.task_type)) && !one.ambient)
+      .map((one): Helper => ({ id: text(one.task_id), title: text(one.description), inner: filled(one.parent_task_id) !== null }))
+    state.owed ||= state.helpers.some(({ id, inner }) => !inner && !all.some((one) => one.id === id))
+    state.helpers = all
   }
 
   private turnStarts(): void {
     if (this.state.turn) return
-    Object.assign(this.state, { turn: true, spoke: false })
+    Object.assign(this.state, { turn: true, spoke: false, owed: false })
     this.out.signal({ kind: 'turn_started' })
   }
 

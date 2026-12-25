@@ -16,7 +16,8 @@ const FORM = `<!doctype html><title>Form</title><body style="margin:0;font:16px 
 <div style="position:relative;width:120px"><button id="under">Under</button><div id="lid" style="position:absolute;inset:0;background:#ccc"></div></div>
 <button id="hidden" style="display:none">Hidden</button> <button id="ask" onclick="say(String(prompt('Your town?', 'Izmir')))">Town</button>
 <p id="said">nothing</p><form onsubmit="event.preventDefault(); say('sent ' + code.value)"><input id="code" aria-label="Code"></form>
-<div style="height:3000px"></div><p id="end">The end</p>
+<div style="height:1200px"></div><button id="low" onclick="say('low')">Low</button><div id="bar" style="position:fixed;inset:auto 0 0;height:60px;background:#ddd"></div>
+<div style="height:1800px"></div><p id="end">The end</p>
 <script>const say = (text) => { said.textContent = text }; addEventListener('keydown', (e) => { if (e.key.startsWith('F') || e.ctrlKey) say([e.ctrlKey && 'Ctrl', e.shiftKey && 'Shift', e.key].filter(Boolean).join('+')) }); console.log('only told'); console.warn('take care')</script>`
 
 it('fills, presses and looks at whatever a page has, and says why something does not go', async () => {
@@ -58,6 +59,10 @@ it('fills, presses and looks at whatever a page has, and says why something does
   await agent('click', '--text', 'Try me', '--right')
   expect(await said()).toBe('right')
   expect(await agent('click', '--selector', '#under')).toContain('something lies over it')
+  // What a bar at the edge covers is scrolled out from under it.
+  await agent('click', '--selector', '#low')
+  expect(await said()).toBe('low')
+  await agent('scroll', 'top')
   expect(await agent('click', '--selector', '#hidden')).toContain('is not visible')
   expect(await agent('click', '--selector', '###')).toContain('is not a CSS selector')
   expect(await agent('click', '--selector', '#nowhere')).toMatch(/nothing|no element|not found/)

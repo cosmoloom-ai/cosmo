@@ -51,7 +51,7 @@ export class LocalWire extends Wire {
     super()
     this.child = child
     this.pid = child.pid!
-    this.tree = ProcessTree.contain(this.pid)
+    this.tree = ProcessTree.guard(this.pid)
     const lines = new Lines((text) => this.heard(text))
     child.stdout!.on('data', (chunk: Buffer) => lines.add(chunk))
     child.stderr!.on('data', (chunk: Buffer) => (this.said = (this.said + chunk.toString()).slice(-SAID)))

@@ -23,6 +23,8 @@ export class PageLog {
   private before = 0
   errors = 0
   warnings = 0
+  /** All errors there ever were, to tell which are new. */
+  everErrors = 0
 
   constructor(private readonly changed: () => void) {}
 
@@ -47,7 +49,10 @@ export class PageLog {
   private add(level: LogEntry['level'], text: string, source: string): void {
     const at = Date.now()
     const last = this.entries.at(-1)
-    if (level === 'error' || level === 'request') this.errors++
+    if (level === 'error' || level === 'request') {
+      this.errors++
+      this.everErrors++
+    }
     if (level === 'warning') this.warnings++
     const cut = text.length > LONGEST ? `${text.slice(0, LONGEST)}…` : text
     if (last && last.level === level && last.text === cut && last.source === source) this.entries[this.entries.length - 1] = { ...last, count: last.count + 1, at }

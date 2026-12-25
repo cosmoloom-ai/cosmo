@@ -9,6 +9,8 @@ import type { Ways } from './ways'
 
 /** An agent that has not opened its session by then is run in its terminal. */
 const OPENS_WITHIN_MS = 60_000
+/** One whose own helper is done begins a turn for that within a moment. One that says nothing for so long does not. */
+const GOES_ON_WITHIN_MS = 5000
 
 /** Decides the state of a run whose agent Cosmo is connected to. The agent says itself what it does; nothing has to be guessed. */
 export class LinkReader {
@@ -32,7 +34,7 @@ export class LinkReader {
     }
     if (proc.first_text !== null) this.mail.sendFirst(run)
     if (proc.wait_until !== null && proc.wait_until !== Infinity && due.passed(performance.now() - proc.wait_until, 0)) proc.wait_until = null
-    sessions.setState(run, this.stateOf(run, waitsForHelpers(sessions, run)))
+    sessions.setState(run, this.stateOf(run, waitsForHelpers(sessions, run), due))
     if (info.state === 'idle' || (info.state === 'waiting_on_agent' && proc.wait_until === null)) {
       // Its turn is over: what it did not show it took by now, it never will.
       run.chat.giveUpDelivery()
@@ -41,11 +43,12 @@ export class LinkReader {
     return due.next
   }
 
-  private stateOf({ proc }: Run, hasHelpers: boolean): RunState {
+  private stateOf({ proc }: Run, hasHelpers: boolean, due: Deadlines): RunState {
+    const link = proc.link!
     if (proc.asksUser) return 'waiting'
     if (proc.wait_until !== null) return 'waiting_on_agent'
-    if (proc.link!.inTurn) return 'working'
-    // Its turn is over, but it waits for its helpers.
-    return hasHelpers ? 'waiting_on_agent' : 'idle'
+    if (link.inTurn) return 'working'
+    // Its turn is over, but it waits for its helpers, or is about to go on with what one of its own found.
+    return hasHelpers || (link.goesOn && !due.passed(link.quietFor(), GOES_ON_WITHIN_MS)) ? 'waiting_on_agent' : 'idle'
   }
 }

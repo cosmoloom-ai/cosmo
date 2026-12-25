@@ -66,7 +66,8 @@ it('gives an agent the browser with its tabs, and screens', async () => {
     }
   })
   const { page } = t
-  const { tool, end } = await useTools(t, 'shop')
+  const { ask, tool, end } = await useTools(t, 'shop')
+  const inSteps = (steps: object[]): Promise<string> => tool('browser', { steps })
   const browser = (action: string, args: object = {}): Promise<string> => tool('browser', { action, ...args })
   expect(await browser('open', { url: 'cart.html' })).toContain('heading "Your cart"')
   const outline = await browser('snapshot')
@@ -80,6 +81,15 @@ it('gives an agent the browser with its tabs, and screens', async () => {
   expect(await browser('console')).toContain('no price')
   const picture = /(\/\S+\.(?:png|jpg))/.exec(await browser('screenshot'))![1]!
   expect(fs.statSync(picture).size).toBeGreaterThan(2000)
+
+  // Several steps in one call, by what the page shows; what came of them is told once, and the picture is in the answer.
+  const steps = [{ action: 'open', url: 'cart.html' }, { action: 'type', label: 'Code', text: 'MAY' }, { action: 'click', label: 'Buy' }, { action: 'wait', text: 'Bought MAY' }, { action: 'evaluate', code: '(async () => ({ sold: await Promise.resolve(3) }))()' }, { action: 'screenshot' }]
+  const { result } = await ask('tools/call', { name: 'browser', arguments: { steps } })
+  expect(result.content[0].text).toMatch(/^1 open\n2 type, typed into: "Code"\n3 click, clicked: "Buy"\n4 wait, waited ms: \d+\n5 evaluate\n\[.*\n\{\n "sold": 3\n\}\n\[.*\n6 screenshot, path: [\s\S]*new errors: 1[\s\S]*Bought MAY/)
+  expect(result.content[1]).toMatchObject({ type: 'image', mimeType: 'image/png' })
+  const stopped = await inSteps([{ action: 'type', label: 'Code', text: 'JUNE' }, { action: 'click', label: 'Sell' }, { action: 'click', label: 'Buy' }])
+  expect(stopped).toMatch(/2 click did not go: nothing on the page shows "Sell" \(not_found\); 1 more step was not tried/)
+  expect(await browser('evaluate', { code: 'document.querySelector("p").textContent' })).toContain('Bought MAY')
 
   // A second tab, back to the first, and closed again: the user sees both.
   const two = await browser('open', { url: 'help.html', options: { tab: 'new' } })

@@ -30,6 +30,21 @@ describe.each(AGENTS)('%s, connected through the background core', (agent) => {
     expect(heard(next).filter((one) => one.started)).toHaveLength(1)
   })
 
+  it.runIf(agent === 'claude_code')('still waits for a helper of its own, and hears of its end while the window is closed', async () => {
+    const config = configured()
+    const o = await open(folder('ws'), config)
+    const id = o.start(spec(agent, 'share found'))
+    await eventually(() => stateOf(o, id)).toBe('waiting_on_agent')
+    await o.detach()
+    const next = await open(o.workspace.root, config)
+    expect(next.run(id)).toMatchObject({ state: 'waiting_on_agent', waiting_for: ['Look around'] })
+    await next.detach()
+    fs.writeFileSync(path.join(o.workspace.root, 'found'), '')
+    const last = await open(o.workspace.root, config)
+    await eventually(() => says(last, id)).toEqual(['shared it', 'heard from its helper'])
+    await resting(last, id)
+  })
+
   it('still waits for the answer to what it asked', async () => {
     const config = configured()
     const o = await open(folder('ws'), config)

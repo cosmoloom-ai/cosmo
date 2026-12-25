@@ -57,7 +57,7 @@ export class Kernel {
   private readonly ended: Promise<void>
 
   private constructor(private readonly helper: ChildProcess, onEvent: (event: KernelEvent) => void) {
-    this.tree = helper.pid === undefined ? null : ProcessTree.contain(helper.pid)
+    this.tree = helper.pid === undefined ? null : ProcessTree.guard(helper.pid)
     // A helper that is gone tells so with its exit.
     helper.stdin!.on('error', () => {})
     helper.stderr!.setEncoding('utf8').on('data', (text: string) => (this.said = (this.said + text).slice(-KEPT)))
