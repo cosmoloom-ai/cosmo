@@ -1,60 +1,131 @@
+<div align="center">
+
+<img src="resources/assets/icon/icon-256.png" width="112" alt="">
+
 # Cosmo
 
-**One desktop app for all your coding agents.** Cosmo runs Claude Code, Codex, OpenCode and 40+ other command-line agents side by side, each in its own worktree if you like. An agent can hand parts of its work to others, of any kind; Cosmo starts them, shows them, and brings their answers back.
+**One desktop app for all your coding agents.**
 
-For macOS, Linux and Windows, from one code base in TypeScript and Electron. Licensed under Apache 2.0.
+Run Claude Code, Codex, Antigravity, OpenCode and 40+ others side by side.<br>
+Let them hand work to each other, and see in one place who needs you.
 
-![Several agents on one task: whom the agent handed work to, and what one of them asks](docs/pictures/agents.png)
+![Status: alpha](https://img.shields.io/badge/status-alpha-d29922)
+[![Licence: Apache 2.0](https://img.shields.io/badge/licence-Apache_2.0-e8743b)](LICENSE)
+![Windows, Linux and macOS](https://img.shields.io/badge/Windows_·_Linux_·_macOS-24262d)
+![TypeScript and Electron](https://img.shields.io/badge/TypeScript_·_Electron-24262d)
+
+[What it does](#what-it-does) · [Get started](#get-started) · [Command line](#the-cosmo-command) · [How it is built](#how-it-is-built)
+
+<img src="docs/pictures/agents.png" alt="One task, shared out among three agents: the lead waits for their answers, the panel shows what each does and what it used, and an agent of another task asks a question">
+
+</div>
+
+> [!WARNING]
+> **Cosmo is alpha software.** It works, but parts will still change, and there will be bugs. Keep your work in git, and tell us what goes wrong in the [issues](https://github.com/cosmoloom-ai/cosmo/issues). What is missing is in [`known_gaps.md`](docs/known_gaps.md).
+
+## Why Cosmo
+
+- **Any agent, one window.** Cosmo finds the agents you have installed and uses your own sign-in. Models and efforts come from the agents' own programs, so new ones are there the day they come out.
+- **Agents that work together.** An agent hands parts of its work to others, of any kind. All answers come back in one message, so it starts one turn for them and not one for each.
+- **Fewer tokens.** An index of your code, made on your computer and without a model, tells an agent where to begin, so it searches less. Your words reach the agent as you wrote them.
+- **Yours.** Cosmo sends nothing about you anywhere. It goes online for its own updates and for services you sign in to.
 
 ## What it does
 
-**Tasks.** Describe what you want and an agent works on it, in your folder or in a worktree of its own. Talk to it in a chat, queue messages, attach files and pictures, dictate, rewind, fork, hand over to another agent, change model and effort. Models and efforts come from the agents' own programs. Your words go to the agent as you wrote them.
+### Tasks that share themselves out
 
-**Agents that work together.** When a part of the work is better done by another agent, or you ask for one ("let Codex write the tests"), the agent hands it over. Each piece is a session you can open and talk to; what it asks comes up in the chat you are in. All answers go back in one message, so the agent starts one turn for them and not one for each. *Agents* beside the chat shows what each does and what it used. Set up teams if you like: a backend agent, one for tests, one that only looks, each with its own model. Or choose several agents for the same task, and take what you like best.
+Describe what you want. An agent works on it in your folder, or in a git worktree of its own. When a part is better done by another, or you ask for it ("let Codex write the tests"), the agent hands it over. Each piece is a session you can open and talk to, and what it asks comes up in the chat you are in.
 
-**It knows the project.** Cosmo keeps an index of your code on your computer, without a model, and tells an agent where to begin, so it searches less and uses fewer tokens. What was done and decided is there for the next task, with a mark when the code has moved on.
+Set up a team if you like: one for the server, one for the pages, one that only looks, each with its own agent, model and limit of tokens. Or give the same task to several agents and take what you like best.
 
-**Review.** Changes of every task beside its chat: line notes that go to the agent, stage, commit, push, pull requests with checks and reviews, a three-way conflict editor, issues and CI logs with *Fix with agent*.
+In every chat: queue messages, attach files and pictures, dictate, rewind, fork, hand over to another agent.
 
-![The changes of a task beside its chat](docs/pictures/review.png)
+### Review beside the chat
 
-**A browser inside.** The project's dev server beside the chat, or on a page of its own, with tabs, console, phone size and developer tools. Click an element, say what should change, and the agent gets the element, its styles, its place in the source and a picture. Agents look at their own work in the same browser.
+<img src="docs/pictures/review.png" alt="The changes of a task beside its chat, with a note on a line">
 
-![A note on a button of the page, for the agent](docs/pictures/browser.png)
+Write a note on a line and it goes to the agent. Stage, commit, push, open pull requests and see their checks and reviews. Conflicts have a three-way editor, and failed CI logs a *Fix with agent*.
 
-**One place to look.** What waits for you, what runs, what finished, over all projects; notifications, an inbox for questions and permissions, automations on a schedule, usage and limits of every account.
+### A browser that agents see too
 
-**Diagrams & Screens.** Ask for one in the chat: 83 kinds of diagrams, from ER, UML and BPMN to logic, RTL, circuits, Gantt and floor plans, that you can go on drawing yourself; screens that run, for every device; contracts of HTTP APIs, of events and of TCP and UDP messages, byte by byte. A note on any of them goes to the agent, and a box of a diagram leads to its code: open it, have it built, or have the two compared. Switched on for a project, they follow the code by themselves.
+<img src="docs/pictures/browser.png" alt="The dev server's page beside the chat, with a note on its button">
 
-![A screen an agent designed, with a note on it](docs/pictures/screens.png)
+Click an element and say what should change: the agent gets the element, its styles, its place in the source and a picture. Agents check their own work in the same browser. It has tabs, a console, phone sizes and developer tools.
 
-**Code and terminals.** An editor with quick open and search, viewers for Markdown, notebooks, tables, PDF and pictures; split terminals that go on when the window is closed.
+### Diagrams, screens and contracts
 
-**Also here:** MCP servers in one place, several accounts, SSH and WSL machines, port forwarding, an Android emulator view, computer use, English and Turkish, dark and light.
+Ask for one in the chat, then go on drawing yourself. A note on any of them goes to an agent, a box of a diagram leads to its code, and Cosmo shows where the two differ. Switched on for a project, they follow the code by themselves.
 
-## Run it
+<table>
+<tr>
+<td width="50%"><img src="docs/pictures/diagram.png" alt="An ER diagram of a shop"></td>
+<td width="50%"><img src="docs/pictures/contract.png" alt="A UDP message as a table of its bytes"></td>
+</tr>
+<tr>
+<td><b>83 kinds of diagrams</b>, from ER, UML and BPMN to logic, RTL, circuits, Gantt and floor plans</td>
+<td><b>Contracts</b> of HTTP APIs, of events, and of TCP and UDP messages, byte by byte</td>
+</tr>
+<tr>
+<td><img src="docs/pictures/screens.png" alt="A screen an agent designed, running in a browser frame"></td>
+<td><img src="docs/pictures/board.png" alt="Worktrees as cards on a board, from Todo to Done"></td>
+</tr>
+<tr>
+<td><b>Screens that run</b>, for desktop, tablet and phone</td>
+<td><b>A board</b> of your worktrees, which agents keep up to date</td>
+</tr>
+</table>
 
-You need Node 26 or newer and git. On Linux also `python3`, `make` and `g++`: `npm install` compiles the terminal library there.
+### What it costs
+
+<img src="docs/pictures/usage.png" alt="Tokens for each day and agent of a project, with sample numbers">
+
+Tokens and estimated cost for each agent, model and day of a project, and the limits of every account. (The numbers in the picture are samples.)
+
+### Also inside
+
+| Where | What |
+| --- | --- |
+| **Code** | An editor with quick open and search; viewers for Markdown, notebooks, tables, PDF and pictures |
+| **Terminals** | Split terminals that go on when the window is closed |
+| **Home** | What waits for you, what runs and what finished; an inbox for questions and permissions; automations on a schedule |
+| **Everywhere** | SSH and WSL machines, port forwarding, several accounts, MCP servers in one place |
+| **More** | An Android emulator view, computer use, English and Turkish, dark and light |
+
+## Get started
+
+You need [Node](https://nodejs.org) 26 or newer and git. On Linux also `python3`, `make` and `g++`, because `npm install` compiles the terminal library there.
 
 ```sh
+git clone https://github.com/cosmoloom-ai/cosmo.git
+cd cosmo
 npm install
-npm run dev          # with live reload
-npm run dist         # the package for this system, in dist/
+npm run dev          # the app, with live reload
+npm run dist         # the package for this computer, in dist/
 ```
 
-| System | Package |
-| --- | --- |
-| macOS | `.dmg` |
-| Linux | `.AppImage`, `.deb` |
-| Windows | setup `.exe` |
+| System | Processor | Package |
+| --- | --- | --- |
+| Windows | x64, Arm64 | setup `.exe` |
+| Linux | x64, Arm64 | `.AppImage`, `.deb` |
+| macOS | Apple silicon | `.dmg` |
 
-Each system packs for itself. `.github/workflows/ci.yml` tests and packs on all of them, so nobody needs a computer of each kind. Every run also makes the `.tar.gz` files that installed copies update themselves from. Packages are not signed.
+There is no release to download yet. [`ci.yml`](.github/workflows/ci.yml) tests and packs every push on these systems, and the packages of a run that passed are at the bottom of its page. They are not signed, so Windows and macOS warn when you open them.
 
-Agents are not included: Cosmo finds the ones you have installed and shows how to install the others. They use your own sign-in.
+Agents are not included: Cosmo shows how to install the ones you do not have.
+
+<details>
+<summary><b>Agents Cosmo knows</b></summary>
+<br>
+
+Claude Code, Codex, Antigravity, OpenCode, Grok, GitHub Copilot CLI, Cursor CLI, Kimi Code, Qwen Code, Kiro, Goose, Aider, Amp, Kilocode, Cline, Continue, Droid, Charm Crush, Auggie, Devin, Mistral Vibe, DeepSeek Harness, Reasonix, Qoder CLI, ZCode, CodeBuddy, Codebuff, Freebuff, Command Code, Pi, OMP, Prime Agent, Ante, Autohand Code, MiniMax Code, Muse Code, Hermes, Rovo Dev, OpenClaw, Trae, MiMo Code, OpenClaude, Jcode, and models that run on your computer with Ollama.
+
+Any other command-line agent can be added in the settings.
+
+</details>
 
 ## The `cosmo` command
 
-It comes with the app. Agents use it to talk to you and to each other; you can use it in scripts. Over MCP agents have the same commands as one tool, `app`, and the browser as another.
+It comes with the app. Agents use it to talk to you and to each other, and you can use it in scripts.
 
 ```sh
 cosmo ask --wait "One cache for each user, or one for all?"
@@ -64,11 +135,13 @@ cosmo agent start fixer --kind claude --prompt "Fix the flaky test"
 cosmo agent wait fixer --until done
 ```
 
-`cosmo help` lists everything; most commands answer in JSON with `--json`.
+`cosmo help` lists everything, and most commands answer in JSON with `--json`. Over MCP agents have the same commands as one tool, `app`, and the browser as another.
 
 ## How it is built
 
-| Folder | |
+Agents run as their own programs. Cosmo is connected to them directly: over the Agent Client Protocol where they speak it, over their own language with Claude Code and Codex. All others, and any you prefer to see there, run in real terminals. Programs live in a small process of their own, so agents go on when the window or the app is closed. The window itself has no Node, and reaches only the functions in `src/main/features`.
+
+| Folder | What is in it |
 | --- | --- |
 | `src/core` | What Cosmo knows and does, without Electron: agents and their records, how they work together, git, terminals, diagrams |
 | `src/cmd` | The `cosmo` command |
@@ -77,22 +150,18 @@ cosmo agent wait fixer --until done
 | `src/shared` | Types and rules both sides use |
 | `resources` | Texts, fonts, sounds |
 
-* Agents run as their own programs, with your own sign-in. Cosmo is connected to them directly: over the Agent Client Protocol where they speak it, over their own language with Claude Code and Codex. All others, and any agent you prefer to see there, run in real terminals, where Cosmo reads their records and hooks. Programs live in a small process of their own, so agents go on when the window or the app is closed.
-* The window has no Node and reaches only the functions in `src/main/features`.
-* Cosmo sends nothing about you anywhere. It goes online for its own updates and for services you sign in to.
-
-| Read | about |
+| Read | About |
 | --- | --- |
-| `docs/architecture.md` | what Cosmo is made of, and why so |
-| `docs/orchestration.md` | how agents work together |
-| `docs/harness.md` | how Cosmo drives agents, and what it only believes |
-| `docs/code.md` | how the code is written |
-| `docs/window.md`, `docs/design.md` | how the window is written, and how it should look |
-| `docs/lessons.md` | mistakes that must not come back |
-| `docs/benchmark.md` | how Cosmo is measured against Claude Code alone |
-| `docs/known_gaps.md` | what is missing, and what was never tried |
+| [`architecture.md`](docs/architecture.md) | what Cosmo is made of, and why so |
+| [`orchestration.md`](docs/orchestration.md) | how agents work together |
+| [`harness.md`](docs/harness.md) | how Cosmo drives agents, and what it only believes |
+| [`code.md`](docs/code.md) | how the code is written |
+| [`window.md`](docs/window.md), [`design.md`](docs/design.md) | how the window is written, and how it should look |
+| [`lessons.md`](docs/lessons.md) | mistakes that must not come back |
+| [`benchmark.md`](docs/benchmark.md) | how Cosmo is measured against Claude Code alone |
+| [`known_gaps.md`](docs/known_gaps.md) | what is missing, and what was never tried |
 
-## Tests
+### Tests
 
 ```sh
 npm run typecheck
@@ -105,4 +174,4 @@ Tests never use your settings, your home folder or a real agent. With `COSMO_SHO
 
 ## Licence
 
-[Apache License 2.0](LICENSE). What others wrote is listed with its licences in `build/licenses/THIRD_PARTY_NOTICES.md`.
+[Apache License 2.0](LICENSE). What others wrote is listed with its licences in [`THIRD_PARTY_NOTICES.md`](build/licenses/THIRD_PARTY_NOTICES.md).
