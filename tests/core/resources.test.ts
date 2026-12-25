@@ -24,7 +24,7 @@ it('ps, /proc and CIM tell the same things', () => {
   const stat = '42 (a (b) c) S 7 42 42 34816 43 4194304 100 0 0 0 150 50 0 0 20 0 9 0 1000 9999 25 18446744073709551615 1 1\n'
   expect(parseStat(stat, 5_000, 4096)).toEqual({ pid: 42, ppid: 7, pgid: 42, tpgid: 43, name: 'a (b) c', started: 15_000, cpu: 2_000, memory: 25 * 4096 })
   // Node names its first thread there, and is still looked for as `node`.
-  expect(parseStat(stat.replace('a (b) c', 'node-MainThread'), 0, 4096)?.name).toBe('node')
+  for (const thread of ['node-MainThread', 'MainThread']) expect(parseStat(stat.replace('a (b) c', thread), 0, 4096)?.name).toBe('node')
   expect(parseStat('', 0, 4096)).toBeNull()
   expect(parseCim('4 0 0 1234 5678 System\n100 4 1766000000000 20 4096 My App.exe\n')[1]).toMatchObject({ pid: 100, ppid: 4, started: 1766000000000, cpu: 20, memory: 4096, name: 'My App.exe' })
 })

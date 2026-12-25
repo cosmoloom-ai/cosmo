@@ -27,7 +27,7 @@ beforeAll(async () => {
 afterAll(() => fs.rmSync(folder, { recursive: true, force: true }))
 
 const place = usePlace()
-const run = (...args: string[]): Promise<{ stdout: string; stderr: string }> => promisify(execFile)(process.execPath, [program, ...args])
+const run = (...args: string[]): Promise<{ stdout: string; stderr: string }> => promisify(execFile)(process.execPath, [program, ...args], { env: process.env })
 
 test('runs by itself, with its exit codes', async () => {
   expect((await run()).stdout).toContain('cosmo task start')
@@ -62,7 +62,7 @@ test.skipIf(process.platform === 'win32')('a wait whose shell was stopped takes 
   process.env.COSMO_RUN_ID = 'run_1'
   const store = new Store(place.root)
   // The shell of the agent's tool, with `cosmo wait` in it.
-  const shell = spawn('/bin/sh', ['-c', `"${process.execPath}" "${program}" wait --timeout 60 & echo $!; wait`], { stdio: ['ignore', 'pipe', 'ignore'] })
+  const shell = spawn('/bin/sh', ['-c', `"${process.execPath}" "${program}" wait --timeout 60 & echo $!; wait`], { env: process.env, stdio: ['ignore', 'pipe', 'ignore'] })
   const waiting = await new Promise<number>((resolve) => shell.stdout.once('data', (text) => resolve(Number(text))))
   // It says that it waits before it looks.
   await expect.poll(() => bus.outboxLen(store), { timeout: 10_000 }).toBeGreaterThan(0)

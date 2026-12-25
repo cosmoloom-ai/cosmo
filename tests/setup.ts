@@ -9,5 +9,7 @@ process.env.COSMO_CONFIG_DIR = path.join(dir, 'config')
 process.env.COSMO_HOME_DIR = path.join(dir, 'home')
 process.env.COSMO_ELECTRON_DATA_DIR = path.join(dir, 'electron')
 process.env.COSMO_TEST = '1'
+// Where the computer has it set, it would be passed on to agents and looked at for theirs.
+delete process.env.XDG_CONFIG_HOME
 fs.mkdirSync(process.env.COSMO_HOME_DIR)
 afterAll(() => fs.rmSync(dir, { recursive: true, force: true }))

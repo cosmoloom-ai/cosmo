@@ -34,7 +34,7 @@ For macOS, Linux and Windows, from one code base in TypeScript and Electron. Lic
 
 ## Run it
 
-You need Node 24 or newer and git. On Linux also `python3`, `make` and `g++`: `npm install` compiles the terminal library there.
+You need Node 26 or newer and git. On Linux also `python3`, `make` and `g++`: `npm install` compiles the terminal library there.
 
 ```sh
 npm install

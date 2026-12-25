@@ -153,8 +153,8 @@ export function parseStat(stat: string, boot: number, page: number): Process | n
     ppid: at(4),
     pgid: at(5),
     tpgid: Math.max(0, at(8)),
-    // Node names its first thread, and the system goes by that.
-    name: name === 'node-MainThread' ? 'node' : name!,
+    // Node names its first thread, and the system goes by that: `node-MainThread`, or `MainThread` up to Node 25.
+    name: /^(?:node-)?MainThread$/.test(name!) ? 'node' : name!,
     started: boot + at(22) * TICK_MS,
     cpu: (at(14) + at(15)) * TICK_MS,
     memory: at(24) * page
