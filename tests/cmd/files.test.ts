@@ -140,7 +140,7 @@ describe('automations', () => {
 })
 
 test('tells an agent how to make a diagram, a screen and a contract', async () => {
-  expect(await ok('guide', 'diagram')).toContain('- data: erd, ')
+  expect(await ok('guide', 'diagram')).toContain('- data: erd\n')
   expect(await ok('guide', 'diagram', 'erd')).toContain('- types of nodes: entity')
   expect(await ok('guide', 'screen')).toContain('<title>')
   expect(await ok('guide', 'contract')).toContain('OpenAPI')

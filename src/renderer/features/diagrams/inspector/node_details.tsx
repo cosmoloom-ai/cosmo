@@ -19,7 +19,7 @@ import styles from './inspector.module.css'
 import { ChoiceRow, LogoRow, TextRow } from './parts'
 
 /** Drawings of their own that have room for a logo. */
-const LOGO_TYPES = new Set(['system', 'container', 'component', 'external-system', 'external-entity', 'database', 'datastore', 'queue', 'package', 'node', 'artifact', 'client', 'api-gateway', 'service', 'process', 'broker', 'participant', 'user', 'box', 'rounded', 'ellipse', 'diamond', 'server-unit', 'switch-unit', 'storage-unit', 'firewall-unit', 'medallion', 'image'])
+const LOGO_TYPES = new Set(['system', 'container', 'component', 'external-system', 'external-entity', 'database', 'datastore', 'queue', 'package', 'node', 'artifact', 'client', 'api-gateway', 'service', 'process', 'broker', 'participant', 'user', 'box', 'rounded', 'ellipse', 'diamond', 'server-unit', 'switch-unit', 'storage-unit', 'firewall-unit', 'image'])
 const hasLogo = (type: string): boolean => LOGO_TYPES.has(type) || !['sheet', undefined].includes(lookOf(type)?.form)
 /** What a box can be beyond its type. */
 const MARKERS: Readonly<Record<string, readonly string[]>> = {

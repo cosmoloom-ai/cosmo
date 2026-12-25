@@ -1,10 +1,9 @@
-/** Boxes with a drawing of their own: messages in bytes, cards, units of a rack, tasks of a plan, the parts of a screen. */
+/** Boxes with a drawing of their own: messages in bytes, cards, units of a rack, instructions, the parts of a screen. */
 
 import { BAND_H, boardCard, CYCLE_W, INSTRUCTION_W, packetTable, RACK_W, tagWidth, UNIT_H } from '../contents'
-import { BODY, BODY_LH, PAD, TITLE, TITLE_LH } from '../fonts'
+import { BODY, BODY_LH, TITLE, TITLE_LH } from '../fonts'
 import { Rect } from '../geometry'
 import type { Diagram, Node } from '../model'
-import { scheduleOf } from '../schedule'
 import { lookOf } from '../shapes'
 import { width, wrap } from '../text'
 import { nodeGlyph } from './glyphs'
@@ -96,31 +95,7 @@ export function rackFrame({ paint }: Drawing, n: Node, r: Rect): void {
   for (let i = 0; i < units; i++) paint.text(r.x + 4, r.y + 40 + i * UNIT_H + 6, left - r.x - 9, String(units - i), { size: 9.5, mono: true, ink: 'fg4', align: 'right' })
 }
 
-// ---- plans and processors --------------------------------------------------
-
-/** Earliest and latest times around a task; what cannot wait is red. */
-export function pertTask(drawing: Drawing, n: Node, r: Rect): void {
-  const { paint } = drawing
-  const time = once(drawing, scheduleOf).get(n.id)
-  const isCritical = time?.slack === 0
-  const { x, y, w, h } = r
-  paint.rect(r, 6, ink('card'))
-  paint.rect(r, 6, isCritical ? tint('danger', 0.07) : null, isCritical ? line(ink('danger'), 1.4) : BORDER)
-  const third = w / 3
-  const bottom = y + h - 26
-  const pen = isCritical ? line(tint('danger', 0.4), 1) : RULE
-  for (const at of [y + 26, bottom]) paint.line(x, at, x + w, at, pen)
-  for (const i of [1, 2]) for (const at of [y, bottom]) paint.line(x + i * third, at, x + i * third, at + 26, pen)
-  const cell = (i: number, at: number, value: number | null | undefined, isBold = false): void => paint.text(x + i * third + 4, at + 6, third - 8, value === null || value === undefined ? '?' : String(Math.round(value * 100) / 100), { size: 11, mono: true, align: 'center', weight: isBold ? 'bold' : 'normal', ink: isBold ? 'fg' : 'fg2' })
-  cell(0, y, time?.start)
-  cell(1, y, n.data.duration ?? null, true)
-  cell(2, y, time?.end)
-  cell(0, bottom, time?.latestStart)
-  cell(1, bottom, time?.slack, true)
-  cell(2, bottom, time?.latestEnd)
-  const title = wrap(n.label, TITLE, w - 2 * PAD, 2)
-  paint.lines(x + PAD, y + 26 + (h - 52 - title.length * TITLE_LH) / 2, w - 2 * PAD, title, TITLE_LH, { size: TITLE.size, weight: 'bold', align: 'center' })
-}
+// ---- processors ------------------------------------------------------------
 
 /** An instruction and what it does in each cycle. */
 export function instruction(drawing: Drawing, n: Node, r: Rect): void {
@@ -158,15 +133,6 @@ export function connector({ paint }: Drawing, n: Node, r: Rect): void {
   else paint.text(r.x + 3, c.y - 8, r.w - 6, n.label, { size: 11, weight: 'bold', align: 'center' })
 }
 
-/** An instrument of a plant: a circle with its tag, `PT-101` as PT over 101. */
-export function instrument({ paint }: Drawing, n: Node, r: Rect): void {
-  paint.ellipse(r, ink('card'), line(ink('fg'), 1.5))
-  const [, letters, number] = /^([A-Za-z]{1,5})[\s-]*(\d.*)$/.exec(n.label.trim()) ?? []
-  const lines = letters ? [letters, number!] : wrap(n.label, { size: 11, bold: true }, r.w - 14, 2)
-  if (lines.length > 1) paint.line(r.x, r.y + r.h / 2, r.x + r.w, r.y + r.h / 2, line(ink('fg'), 1))
-  lines.forEach((text, i) => paint.text(r.x + 7, r.y + r.h / 2 + (lines.length > 1 ? (i ? 4 : -19) : -8), r.w - 14, text, { size: 11, weight: 'bold', align: 'center' }))
-}
-
 /** An object that takes part: its name is underlined. */
 export function objectBox({ paint }: Drawing, n: Node, r: Rect): void {
   paint.rect(r, 2, ink('card'), BORDER)
@@ -189,43 +155,11 @@ export function choreographyTask({ paint }: Drawing, n: Node, r: Rect): void {
   paint.lines(x + 10, y + BAND_H + (h - 2 * BAND_H - title.length * TITLE_LH) / 2, w - 20, title, TITLE_LH, { size: TITLE.size, weight: 'bold', align: 'center' })
 }
 
-// ---- pictures --------------------------------------------------------------
-
-/** A number that says it all, and what it is. */
-export function figure({ paint, d }: Drawing, n: Node, r: Rect): void {
-  const color = seriesInk(d.nodes.filter((one) => one.type === 'figure').findIndex((one) => one.id === n.id))
-  paint.rect(r, 12, ink('card'), BORDER)
-  paint.rect(box(r.x + 14, r.y + 14, 28, 4), 2, ink(color))
-  paint.text(r.x + 14, r.y + 22, r.w - 28, n.data.value ?? '?', { size: 34, weight: 'bold' })
-  const y = paint.lines(r.x + 14, r.y + 66, r.w - 28, wrap(n.label, TITLE, 160, 2), TITLE_LH, { size: TITLE.size, weight: 'medium' })
-  if (n.description) paint.lines(r.x + 14, y, r.w - 28, wrap(n.description, BODY, 160, 3), BODY_LH, { size: BODY.size, ink: 'fg3' })
-}
+// ---- the parts of a screen -------------------------------------------------
 
 export function heading({ paint }: Drawing, n: Node, r: Rect): void {
   paint.text(r.x, r.y + 2, r.w, n.label, { size: 22, weight: 'bold' })
 }
-
-/** A circle with an icon or a number, its words below. */
-export function medallion({ paint, opts }: Drawing, n: Node, r: Rect): void {
-  const c = box(r.x + r.w / 2 - 36, r.y, 72, 72)
-  paint.ellipse(c, ink('card'))
-  paint.ellipse(c, tint('accent', 0.14), line(ink('accent'), 2))
-  const icon = nodeGlyph(n, opts)
-  if (icon) paint.icon(box(c.x + 22, c.y + 22, 28, 28), icon, ink('accent'))
-  else paint.text(c.x + 6, c.y + 20, c.w - 12, n.data.number ?? n.data.value ?? n.label.slice(0, 1), { size: 24, weight: 'bold', align: 'center', ink: 'accent_text' })
-  const y = paint.lines(r.x + 2, r.y + 80, r.w - 4, wrap(n.label, TITLE, 136, 2), TITLE_LH, { size: TITLE.size, weight: 'bold', align: 'center' })
-  if (n.description) paint.lines(r.x + 2, y, r.w - 4, wrap(n.description, BODY, 136, 3), BODY_LH, { size: BODY.size, ink: 'fg2', align: 'center' })
-}
-
-/** An atom: its letters stand on the ground of the canvas, so that bonds end beside them. A corner without a name shows nothing. */
-export function atom({ paint }: Drawing, n: Node, r: Rect): void {
-  if (!n.label.trim()) return
-  const color: Record<string, Ink> = { O: 'danger', N: 'blue', S: 'warn', F: 'ok', Cl: 'ok', Br: 'orange', P: 'orange' }
-  const text = n.label.replace(/(?<=[A-Za-z)])\d+/g, (digits) => [...digits].map((digit) => '₀₁₂₃₄₅₆₇₈₉'[Number(digit)]).join('')).replace(/\+$/, '⁺').replace(/-$/, '⁻')
-  paint.text(r.x, r.y + 1, r.w, text, { size: 16, weight: 'medium', align: 'center', ink: color[/^H?\d?([A-Z][a-z]?)/.exec(n.label)?.[1] ?? ''] ?? 'fg' })
-}
-
-// ---- the parts of a screen -------------------------------------------------
 
 export function widget({ paint, opts }: Drawing, n: Node, r: Rect): void {
   const { x, y, w, h } = r

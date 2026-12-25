@@ -20,16 +20,10 @@ export function corners(outline: Outline, { x, y, w, h }: Rect): Pos[] | null {
       return path([x, y], [right, y], [right - 18, bottom], [x + 18, bottom])
     case 'chevron':
       return path([x, y], [right - 18, y], [right, cy], [right - 18, bottom], [x, bottom], [x + 18, cy])
-    case 'ribbon':
-      return path([x, y], [right, y], [right - 14, cy], [right, bottom], [x, bottom], [x + 14, cy])
     case 'tag':
       return path([x, y], [right - 14, y], [right, cy], [right - 14, bottom], [x, bottom])
     case 'triangle':
       return path([cx, y], [right, bottom], [x, bottom])
-    case 'factory': {
-      const teeth = [0, 1, 2].flatMap((i): [number, number][] => [[x + (i * w) / 3, y + 22], [x + ((i + 1) * w) / 3, y + 2]])
-      return path([x, bottom], ...teeth, [right, bottom])
-    }
     default:
       return null
   }

@@ -114,7 +114,6 @@ const OWN: Record<Kind, string> = {
   'uml-communication': '- an `object` is labelled "name : Class"; a `call` has `data.order` (1, 2, 3 …) and is labelled with its message ("pay(amount)"); a `reply` likewise',
   'uml-timing': `- a \`lifeline\` has its states from the top down in \`data.values\` and its changes in \`data.points\`, a time and the state from then on ("0 Idle", "12.5 Busy"); all in one unit, named in the title
 - a \`stimulus\` is a message between two lifelines at the time \`data.value\``,
-  sankey: '- an `amount` leads from a `stage` to the next and has `data.value`, how much flows, all in one unit; what comes in goes out, a loss is a stage too; the unit in `data.value` of a stage; no circles',
 
   flowchart: `- one \`start\`; steps are verb phrases; ${flow}; \`connector\` is a circle with a letter where the flow goes on elsewhere`,
   workflow: `- steps are verb phrases, who does one in \`data.technology\`; ${flow}; a \`zone\` (phase, department) ${FRAME}; \`notifies\` only informs`,
@@ -124,10 +123,7 @@ const OWN: Record<Kind, string> = {
 - \`sequence-flow\` stays inside a participant, \`message-flow\` goes between two, \`association\` leads to data`,
   'bpmn-choreography': `- a \`choreography-task\` is one exchange, \`data.elements\` its two parties, the one who begins first; events and gateways as in BPMN: \`data.marker\` ${list(GATEWAYS)}`,
   epc: '- events ("order received") and functions ("check stock") take turns; a `connector` is labelled "and", "or" or "xor" and joins again what it split; `organisation` and `information` are joined to their function by `association`',
-  'circular-flow': '- 3 to 8 steps in the order they come round, the last one leads to the first',
   'requirements-flow': `- \`requirement\`: \`data.number\` "R1.2", its text in \`description\`; \`satisfy\` leads from what fulfils it, \`verify\` from its \`test-case\`, \`derive\` from the one that comes from it; \`data.code\` where it is built; ${flow}`,
-  'value-stream': `- from \`supplier\` to \`customer\`; a \`production-step\` has its times in \`data.elements\` ("C/T 45 s", "C/O 10 min", "uptime 85 %"), an \`inventory\` between two steps its amount in \`data.value\`; \`push\` and \`pull\` move goods, \`information\` orders and plans`,
-  'process-engineering': `- a tag for each device ("P-101"), its size in \`data.value\`; an \`instrument\` is labelled as in ISA 5.1 ("PT-101", "FIC-102") and joined by \`instrument-line\`; \`pipe\` is labelled with what flows in it; a \`zone\` ${FRAME}`,
   'risk-tree': '- the unwanted event at the top; below it its causes, joined through a `connector` "and" or "or", down to those with a probability in `data.value` ("0.02"), or its outcomes with theirs; `branch` leads downwards',
 
   'hw-block': `- \`data.technology\` the part ("STM32H743", "TJA1051") and \`data.value\` what counts ("480 MHz"); edges are labelled with the interface ("SPI 20 MHz", "24 V"); \`power\` from the source to the load
@@ -149,36 +145,10 @@ const OWN: Record<Kind, string> = {
 
   kanban: board('a `column` for each state of the work ("To do", "Doing", "Done"), its limit in `data.value` ("3")', '`card`: tags in `data.elements`, who has it in `data.owner`'),
   'story-map': board('an `activity` for each thing the user wants to reach, in the order they come', 'in it first a `user-step`, then its `story`s, the most important first; the release in `data.elements`'),
-  gantt: `- \`job\`: \`data.start\` and \`data.end\` ("2027-01-15", or numbers) or \`data.duration\` in days after what it waits for; \`data.progress\` percent done, \`data.owner\`, \`data.section\` the phase it belongs to; a \`milestone\` has only \`data.start\`
-- \`after\` leads from a job to the one that waits for it; the order of \`nodes\` is that of the rows`,
-  pert: '- `data.duration` of each task, all in one unit; `after` leads from a task to the one that waits for it; Cosmo works out the earliest and latest times and marks the critical path',
-  timeline: '- `event` and `milestone` with `data.start` ("2027", "2027-Q2", "2027-03-15"), what happened in `description`; `period` with `data.start` and `data.end`, its row in `data.section`; without any dates they stand in the order of `nodes`',
-  raci: '- a `duty` for each row, a `position` for each column; an edge from the duty to the position is its letter: `responsible`, `accountable`, `consulted`, `informed`; every duty has exactly one accountable',
-  'business-model-canvas': board('nine `section`s in this order: key partners, key activities, key resources, value propositions, customer relationships, channels, customer segments, cost structure, revenue streams'),
-  swot: board('four `section`s in this order: strengths, weaknesses, opportunities, threats'),
-  pestel: board('a `section` for each: political, economic, social, technological, environmental, legal'),
-  'five-c': board('five `section`s: company, collaborators, customers, competitors, context'),
-  't-chart': board('two `section`s: the sides that are compared'),
-
-  'mind-map': '- one `topic`, the subject; an `idea` is a word or two; `branch` leads outwards, three levels at most; the main branches in the order of `edges`',
-  'concept-map': '- concepts are nouns, each `relation` is labelled with a verb, so that the three read as a sentence ("plants" "need" "water")',
-  'org-chart': '- `position`: the name in `label`, what they do in `data.technology`; `team` for a group, `vacancy` for an open place; `branch` leads from the one above to the one below, `assists` to a staff position',
-  tree: '- one `topic` at the top; `branch` leads downwards; those below each other in the order of `edges`',
-  'sentence-tree': '- `phrase`: the category ("S", "NP", "V"), `word`: a word of the sentence, in its order; `branch` leads downwards',
-  fishbone: '- one `effect`, the problem; 4 to 8 `cause-group`s lead to it ("People", "Method", "Machine", "Material"); a `cause` leads to its group or to the cause it explains',
-
-  chart: `- a node for each series: \`bars\`, \`line\` or \`area\` with \`data.points\` ["Jan 12", "Feb 15.5"], at most 8, all in one unit; or a \`slice\` for each part of a whole with \`data.value\` ("42")
-- only numbers from the project or the user, their source in \`description\`; no edges`,
-  venn: '- 2 to 4 `set`s, what each has alone in `data.elements`; `shared`: what the sets in `data.sets` (their ids) have in common, in `label` and `data.elements`; no edges',
-  infographic: `- ${PLACED}
-- \`figure\`: a number in \`data.value\` ("42 %"), what it is in \`label\`; \`medallion\`: \`data.number\` or \`data.tech\` in a circle; \`heading\`, \`text\`, \`chevron\` for steps, \`ribbon\`; one thought, a page of about 900 × 1200`,
 
   wireframe: `- ${PLACED}; a \`browser-window\` is about 1000 × 640 (its address in \`data.route\`), a \`phone-screen\` 320 × 640; both, and a \`panel\`, list the ids of what is in them in \`data.contains\`
 - \`text-field\` and \`dropdown\`: the name in \`label\`, what is in it in \`data.value\`; \`data.value\` of a \`checkbox\` or \`toggle\` that is on: "on"; \`item-list\` and \`nav-bar\`: their entries in \`data.elements\`; \`button\`: \`data.marker\` "secondary" for a quiet one; \`navigate\` leads to the next window
 - a finished design is a screen instead: \`design_guide\` for "screen"`,
-  floorplan: `- ${PLACED}; 50 units are one metre
-- a \`room\` lists what stands in it in \`data.contains\`, its area in \`data.value\` ("12 m²"); rooms that share a wall touch; \`door\` and \`window\` lie on a wall, \`data.rotation\` 90, 180 or 270; \`wall\` only for one inside a room`,
-  'structural-formula': '- an `atom` is labelled with its symbol and hydrogens ("OH", "NH2"); a carbon in the chain has an empty label; bonds are `single-bond`, `double-bond`, `triple-bond`, `wedge-bond` and `hashed-bond`, from the narrow end; count the bonds of every atom'
 }
 
 /** What a diagram of this kind may hold, a line for each rule. */

@@ -131,52 +131,22 @@ describe('places that say something', () => {
     expect(Rect.bottom(r('a'))).toBeLessThan(r('b').y)
   })
 
-  it('the fields of a business model and of a SWOT have the places everybody knows', () => {
-    const { r } = shown('business-model-canvas')
-    const [partners, activities, resources, value, relations, channels, segments, cost, revenue] = Array.from({ length: 9 }, (_, i) => r(`s${i}`))
-    expect([partners, activities, value, relations, segments].map((one) => one!.x)).toEqual([partners, activities, value, relations, segments].map((one) => one!.x).toSorted((a, b) => a - b))
-    expect([resources!.x, channels!.x]).toEqual([activities!.x, relations!.x])
-    expect(resources!.y).toBeGreaterThan(activities!.y)
-    expect(cost!.y).toBeGreaterThanOrEqual(Rect.bottom(partners!))
-    expect(cost!.y).toBe(revenue!.y)
-    const swot = shown('swot').r
-    expect([swot('s').y, swot('s').x]).toEqual([swot('w').y, swot('o').x])
-    expect([swot('t').x, swot('t').y]).toEqual([swot('w').x, swot('o').y])
+  it('a tree grows downwards, or to the right where that is wider, each box at the middle of what comes from it', () => {
+    const { d, r } = shown('risk-tree')
+    const isDown = d.edges.every((e) => r(e.target).y >= Rect.bottom(r(e.source)))
+    if (!isDown) for (const e of d.edges) expect(r(e.target).x).toBeGreaterThanOrEqual(Rect.right(r(e.source)))
+    const at = (id: string): number => middle(r(id))[isDown ? 'x' : 'y']
+    for (const [parent, lines] of Map.groupBy(d.edges, (e) => e.source)) expect(Math.abs(at(parent) - (at(lines[0]!.target) + at(lines.at(-1)!.target)) / 2), parent).toBeLessThanOrEqual(1)
   })
 
-  it('a mind map grows to both sides, a tree downwards, a circle round its middle', () => {
-    const map = shown('mind-map').r
-    const x = middle(map('h')).x
-    expect(['g', 's', 'e', 'p'].map((id) => Math.sign(middle(map(id)).x - x)).toSorted()).toEqual([-1, -1, 1, 1])
-    for (const [parent, child] of [['g', 'g1'], ['p', 'p2']]) expect(Math.abs(middle(map(child!)).x - x)).toBeGreaterThan(Math.abs(middle(map(parent!)).x - x))
-    const tree = shown('tree').r
-    for (const [parent, child] of [['s', 'c'], ['s', 'r'], ['c', 'd'], ['c', 't']]) expect(tree(child!).y).toBeGreaterThan(Rect.bottom(tree(parent!)))
-    expect(middle(tree('c')).x).toBeCloseTo((middle(tree('d')).x + middle(tree('t')).x) / 2, 0)
-    const ring = shown('circular-flow').r
-    const all = ['p', 'd', 'c', 'a'].map((id) => middle(ring(id)))
-    const centre = { x: all.reduce((sum, at) => sum + at.x, 0) / 4, y: all.reduce((sum, at) => sum + at.y, 0) / 4 }
-    expect(all[0]!.y).toBeLessThan(centre.y)
-    expect(all[1]!.x).toBeGreaterThan(centre.x)
-    expect(all[2]!.y).toBeGreaterThan(centre.y)
-    expect(all[3]!.x).toBeLessThan(centre.x)
-  })
-
-  it.each(['floorplan', 'wireframe', 'infographic'] as const)('%s: nothing is moved, whatever lies on what', (kind) => {
-    const given = EXAMPLES.find((d) => d.kind === kind)!
-    const { d } = shown(kind)
+  it('of a screen nothing is moved, whatever lies on what', () => {
+    const given = EXAMPLES.find((d) => d.kind === 'wireframe')!
+    const { d } = shown('wireframe')
     expect(d.nodes.map((n) => n.position)).toEqual(given.nodes.map((n) => n.position))
   })
 
-  it('bonds have one length, and are doubled where they are', () => {
-    const { d, r, s } = shown('structural-formula')
-    const lengths = d.edges.map((e) => Math.hypot(middle(r(e.source)).x - middle(r(e.target)).x, middle(r(e.source)).y - middle(r(e.target)).y))
-    expect(Math.max(...lengths) - Math.min(...lengths)).toBeLessThan(Math.min(...lengths) * 0.35)
-    const lines = (id: string): number => s.items.slice(...((part) => [part.from, part.to] as const)(s.parts.find((p) => p.what === 'line' && p.of === id)!)).length
-    expect(lines(d.edges[0]!.id)).toBeGreaterThan(lines(d.edges[1]!.id))
-  })
-
   it('a kind whose places are laid down can still be arranged again', () => {
-    for (const kind of ['kanban', 'mind-map', 'gitflow', 'swimlane'] as const) {
+    for (const kind of ['kanban', 'risk-tree', 'gitflow', 'swimlane'] as const) {
       const d = arrangeAll(shown(kind).d)
       expect(d.nodes.map((n) => n.position), kind).toEqual(shown(kind).d.nodes.map((n) => n.position))
     }
@@ -186,7 +156,17 @@ describe('places that say something', () => {
 it('a circle of edges stops no kind from being drawn', () => {
   for (const kind of Kind.all()) {
     const { nodes, edges } = Kind.rules(kind)
-    const d = diagram(kind, ['a', 'b', 'c'].map((id) => node(id, nodes[0]!, { duration: 1, value: '1' })), [['a', 'b'], ['b', 'c'], ['c', 'a'], ['a', 'a']].map(([from, to]) => edge(from!, to!, edges[0]!, { value: 1, order: 1 })))
+    const d = diagram(kind, ['a', 'b', 'c'].map((id) => node(id, nodes[0]!, { value: '1' })), [['a', 'b'], ['b', 'c'], ['c', 'a'], ['a', 'a']].map(([from, to]) => edge(from!, to!, edges[0]!, { value: 1, order: 1 })))
     expect(scene(arrangeForView(d)[0]).boxes.size, kind).toBe(3)
   }
+})
+
+it('a file of a kind Cosmo once had opens as boxes and keeps all it holds', () => {
+  const file = {
+    version: 1, kind: 'floorplan', title: 'Flat',
+    nodes: [{ id: 'r', type: 'room', label: 'Kitchen', position: { x: 0, y: 0 }, data: { contains: ['s'], size: { w: 300, h: 200 } } }, { id: 's', type: 'sofa', label: 'Sofa', position: { x: 20, y: 60 }, data: { rotation: 90 } }], edges: [],
+  }
+  const d = Diagram.from(file)
+  expect(scene(arrangeForView(d)[0]).boxes.size).toBe(2)
+  expect(Diagram.toJson(d)).toMatchObject(file)
 })

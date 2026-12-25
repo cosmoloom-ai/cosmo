@@ -48,25 +48,8 @@ function filled(type: string, i: number): NodeData {
       return { units: 2, technology: 'R760' }
     case 'lifeline':
       return { values: ['Busy', 'Idle'], points: ['0 Idle', `${2 + i} Busy`, `${5 + i} Idle`] }
-    case 'job':
-    case 'task':
-      return { duration: 1 + (i % 4), progress: 25 * (i % 5), owner: 'Ada', section: `Phase ${i % 3}` }
-    case 'event':
-    case 'period':
-      return { start: `2027-0${1 + (i % 6)}`, end: `2027-0${3 + (i % 6)}` }
-    case 'bars':
-    case 'line':
-    case 'area':
-      return { points: ['Jan 12', `Feb ${15 + i}`, 'Mar 9.5'] }
-    case 'slice':
-    case 'figure':
-      return { value: String(10 + i) }
     case 'instruction':
       return { stages: ['IF', 'ID', 'EX'], cycle: 1 + (i % 3) }
-    case 'set':
-      return { elements: ['Colour', 'Type'] }
-    case 'shared':
-      return { sets: ['n0', 'n2'] }
     case 'gateway':
       return { marker: 'parallel' }
     case 'resistor':

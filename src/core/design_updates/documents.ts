@@ -31,7 +31,7 @@ const OUTLINE = 420
 const MOST_OPS = 150
 
 /** Diagrams of other things than code: nothing in the code makes them wrong. */
-const NOT_CODE: ReadonlySet<Group> = new Set(['business', 'maps', 'charts'])
+const NOT_CODE: ReadonlySet<Group> = new Set(['planning'])
 const FLOWS: ReadonlySet<Group> = new Set(['uml_behaviour', 'flow'])
 
 const WORD = /[\p{L}_$][\p{L}\p{N}_$]{2,}/gu

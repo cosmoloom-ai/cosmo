@@ -118,16 +118,7 @@ export interface NodeData {
   frequency?: Fact<string>
   /** What is measured or named beside it: "10 kΩ", "42 %". */
   value?: Fact<string>
-  /** Days, or any other words for a time that sort: "2027-01-15". */
-  start?: Opt<string>
-  end?: Opt<string>
-  /** In the unit of the diagram; null: nobody has estimated it. */
-  duration?: Fact<number>
-  /** Percent done. */
-  progress?: Opt<number>
-  /** A heading that rows of a plan stand under. */
-  section?: Opt<string>
-  /** Pairs in lines: "Jan 12", "0 Idle". */
+  /** Pairs in lines: "0 Idle". */
   points?: Opt<string[]>
   /** A message in bytes, a field in a line: `uint32 no little "number"`. */
   fields?: Opt<string[]>
@@ -142,8 +133,6 @@ export interface NodeData {
   owner?: Opt<string>
   /** What an event, a gateway or a task of a process is: timer, message, parallel. */
   marker?: Opt<string>
-  /** Venn: the sets that share it. */
-  sets?: Opt<string[]>
   /** Degrees, by quarters. */
   rotation?: Opt<number>
 }
@@ -170,7 +159,7 @@ export interface EdgeData {
   clockDomain?: Opt<string>
   /** How a clock-domain crossing is synchronised. */
   cdc?: Opt<string>
-  /** How much flows. */
+  /** Timing: when it is sent. */
   value?: Fact<number>
 }
 

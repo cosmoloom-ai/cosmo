@@ -3,7 +3,7 @@
 import { Diagram, type Node } from './model'
 
 /** Types that are frames even with nothing in them. */
-const FRAMES = new Set(['zone', 'trust-boundary', 'lane', 'rack', 'structure', 'column', 'activity', 'section', 'room', 'browser-window', 'phone-screen'])
+const FRAMES = new Set(['zone', 'trust-boundary', 'lane', 'rack', 'structure', 'column', 'activity', 'browser-window', 'phone-screen'])
 
 /** Frames: zones, lanes, columns and the like always; packages, a use case diagram's `system` and a model's `block` when they list members. */
 export function isContainer(n: Node): boolean {
@@ -79,22 +79,6 @@ export function tracksOf(d: Diagram): { names: string[]; of: Map<string, string>
     }
   }
   return { names: [...new Set(d.nodes.flatMap((n) => of.get(n.id) ?? []))], of }
-}
-
-/** Mind maps: which branch of the subject each box is on. */
-export function limbsOf(d: Diagram): Map<string, number> {
-  const next = Map.groupBy(d.edges, (e) => e.source)
-  const entered = new Set(d.edges.map((e) => e.target))
-  const subject = d.nodes.find((n) => n.type === 'topic') ?? d.nodes.find((n) => !entered.has(n.id))
-  const limbs = new Map<string, number>()
-  if (!subject) return limbs
-  const mark = (id: string, limb: number): void => {
-    if (id === subject.id || limbs.has(id)) return
-    limbs.set(id, limb)
-    for (const e of next.get(id) ?? []) mark(e.target, limb)
-  }
-  ;(next.get(subject.id) ?? []).forEach((e, i) => mark(e.target, i))
-  return limbs
 }
 
 /** How many steps lead to each box; lines that close a circle do not count. */

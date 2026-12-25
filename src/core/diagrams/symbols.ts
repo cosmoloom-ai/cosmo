@@ -1,4 +1,4 @@
-/** The symbols of engineering drawings, each on a grid of its own: gates, parts of a circuit, of a plant and of a flat. Path data with absolute commands. */
+/** The symbols of engineering drawings, each on a grid of its own: gates, parts of a circuit and marks of processes. Path data with absolute commands. */
 
 import type { Side } from './geometry'
 
@@ -27,7 +27,6 @@ const AND = 'M1 1H34A21 21 0 0 1 34 43H1Z'
 const OR = 'M1 1H18Q42 2 55 22Q42 42 18 43H1Q11 22 1 1Z'
 /** The same behind a second curve. */
 const XOR = 'M7 1H24Q48 2 61 22Q48 42 24 43H7Q17 22 7 1Z'
-const VESSEL = (w: number, h: number): string => `M1 12Q${w / 2} -10 ${w - 1} 12V${h - 12}Q${w / 2} ${h + 10} 1 ${h - 12}Z`
 
 export const SYMBOLS: Readonly<Record<string, Symbol>> = {
   // ---- gates
@@ -68,45 +67,14 @@ export const SYMBOLS: Readonly<Record<string, Symbol>> = {
   motor: { w: 52, h: 44, body: circle(26, 22, 20), lines: 'M0 22H6M46 22H52M18 30V14L26 24L34 14V30', pins: { 1: [0, 22, 'l'], 2: [52, 22, 'r'] } },
   crystal: { w: 60, h: 34, body: 'M25 3H35V31H25Z', lines: 'M0 17H19M19 6V28M41 6V28M41 17H60', pins: { 1: [0, 17, 'l'], 2: [60, 17, 'r'] } },
 
-  // ---- plants
-  tank: { w: 64, h: 80, body: VESSEL(64, 80) },
-  pump: { w: 52, h: 52, body: `M12 40L4 51H48L40 40Z${circle(26, 24, 22)}`, lines: 'M13 7L48 24L13 41' },
-  valve: { w: 52, h: 30, body: 'M1 1V29L51 1V29Z' },
-  'control-valve': { w: 52, h: 56, body: 'M1 27V55L51 27V55ZM12 16A14 14 0 0 1 40 16Z', lines: 'M26 41V16' },
-  'heat-exchanger': { w: 60, h: 56, body: circle(30, 28, 27), lines: 'M0 28H16L24 14L36 42L44 28H60' },
-  reactor: { w: 64, h: 92, body: VESSEL(64, 92), lines: 'M32 1V60M18 56V64L46 56V64Z' },
-  'distillation-column': { w: 44, h: 124, body: VESSEL(44, 124), lines: 'M1 28H32M12 42H43M1 56H32M12 70H43M1 84H32M12 98H43' },
-  compressor: { w: 52, h: 48, body: circle(26, 24, 23), lines: 'M13 5L47 15M13 43L47 33' },
-  filter: { w: 48, h: 48, body: 'M1 1H47V47H1Z', lines: 'M1 47L10 38M15 33L22 26M27 21L34 14M39 9L47 1' },
-  mixer: { w: 68, h: 32, body: 'M1 1H67V31H1Z', lines: 'M1 1L23 31L45 1L67 31M1 31L23 1L45 31L67 1' },
-
   // ---- marks of processes
   'start-event': { w: 40, h: 40, body: circle(20, 20, 19) },
   'intermediate-event': { w: 40, h: 40, body: circle(20, 20, 19), lines: circle(20, 20, 15.5) },
   'end-event': { w: 40, h: 40, body: circle(20, 20, 18.5) },
   gateway: { w: 52, h: 52, body: 'M26 1L51 26L26 51L1 26Z' },
   'data-object': { w: 40, h: 50, body: 'M1 1H27L39 13V49H1Z', lines: 'M27 1V13H39' },
-  inventory: { w: 56, h: 50, body: 'M28 2L55 48H1Z', letters: [[28, 33, 'I']] },
   port: { w: 18, h: 18, body: 'M1 1H17V17H1Z' },
   commit: { w: 22, h: 22, body: circle(11, 11, 9.5) },
-  milestone: { w: 28, h: 28, body: 'M14 1L27 14L14 27L1 14Z' },
-
-  // ---- flats: 50 units are a metre
-  wall: { w: 200, h: 10, solid: 'M0 0H200V10H0Z' },
-  door: { w: 45, h: 45, body: 'M3 45V3A42 42 0 0 1 45 45Z', lines: 'M0 45H45' },
-  window: { w: 60, h: 10, body: 'M0 1H60V9H0Z', lines: 'M0 5H60' },
-  staircase: { w: 50, h: 140, body: 'M1 1H49V139H1Z', lines: 'M1 15H49M1 29H49M1 43H49M1 57H49M1 71H49M1 85H49M1 99H49M1 113H49M1 127H49M25 130V10M19 18L25 10L31 18' },
-  desk: { w: 80, h: 40, body: 'M1 1H79V39H1Z', lines: 'M28 7H52V18H28ZM30 24H50' },
-  table: { w: 80, h: 60, body: 'M9 1H71A8 8 0 0 1 79 9V51A8 8 0 0 1 71 59H9A8 8 0 0 1 1 51V9A8 8 0 0 1 9 1Z' },
-  chair: { w: 26, h: 28, body: 'M3 7H23V25A2 2 0 0 1 21 27H5A2 2 0 0 1 3 25Z', lines: 'M1 7V3A2 2 0 0 1 3 1H23A2 2 0 0 1 25 3V7Z' },
-  sofa: { w: 100, h: 44, body: 'M5 1H95A4 4 0 0 1 99 5V39A4 4 0 0 1 95 43H5A4 4 0 0 1 1 39V5A4 4 0 0 1 5 1Z', lines: 'M13 43V13H87V43M50 13V43' },
-  bed: { w: 80, h: 105, body: 'M4 1H76A3 3 0 0 1 79 4V101A3 3 0 0 1 76 104H4A3 3 0 0 1 1 101V4A3 3 0 0 1 4 1Z', lines: 'M8 8H36V26H8ZM44 8H72V26H44ZM1 38H79' },
-  wardrobe: { w: 90, h: 30, body: 'M1 1H89V29H1Z', lines: 'M1 29L89 1M1 1L89 29' },
-  kitchen: { w: 140, h: 32, body: 'M1 1H139V31H1Z', lines: `M12 7H40V25H12ZM26 7V25M96 1V31${circle(107, 10, 4)}${circle(124, 10, 5)}${circle(107, 22, 5)}${circle(124, 22, 4)}` },
-  toilet: { w: 22, h: 34, body: 'M2 1H20V10H2ZM11 10C22 10 21 33 11 33C1 33 0 10 11 10Z' },
-  washbasin: { w: 34, h: 26, body: 'M1 1H33V13A16 12 0 0 1 1 13Z', lines: `${circle(17, 13, 2)}M17 1V7` },
-  bathtub: { w: 85, h: 40, body: 'M1 1H84V39H1Z', lines: `M12 6H70A9 9 0 0 1 79 15V25A9 9 0 0 1 70 34H12A7 7 0 0 1 5 27V13A7 7 0 0 1 12 6Z${circle(68, 20, 2)}` },
-  plant: { w: 28, h: 28, body: circle(14, 14, 13), lines: 'M14 14L14 3M14 14L24 10M14 14L21 23M14 14L7 23M14 14L4 10' },
 }
 
 /** Path data moved to `x`, `y`, stretched, and turned by quarters around its middle. */

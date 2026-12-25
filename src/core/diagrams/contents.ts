@@ -53,7 +53,7 @@ export const NAME_LH = 15
 export function symbolBox(n: Node): SymbolBox {
   const symbol = symbolOf(n.type)!
   const [sw, sh] = quartersOf(n) % 2 ? [symbol.h, symbol.w] : [symbol.w, symbol.h]
-  if (lookOf(n.type)?.words) {
+  if (lookOf(n.type)?.silent) {
     const { w, h } = n.data.size ?? { w: sw, h: sh }
     return { w, h, core: { x: 0, y: 0, w, h }, words: [], value: null, text: { x: 0, y: 0, w: 0, align: 'center' } }
   }
@@ -176,18 +176,14 @@ const fit = (n: Node, font: { size: number; bold?: boolean }, room: number, min:
 const same = (types: readonly string[], size: (n: Node) => Size): Record<string, (n: Node) => Size> => Object.fromEntries(types.map((type) => [type, size]))
 
 const OWN: Readonly<Record<string, (n: Node) => Size>> = {
-  ...same(['card', 'story', 'user-step', 'entry'], boardCard),
+  ...same(['card', 'story', 'user-step'], boardCard),
   ...same(['server-unit', 'switch-unit', 'patch-panel', 'storage-unit', 'firewall-unit', 'ups', 'pdu', 'shelf', 'blank-panel'], (n) => ({ w: RACK_W, h: UNIT_H * clamp(n.data.units ?? 1, 1, 42) })),
   packet: packetTable,
   connector: () => ({ w: 44, h: 44 }),
-  instrument: () => ({ w: 60, h: 60 }),
   object: (n) => ({ w: fit(n, TITLE, 36, 130, 260), h: 48 }),
   'choreography-task': (n) => ({ w: 190, h: 2 * BAND_H + Math.max(48, 20 + TITLE_LH * wrap(n.label, TITLE, 170, 3).length) }),
-  'pert-task': (n) => ({ w: 186, h: 60 + Math.max(36, 14 + TITLE_LH * wrap(n.label, TITLE, 166, 2).length) }),
   instruction: (n) => ({ w: INSTRUCTION_W + CYCLE_W * (Math.max(1, n.data.cycle ?? 1) - 1 + Math.max(1, n.data.stages?.length ?? 0)), h: 32 }),
-  figure: (n) => ({ w: clamp(Math.max(width(n.data.value ?? '?', { size: 34, bold: true }), 130) + 40, 190, 380), h: 74 + TITLE_LH * wrap(n.label, TITLE, 160, 2).length + BODY_LH * linesOf(n.description, 160, 3).length }),
   heading: (n) => ({ w: fit(n, { size: 22, bold: true }, 8, 40, 760), h: 34 }),
-  medallion: (n) => ({ w: 140, h: 82 + TITLE_LH * wrap(n.label, TITLE, 136, 2).length + BODY_LH * linesOf(n.description, 136, 3).length }),
   button: (n) => ({ w: fit(n, TITLE, 36, 72, 320), h: 36 }),
   'text-field': () => ({ w: 240, h: 58 }),
   dropdown: () => ({ w: 240, h: 58 }),
@@ -197,7 +193,6 @@ const OWN: Readonly<Record<string, (n: Node) => Size>> = {
   'item-list': (n) => ({ w: 260, h: 8 + 34 * Math.max(3, n.data.elements?.length ?? 0) }),
   'nav-bar': (n) => ({ w: clamp(width(n.label, TITLE) + 60 + (n.data.elements ?? []).reduce((sum, one) => sum + width(one, BODY) + 24, 0), 320, 900), h: 46 }),
   panel: () => ({ w: 240, h: 140 }),
-  atom: (n) => ({ w: n.label.trim() ? fit(n, { size: 16, bold: true }, 8, 20, 120) : 20, h: 24 }),
 }
 
 /** The size of a box that is drawn by itself; null for all others. */

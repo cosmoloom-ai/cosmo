@@ -24,9 +24,6 @@ export type Form =
   /** Pointed at the right. */
   | 'tag'
   | 'triangle'
-  /** A roof like saw teeth. */
-  | 'factory'
-  | 'ribbon'
   /** Seen from above a corner. */
   | 'cube'
   | 'drum'
@@ -49,15 +46,13 @@ export interface Look {
   h?: number
   /** The keyword of a sheet. */
   keyword?: string
-  /** Where the name of a symbol stands; below when nothing is said. */
-  words?: 'inside' | 'none'
+  /** A symbol that says enough without its name. */
+  silent?: true
 }
 
 const device = (icon: string, ink?: Ink): Look => ({ icon, form: 'card', glyph: true, named: true, w: 170, h: 92, ink })
 const gate: Look = { icon: 'binary' }
 const part: Look = { icon: 'zap' }
-const plant: Look = { icon: 'factory' }
-const furniture = (icon: string): Look => ({ icon, words: 'none' })
 
 export const LOOKS: Readonly<Record<string, Look>> = {
   // ---- software
@@ -100,9 +95,7 @@ export const LOOKS: Readonly<Record<string, Look>> = {
   'start-event': { icon: 'circle-play' }, 'intermediate-event': { icon: 'circle-dot' }, 'end-event': { icon: 'circle-stop' }, gateway: { icon: 'diamond' }, 'data-object': { icon: 'file' }, 'choreography-task': { icon: 'messages-square' },
   'epc-function': { icon: 'rectangle-horizontal', form: 'round', ink: 'ok', w: 190, h: 64 }, 'epc-event': { icon: 'hexagon', form: 'hexagon', ink: 'rose', w: 210, h: 64 }, organisation: { icon: 'users', form: 'ellipse', ink: 'warn', w: 190, h: 64 },
   information: { icon: 'file-text', form: 'card', ink: 'blue', w: 180, h: 60 },
-  'production-step': { icon: 'factory', form: 'sheet', w: 190 }, inventory: { icon: 'triangle' }, supplier: { icon: 'factory', form: 'factory', w: 170, h: 90 }, customer: { icon: 'factory', form: 'factory', w: 170, h: 90, ink: 'accent' },
-  shipment: { icon: 'truck', form: 'card', glyph: true, w: 160 }, control: { icon: 'sliders-horizontal', form: 'card', glyph: true, ink: 'warn', w: 190, h: 76 },
-  tank: plant, pump: plant, valve: plant, 'control-valve': plant, 'heat-exchanger': plant, reactor: plant, 'distillation-column': plant, compressor: plant, filter: plant, mixer: plant, instrument: { icon: 'gauge' },
+  control: { icon: 'sliders-horizontal', form: 'card', glyph: true, ink: 'warn', w: 190, h: 76 },
   risk: { icon: 'triangle-alert', form: 'card', ink: 'danger', w: 190, h: 60 }, outcome: { icon: 'target', form: 'pill', ink: 'warn', w: 190, h: 52 },
 
   // ---- hardware
@@ -113,37 +106,25 @@ export const LOOKS: Readonly<Record<string, Look>> = {
   input: { icon: 'step-forward', form: 'tag', ink: 'ok', w: [80, 180], h: 32 }, output: { icon: 'step-forward', form: 'tag', ink: 'accent', w: [80, 180], h: 32 },
   'logic-block': { icon: 'cloud', form: 'cloud', w: 180, h: 80 }, fsm: { icon: 'refresh-cw', form: 'ellipse', glyph: true, ink: 'warn', w: 190, h: 90 },
   'pipeline-stage': { icon: 'chevrons-right', form: 'chevron', ink: 'accent', w: 200, h: 76 }, instruction: { icon: 'list-checks' },
-  resistor: part, capacitor: part, inductor: part, diode: part, led: part, transistor: part, mosfet: part, 'op-amp': part, 'voltage-source': part, 'current-source': part, battery: part, ground: { ...part, words: 'none' }, switch: part, fuse: part, lamp: part,
+  resistor: part, capacitor: part, inductor: part, diode: part, led: part, transistor: part, mosfet: part, 'op-amp': part, 'voltage-source': part, 'current-source': part, battery: part, ground: { ...part, silent: true }, switch: part, fuse: part, lamp: part,
   motor: part, crystal: part, chip: device('microchip', 'blue'),
 
-  // ---- planning and business
-  card: { icon: 'ticket' }, column: { icon: 'columns-3' }, story: { icon: 'ticket' }, activity: { icon: 'activity' }, 'user-step': { icon: 'step-forward' }, section: { icon: 'square' }, entry: { icon: 'square-check' },
-  job: { icon: 'chart-gantt' }, milestone: { icon: 'milestone' }, 'pert-task': { icon: 'table-2' }, event: { icon: 'flag' }, period: { icon: 'calendar-range' }, duty: { icon: 'square-check' },
-  position: { icon: 'circle-user', form: 'card', glyph: true, w: 180, h: 84 }, team: { icon: 'users', form: 'card', glyph: true, ink: 'accent', w: 180, h: 84 }, vacancy: { icon: 'circle-dashed', form: 'card', glyph: true, w: 180, h: 84 },
+  // ---- planning
+  card: { icon: 'ticket' }, column: { icon: 'columns-3' }, story: { icon: 'ticket' }, activity: { icon: 'activity' }, 'user-step': { icon: 'step-forward' },
 
-  // ---- trees and maps
-  topic: { icon: 'lightbulb', form: 'pill', ink: 'accent', w: [130, 260], h: 52 }, idea: { icon: 'lightbulb', form: 'round', w: [80, 220], h: 38 }, concept: { icon: 'lightbulb', form: 'round', w: [100, 220], h: 44 }, item: { icon: 'square', form: 'card', w: [90, 220], h: 40 },
-  phrase: { icon: 'type', form: 'round', w: [52, 160], h: 34, ink: 'accent' }, word: { icon: 'quote', form: 'card', w: [52, 160], h: 34 },
-  effect: { icon: 'fish' }, 'cause-group': { icon: 'tag' }, cause: { icon: 'arrow-right' },
-
-  // ---- charts and pictures
-  bars: { icon: 'chart-column' }, line: { icon: 'chart-line' }, area: { icon: 'chart-area' }, slice: { icon: 'chart-pie' }, set: { icon: 'circle' }, shared: { icon: 'blend' }, stage: { icon: 'waves' },
-  figure: { icon: 'percent' }, heading: { icon: 'heading' }, medallion: { icon: 'badge' }, chevron: { icon: 'chevrons-right', form: 'chevron', ink: 'accent', w: 210, h: 76 }, ribbon: { icon: 'flag', form: 'ribbon', ink: 'rose', w: 260, h: 52 },
+  // ---- plain shapes
   hexagon: { icon: 'hexagon', form: 'hexagon', w: 210, h: 72 }, triangle: { icon: 'triangle', form: 'triangle', w: 190, h: 120 }, parallelogram: { icon: 'move-diagonal', form: 'parallelogram', w: 210, h: 72 }, cloud: { icon: 'cloud', form: 'cloud', w: 210, h: 100 },
 
-  // ---- screens and flats
+  // ---- screens
   'browser-window': { icon: 'app-window' }, 'phone-screen': { icon: 'smartphone' }, button: { icon: 'rectangle-horizontal' }, 'text-field': { icon: 'text-cursor-input' }, dropdown: { icon: 'list' }, checkbox: { icon: 'square-check' }, toggle: { icon: 'toggle-right' },
-  image: { icon: 'image' }, 'item-list': { icon: 'list' }, 'nav-bar': { icon: 'navigation' }, panel: { icon: 'square' },
-  room: { icon: 'square' }, wall: furniture('minus'), door: furniture('door-open'), window: furniture('app-window'), staircase: furniture('spline'), desk: furniture('monitor'), table: { icon: 'utensils', words: 'inside' }, chair: furniture('armchair'), sofa: furniture('sofa'),
-  bed: furniture('bed'), wardrobe: furniture('archive'), kitchen: furniture('refrigerator'), toilet: furniture('toilet'), washbasin: furniture('droplets'), bathtub: furniture('bath'), plant: furniture('leaf'),
-  atom: { icon: 'atom' },
+  image: { icon: 'image' }, 'item-list': { icon: 'list' }, 'nav-bar': { icon: 'navigation' }, panel: { icon: 'square' }, heading: { icon: 'heading' },
 }
 
 export const lookOf = (type: string): Look | null => (Object.hasOwn(LOOKS, type) ? LOOKS[type]! : null)
 export const symbolOf = (type: string): Symbol | null => (Object.hasOwn(SYMBOLS, type) ? SYMBOLS[type]! : null)
 
 /** Boxes that are drawn at the size they are given, however small. */
-const EXACT = new Set(['wall', 'door', 'window', 'staircase', 'desk', 'table', 'chair', 'sofa', 'bed', 'wardrobe', 'kitchen', 'toilet', 'washbasin', 'bathtub', 'plant', 'image', 'button', 'text-field', 'dropdown', 'item-list', 'nav-bar', 'panel'])
+const EXACT = new Set(['image', 'button', 'text-field', 'dropdown', 'item-list', 'nav-bar', 'panel'])
 export const isExact = (type: string): boolean => EXACT.has(type)
 
 /** The body of a cube or a drum: its words stand below it. */
@@ -166,7 +147,6 @@ export function insetsOf(form: Form | undefined, w: number): { side: number; top
     case 'parallelogram':
     case 'trapezoid':
     case 'chevron':
-    case 'ribbon':
       return { side: 20, top: 0, bottom: 0 }
     case 'bars':
       return { side: 10, top: 0, bottom: 0 }
@@ -178,8 +158,6 @@ export function insetsOf(form: Form | undefined, w: number): { side: number; top
       return { side: 24, top: 18, bottom: 12 }
     case 'triangle':
       return { side: w * 0.24, top: 56, bottom: 0 }
-    case 'factory':
-      return { side: 0, top: 24, bottom: 0 }
     case 'cube':
     case 'drum':
       return { side: 0, top: SOLID.h - 4, bottom: 0 }

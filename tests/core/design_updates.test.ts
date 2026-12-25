@@ -165,7 +165,7 @@ describe('what concerns a document', () => {
   })
 
   it('leaves out drawings that are not about code, and what cannot be read', async () => {
-    diagrams.save(store, '.cosmo/diagrams/plan.json', diagrams.Diagram.from({ kind: 'swot', title: 'Plan', nodes: [{ id: 'a', type: 'section', label: 'A' }] }))
+    diagrams.save(store, '.cosmo/diagrams/plan.json', diagrams.Diagram.from({ kind: 'kanban', title: 'Plan', nodes: [{ id: 'a', type: 'column', label: 'A' }] }))
     put('contracts/broken.yaml', 'openapi: [')
     expect(await docsOf('diagrams', 'contracts')).toEqual([])
   })

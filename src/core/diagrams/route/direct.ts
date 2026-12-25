@@ -1,4 +1,4 @@
-/** Edges that do not run at right angles: straight ones, branches of a map, arcs of a ring; and those of a tree, which share their first part. */
+/** Edges that do not run at right angles: straight ones and curves; and those of a tree, which share their first part. */
 
 import { Rect } from '../geometry'
 import type { Lines } from '../kinds'
@@ -22,9 +22,9 @@ export interface Pair {
 }
 
 /** The route, or null when it would lead over a box: then it runs at right angles. */
-export function direct(way: Lines, pair: Pair, solid: readonly Rect[], middle: Pos, down: boolean): Drawn | null {
+export function direct(way: Lines, pair: Pair, solid: readonly Rect[], down: boolean): Drawn | null {
   const { from, to } = pair
-  const route = way === 'tree' ? elbow(from, to, down) : way === 'curved' ? branch(from, to) : way === 'arc' ? arc(pair, middle) : straight(pair)
+  const route = way === 'tree' ? elbow(from, to, down) : way === 'curved' ? branch(from, to) : straight(pair)
   if (!route) return null
   const pts = polyline(route)
   const isFree = solid.every((r) => r === from.r || r === to.r || !pts.some((p, i) => i > 0 && segmentHits(pts[i - 1]!, p, Rect.inflate(r, 3))))
@@ -56,20 +56,6 @@ function branch(from: RouteBox, to: RouteBox): Drawn | null {
   const end = onOutline({ x: isRight ? b.x : b.x + b.w, y: cb.y }, isRight ? 'l' : 'r', b, to.outline)
   const bend = (end.x - start.x) / 2
   return { pts: [start, { x: start.x + bend, y: start.y }, { x: end.x - bend, y: end.y }, end], curve: true, src_side: isRight ? 'r' : 'l', tgt_side: isRight ? 'l' : 'r' }
-}
-
-/** Around the middle of a ring. */
-function arc({ from, to }: Pair, middle: Pos): Drawn {
-  const [a, b] = [Rect.center(faceOf(from)), Rect.center(faceOf(to))]
-  const chord = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
-  const out = { x: chord.x - middle.x, y: chord.y - middle.y }
-  const far = Math.hypot(out.x, out.y)
-  if (far < 1) return line(leaves(from, b), leaves(to, a))
-  const push = Math.hypot(b.x - a.x, b.y - a.y) * 0.22
-  const top = { x: chord.x + (out.x / far) * push, y: chord.y + (out.y / far) * push }
-  const [start, end] = [leaves(from, top), leaves(to, top)]
-  const towards = (p: Pos): Pos => ({ x: p.x + (top.x - p.x) * 0.75, y: p.y + (top.y - p.y) * 0.75 })
-  return { pts: [start, towards(start), towards(end), end], curve: true, src_side: null, tgt_side: null }
 }
 
 /** Down out of the middle of a parent and into the middle of its child; edges to children on one height share what they can. */

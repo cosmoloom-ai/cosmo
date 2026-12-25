@@ -85,9 +85,6 @@ function routeBox(n: Node, { r, frame }: NodeBox): RouteBox {
   const box: RouteBox = { id: n.id, r, frame, outline: outline(n) }
   if (frame) return box
   if (isSolid(n.type)) return { ...box, core: bodyOf(r) }
-  if (n.type === 'medallion') return { ...box, core: { x: r.x + r.w / 2 - 36, y: r.y, w: 72, h: 72 } }
-  // Where no letter stands bonds meet in the middle.
-  if (n.type === 'atom') return n.label.trim() ? box : { ...box, r: { x: r.x + r.w / 2, y: r.y + r.h / 2, w: 0, h: 0 } }
   const symbol = symbolOf(n.type)
   if (!symbol) return box
   const { x, y, w, h } = symbolBox(n).core
@@ -142,7 +139,7 @@ function edgeSpecs(d: Diagram, styles: readonly EdgeStyle[], at: ReadonlyMap<str
     curve: styles[i]!.curve,
     label: styles[i]!.label,
     downward: e.type === 'forward',
-    way: e.type === 'assists' ? null : way,
+    way,
   }))
 }
 

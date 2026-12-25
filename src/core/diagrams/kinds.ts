@@ -1,8 +1,8 @@
-/** The kinds of diagrams: the notation each one allows, and how it is laid out. */
+/** The kinds of diagrams, all of them about software or hardware: the notation each one allows, and how it is laid out. */
 
-export type Group = 'architecture' | 'cloud' | 'uml_structure' | 'uml_behaviour' | 'data' | 'flow' | 'hardware' | 'ml' | 'business' | 'maps' | 'charts' | 'ux'
+export type Group = 'architecture' | 'cloud' | 'uml_structure' | 'uml_behaviour' | 'data' | 'flow' | 'hardware' | 'ml' | 'planning' | 'ux'
 
-const GROUPS: readonly Group[] = ['architecture', 'cloud', 'uml_structure', 'uml_behaviour', 'data', 'flow', 'hardware', 'ml', 'business', 'maps', 'charts', 'ux']
+const GROUPS: readonly Group[] = ['architecture', 'cloud', 'uml_structure', 'uml_behaviour', 'data', 'flow', 'hardware', 'ml', 'planning', 'ux']
 
 /** Groups of the New diagram view, in the order shown. */
 export const Group = {
@@ -15,22 +15,12 @@ export const Group = {
 export type Layout =
   /** Every box below its parent. */
   | 'tree'
-  /** The subject in the middle, its branches at both sides. */
-  | 'mind-map'
-  | 'ring'
   /** Frames as bands along the flow. */
   | 'lanes'
-  /** Frames beside each other, a card below the other in each: all in one row, or so many of them. */
+  /** Frames beside each other, a card below the other in each. */
   | 'board'
-  | 'board-2'
-  | 'board-3'
-  | 'board-5'
-  /** The nine fields of a business model. */
-  | 'canvas'
   /** A row for each branch. */
   | 'branches'
-  /** Atoms at the ends of bonds of one length. */
-  | 'bonds'
   /** Where someone put them: nothing is ever moved, whatever lies on what. */
   | 'free'
 
@@ -42,7 +32,6 @@ export type Lines =
   | 'tree'
   | 'straight'
   | 'curved'
-  | 'arc'
 
 export interface KindRules {
   /** Node types this kind allows (first = default). */
@@ -69,7 +58,6 @@ interface KindInfo extends KindRules {
 
 const CLOUD = { tag: 'Cloud', group: 'cloud', nodes: ['service', 'zone', 'person', 'client', 'api-gateway', 'server', 'database', 'queue', 'external-system', 'note'], edges: ['uses', 'request', 'publish', 'dataflow'] } as const
 const FLOW = ['step', 'start', 'end', 'decision', 'input-output', 'document', 'subprocess', 'manual', 'delay', 'database', 'connector', 'note'] as const
-const BOARD = { group: 'business', nodes: ['section', 'entry', 'note'], edges: ['relation'] } as const
 
 /** Every kind by the id its files carry, in the order the app offers them. */
 const KINDS = {
@@ -146,7 +134,6 @@ const KINDS = {
   'uml-timing': { tag: 'UML', group: 'uml_behaviour', icon: 'square-function', whole: true, nodes: ['lifeline', 'note'], edges: ['stimulus'] },
 
   erd: { tag: 'ER', group: 'data', icon: 'table-2', horizontal: true, nodes: ['entity', 'note'], edges: ['relationship'] },
-  sankey: { tag: 'Sankey', group: 'data', icon: 'waves', whole: true, nodes: ['stage', 'note'], edges: ['amount'] },
 
   flowchart: { tag: 'Flow', group: 'flow', icon: 'diamond', nodes: FLOW, edges: ['flow'] },
   workflow: { tag: 'Workflow', group: 'flow', icon: 'list-checks', horizontal: true, nodes: ['step', 'start', 'end', 'decision', 'person', 'service', 'document', 'subprocess', 'zone', 'note'], edges: ['flow', 'notifies'] },
@@ -162,17 +149,7 @@ const KINDS = {
   },
   'bpmn-choreography': { tag: 'BPMN', group: 'flow', icon: 'messages-square', horizontal: true, nodes: ['choreography-task', 'start-event', 'intermediate-event', 'end-event', 'gateway', 'note'], edges: ['sequence-flow'] },
   epc: { tag: 'EPC', group: 'flow', icon: 'refresh-cw', nodes: ['epc-function', 'epc-event', 'connector', 'organisation', 'information', 'note'], edges: ['flow', 'association'] },
-  'circular-flow': { tag: 'Cycle', group: 'flow', icon: 'rotate-cw', layout: 'ring', lines: 'arc', nodes: ['step', 'decision', 'note'], edges: ['flow'] },
   'requirements-flow': { tag: 'Requirements', group: 'flow', icon: 'clipboard-list', nodes: ['requirement', 'step', 'decision', 'test-case', 'document', 'note'], edges: ['flow', 'derive', 'satisfy', 'verify', 'refine'] },
-  'value-stream': { tag: 'VSM', group: 'flow', icon: 'truck', horizontal: true, nodes: ['production-step', 'inventory', 'supplier', 'customer', 'shipment', 'control', 'note'], edges: ['push', 'pull', 'information'] },
-  'process-engineering': {
-    tag: 'P&ID',
-    group: 'flow',
-    icon: 'factory',
-    horizontal: true,
-    nodes: ['tank', 'pump', 'valve', 'control-valve', 'heat-exchanger', 'reactor', 'distillation-column', 'compressor', 'filter', 'mixer', 'instrument', 'zone', 'note'],
-    edges: ['pipe', 'instrument-line'],
-  },
   'risk-tree': { tag: 'Risk', group: 'flow', icon: 'triangle-alert', layout: 'tree', lines: 'tree', nodes: ['risk', 'connector', 'outcome', 'mitigation', 'note'], edges: ['branch'] },
 
   'hw-block': {
@@ -216,28 +193,8 @@ const KINDS = {
 
   'nn-architecture': { tag: 'Model', group: 'ml', icon: 'brain-circuit', nodes: ['layer', 'block', 'note'], edges: ['forward', 'skip', 'attention'] },
 
-  kanban: { tag: 'Kanban', group: 'business', icon: 'square-kanban', layout: 'board', nodes: ['card', 'column', 'note'], edges: ['relation'] },
-  'story-map': { tag: 'Stories', group: 'business', icon: 'map', layout: 'board', nodes: ['story', 'activity', 'user-step', 'note'], edges: ['relation'] },
-  gantt: { tag: 'Gantt', group: 'business', icon: 'chart-gantt', whole: true, nodes: ['job', 'milestone', 'note'], edges: ['after'] },
-  pert: { tag: 'PERT', group: 'business', icon: 'route', horizontal: true, nodes: ['pert-task', 'milestone', 'note'], edges: ['after'] },
-  timeline: { tag: 'Timeline', group: 'business', icon: 'calendar-range', whole: true, nodes: ['event', 'period', 'milestone', 'note'], edges: ['after'] },
-  raci: { tag: 'RACI', group: 'business', icon: 'table-2', whole: true, nodes: ['duty', 'position', 'note'], edges: ['responsible', 'accountable', 'consulted', 'informed'] },
-  'business-model-canvas': { ...BOARD, tag: 'Canvas', icon: 'layout-dashboard', layout: 'canvas' },
-  swot: { ...BOARD, tag: 'SWOT', icon: 'grid-2x2', layout: 'board-2' },
-  pestel: { ...BOARD, tag: 'PESTEL', icon: 'grid-3x3', layout: 'board-3' },
-  'five-c': { ...BOARD, tag: '5C', icon: 'columns-3', layout: 'board-5' },
-  't-chart': { ...BOARD, tag: 'T-chart', icon: 'columns-2', layout: 'board-2' },
-
-  'mind-map': { tag: 'Mind map', group: 'maps', icon: 'brain', layout: 'mind-map', lines: 'curved', nodes: ['idea', 'topic', 'note'], edges: ['branch'] },
-  'concept-map': { tag: 'Concepts', group: 'maps', icon: 'lightbulb', lines: 'straight', nodes: ['concept', 'topic', 'note'], edges: ['relation'] },
-  'org-chart': { tag: 'Org', group: 'maps', icon: 'users', layout: 'tree', lines: 'tree', nodes: ['position', 'team', 'vacancy', 'note'], edges: ['branch', 'assists'] },
-  tree: { tag: 'Tree', group: 'maps', icon: 'list-tree', layout: 'tree', lines: 'tree', nodes: ['item', 'topic', 'note'], edges: ['branch'] },
-  'sentence-tree': { tag: 'Syntax', group: 'maps', icon: 'type', layout: 'tree', lines: 'straight', nodes: ['phrase', 'word', 'note'], edges: ['branch'] },
-  fishbone: { tag: 'Ishikawa', group: 'maps', icon: 'fish-symbol', whole: true, nodes: ['cause', 'cause-group', 'effect', 'note'], edges: ['leads-to'] },
-
-  chart: { tag: 'Chart', group: 'charts', icon: 'chart-column', whole: true, nodes: ['bars', 'line', 'area', 'slice', 'note'], edges: ['relation'] },
-  venn: { tag: 'Venn', group: 'charts', icon: 'blend', whole: true, nodes: ['set', 'shared', 'note'], edges: ['relation'] },
-  infographic: { tag: 'Info', group: 'charts', icon: 'presentation', layout: 'free', nodes: ['figure', 'heading', 'text', 'medallion', 'chevron', 'ribbon', 'zone', 'note'], edges: ['arrow', 'line', 'dashed'] },
+  kanban: { tag: 'Kanban', group: 'planning', icon: 'square-kanban', layout: 'board', nodes: ['card', 'column', 'note'], edges: ['relation'] },
+  'story-map': { tag: 'Stories', group: 'planning', icon: 'map', layout: 'board', nodes: ['story', 'activity', 'user-step', 'note'], edges: ['relation'] },
 
   'ux-flow': { tag: 'UX', group: 'ux', icon: 'mouse-pointer-click', nodes: ['screen', 'start', 'action', 'decision', 'end', 'note'], edges: ['navigate'] },
   wireframe: {
@@ -248,15 +205,6 @@ const KINDS = {
     nodes: ['browser-window', 'phone-screen', 'heading', 'text', 'button', 'text-field', 'dropdown', 'checkbox', 'toggle', 'image', 'item-list', 'nav-bar', 'panel', 'note'],
     edges: ['navigate'],
   },
-  floorplan: {
-    tag: 'Floor plan',
-    group: 'ux',
-    icon: 'ruler-dimension-line',
-    layout: 'free',
-    nodes: ['room', 'wall', 'door', 'window', 'staircase', 'desk', 'table', 'chair', 'sofa', 'bed', 'wardrobe', 'kitchen', 'toilet', 'washbasin', 'bathtub', 'plant', 'text', 'note'],
-    edges: ['line'],
-  },
-  'structural-formula': { tag: 'Formula', group: 'ux', icon: 'flask-conical', layout: 'bonds', lines: 'straight', nodes: ['atom', 'text', 'note'], edges: ['single-bond', 'double-bond', 'triple-bond', 'wedge-bond', 'hashed-bond'] },
   /** A blank canvas the user designs by hand: plain shapes and arrows. */
   freeform: {
     tag: 'Free',
@@ -293,8 +241,8 @@ export const Kind = {
 /** Edge types drawn dashed (asynchronous or "weak" relations). */
 export const DASHED_EDGES: ReadonlySet<string> = new Set([
   'dashed', 'dependency', 'implementation', 'include', 'extend', 'import', 'merge', 'publish', 'subscribe', 'skip', 'attention', 'clock', 'reset',
-  'wireless', 'tunnel', 'udp', 'message-flow', 'instrument-line', 'information', 'notifies', 'reply', 'satisfy', 'verify', 'derive', 'refine', 'allocate',
-  'control', 'forwarding', 'assists', 'threatens', 'delegates',
+  'wireless', 'tunnel', 'udp', 'message-flow', 'notifies', 'reply', 'satisfy', 'verify', 'derive', 'refine', 'allocate',
+  'control', 'forwarding', 'threatens', 'delegates',
 ])
 
 const KEYWORD_EDGES: ReadonlySet<string> = new Set(['include', 'extend', 'import', 'merge', 'publish', 'subscribe', 'satisfy', 'verify', 'derive', 'refine', 'allocate', 'delegates'])

@@ -185,11 +185,6 @@ const NODE_DATA: Record<keyof NodeData, Field> = {
   clockDomain: field(text),
   frequency: fact(text),
   value: fact(text),
-  start: field(text),
-  end: field(text),
-  duration: fact(number),
-  progress: field(number),
-  section: field(text),
   points: field(list),
   fields: field(packetFields),
   units: field(number),
@@ -199,7 +194,6 @@ const NODE_DATA: Record<keyof NodeData, Field> = {
   cycle: field(number),
   owner: field(text),
   marker: field(text),
-  sets: field(list),
   rotation: field(number),
 }
 

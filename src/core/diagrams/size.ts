@@ -28,8 +28,8 @@ interface FrameLook {
 const FRAME: FrameLook = { side: FRAME_PAD, top: FRAME_TOP, empty: { w: 420, h: 260 } }
 const BOARD: FrameLook = { side: 14, top: 40, empty: { w: 248, h: 160 } }
 const FRAME_LOOKS: Record<string, FrameLook> = {
-  column: BOARD, section: BOARD, activity: BOARD, lane: { side: 24, top: 36, empty: { w: 900, h: 150 } }, rack: { side: 34, top: 40, empty: { w: 368, h: 240 } },
-  room: { side: 5, top: 5, empty: { w: 250, h: 200 } }, 'browser-window': { side: 1, top: 40, empty: { w: 720, h: 460 } }, 'phone-screen': { side: 8, top: 34, empty: { w: 290, h: 560 } }, panel: { side: 10, top: 10, empty: { w: 240, h: 140 } },
+  column: BOARD, activity: BOARD, lane: { side: 24, top: 36, empty: { w: 900, h: 150 } }, rack: { side: 34, top: 40, empty: { w: 368, h: 240 } },
+  'browser-window': { side: 1, top: 40, empty: { w: 720, h: 460 } }, 'phone-screen': { side: 8, top: 34, empty: { w: 290, h: 560 } }, panel: { side: 10, top: 10, empty: { w: 240, h: 140 } },
 }
 /** The room a frame keeps around its members. */
 export const frameLook = (type: string): FrameLook => FRAME_LOOKS[type] ?? FRAME
@@ -195,7 +195,7 @@ export function nodeSize(n: Node): Size {
 }
 
 /** The plain shapes of a free canvas. They hold their words whatever size they are given. */
-const FREE_SHAPES = new Set(['box', 'rounded', 'ellipse', 'diamond', 'hexagon', 'triangle', 'parallelogram', 'cloud', 'document', 'note', 'interconnect', 'figure', 'chevron', 'ribbon'])
+const FREE_SHAPES = new Set(['box', 'rounded', 'ellipse', 'diamond', 'hexagon', 'triangle', 'parallelogram', 'cloud', 'document', 'note', 'interconnect'])
 
 /** Whether the user sets its size: frames and plain shapes. Every other box is as large as what is in it. */
 export const isResizable = (n: Node): boolean => isContainer(n) || FREE_SHAPES.has(n.type) || isExact(n.type)
@@ -216,9 +216,6 @@ export function seedData(n: Node): void {
       break
     case 'instruction':
       Object.assign(d, { cycle: 1, stages: ['IF', 'ID', 'EX', 'MEM', 'WB'] })
-      break
-    case 'figure':
-      d.value = '42 %'
       break
     case 'part':
       d.part = 'other'

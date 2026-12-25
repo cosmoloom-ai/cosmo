@@ -69,11 +69,11 @@ Click an element and say what should change: the agent gets the element, its sty
 
 Ask for one in the chat, then go on drawing yourself. A note on any of them goes to an agent, a box of a diagram leads to its code, and Cosmo shows where the two differ. Switched on for a project, they follow the code by themselves.
 
-**83 kinds of diagrams**, from ER, UML and BPMN to logic, RTL, circuits and Gantt:
+**59 kinds of diagrams** for software and hardware, from ER, UML and cloud to logic, RTL and circuits:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/diagrams-dark.png">
-  <img src="docs/pictures/diagrams-light.png" alt="An ER diagram, a logic diagram, a Gantt chart, a Sankey, a hardware architecture and a timing diagram">
+  <img src="docs/pictures/diagrams-light.png" alt="An ER diagram, a logic diagram, a circuit, a server rack, a hardware architecture and a timing diagram">
 </picture>
 
 **Screens that run**, for desktop, tablet and phone:

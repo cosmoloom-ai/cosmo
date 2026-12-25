@@ -72,7 +72,7 @@ Where everything is:
 | --- | --- |
 | Home | who waits, what works, what is to be reviewed, over all projects · Board: the worktrees of all projects by their status, moved by drag or keys, with statuses of the user's own · Activity: what happened · History: old conversations to search and resume; what is typed is looked for in all they say, and one that was found opens at that place · Automations · Usage: the tokens and the cost of each agent in this project · Session DB: the tables in `.cosmo/runs`, to look into and search, not to change |
 | Task | one session: its chat, changes, branch, pull request. Work handed to others stands in its talk as cards, each the way to that session; what they ask is over the message box. Beside the talk stands one of three: the changes, the browser, the agents at work with what each used (`docs/orchestration.md`) |
-| Diagrams & Screens | diagrams (83 kinds, found by name, purpose or group, with or without Turkish letters) · screens · contracts of HTTP APIs, events and messages in bytes, each with a box to ask an agent for one or for a change; a box of a diagram leads to its code; what Cosmo updated by itself says so and can be taken back |
+| Diagrams & Screens | diagrams (59 kinds, all about software or hardware, found by name, purpose or group, with or without Turkish letters) · screens · contracts of HTTP APIs, events and messages in bytes, each with a box to ask an agent for one or for a change; a box of a diagram leads to its code; what Cosmo updated by itself says so and can be taken back |
 | Code | files, editor, search |
 | Git | changes · history · pull requests, with a switch that has an agent repair one (`docs/orchestration.md`) · issues · CI |
 | Terminals | terminals and panes, also split |

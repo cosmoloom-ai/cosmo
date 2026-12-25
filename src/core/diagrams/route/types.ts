@@ -14,10 +14,8 @@ export type Outline =
   | 'parallelogram'
   | 'trapezoid'
   | 'chevron'
-  | 'ribbon'
   | 'tag'
   | 'triangle'
-  | 'factory'
   | 'document'
   /** A stick figure in the middle, its name below. */
   | 'figure'

@@ -16,7 +16,7 @@ import { boxInk } from './series'
 import type { Ink, Paint, Stroke } from './types'
 
 export const FORM_OUTLINES: Partial<Record<Form, Outline>> = {
-  round: 'rect', pill: 'pill', ellipse: 'ellipse', cloud: 'ellipse', hexagon: 'hexagon', parallelogram: 'parallelogram', trapezoid: 'trapezoid', document: 'document', chevron: 'chevron', tag: 'tag', triangle: 'triangle', factory: 'factory', ribbon: 'ribbon',
+  round: 'rect', pill: 'pill', ellipse: 'ellipse', cloud: 'ellipse', hexagon: 'hexagon', parallelogram: 'parallelogram', trapezoid: 'trapezoid', document: 'document', chevron: 'chevron', tag: 'tag', triangle: 'triangle',
   cube: 'symbol', drum: 'symbol',
 }
 
@@ -51,7 +51,7 @@ export function formBox(drawing: Drawing, n: Node, r: Rect): void {
     else if (form === 'cloud') paint.path(cloudPath(r), fill, stroke)
     else if (form === 'document') paint.path(`M${x} ${y}L${right} ${y}L${right} ${bottom - 8}C${right - w * 0.25} ${bottom - 22} ${x + w * 0.25} ${bottom + 8} ${x} ${bottom - 6}Z`, fill, stroke)
     else if (form === 'delay') paint.path(`M${x} ${y}L${right - h / 2} ${y}A${h / 2} ${h / 2} 0 0 1 ${right - h / 2} ${bottom}L${x} ${bottom}Z`, fill, stroke)
-    else paint.rect(r, form === 'pill' ? h / 2 : form === 'round' ? Math.min(14, h / 2) : 8, fill, n.type === 'vacancy' ? { ...BORDER, dash: [5, 4] } : n.type === 'call-activity' ? line(ink('fg'), 2.4) : stroke)
+    else paint.rect(r, form === 'pill' ? h / 2 : form === 'round' ? Math.min(14, h / 2) : 8, fill, n.type === 'call-activity' ? line(ink('fg'), 2.4) : stroke)
   })
   if (form === 'bars') for (const at of [x + 9, right - 9]) paint.line(at, y, at, bottom, BORDER)
   const { side, top, bottom: under } = insetsOf(form, w)
@@ -86,7 +86,7 @@ function solid(drawing: Drawing, n: Node, r: Rect, form: 'cube' | 'drum'): void 
 
 // ---- symbols ---------------------------------------------------------------
 
-const SYMBOL_INKS: Record<string, Ink> = { 'start-event': 'ok', 'end-event': 'danger', milestone: 'accent', inventory: 'warn', plant: 'ok', window: 'blue' }
+const SYMBOL_INKS: Record<string, Ink> = { 'start-event': 'ok', 'end-event': 'danger' }
 const EVENT_ICONS: Record<string, string> = { timer: 'clock', message: 'mail', error: 'zap', signal: 'triangle', conditional: 'list-checks', cancel: 'x', terminate: 'circle-stop', link: 'arrow-right', escalation: 'arrow-up', compensation: 'rotate-cw' }
 export const TASK_ICONS: Record<string, string> = { user: 'user-round', service: 'cog', script: 'scroll-text', send: 'mail', receive: 'mail', manual: 'hammer', rule: 'table-2' }
 /** What an event, a gateway and a task can be. */
@@ -119,7 +119,6 @@ export function symbolShape(drawing: Drawing, n: Node, r: Rect): void {
     if (icon) paint.icon(box(c.x - 8, c.y - 8, 16, 16), lucide(icon), ink(color ?? 'fg'))
   }
   if (n.type === 'gateway') gatewayMark(drawing, n.data.marker ?? 'exclusive', c)
-  if (lookOf(n.type)?.words === 'inside') paint.lines(at.x + 2, c.y - 7, at.w - 4, [n.label], NAME_LH, { size: 10.5, align: 'center', ink: 'fg2' })
   const next = paint.lines(r.x + text.x, r.y + text.y, text.w, words, NAME_LH, { size: 11.5, weight: 'medium', align: text.align })
   if (value) paint.text(r.x + text.x, next, text.w, value, { size: 10, mono: true, ink: 'fg3', align: text.align })
 }

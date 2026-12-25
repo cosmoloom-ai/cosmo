@@ -15,7 +15,6 @@ export interface Start {
 
 const within = (...contains: string[]): NodeData => ({ contains })
 const size = (w: number, h: number): NodeData => ({ size: { w, h } })
-const sections = (...words: string[]): Start => ({ nodes: words.map((word, i) => [`s${i + 1}`, 'section', `@${word}`]) })
 /** Each box joined to the next one. */
 const row = (...nodes: StartBox[]): Start => ({ nodes, edges: nodes.slice(1).map(([id], i) => [nodes[i]![0], id]) })
 
@@ -28,7 +27,6 @@ const cloud = (provider?: string): Start => ({
   edges: [['app', 'service', 'request'], ['service', 'db']],
 })
 
-/** A day of a plan as `+7`: so many days from today. */
 export const STARTS: Partial<Record<Kind, Start>> = {
   gitflow: {
     nodes: [['main', 'branch', 'main'], ['develop', 'branch', 'develop'], ['c1', 'commit', '', { branch: 'main' }], ['c2', 'commit', '', { branch: 'develop' }], ['c3', 'commit', '', { branch: 'develop' }], ['v1', 'release', 'v1.0.0', { branch: 'main' }]],
@@ -58,7 +56,6 @@ export const STARTS: Partial<Record<Kind, Start>> = {
     nodes: [['a', 'lifeline', 'A', { values: ['1', '0'], points: ['0 0', '2 1', '6 0'] }], ['b', 'lifeline', 'B', { values: ['1', '0'], points: ['0 0', '3 1', '8 0'] }]],
     edges: [['a', 'b', 'stimulus', undefined, { value: 3 }]],
   },
-  sankey: { nodes: [['a', 'stage', 'A'], ['b', 'stage', 'B'], ['c', 'stage', 'C'], ['d', 'stage', 'D'], ['e', 'stage', 'E']], edges: [['a', 'c', 'amount', undefined, { value: 60 }], ['b', 'c', 'amount', undefined, { value: 40 }], ['c', 'd', 'amount', undefined, { value: 70 }], ['c', 'e', 'amount', undefined, { value: 30 }]] },
 
   flowchart: { nodes: [['start', 'start'], ['a', 'step'], ['ok', 'decision'], ['b', 'step'], ['c', 'step'], ['end', 'end']], edges: [['start', 'a'], ['a', 'ok'], ['ok', 'b', 'flow', '@yes'], ['ok', 'c', 'flow', '@no'], ['b', 'end'], ['c', 'end']] },
   workflow: row(['start', 'start'], ['a', 'step'], ['b', 'step'], ['end', 'end']),
@@ -69,10 +66,7 @@ export const STARTS: Partial<Record<Kind, Start>> = {
   },
   'bpmn-choreography': row(['start', 'start-event', ''], ['a', 'choreography-task', '#', { elements: ['A', 'B'] }], ['b', 'choreography-task', '#', { elements: ['B', 'A'] }], ['end', 'end-event', '']),
   epc: row(['a', 'epc-event'], ['b', 'epc-function'], ['c', 'epc-event']),
-  'circular-flow': { nodes: [['a', 'step'], ['b', 'step'], ['c', 'step'], ['d', 'step']], edges: [['a', 'b'], ['b', 'c'], ['c', 'd'], ['d', 'a']] },
   'requirements-flow': { nodes: [['r1', 'requirement', '#', { number: 'R1' }], ['a', 'step'], ['t', 'test-case']], edges: [['a', 'r1', 'satisfy'], ['t', 'r1', 'verify']] },
-  'value-stream': { nodes: [['supplier', 'supplier'], ['stock', 'inventory', ''], ['a', 'production-step', '#', { elements: ['C/T 60 s'] }], ['customer', 'customer']], edges: [['supplier', 'stock'], ['stock', 'a'], ['a', 'customer']] },
-  'process-engineering': row(['t1', 'tank', 'T-101'], ['p1', 'pump', 'P-101'], ['v1', 'valve', 'V-101'], ['t2', 'tank', 'T-102']),
   'risk-tree': { nodes: [['top', 'risk'], ['or', 'connector', 'or'], ['a', 'risk'], ['b', 'risk']], edges: [['top', 'or'], ['or', 'a'], ['or', 'b']] },
 
   'hw-block': { nodes: [['supply', 'power-supply'], ['cpu', 'processor'], ['memory', 'memory'], ['sensor', 'sensor']], edges: [['supply', 'cpu', 'power'], ['cpu', 'memory', 'bus'], ['sensor', 'cpu', 'data']] },
@@ -90,44 +84,11 @@ export const STARTS: Partial<Record<Kind, Start>> = {
 
   kanban: { nodes: [['todo', 'column', '@todo', within('a')], ['doing', 'column', '@doing', { value: '3' }], ['done', 'column', '@done'], ['a', 'card']] },
   'story-map': { nodes: [['a', 'activity', '#', within('a1', 'a2')], ['b', 'activity', '#', within('b1', 'b2')], ['a1', 'user-step'], ['a2', 'story'], ['b1', 'user-step'], ['b2', 'story']] },
-  gantt: { nodes: [['a', 'job', '#', { start: '+0', duration: 5 }], ['b', 'job', '#', { duration: 10 }], ['c', 'job', '#', { duration: 5 }], ['m', 'milestone']], edges: [['a', 'b'], ['b', 'c'], ['c', 'm']] },
-  pert: { nodes: [['a', 'pert-task', '#', { duration: 3 }], ['b', 'pert-task', '#', { duration: 5 }], ['c', 'pert-task', '#', { duration: 2 }], ['d', 'pert-task', '#', { duration: 4 }]], edges: [['a', 'b'], ['a', 'c'], ['b', 'd'], ['c', 'd']] },
-  timeline: { nodes: [['a', 'event', '#', { start: '+0' }], ['b', 'event', '#', { start: '+30' }], ['m', 'milestone', '#', { start: '+75' }], ['p', 'period', '#', { start: '+10', end: '+60' }]] },
-  raci: { nodes: [['a', 'duty'], ['b', 'duty'], ['x', 'position'], ['y', 'position'], ['z', 'position']], edges: [['a', 'x', 'responsible'], ['a', 'y', 'accountable'], ['b', 'y', 'responsible'], ['b', 'x', 'accountable'], ['b', 'z', 'informed']] },
-  'business-model-canvas': sections('partners', 'activities', 'resources', 'value', 'relationships', 'channels', 'segments', 'costs', 'revenue'),
-  swot: sections('strengths', 'weaknesses', 'opportunities', 'threats'),
-  pestel: sections('political', 'economic', 'social', 'technological', 'environmental', 'legal'),
-  'five-c': sections('company', 'collaborators', 'customers', 'competitors', 'context'),
-  't-chart': sections('pros', 'cons'),
 
-  'mind-map': { nodes: [['t', 'topic'], ['a', 'idea'], ['b', 'idea'], ['c', 'idea'], ['d', 'idea']], edges: [['t', 'a'], ['t', 'b'], ['t', 'c'], ['t', 'd']] },
-  'org-chart': { nodes: [['a', 'position'], ['b', 'team'], ['c', 'team'], ['d', 'position'], ['e', 'position']], edges: [['a', 'b'], ['a', 'c'], ['b', 'd'], ['c', 'e']] },
-  tree: { nodes: [['t', 'topic'], ['a', 'item'], ['b', 'item'], ['c', 'item']], edges: [['t', 'a'], ['t', 'b'], ['a', 'c']] },
-  'sentence-tree': { nodes: [['s', 'phrase', 'S'], ['np', 'phrase', 'NP'], ['vp', 'phrase', 'VP'], ['w1', 'word'], ['w2', 'word']], edges: [['s', 'np'], ['s', 'vp'], ['np', 'w1'], ['vp', 'w2']] },
-  fishbone: {
-    nodes: [['e', 'effect'], ['g1', 'cause-group', '@people'], ['g2', 'cause-group', '@method'], ['g3', 'cause-group', '@machine'], ['g4', 'cause-group', '@material'], ['c1', 'cause']],
-    edges: [['g1', 'e'], ['g2', 'e'], ['g3', 'e'], ['g4', 'e'], ['c1', 'g1']],
-  },
-
-  chart: { nodes: [['a', 'bars', 'A', { points: ['1 12', '2 18', '3 9', '4 15'] }], ['b', 'bars', 'B', { points: ['1 8', '2 11', '3 14', '4 10'] }]] },
-  venn: { nodes: [['a', 'set', 'A'], ['b', 'set', 'B'], ['ab', 'shared', 'A ∩ B', { sets: ['a', 'b'] }]] },
-  infographic: {
-    nodes: [
-      ['h', 'heading', '#', { at: [40, 30] }], ['f1', 'figure', '#', { value: '42 %', at: [40, 100] }], ['f2', 'figure', '#', { value: '7', at: [260, 100] }],
-      ['c1', 'chevron', '1', { at: [40, 230] }], ['c2', 'chevron', '2', { at: [240, 230] }], ['c3', 'chevron', '3', { at: [440, 230] }],
-    ],
-  },
   wireframe: {
     nodes: [
       ['w', 'browser-window', '#', { ...within('nav', 'h', 'field', 'ok', 'picture'), ...size(720, 440), route: 'example.org', at: [0, 0] }], ['nav', 'nav-bar', '#', { elements: ['A', 'B'], ...size(718, 46), at: [1, 40] }], ['h', 'heading', '#', { at: [50, 120] }],
       ['field', 'text-field', '#', { at: [50, 170] }], ['ok', 'button', '#', { at: [50, 250], ...size(110, 36) }], ['picture', 'image', '', { at: [380, 120], ...size(290, 180) }],
     ],
   },
-  floorplan: {
-    nodes: [
-      ['a', 'room', '#', { ...within('t'), ...size(260, 200), at: [0, 0] }], ['b', 'room', '#', { ...within('bed'), ...size(200, 200), at: [260, 0] }], ['t', 'table', '', { at: [90, 80] }], ['bed', 'bed', '', { at: [360, 50] }],
-      ['door', 'door', '', { at: [30, 155] }], ['window', 'window', '', { at: [90, -5] }],
-    ],
-  },
-  'structural-formula': { nodes: [['a', 'atom', 'CH3'], ['b', 'atom', ''], ['c', 'atom', 'OH']], edges: [['a', 'b'], ['b', 'c']] },
 }

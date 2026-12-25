@@ -57,15 +57,13 @@ export function routeEdges(boxes: readonly RouteBox[], specs: readonly EdgeSpec[
 /** Draws the edges that need no way around anything; what is left over runs at right angles. */
 function byThemselves(edges: readonly Connection[], routes: Route[], boxes: readonly RouteBox[], fast: boolean): (connection: Connection) => boolean {
   const solid = fast ? [] : boxes.filter((b) => !b.frame).map((b) => b.r)
-  const ends = new Set(edges.flatMap(({ from, to }) => [from, to]))
-  const middle = Rect.center(Rect.bounds([...ends].map((b) => b.r))!)
   const down = flowsDown(edges) ?? true
   const pairs = Map.groupBy(edges, ({ from, to }) => [from.id, to.id].sort().join('\n'))
   return (connection) => {
     const { from, to, spec, edge } = connection
     const same = pairs.get([from.id, to.id].sort().join('\n'))!
     const pair: Pair = { from, to, nth: same.indexOf(connection), of: same.length }
-    const route = direct(spec.way!, pair, solid, middle, down)
+    const route = direct(spec.way!, pair, solid, down)
     if (route) Object.assign(routes[edge]!, route)
     return !route
   }

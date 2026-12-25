@@ -34,10 +34,6 @@ export interface EdgeStyle {
   src_card: string | null
   tgt_card: string | null
   curve: 'l' | 'r' | null
-  /** Lines beside each other: a double bond. */
-  strands?: 2 | 3
-  /** Widening towards its end, as one piece or in bars. */
-  wedge?: 'solid' | 'bars'
 }
 
 /** Says a crow's foot the same without text? */
@@ -63,14 +59,11 @@ const LINES: Record<string, { width?: number; ink?: Ink; end?: Head; start?: Hea
   tcp: { width: 1.6, end: 'filled' }, udp: { width: 1.6, end: 'filled' }, serial: { ink: 'orange', width: 1.6, end: 'filled' },
   joins: { width: 1.6 }, extension: { end: 'triangle_filled' }, call: { end: 'filled' }, reply: { end: 'open' },
   'sequence-flow': { end: 'filled' }, 'message-flow': { start: 'circle', end: 'triangle' },
-  push: { width: 4, dash: [9, 5], end: 'filled' }, pull: { width: 1.8, end: 'filled' }, pipe: { width: 2.4, end: 'filled' }, 'instrument-line': { width: 1.2 },
   bus: { width: 3.4 }, data: { width: 1.6, end: 'filled' }, control: { ink: 'warn', end: 'filled' }, power: { ink: 'danger', width: 2, end: 'filled' }, forwarding: { ink: 'orange', width: 1.6, end: 'filled' },
-  wire: { width: 1.5 }, after: { end: 'filled' }, branch: { width: 1.5 }, assists: { width: 1.3 },
+  wire: { width: 1.5 }, branch: { width: 1.5 },
 }
 /** Lines without a direction. */
-const PLAIN_ENDS = new Set(['follows', 'merges', 'link', 'wireless', 'tunnel', 'joins', 'instrument-line', 'bus', 'wire', 'branch', 'assists'])
-/** How many lines a bond has. */
-const STRANDS: Record<string, 2 | 3> = { 'double-bond': 2, 'triple-bond': 3 }
+const PLAIN_ENDS = new Set(['follows', 'merges', 'link', 'wireless', 'tunnel', 'joins', 'bus', 'wire', 'branch'])
 
 const netWidth = (bus: string | null | undefined): number => (bus === 'power' ? 2.6 : bus == null || bus === 'GPIO' || bus === 'other' ? 1.3 : 1.7)
 const NET_DASH: Record<string, [number, number]> = { 'SWD/JTAG': [5, 3], clock: [5, 3], RF: [2, 3] }
@@ -110,13 +103,6 @@ export function edgeStyle(e: Edge, crossing: Crossing | undefined, t: Opts['t'],
     }
     case 'cable':
       return { ...style, stroke: line(ink('blue'), 2), curve: 'r' }
-    case 'single-bond':
-    case 'double-bond':
-    case 'triple-bond':
-      return { ...style, stroke: line(ink('fg'), 1.6), ...(STRANDS[e.type] && { strands: STRANDS[e.type] }) }
-    case 'wedge-bond':
-    case 'hashed-bond':
-      return { ...style, stroke: line(ink('fg'), 1.6), wedge: e.type === 'wedge-bond' ? 'solid' : 'bars' }
     default: {
       const asynchronous = e.type === 'publish' || e.type === 'subscribe'
       const strong = e.type === 'request' || e.type === 'dataflow'
@@ -149,26 +135,7 @@ export function drawLine(paint: Painter, style: EdgeStyle, { pts, curve }: Route
   }
   shorten(0, HEAD_LENGTH[style.start] ?? 0, false)
   shorten(pts.length - 1, HEAD_LENGTH[style.end] ?? 0, true)
-  if (style.wedge) return drawWedge(paint, style, pts[0]!, pts.at(-1)!)
-  const way = curve ? curvePath(shortened) : roundedPath(shortened, radius)
-  if (!style.strands) return paint.path(way, null, style.stroke)
-  const [a, b] = [pts[0]!, pts.at(-1)!]
-  const far = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y))
-  const by = { x: -(b.y - a.y) / far, y: (b.x - a.x) / far }
-  for (const off of style.strands === 2 ? [-2.4, 2.4] : [-4.2, 0, 4.2]) paint.line(a.x + by.x * off, a.y + by.y * off, b.x + by.x * off, b.y + by.y * off, style.stroke)
-}
-
-/** A bond towards the reader, or away. */
-function drawWedge(paint: Painter, { wedge, stroke }: EdgeStyle, a: Pos, b: Pos): void {
-  const far = Math.max(1, Math.hypot(b.x - a.x, b.y - a.y))
-  const by = { x: (-(b.y - a.y) / far) * 5, y: ((b.x - a.x) / far) * 5 }
-  if (wedge === 'solid') return paint.polygon([a, { x: b.x + by.x, y: b.y + by.y }, { x: b.x - by.x, y: b.y - by.y }], stroke.paint)
-  const bars = Math.max(4, Math.round(far / 6))
-  for (let i = 1; i <= bars; i++) {
-    const t = i / bars
-    const c = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t }
-    paint.line(c.x + by.x * t, c.y + by.y * t, c.x - by.x * t, c.y - by.y * t, stroke)
-  }
+  paint.path(curve ? curvePath(shortened) : roundedPath(shortened, radius), null, style.stroke)
 }
 
 /** The mark at the end of an edge: `tip` on the box, `dir` (unit vector) into it. */

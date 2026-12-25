@@ -1,6 +1,6 @@
-/** Colours for things of one kind beside each other: the branches of a repository and of a map, bars, slices. */
+/** Colours for things of one kind beside each other: the branches of a repository, the stages of a processor. */
 
-import { limbsOf, tracksOf } from '../graph'
+import { tracksOf } from '../graph'
 import type { Edge } from '../model'
 import { once, type Drawing } from './options'
 import type { Ink } from './types'
@@ -12,14 +12,10 @@ export const seriesInk = (i: number): Ink => SERIES[i] ?? 'fg3'
 
 /** The colour a box has from where it belongs. */
 export function boxInk(drawing: Drawing, id: string): Ink | null {
-  if (drawing.kind === 'gitflow') {
-    const { names, of } = once(drawing, tracksOf)
-    const track = of.get(id)
-    return track === undefined ? null : seriesInk(names.indexOf(track))
-  }
-  if (drawing.kind !== 'mind-map') return null
-  const limb = once(drawing, limbsOf).get(id)
-  return limb === undefined ? null : seriesInk(limb)
+  if (drawing.kind !== 'gitflow') return null
+  const { names, of } = once(drawing, tracksOf)
+  const track = of.get(id)
+  return track === undefined ? null : seriesInk(names.indexOf(track))
 }
 
 /** The same for a line: that of the box it leads to; a merge comes from its branch. */

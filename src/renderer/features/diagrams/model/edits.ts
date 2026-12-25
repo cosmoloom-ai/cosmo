@@ -177,7 +177,7 @@ export function resize(d: Diagram, id: string, to: Rect): void {
   if (frame) growFrames(d, new Set([frame]))
 }
 
-const FRAME_TYPES = ['zone', 'trust-boundary', 'package', 'system', 'block', 'lane', 'column', 'section', 'activity', 'rack', 'structure', 'room', 'panel']
+const FRAME_TYPES = ['zone', 'trust-boundary', 'package', 'system', 'block', 'lane', 'column', 'activity', 'rack', 'structure', 'panel']
 /** The type a new frame has in this kind of diagram; null when it knows none. */
 export const frameType = (d: Diagram): string | null => {
   const { nodes } = Kind.rules(Diagram.kind(d))

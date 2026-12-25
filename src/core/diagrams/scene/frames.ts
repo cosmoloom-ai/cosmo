@@ -8,7 +8,6 @@ import { width } from '../text'
 import { rackFrame } from './boards'
 import type { Drawing } from './options'
 import { BORDER, box, dashed, ink, line, lucide, RULE, tint } from './painter'
-import { seriesInk } from './series'
 import type { Icon, Ink, Paint, Stroke } from './types'
 
 /** Frames of a circuit by what they group. */
@@ -79,20 +78,9 @@ const DRAW: Record<string, Draw> = {
   },
   column: board,
   activity: board,
-  section(drawing, n, r) {
-    board(drawing, n, r)
-    const color = seriesInk(drawing.d.nodes.filter((one) => one.type === 'section').indexOf(n))
-    drawing.paint.rect(box(r.x + 14, r.y + 30, 26, 3), 1.5, ink(color))
-  },
   structure(drawing, n, r) {
     drawing.paint.rect(r, 4, ink('card'), BORDER)
     title(drawing, n, r, 'center')
-  },
-  /** The walls are the border; what stands in it says no more than its name. */
-  room({ paint }, n, r) {
-    paint.rect(r, 0, ink('card'), line(ink('fg2'), 5))
-    paint.text(r.x + 14, r.y + 12, r.w - 28, n.label, { size: 12, weight: 'bold' })
-    if (n.data.value) paint.text(r.x + 14, r.y + 29, r.w - 28, n.data.value, { size: 10.5, ink: 'fg3' })
   },
   'browser-window'({ paint }, n, r) {
     paint.rect(r, 10, ink('card'), BORDER)

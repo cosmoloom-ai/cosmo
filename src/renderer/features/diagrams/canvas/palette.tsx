@@ -26,7 +26,7 @@ interface Item {
 }
 
 /** The box that shows a logo or a vendor's icon, in this kind of diagram. */
-const boxType = (d: Diagram): string | undefined => ['service', 'container', 'component', 'box', 'node', 'participant', 'process', 'system', 'server', 'device', 'iso-service', 'module', 'medallion'].find((type) => actions.partsOf(d).nodes.includes(type))
+const boxType = (d: Diagram): string | undefined => ['service', 'container', 'component', 'box', 'node', 'participant', 'process', 'system', 'server', 'device', 'iso-service', 'module'].find((type) => actions.partsOf(d).nodes.includes(type))
 
 const MOST_LOGOS = 30
 

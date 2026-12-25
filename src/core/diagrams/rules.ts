@@ -41,7 +41,7 @@ const SENTENCES: Record<Fault['code'], (fault: Fault) => string> = {
 export const problems = (d: Diagram): string[] => faults(d).map((fault) => SENTENCES[fault.code](fault))
 
 /** Drawn without words. */
-const UNLABELLED = new Set(['initial', 'final', 'fork', 'join', 'merge', 'atom', 'image', 'panel', 'blank-panel'])
+const UNLABELLED = new Set(['initial', 'final', 'fork', 'join', 'merge', 'image', 'panel', 'blank-panel'])
 /** May it stay without a name? */
 export const isNameless = (type: string): boolean => UNLABELLED.has(type) || symbolOf(type) !== null
 

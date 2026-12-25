@@ -20,7 +20,7 @@ export { boxOf, fitFrames, issues, type Issues } from './frames'
 export type ArrangeMode = 'none' | 'frames' | 'full'
 
 /** Layouts in which a new box cannot stand just anywhere: it is laid out with all the others. */
-const GROWN = new Set(['tree', 'mind-map', 'ring', 'branches', 'bonds'])
+const GROWN = new Set(['tree', 'branches'])
 
 /** Between the drawing and new nodes beside it, and between a frame's members and new ones. */
 const SIDE_GAP = 140
@@ -98,7 +98,7 @@ export function arrangeForView(d: Diagram): [Diagram, ArrangeMode] {
   const kind = Diagram.kind(d)
   if (Kind.isWhole(kind)) return [structuredClone(d), 'none']
   const view = placeMissing(d)
-  // On a plan a chair stands on the floor and a door in the wall.
+  // The parts of a screen lie on each other.
   if (Kind.layout(kind) === 'free') return [view, 'none']
   const found = issues(view)
   if (!found.overlaps.length && !found.misfit.length) return [view, 'none']

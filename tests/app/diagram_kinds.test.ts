@@ -9,7 +9,7 @@ import { MOD, type TestApp } from './harness'
 
 // The kinds that are more than boxes and lines: found, begun, drawn and written.
 
-const NAMES = ['protocol', 'logic', 'rtl', 'pipeline', 'circuit', 'hw-block', 'gantt', 'kanban', 'bpmn', 'mind-map', 'sankey', 'chart', 'rack', 'wireframe', 'floorplan']
+const NAMES = ['protocol', 'logic', 'rtl', 'pipeline', 'circuit', 'hw-block', 'hw-architecture', 'uml-timing', 'kanban', 'bpmn', 'gitflow', 'risk-tree', 'rack', 'wireframe']
 const SHOWN = Object.fromEntries(NAMES.map((kind) => [`.cosmo/diagrams/${kind}.json`, Diagram.toText(EXAMPLES.find((d) => d.kind === kind)!)]))
 const search = (t: TestApp) => t.page.getByTestId('diagram-kind-search')
 const kinds = (t: TestApp): Promise<string[]> => t.page.getByTestId(/^diagram-kind-(?!search)/).evaluateAll((all) => all.map((one) => one.dataset.testid!.slice('diagram-kind-'.length)))
@@ -94,8 +94,8 @@ it('draws each of them, with parts of its own in the list', async () => {
     await open(t, name)
     await page.waitForTimeout(250)
     await t.shot(`kind-${name}`)
-    if (['protocol', 'logic', 'gantt'].includes(name)) await t.shotOther(`kind-${name}`)
-    if (['logic', 'circuit', 'floorplan'].includes(name)) {
+    if (['protocol', 'logic', 'uml-timing'].includes(name)) await t.shotOther(`kind-${name}`)
+    if (['logic', 'circuit', 'wireframe'].includes(name)) {
       await page.getByTestId('diagram-add').click()
       await page.getByTestId(/^diagram-part-/).first().waitFor()
       await page.waitForTimeout(300)
@@ -107,7 +107,7 @@ it('draws each of them, with parts of its own in the list', async () => {
   expect(t.errors).toEqual([])
 })
 
-it('writes what is particular to them, and moves the rows of a plan', async () => {
+it('writes what is particular to them, and moves the rows of what is drawn as a whole', async () => {
   await using t = await start({ projects: { shop: SHOWN } })
   const { page } = t
   const panel = page.getByTestId('diagram-inspector')
@@ -131,19 +131,18 @@ it('writes what is particular to them, and moves the rows of a plan', async () =
   await t.shot('kind-circuit-turned')
 
   await page.getByTestId('diagram-back').click()
-  await open(t, 'gantt')
-  await select(t, 'Build')
-  await field(t, 'progress').fill('55')
-  await until(() => expect(box(t, 'b', 'gantt')!.data.progress).toBe(55))
-  await page.getByTestId('diagram-inspector').getByRole('button', { name: 'Earlier' }).click()
-  await until(() => expect(read(t, 'gantt').nodes.slice(0, 2).map((n) => n.id)).toEqual(['b', 'd']))
-  // Its dates give it its place: a pull moves nothing, and nothing writes a place into the file.
-  const before = read(t, 'gantt').nodes
+  await open(t, 'uml-timing')
+  const [first, second] = read(t, 'uml-timing').nodes
+  await select(t, second!.label)
+  await field(t, 'changes').fill('0 closed\n2 open')
+  await until(() => expect(box(t, second!.id, 'uml-timing')!.data.points).toEqual(['0 closed', '2 open']))
+  await panel.getByRole('button', { name: 'Earlier' }).click()
+  await until(() => expect(read(t, 'uml-timing').nodes.slice(0, 2).map((n) => n.id)).toEqual([second!.id, first!.id]))
+  // Its row gives it its place: a pull moves nothing, and nothing writes a place into the file.
   await canvas(t).focus()
   await page.keyboard.press('ArrowRight')
   await page.waitForTimeout(300)
-  expect(read(t, 'gantt').nodes.some((n) => n.position)).toBe(false)
-  expect(read(t, 'gantt').nodes).toHaveLength(before.length)
+  expect(read(t, 'uml-timing').nodes.some((n) => n.position)).toBe(false)
 
   await page.getByTestId('diagram-back').click()
   await open(t, 'bpmn')
