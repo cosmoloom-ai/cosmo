@@ -4,15 +4,23 @@ import { newId, now } from '../model'
 import type { Permission } from '../providers'
 import { filled, items, number, text, type Json } from '../session/json'
 import { errorLimit } from '../session/limit_text'
-import type { PlanStep, StepStatus } from '../session/types'
+import type { LeftCommand, PlanStep, StepStatus } from '../session/types'
 import { VERSION } from '../version'
 import { modeFor, modelFor, type OptionKind, optionsFrom, type SessionOption } from './acp/options'
-import { type AcpTool, detail, outputOf, showChanges, subject, toolWith } from './acp/tools'
+import { type AcpTool, detail, isOwnTool, leftBy, outputOf, showChanges, subject, toolWith } from './acp/tools'
 import type { Change, Opening } from './adapter'
 import { RpcAdapter, type RpcError, type RpcId, type RpcState, rpcState } from './rpc'
 
 /** The agent waits for a sign-in. */
 const NOT_SIGNED_IN = -32000
+
+/** An agent's own word for what its helpers do: the protocol has none. Asked for, one of them (OpenCode) tells it. */
+const HELPERS_TOLD = 'opencode/child-session-updates'
+const HELPER_TELLS = 'opencode/session/child_update'
+/** The protocol has no place for rules. Antigravity has one, and it opens the instructions of MCP servers only when it looks for one of their tools. */
+const rulesFor = (rules: string): object => ({ antigravity: { systemPrompt: { append: rules } } })
+/** Commands left running that are remembered. */
+const COMMANDS = 20
 
 /** A question of the agent's that waits for an answer. */
 interface Asked {
@@ -39,8 +47,17 @@ export interface AcpState extends RpcState {
   wishes: [kind: OptionKind, value: string][]
   setting: [kind: OptionKind, value: string] | null
   access: Permission
+  /** Cosmo's own server is among its servers. */
+  own_server: boolean
   turn: boolean
   turns: number
+  /** It began this turn by itself, since something it left running is done. */
+  own: boolean
+  /** What its helpers do, by their session. */
+  helpers: Record<string, string>
+  /** One of them ended in a turn that Cosmo began: it goes on by itself when that is over. */
+  owed: boolean
+  commands: LeftCommand[]
   /** The message it was sent and has not shown that it took. */
   sent: string | null
   /** The text that comes in now. */
@@ -62,8 +79,13 @@ export const acpState = (): AcpState => ({
   wishes: [],
   setting: null,
   access: 'cli',
+  own_server: false,
   turn: false,
   turns: 0,
+  own: false,
+  helpers: {},
+  owed: false,
+  commands: [],
   sent: null,
   block: null,
   blocks: 0,
@@ -84,13 +106,30 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
     return this.state.turn
   }
 
+  override get helpers(): readonly string[] {
+    return Object.values(this.state.helpers)
+  }
+
+  override get leftRunning(): readonly LeftCommand[] {
+    return this.state.commands
+  }
+
+  override get endsQuietly(): boolean {
+    const { own, tools, asked } = this.state
+    return own && asked.length === 0 && Object.keys(tools).length === 0
+  }
+
+  override wentQuiet(): void {
+    if (this.endsQuietly) this.turnOver('')
+  }
+
   // ---- what Cosmo wants ----
 
   open(opening: Opening): void {
     this.opening = opening
-    Object.assign(this.state, { access: opening.access, modes: opening.modes })
+    Object.assign(this.state, { access: opening.access, modes: opening.modes, own_server: opening.own_server })
     // Cosmo reads and writes no files for the agent, and runs no commands: it does that itself, by its own settings.
-    const clientCapabilities = { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
+    const clientCapabilities = { fs: { readTextFile: false, writeTextFile: false }, terminal: false, _meta: { [HELPERS_TOLD]: true } }
     this.call('initialize', { protocolVersion: 1, clientCapabilities, clientInfo: { name: 'cosmo', title: 'Cosmo', version: VERSION } })
   }
 
@@ -242,13 +281,13 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
   private enter(): void {
     const { can } = this.state
     if (!this.opening) return
-    const { cwd, resume, folders, servers } = this.opening
+    const { cwd, resume, folders, servers, rules } = this.opening
     const mcpServers = servers.map((one) => {
       if (!('url' in one)) return one
       const { program, ...byUrl } = one
       return can.http ? byUrl : program
     })
-    const place = { cwd, mcpServers, ...(can.folders && folders.length > 0 && { additionalDirectories: folders }) }
+    const place = { cwd, mcpServers, ...(can.folders && folders.length > 0 && { additionalDirectories: folders }), ...(rules !== null && { _meta: rulesFor(rules) }) }
     if (resume === null) this.call('session/new', place)
     else if (can.resume) this.call('session/resume', { sessionId: resume, ...place })
     else if (can.load) this.call('session/load', { sessionId: resume, ...place })
@@ -258,10 +297,25 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
   // ---- turns ----
 
   protected asking(method: string, params: Json): void {
+    if (method === 'session/cancel') return this.stopped()
+    if (method === 'session/prompt') this.turnStarts(false, text(items(params.prompt)[0]?.text))
+  }
+
+  private turnStarts(own: boolean, sent: string | null): void {
     const { state } = this
-    if (method !== 'session/prompt') return
-    Object.assign(state, { turn: true, turns: state.turns + 1, sent: text(items(params.prompt)[0]?.text), block: null })
+    Object.assign(state, { turn: true, turns: state.turns + 1, own, owed: false, sent, block: null })
     this.out.signal({ kind: 'turn_started' })
+  }
+
+  /** The agent answers a stop with the end of the turn, but only of one that Cosmo began. */
+  private stopped(): void {
+    const { state } = this
+    const goesOn = Object.keys(state.helpers).length > 0
+    Object.assign(state, { helpers: {}, owed: false })
+    if (state.own) return this.turnOver('cancelled')
+    if (state.turn || !goesOn) return
+    this.out.status(this.key(), t('chat.interrupted'))
+    this.out.signal({ kind: 'interrupted' })
   }
 
   /** It works on the message it was sent. */
@@ -276,7 +330,7 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
   private endTurn(): void {
     this.took()
     for (const { request } of this.state.asked) this.out.signal({ kind: 'permission_dropped', request })
-    Object.assign(this.state, { turn: false, block: null, tools: {}, asked: [] })
+    Object.assign(this.state, { turn: false, own: false, block: null, tools: {}, asked: [] })
   }
 
   private turnOver(reason: string): void {
@@ -285,6 +339,7 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
     else if (reason === 'refusal') this.out.failure(this.key(), t('link.refused'))
     else if (reason === 'max_tokens' || reason === 'max_turn_requests') this.out.status(this.key(), t('link.cut_short'))
     this.out.signal({ kind: 'turn_ended' })
+    if (this.state.owed) this.turnStarts(true, null)
   }
 
   private turnFailed(why: string): void {
@@ -297,11 +352,16 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
 
   // ---- what the agent says ----
 
-  protected notice(method: string, { sessionId, update }: Json): void {
+  protected notice(method: string, params: Json): void {
+    const { sessionId, update } = params
+    if (method === HELPER_TELLS && text(params.rootSessionId) === this.state.session) return this.ofHelper(params)
     // What its own helpers say is not this conversation, and what was said earlier is in the chat.
     if (method !== 'session/update' || !update || text(sessionId) !== this.state.session || this.awaits('session/load')) return
     const { state } = this
-    switch (text(update.sessionUpdate)) {
+    const kind = text(update.sessionUpdate)
+    // It speaks without having been asked. Without something left running, that is only the rest of what it said before.
+    if (!state.turn && state.commands.length > 0 && SPEAKS.has(kind)) this.turnStarts(true, null)
+    switch (kind) {
       case 'agent_message_chunk':
         return this.words(update, false)
       case 'agent_thought_chunk':
@@ -330,6 +390,19 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
     }
   }
 
+  /** Its helpers work on when its turn is over. When one is done, it begins a turn for that by itself. */
+  private ofHelper({ type, status, childSessionId, depth, title }: Json): void {
+    if (text(type) !== 'status') return
+    const { state } = this
+    const { [text(childSessionId)]: known, ...others } = state.helpers
+    if (AT_WORK.has(text(status))) return void (state.helpers = { ...others, [text(childSessionId)]: filled(title) ?? known ?? 'subagent' })
+    state.helpers = others
+    // The helper of a helper is that one's to hear of.
+    if (known === undefined || number(depth) > 1) return
+    if (state.turn && !state.own) state.owed = true
+    else if (!state.turn) this.turnStarts(true, null)
+  }
+
   private words(update: Json, thought: boolean): void {
     const { state } = this
     const said = text(update.content?.text)
@@ -356,6 +429,8 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
     if (status !== 'failed') showChanges(out, id, tool, update)
     if (!isOver) return void (state.tools = { ...state.tools, [given]: tool })
     out.result(id, outputOf(update), status === 'completed')
+    const left = leftBy(tool, update)
+    if (left) state.commands = [...state.commands, left].slice(-COMMANDS)
     const { [given]: _, ...rest } = state.tools
     state.tools = rest
   }
@@ -376,7 +451,7 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
     if (allow === null || deny === null) {
       const names = asked.options.map(([name]) => name)
       this.out.signal({ kind: 'question_asked', request: asked.request, text: tool.title || detail(tool), options: names })
-    } else if (state.access === 'full') this.choose(asked, allow)
+    } else if (state.access === 'full' || (state.own_server && isOwnTool(call))) this.choose(asked, allow)
     else this.out.signal({ kind: 'permission_asked', request: asked.request, tool: tool.name, detail: detail(tool), held: true })
     return true
   }
@@ -392,6 +467,10 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
   }
 }
 
+/** What the agent says in a turn. */
+const SPEAKS = new Set(['agent_message_chunk', 'agent_thought_chunk', 'tool_call'])
+/** States of a helper that is not done. */
+const AT_WORK = new Set(['created', 'running'])
 const STATUSES: Record<string, StepStatus> = { in_progress: 'in_progress', completed: 'completed' }
 const step = (entry: Json): PlanStep => ({ text: text(entry.content), status: STATUSES[text(entry.status)] ?? 'pending' })
 

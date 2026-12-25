@@ -1,5 +1,6 @@
+import { Envelope } from '../bus'
 import { t, tf } from '../i18n'
-import type { Signal } from '../session'
+import type { Left, Signal } from '../session'
 import { clock } from '../session/limits'
 import type { UsageLimit } from '../session/limit_text'
 import type { RunAccounts } from './account'
@@ -7,6 +8,8 @@ import type { Permissions } from './permissions'
 import { type Run, validSessionId } from './run'
 import type { Sessions } from './sessions'
 import type { Ways } from './ways'
+
+const NOTHING: Left = { helpers: [], commands: [] }
 
 /** Acts on what an agent's own records and hooks say. */
 export class Signals {
@@ -51,6 +54,10 @@ export class Signals {
       case 'tool_finished':
         proc.hooks_active = true
         return permissions.toolRan(run, signal.tool, signal.detail)
+      case 'left_done':
+        // How a command of the user's own session ended is the user's to ask. An answer that somebody waits for has to say it.
+        if (signal.what === 'helpers' || run.owes) sessions.deliver(run, Envelope.new_('done', 'Cosmo', signal.text))
+        return
       case 'usage_limit':
         return void this.limited(run, signal.value)
       case 'interrupted':
@@ -74,6 +81,9 @@ export class Signals {
     const { proc, chat } = run
     if (signal.kind === 'turn_started') {
       proc.in_turn = true
+      proc.turn_at = performance.now()
+      proc.lets_go = false
+      proc.left = NOTHING
       proc.had_turn = true
       proc.sent_at = null
       this.settle(run)
@@ -83,6 +93,7 @@ export class Signals {
     }
     this.turnOver(run)
     proc.in_turn = false
+    if (signal.kind === 'turn_ended') proc.left = signal.left ?? NOTHING
     if (signal.kind !== 'turn_failed') return
     chat.failed(signal.value)
     // Queued messages wait instead of going into the same failure.

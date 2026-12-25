@@ -283,7 +283,7 @@ describe('helpers that Claude Code starts by itself', () => {
     const id = o.start(spec('claude_code', 'hello'))
     await resting(o, id)
     const { id: task } = await o.delegate(id, { task: 'share never', title: 'Cart', to: null, agent: null, model: null, effort: null, worktree: false, after: [] })
-    await eventually(() => o.run(task)).toMatchObject(waits)
+    await eventually(() => o.run(task)).toMatchObject({ state: 'waiting_on_agent', waiting_for: expect.arrayContaining(['Look around']) as string[] })
     // Its lead has no answer while they work.
     expect(o.run(id)).toMatchObject({ state: 'waiting_on_agent', waiting_for: ['Cart'] })
     const usage = { input_tokens: 5000, output_tokens: 0 }

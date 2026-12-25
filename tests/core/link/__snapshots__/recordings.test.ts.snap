@@ -32,6 +32,18 @@ exports[`agy > becomes chat > signals 1`] = `
 ]
 `;
 
+exports[`agy > becomes chat > what it was at 1`] = `
+[
+  "at rest",
+  "in a turn",
+  "at rest",
+  "in a turn",
+  "at rest",
+  "in a turn",
+  "at rest",
+]
+`;
+
 exports[`claude > becomes chat > chat 1`] = `
 [
   "user_message Create a file hello.txt that holds the word hello, with the …",
@@ -71,6 +83,20 @@ exports[`claude > becomes chat > signals 1`] = `
 ]
 `;
 
+exports[`claude > becomes chat > what it was at 1`] = `
+[
+  "at rest",
+  "in a turn",
+  "at rest",
+  "in a turn",
+  "at rest",
+  "in a turn",
+  "at rest",
+  "in a turn",
+  "at rest",
+]
+`;
+
 exports[`claude_helpers > becomes chat > chat 1`] = `
 [
   "user_message Do two things in one message: use the Agent tool with run_in…",
@@ -100,6 +126,25 @@ exports[`claude_helpers > becomes chat > signals 1`] = `
   "turn_started",
   "turn_ended",
   "interrupted",
+]
+`;
+
+exports[`claude_helpers > becomes chat > what it was at 1`] = `
+[
+  "at rest",
+  "in a turn",
+  "in a turn, helper Look around",
+  "in a turn, helper Look around, left Serve",
+  "at rest, helper Look around, left Serve",
+  "in a turn, helper Look around, left Serve",
+  "at rest, helper Look around, left Serve",
+  "at rest, left Serve",
+  "in a turn, left Serve",
+  "at rest, left Serve",
+  "in a turn, left Serve",
+  "in a turn, helper Look again, left Serve",
+  "at rest, helper Look again, left Serve",
+  "at rest, left Serve",
 ]
 `;
 
@@ -145,6 +190,75 @@ exports[`codex > becomes chat > signals 1`] = `
 ]
 `;
 
+exports[`codex > becomes chat > what it was at 1`] = `
+[
+  "at rest",
+  "in a turn",
+  "at rest",
+  "in a turn",
+  "at rest",
+  "in a turn",
+  "at rest",
+  "in a turn",
+  "at rest",
+]
+`;
+
+exports[`codex_helpers > becomes chat > chat 1`] = `
+[
+  "user_message Do two things. First start one subagent of your own (your bu…",
+  "agent_text I’ll start both tasks without waiting or polling.",
+  "tool shell sleep 16; echo APRICOT → ok",
+  "agent_text STARTED",
+  "user_message Your subagents are done. Go on with what they found.",
+  "agent_text I’ll check what plum returned.",
+  "agent_text PLUM",
+  "user_message The command you left running has ended with exit code 0: sle…",
+  "agent_text APRICOT",
+  "user_message Start the subagent once more, with \`sleep 40\`, and end your …",
+  "agent_text I’ll restart plum with \`sleep 40\`.",
+  "agent_text AGAIN",
+  "status Interrupted",
+]
+`;
+
+exports[`codex_helpers > becomes chat > signals 1`] = `
+[
+  "session_id",
+  "ready",
+  "turn_started",
+  "turn_ended",
+  "left_done",
+  "turn_started",
+  "turn_ended",
+  "left_done",
+  "turn_started",
+  "turn_ended",
+  "turn_started",
+  "turn_ended",
+  "interrupted",
+]
+`;
+
+exports[`codex_helpers > becomes chat > what it was at 1`] = `
+[
+  "at rest",
+  "in a turn",
+  "in a turn, helper plum",
+  "at rest, helper plum, left sleep 16; echo APRICOT",
+  "at rest, left sleep 16; echo APRICOT",
+  "in a turn, left sleep 16; echo APRICOT",
+  "at rest, left sleep 16; echo APRICOT",
+  "at rest",
+  "in a turn",
+  "at rest",
+  "in a turn",
+  "in a turn, helper plum",
+  "at rest, helper plum",
+  "at rest",
+]
+`;
+
 exports[`opencode > becomes chat > chat 1`] = `
 [
   "user_message Create a file hello.txt that holds the word hello. Then answ…",
@@ -172,5 +286,79 @@ exports[`opencode > becomes chat > signals 1`] = `
   "turn_ended",
   "turn_started",
   "turn_ended",
+]
+`;
+
+exports[`opencode > becomes chat > what it was at 1`] = `
+[
+  "at rest",
+  "in a turn",
+  "at rest",
+  "in a turn",
+  "at rest",
+  "in a turn",
+  "at rest",
+]
+`;
+
+exports[`opencode_command > becomes chat > chat 1`] = `
+[
+  "user_message Run the shell command \`sleep 25; echo APRICOT\` in the backgr…",
+  "thinking The user wants me to run \`sleep 25; echo APRICOT\` in the bac…",
+  "tool shell sleep 25; echo APRICOT → ok",
+  "agent_text STARTED",
+  "agent_text APRICOT",
+]
+`;
+
+exports[`opencode_command > becomes chat > signals 1`] = `
+[
+  "session_id",
+  "ready",
+  "turn_started",
+  "commands",
+  "turn_ended",
+  "turn_started",
+]
+`;
+
+exports[`opencode_command > becomes chat > what it was at 1`] = `
+[
+  "at rest",
+  "in a turn",
+  "in a turn, left sleep 25; echo APRICOT",
+  "at rest, left sleep 25; echo APRICOT",
+  "in a turn, left sleep 25; echo APRICOT",
+]
+`;
+
+exports[`opencode_helper > becomes chat > chat 1`] = `
+[
+  "user_message Start exactly one subagent of your own (your built-in tool f…",
+  "thinking The user wants me to start exactly one subagent in the backg…",
+  "tool subagent Sleep then say PLUM → ok",
+  "agent_text STARTED",
+  "agent_text PLUM",
+]
+`;
+
+exports[`opencode_helper > becomes chat > signals 1`] = `
+[
+  "session_id",
+  "ready",
+  "turn_started",
+  "commands",
+  "turn_ended",
+  "turn_started",
+]
+`;
+
+exports[`opencode_helper > becomes chat > what it was at 1`] = `
+[
+  "at rest",
+  "in a turn",
+  "in a turn, helper Sleep then say PLUM",
+  "at rest, helper Sleep then say PLUM",
+  "in a turn",
 ]
 `;

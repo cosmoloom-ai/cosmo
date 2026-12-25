@@ -22,18 +22,21 @@ export interface Abilities {
   deny: string
   /** Keys that end its turn and leave it running, one after the other; none: it cannot be interrupted. */
   interrupt: readonly string[]
+  /** Keys that end what its own helpers do when its turn is over. */
+  stop_helpers: readonly string[]
 }
 
 const ESC = '\x1b'
 const CTRL_C = '\x03'
+const [CTRL_X, CTRL_K] = ['\x18', '\x0b']
 
 /** An agent of which only the terminal is known: Enter picks the first option, which is "allow once" in every dialog we know. */
 const TERMINAL: Abilities = {
-  hooks: false, early_composer: false, confirms: false, tells_waits: false, transcript: false, steers: true, allow: '\r', deny: ESC, interrupt: [ESC]
+  hooks: false, early_composer: false, confirms: false, tells_waits: false, transcript: false, steers: true, allow: '\r', deny: ESC, interrupt: [ESC], stop_helpers: []
 }
 
 const TABLE: Partial<Record<AgentKind, Partial<Abilities>>> = {
-  claude_code: { hooks: true, confirms: true, tells_waits: true, transcript: true, allow: '1' },
+  claude_code: { hooks: true, confirms: true, tells_waits: true, transcript: true, allow: '1', stop_helpers: [CTRL_X + CTRL_K, CTRL_X + CTRL_K] },
   codex: { early_composer: true, confirms: true, tells_waits: true, allow: 'y' },
   // It reads what is typed after its turn, and ends with Ctrl+C.
   ollama: { confirms: true, tells_waits: true, steers: false, interrupt: [] },

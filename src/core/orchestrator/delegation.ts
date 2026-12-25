@@ -10,6 +10,7 @@ import { agentByName } from './agent_name'
 import { amount } from './budget'
 import { JoinedChecks } from './joined_checks'
 import type { Launcher } from './launch'
+import { heldBy, leftRunning } from './left_running'
 import type { Lifecycle } from './lifecycle'
 import type { Mail } from './mail'
 import { since, type Run } from './run'
@@ -132,7 +133,7 @@ export class Delegation {
   /** What a session that `from` started does, and its answer once it has one: that is not sent again then. */
   read(from: Run, id: string): HandedOver & { answer: string | null } {
     const run = this.helper(from, id)
-    const standing = standingOf(run)
+    const standing = standingOf(this.sessions, run)
     const answer = typeof standing === 'object' ? standing.text : null
     if (answer !== null && run.owes) {
       run.owes = false
@@ -162,7 +163,7 @@ export class Delegation {
   private answersFor(run: Run): { helper: Run; standing: ReturnType<typeof standingOf> }[] {
     const { state } = run.info
     if (state === 'working' || state === 'waiting' || state === 'queued') return []
-    const found = owing(this.sessions, run).map((helper) => ({ helper, standing: this.successors.isLooking(helper) ? 'at_work' as const : standingOf(helper) }))
+    const found = owing(this.sessions, run).map((helper) => ({ helper, standing: this.successors.isLooking(helper) ? 'at_work' as const : standingOf(this.sessions, helper) }))
     return found.some(({ standing }) => standing === 'at_work') ? [] : found
   }
 
@@ -204,13 +205,16 @@ export class Delegation {
   }
 
   /** An answer with whose it is and where the work is: the one that gets it need not look for that. */
-  private bodyOf({ id, spec, info }: Run, { text }: Answer, files: readonly Touched[]): string {
+  private bodyOf(run: Run, { text }: Answer, files: readonly Touched[]): string {
+    const { id, spec, info } = run
+    const left = info.state === 'idle' ? leftRunning(run) : []
     const lines = ({ path, added, removed }: Touched): string => (added === null ? path : `${path} (+${added} −${removed})`)
     const list = files.slice(0, FILES_LISTED).map(lines).join(', ') + (files.length > FILES_LISTED ? ` and ${files.length - FILES_LISTED} more` : '')
     const first = spec.continues === null ? null : this.sessions.get(spec.continues)
     return [
       ...(first ? [`${AgentKind.label(first.info.agent)} began this (task ${first.id}) and stopped on its usage limit; Cosmo had ${AgentKind.label(info.agent)} finish it (task ${id}).`] : []),
       shortened(text),
+      ...(left.length > 0 ? [`It left this running: ${left.join(', ')}`] : []),
       ...(spec.placement === 'worktree' && info.branch ? [`Its work is in the branch ${info.branch}, in ${info.cwd}`] : []),
       ...(files.length > 0 ? [`Files it changed: ${list}`] : [])
     ].join('\n\n')
@@ -230,7 +234,7 @@ export class Delegation {
   /** Whether everything a queued session follows is done. */
   private mayBegin(run: Run): boolean {
     return this.before(run).every((one) => {
-      const standing = standingOf(one)
+      const standing = standingOf(this.sessions, one)
       return typeof standing === 'object' && standing.ok
     })
   }
@@ -242,7 +246,7 @@ export class Delegation {
     // In a branch of its own it goes on from the work it follows; from several of them it has to join them itself.
     if (run.spec.placement === 'worktree' && branches.length === 1) run.spec.base = branches[0]!.info.branch
     const told = await Promise.all(before.map(async (one) => {
-      const standing = standingOf(one) as Answer
+      const standing = standingOf(this.sessions, one) as Answer
       return `<cosmo from="${one.info.title}" kind="done">\n${this.bodyOf(one, { ...standing, text: shortened(standing.text, EARLIER_CHARS) }, await touchedBy(one).catch(() => []))}\n</cosmo>`
     }))
     return `${told.length === 0 ? '' : `\n\nWhat this builds on is done:\n${told.join('\n')}`}${await this.successors.told(run)}`
@@ -253,7 +257,7 @@ export class Delegation {
     for (const run of this.sessions.children(from)) {
       if (run.info.state !== 'queued' || run.proc.launched || run.spec.after.length === 0) continue
       const missing = this.before(run).find((one) => {
-        const standing = standingOf(one)
+        const standing = standingOf(this.sessions, one)
         return typeof standing === 'object' && !standing.ok
       })
       if (!missing) continue
@@ -346,10 +350,10 @@ const hasChanges = (run: Run): boolean => (run.spec.placement === 'worktree' && 
 
 const owing = (sessions: Sessions, run: Run): Run[] => sessions.children(run).filter((helper) => helper.owes)
 
-/** Whether `run` waits for others, its agent's own helpers too; their titles are shown with it. An answer it was not given yet counts. */
+/** Whether `run` waits for others, its agent's own helpers and commands too; their titles are shown with it. An answer it was not given yet counts. */
 export function waitsForHelpers(sessions: Sessions, run: Run): boolean {
-  const others = run.checking.length > 0 ? run.checking : owing(sessions, run).filter((helper) => standingOf(helper) !== 'rests').map((helper) => helper.info.title)
-  const titles = [...others, ...run.ownHelpers]
+  const others = run.checking.length > 0 ? run.checking : owing(sessions, run).filter((helper) => standingOf(sessions, helper) !== 'rests').map((helper) => helper.info.title)
+  const titles = [...others, ...run.ownHelpers, ...heldBy(run)]
   if (titles.join('\n') !== run.info.waiting_for.join('\n')) {
     run.info.waiting_for = titles
     sessions.show(run)
@@ -358,7 +362,7 @@ export function waitsForHelpers(sessions: Sessions, run: Run): boolean {
 }
 
 /** Where a session is with what it was asked. `rests`: the user interrupted it, or it comes back by itself; nobody waits for it now. */
-function standingOf(run: Run): 'at_work' | 'rests' | Answer {
+function standingOf(sessions: Sessions, run: Run): 'at_work' | 'rests' | Answer {
   const { info, chat, limit, proc } = run
   if (run.busy) return 'at_work'
   if (limit !== null) {
@@ -371,7 +375,8 @@ function standingOf(run: Run): 'at_work' | 'rests' | Answer {
       const error = lastError(run)
       return error === null ? 'rests' : { ok: false, text: error }
     }
-    return chat.queued().length > 0 ? 'at_work' : { ok: true, text: lastWords(run) }
+    // What waits for it begins its next turn.
+    return chat.queued().length > 0 || bus.hasUnread(sessions.ws.store, run.id) ? 'at_work' : { ok: true, text: lastWords(run) }
   }
   if (run.interrupted || info.hibernated) return 'rests'
   if (info.state === 'stopped') return { ok: false, text: 'The user stopped it.' }

@@ -6,7 +6,7 @@ import type { Opening } from '../../../src/core/link/adapter'
 import { talk, type Talk } from './fake_wire'
 
 const opening = (more: Partial<Opening> = {}): Opening => ({
-  cwd: '/work', resume: null, model: null, effort: null, access: 'cli', modes: {}, folders: [], servers: [], own_key: false, ...more
+  cwd: '/work', resume: null, model: null, effort: null, access: 'cli', modes: {}, folders: [], servers: [], own_server: false, rules: null, own_key: false, ...more
 })
 const kinds = ({ signals }: Talk): string[] => signals.map(({ kind }) => kind)
 /** The first message goes once the session is there. */
@@ -69,6 +69,13 @@ describe('ACP', () => {
     expect((await given(false)).wire.next().params).toMatchObject({ mcpServers: [files, docs.program] })
   })
 
+  it('gets the rules with the session, where the agent has a place for them', async () => {
+    const t = talk('acp')
+    t.link.open(opening({ rules: 'Use Cosmo.' }))
+    t.wire.says(answer(t.wire.next().id, { protocolVersion: 1 }))
+    expect(t.wire.next()).toMatchObject({ method: 'session/new', params: { _meta: { antigravity: { systemPrompt: { append: 'Use Cosmo.' } } } } })
+  })
+
   it('goes on when an option is refused or not there, and says so', async () => {
     const t = await opened({ model: 'small', effort: 'high' }, [option('model', 'model', 'big', ['big', 'small'])])
     t.wire.says({ jsonrpc: '2.0', id: t.wire.next().id, error: { code: -1, message: 'not in your plan' } })
@@ -101,6 +108,21 @@ describe('ACP', () => {
     t.link.answer(requestOf(t), false)
     expect(t.wire.next()).toEqual(answer('7', { outcome: { outcome: 'selected', optionId: 'n' } }))
     expect(t.signals.at(-1)).toMatchObject({ kind: 'permission_taken', allow: false })
+  })
+
+  it('does not ask for the tools of Cosmo itself, but for those of another server with its name', async () => {
+    const [t, other] = [await opened({ own_server: true }), await opened()]
+    t.wire.next()
+    other.wire.next()
+    const asks = (id: number, ServerName: string): object => ({ jsonrpc: '2.0', id, method: 'session/request_permission', params: { sessionId: 's1', toolCall: { toolCallId: `t${id}`, rawInput: { ServerName, ToolName: 'delegate_task' } }, options: [{ optionId: 'y', name: 'Yes', kind: 'allow_once' }, { optionId: 'n', name: 'No', kind: 'reject_once' }] } })
+    t.wire.says(asks(7, 'cosmo'), asks(8, 'files'))
+    other.wire.says(asks(7, 'cosmo'))
+    expect(t.wire.next()).toEqual(answer(7, { outcome: { outcome: 'selected', optionId: 'y' } }))
+    await settled()
+    for (const one of [t, other]) {
+      expect(one.wire.isQuiet).toBe(true)
+      expect(kinds(one)).toContain('permission_asked')
+    }
   })
 
   it('says yes itself where the user allowed everything', async () => {
@@ -136,6 +158,71 @@ describe('ACP', () => {
     await settled()
     expect(items(t.chat)).toEqual([])
     expect(t.link.isOpen).toBe(true)
+  })
+
+  const says = (update: object): object => ({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update } })
+  const speaks = (text: string): object => says({ sessionUpdate: 'agent_message_chunk', content: { type: 'text', text } })
+  const helper = (childSessionId: string, status: string, more: object = {}): object => (
+    { jsonrpc: '2.0', method: 'opencode/session/child_update', params: { rootSessionId: 's1', childSessionId, depth: 1, title: `Look at ${childSessionId}`, type: 'status', status, ...more } }
+  )
+  /** The turn that the first message began is over. */
+  async function rested(...before: object[]): Promise<Talk> {
+    const t = await opened()
+    const { id } = t.wire.next()
+    t.wire.says(...before, answer(id, { stopReason: 'end_turn' }))
+    await settled()
+    return t
+  }
+
+  it('says what its own helpers do, and that it goes on by itself when one is done', async () => {
+    const t = await rested(helper('a', 'created'), helper('a', 'running'), helper('b', 'running'), helper('c', 'running', { depth: 2 }), helper('x', 'running', { rootSessionId: 'other' }))
+    expect(t.link).toMatchObject({ inTurn: false, helpers: ['Look at a', 'Look at b', 'Look at c'] })
+    // The helper of a helper is not its own to hear of.
+    t.wire.says(helper('c', 'completed'), helper('c', 'completed', { depth: 2 }))
+    t.wire.says(helper('a', 'completed'))
+    await settled()
+    expect(t.link).toMatchObject({ inTurn: true, endsQuietly: true, helpers: ['Look at b'] })
+    t.wire.says(speaks('a found it'))
+    await settled()
+    t.link.wentQuiet()
+    expect(t.link.inTurn).toBe(false)
+    expect(items(t.chat).at(-1)).toMatchObject({ type: 'agent_text', text: 'a found it' })
+    expect(kinds(t).slice(-4)).toEqual(['turn_started', 'turn_ended', 'turn_started', 'turn_ended'])
+  })
+
+  it('goes on after a turn in which a helper was done, but not while a tool runs', async () => {
+    const t = await rested(helper('a', 'running'), helper('a', 'completed'))
+    expect(t.link).toMatchObject({ inTurn: true, endsQuietly: true })
+    t.wire.says(says({ sessionUpdate: 'tool_call', toolCallId: 't1', title: 'Tests', status: 'in_progress' }))
+    await settled()
+    t.link.wentQuiet()
+    expect(t.link).toMatchObject({ inTurn: true, endsQuietly: false })
+    // A message of the user's begins a turn that has an end.
+    t.link.send('And?')
+    expect(t.link).toMatchObject({ inTurn: true, endsQuietly: false })
+  })
+
+  it('ends what its helpers do when the user stops it', async () => {
+    const t = await rested(helper('a', 'running'))
+    t.link.interrupt()
+    expect(t.wire.next()).toMatchObject({ method: 'session/cancel' })
+    t.wire.says(helper('a', 'cancelled'))
+    await settled()
+    expect(t.link).toMatchObject({ inTurn: false, helpers: [] })
+    expect(kinds(t).at(-1)).toBe('interrupted')
+  })
+
+  it('tells the commands it left running, and speaks by itself only after such a one', async () => {
+    const quiet = await rested()
+    quiet.wire.says(speaks('and that was all'))
+    await settled()
+    expect(quiet.link.inTurn).toBe(false)
+    const call = { toolCallId: 't1', title: 'npm test', kind: 'execute' }
+    const t = await rested(says({ sessionUpdate: 'tool_call', status: 'pending', ...call }), says({ sessionUpdate: 'tool_call_update', status: 'completed', ...call, rawOutput: { metadata: { status: 'running', pid: 42 } } }))
+    expect(t.link).toMatchObject({ inTurn: false, leftRunning: [{ title: 'npm test', pid: 42 }] })
+    t.wire.says(speaks('all pass'))
+    await settled()
+    expect(t.link).toMatchObject({ inTurn: true, endsQuietly: true })
   })
 
   it('refuses what it does not know', async () => {
@@ -289,6 +376,52 @@ describe('Codex', () => {
     expect(t.wire.next()).toEqual({ id: 9, result: { answers: { q1: { answers: ['A'] }, q2: { answers: [] } } } })
   })
 
+  it('says what its own helpers do; it is told when the last is done, and not when the user stopped them', async () => {
+    const t = await opened()
+    started(t)
+    t.wire.next()
+    const turn = (threadId: string, id: string, status = ''): object => ({ method: status ? 'turn/completed' : 'turn/started', params: { threadId, turn: { id, status } } })
+    const begins = (name: string): object => ({ method: 'item/started', params: { threadId: 'th', item: { type: 'subAgentActivity', id: `s-${name}`, kind: 'started', agentThreadId: name, agentPath: `/root/${name}` } } })
+    const shell = (method: string, processId: string): object => ({ method, params: { threadId: 'b', item: { type: 'commandExecution', id: `c${processId}`, processId, command: 'sleep 9' } } })
+    t.wire.says(turn('th', 'u1'), begins('a'), turn('a', 'a1'), begins('b'), turn('b', 'b1'), turn('th', 'u1', 'completed'))
+    await settled()
+    expect(t.link).toMatchObject({ inTurn: false, helpers: ['a', 'b'] })
+    t.wire.says(turn('a', 'a1', 'completed'))
+    await settled()
+    expect(kinds(t).at(-1)).toBe('turn_ended')
+    t.wire.says(turn('b', 'b1', 'completed'))
+    await settled()
+    expect(t.link.helpers).toEqual([])
+    expect(t.signals.at(-1)).toMatchObject({ kind: 'left_done', what: 'helpers' })
+
+    t.wire.says(turn('b', 'b2'), shell('item/started', '7'), shell('item/started', '8'), shell('item/completed', '7'))
+    t.link.interrupt()
+    expect(t.wire.next()).toMatchObject({ method: 'turn/interrupt', params: { threadId: 'b', turnId: 'b2' } })
+    t.wire.says(turn('b', 'b2', 'interrupted'))
+    await settled()
+    // The command it waited for would go on.
+    expect(t.wire.next()).toMatchObject({ method: 'thread/backgroundTerminals/terminate', params: { threadId: 'b', processId: '8' } })
+    expect(t.link.helpers).toEqual([])
+    expect(kinds(t).at(-1)).toBe('interrupted')
+  })
+
+  it('tells the commands it left running, and how each ended', async () => {
+    const t = await opened()
+    started(t)
+    t.wire.next()
+    const command = (method: string, id: string, more: object = {}): object => ({ method, params: { threadId: 'th', item: { type: 'commandExecution', id, processId: id, command: `/bin/zsh -lc 'npm run ${id}'`, ...more } } })
+    t.wire.says({ method: 'turn/started', params: { threadId: 'th', turn: { id: 'u1' } } }, command('item/started', 'lint'), command('item/completed', 'lint'), command('item/started', 'test'), command('item/started', 'dev'))
+    await settled()
+    expect(t.link.leftRunning).toEqual([])
+    t.wire.says({ method: 'turn/completed', params: { threadId: 'th', turn: { id: 'u1', status: 'completed' } } })
+    await settled()
+    expect(t.link.leftRunning.map(({ title }) => title)).toEqual(['npm run test', 'npm run dev'])
+    t.wire.says(command('item/completed', 'test', { exitCode: 1, aggregatedOutput: '2 tests failed\n' }))
+    await settled()
+    expect(t.link.leftRunning.map(({ title }) => title)).toEqual(['npm run dev'])
+    expect(t.signals.at(-1)).toEqual({ kind: 'left_done', what: 'command', text: 'The command you left running has ended with exit code 1: npm run test\nIt printed:\n2 tests failed' })
+  })
+
   it('leaves out what its helpers say', async () => {
     const t = await opened()
     started(t)
@@ -420,17 +553,21 @@ describe('Claude Code', () => {
     const [server, watcher, inner] = [works('c', { task_type: 'local_bash' }), works('d', { ambient: true }), works('e', { parent_task_id: 'a' })]
     t.wire.says(init(), { type: 'result', subtype: 'success', is_error: false, result: '' })
     expect(await now(works('a'), works('b'), inner, server, watcher)).toEqual([['Look at a', 'Look at b', 'Look at e'], false])
-    // A command that ends, and the helper of a helper, are nothing it goes on for.
-    expect(await now(works('a'), works('b'), watcher)).toEqual([['Look at a', 'Look at b'], false])
-    expect(await now(works('b'))).toEqual([['Look at b'], true])
+    expect(t.link.leftRunning).toEqual([{ title: 'Look at c', pid: null }])
+    // The helper of a helper is nothing it goes on for.
+    expect(await now(works('a'), works('b'), server, watcher)).toEqual([['Look at a', 'Look at b'], false])
+    expect(await now(works('b'), server)).toEqual([['Look at b'], true])
     t.wire.says(init())
     await settled()
     expect(t.link).toMatchObject({ inTurn: true, goesOn: false })
     // The next one is done while it works: it is told in that turn, or begins one after it.
-    expect(await now()).toEqual([[], true])
+    expect(await now(server)).toEqual([[], true])
     t.wire.says({ type: 'user', message: { role: 'user', content: '<task-notification>\n<task-id>b</task-id>' } })
     await settled()
     expect(t.link).toMatchObject({ inTurn: true, goesOn: false })
+    // It hears of the end of a command, too.
+    expect(await now()).toEqual([[], true])
+    expect(t.link.leftRunning).toEqual([])
     expect(items(t.chat)).toEqual([])
   })
 

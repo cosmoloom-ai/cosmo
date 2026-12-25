@@ -4,7 +4,7 @@ import { newId, now } from '../model'
 import type { Permission } from '../providers'
 import { filled, items, number, text, type Json } from '../session/json'
 import { errorLimit, type UsageLimit } from '../session/limit_text'
-import type { StepStatus } from '../session/types'
+import { clipMiddle, type LeftCommand, type StepStatus } from '../session/types'
 import { VERSION } from '../version'
 import type { Change, Opening } from './adapter'
 import { commandText, filesOf, itemKey, showItem } from './codex/items'
@@ -20,6 +20,22 @@ interface Asked {
   requests: { request: string; question: string; answer: string | null }[]
   /** The permissions it wants. */
   wants: Json | null
+}
+
+/** A helper of Codex's own: it works in a thread of its own. */
+interface Helper {
+  title: string
+  /** The turn it is in; null: it rests. */
+  turn: string | null
+  /** The programs it runs, by item. */
+  programs: Record<string, string>
+}
+
+/** A command that runs. */
+interface Command {
+  title: string
+  /** The turn that began it is over. */
+  left: boolean
 }
 
 export interface CodexState extends RpcState {
@@ -46,6 +62,10 @@ export interface CodexState extends RpcState {
   files: Record<string, string>
   /** The programs this turn runs, by item. */
   programs: Record<string, string>
+  /** All commands that run, by item. */
+  commands: Record<string, Command>
+  /** By thread. */
+  helpers: Record<string, Helper>
   asked: Asked[]
   /** When the account's fullest limit resets. */
   resets_at: number | null
@@ -67,9 +87,18 @@ export const codexState = (): CodexState => ({
   live: {},
   files: {},
   programs: {},
+  commands: {},
+  helpers: {},
   asked: [],
   resets_at: null
 })
+
+/** The programs that run, now that `item` began or is `done`. */
+function withProgram(programs: Record<string, string>, item: Json, done: boolean): Record<string, string> {
+  const { [text(item.id)]: _, ...rest } = programs
+  const program = filled(item.processId)
+  return done || program === null ? rest : { ...rest, [text(item.id)]: program }
+}
 
 /** What Codex may do without asking. Null: as its own settings say. */
 function policy(access: Permission): { approvalPolicy: string; approvalsReviewer: string; sandbox: string } | null {
@@ -95,6 +124,9 @@ const SANDBOXES: Record<string, object> = {
 
 const ITEM_PIECES = ['item/agentMessage/delta', 'item/reasoning/summaryTextDelta', 'item/reasoning/textDelta', 'item/commandExecution/outputDelta', 'item/fileChange/outputDelta', 'item/plan/delta']
 
+/** Characters of what a command printed that Codex is told. */
+const PRINTED_CHARS = 4000
+
 /** How the lines begin that are only pieces of an item. */
 export const CODEX_PASSING = ITEM_PIECES.map((method) => `{"method":"${method}"`)
 
@@ -114,6 +146,16 @@ export class CodexAdapter extends RpcAdapter<CodexState> {
   override get record(): string | null {
     return this.state.path
   }
+
+  override get helpers(): readonly string[] {
+    return this.working().map(([, { title }]) => title)
+  }
+
+  override get leftRunning(): readonly LeftCommand[] {
+    return Object.values(this.state.commands).filter(({ left }) => left).map(({ title }) => ({ title, pid: null }))
+  }
+
+  private working = (): [thread: string, helper: Helper][] => Object.entries(this.state.helpers).filter(([, { turn }]) => turn !== null)
 
   // ---- what Cosmo wants ----
 
@@ -143,6 +185,8 @@ export class CodexAdapter extends RpcAdapter<CodexState> {
     const { thread: threadId, turn: turnId } = this.state
     if (turnId === null) this.state.stopping = this.state.starting
     else this.call('turn/interrupt', { threadId, turnId })
+    // They would work on.
+    for (const [helper, { turn }] of this.working()) this.call('turn/interrupt', { threadId: helper, turnId: turn })
   }
 
   answer(request: string, allow: boolean): void {
@@ -257,20 +301,33 @@ export class CodexAdapter extends RpcAdapter<CodexState> {
     const { state } = this
     if (method === 'turn/start') state.starting = true
     else if (method === 'turn/steer') state.steering = text(items(params.input)[0]?.text)
+    else if (method === 'turn/interrupt' && text(params.threadId) !== state.thread) {
+      this.know(text(params.threadId), { turn: null })
+      if (this.inTurn || this.working().length > 0) return
+      this.out.status(null, t('chat.interrupted'))
+      this.out.signal({ kind: 'interrupted' })
+    }
   }
 
   private turnOver(turn: Json): void {
     const { state } = this
     for (const { requests } of state.asked) for (const { request } of requests) this.out.signal({ kind: 'permission_dropped', request })
-    // Codex ends the turn alone: the command it waited for would go on.
-    if (text(turn.status) === 'interrupted') for (const processId of Object.values(state.programs)) this.call('thread/backgroundTerminals/terminate', { threadId: state.thread, processId })
-    Object.assign(state, { starting: false, turn: null, live: {}, files: {}, programs: {}, asked: [] })
+    if (text(turn.status) === 'interrupted') this.endPrograms(state.thread, state.programs)
+    // What it began and did not wait for goes on; what it was stopped in ends with it.
+    const goingOn = Object.entries(state.commands).filter(([id, { left }]) => left || text(turn.status) !== 'interrupted' || !(id in state.programs))
+    const commands = Object.fromEntries(goingOn.map(([id, { title }]) => [id, { title, left: true }]))
+    Object.assign(state, { starting: false, turn: null, live: {}, files: {}, programs: {}, commands, asked: [] })
     if (text(turn.status) === 'failed') this.turnFailed(turn.error ?? {})
     else {
       if (text(turn.status) === 'interrupted') this.out.status(`${itemKey(text(turn.id))}:end`, t('chat.interrupted'))
       this.out.signal({ kind: 'turn_ended' })
     }
     this.sendHeld()
+  }
+
+  /** Codex ends a turn alone: the command it waited for would go on. */
+  private endPrograms(threadId: string | null, programs: Record<string, string>): void {
+    for (const processId of Object.values(programs)) this.call('thread/backgroundTerminals/terminate', { threadId, processId })
   }
 
   private turnFailed(error: Json): void {
@@ -295,8 +352,7 @@ export class CodexAdapter extends RpcAdapter<CodexState> {
   protected notice(method: string, params: Json): void {
     if (method === 'account/rateLimits/updated') return this.limits(params.rateLimits)
     const { state, out } = this
-    // Its helpers have threads of their own.
-    if (text(params.threadId) !== state.thread) return
+    if (text(params.threadId) !== state.thread) return this.ofHelper(method, text(params.threadId), params)
     switch (method) {
       case 'turn/started':
         Object.assign(state, { starting: false, turn: text(params.turn?.id) })
@@ -335,6 +391,45 @@ export class CodexAdapter extends RpcAdapter<CodexState> {
     }
   }
 
+  /** Its helpers have threads of their own, and what they say there is not this conversation. Codex does not hear by itself that they are done. */
+  private ofHelper(method: string, thread: string, params: Json): void {
+    const { item, turn } = params
+    if (item) this.named(item)
+    if (text(item?.type) === 'commandExecution') return this.know(thread, { programs: withProgram(this.state.helpers[thread]?.programs ?? {}, item!, method === 'item/completed') })
+    if (method === 'turn/started') return this.know(thread, { turn: text(turn?.id) })
+    if (method !== 'turn/completed') return
+    const { turn: runs, programs } = this.state.helpers[thread] ?? { turn: null, programs: {} }
+    if (text(turn?.status) === 'interrupted') this.endPrograms(thread, programs)
+    this.know(thread, { turn: null, programs: {} })
+    // One that was stopped has nothing to tell.
+    if (runs === null) return
+    if (!this.inTurn && this.working().length === 0) this.out.signal({ kind: 'left_done', what: 'helpers', text: 'Your subagents are done. Go on with what they found.' })
+  }
+
+  private know(thread: string, news: Partial<Helper>): void {
+    const { helpers } = this.state
+    this.state.helpers = { ...helpers, [thread]: { title: 'subagent', turn: null, programs: {}, ...helpers[thread], ...news } }
+  }
+
+  /** The one that starts a helper tells its name. */
+  private named(item: Json): void {
+    const thread = filled(item.agentThreadId)
+    const title = filled(text(item.agentPath).split('/').at(-1))
+    if (text(item.type) === 'subAgentActivity' && thread !== null && title !== null) this.know(thread, { title })
+  }
+
+  /** A command began or ended; of one that it left running, Codex does not hear the end. */
+  private command(item: Json, done: boolean): void {
+    const { state } = this
+    const id = text(item.id)
+    const { [id]: command, ...commands } = state.commands
+    state.programs = withProgram(state.programs, item, done)
+    state.commands = done ? commands : { ...commands, [id]: { title: commandText(item), left: false } }
+    if (!done || !command?.left) return
+    const printed = clipMiddle(text(item.aggregatedOutput).trim(), PRINTED_CHARS)
+    this.out.signal({ kind: 'left_done', what: 'command', text: `The command you left running has ended with exit code ${number(item.exitCode)}: ${command.title}\n${printed ? `It printed:\n${printed}` : 'It printed nothing.'}` })
+  }
+
   private limits(limits: Json | undefined): void {
     const full = [limits?.primary, limits?.secondary].filter((window) => number(window?.usedPercent) >= 100)
     this.state.resets_at = full.length > 0 ? Math.max(...full.map((window) => number(window?.resetsAt))) || null : null
@@ -360,11 +455,8 @@ export class CodexAdapter extends RpcAdapter<CodexState> {
     }
     if (type === 'contextCompaction' && done) return out.status(itemKey(id), t('link.compacted'))
     if (type === 'fileChange') state.files = { ...state.files, [id]: filesOf(item) }
-    if (type === 'commandExecution') {
-      const { [id]: _, ...rest } = state.programs
-      const program = filled(item.processId)
-      state.programs = done || program === null ? rest : { ...rest, [id]: program }
-    }
+    if (type === 'commandExecution') this.command(item, done)
+    if (type === 'subAgentActivity' && !done) this.named(item)
     showItem(out, item, done)
   }
 

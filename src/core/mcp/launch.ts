@@ -31,6 +31,8 @@ export interface Delivery {
   files: string[]
   /** Those that go into the opening of the session (ACP). */
   servers: AcpServer[]
+  /** Cosmo's own server is among what it got. */
+  own: boolean
   skipped: string[]
 }
 
@@ -85,7 +87,7 @@ type Reachable = { name: string } & (Program | Remote)
 /** The servers on for the agent in the workspace, delivered to it. */
 export async function forLaunch(launch: Launch): Promise<Delivery> {
   const key = agentKey(launch.agent)
-  const delivery: Delivery = { args: [], env: [], files: [], servers: [], skipped: [] }
+  const delivery: Delivery = { args: [], env: [], files: [], servers: [], own: false, skipped: [] }
   const recipient = launch.acp ? acp : RECIPIENTS[key as AgentKey]
   if (!recipient) return delivery
   const listed = key ? McpStore.user().forLaunch(key, launch.root) : []
@@ -101,10 +103,12 @@ export async function forLaunch(launch: Launch): Promise<Delivery> {
   )
   const usable = servers.filter((server) => server !== null)
   const isReplaced = listed.some((server) => server.name.toLowerCase() === OWN_NAME)
-  if (launch.cosmoServer && !isReplaced && placeOf(launch.root) === null) usable.unshift(ownServer(launch))
+  const own = launch.cosmoServer && !isReplaced && placeOf(launch.root) === null
+  if (own) usable.unshift(ownServer(launch))
   if (!usable.length) return delivery
   try {
     recipient.deliver(usable, launch, delivery)
+    delivery.own = own
   } catch (e) {
     delivery.skipped.push(`${AgentKind.label(launch.agent)} starts without Cosmo's servers: ${reason(e)}`)
   }

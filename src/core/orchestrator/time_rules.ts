@@ -2,6 +2,7 @@ import { t, tf } from '../i18n'
 import { InboxItem } from '../inbox'
 import type { AfterLimit } from './after_limit'
 import type { Background } from './background'
+import type { LeftRunning } from './left_running'
 import { since, type Run } from './run'
 import { detectStall } from './screen_text'
 import type { Sessions } from './sessions'
@@ -15,6 +16,7 @@ export class TimeRules {
   constructor(
     private readonly sessions: Sessions,
     private readonly background: Background,
+    private readonly left: LeftRunning,
     private readonly afterLimit: AfterLimit
   ) {}
 
@@ -25,6 +27,7 @@ export class TimeRules {
       this.afterLimit.apply(run)
     }
     this.background.apply()
+    this.left.apply()
   }
 
   /** Mark a working run that makes no progress, and tell the user once. Waiting for somebody is no stall. */

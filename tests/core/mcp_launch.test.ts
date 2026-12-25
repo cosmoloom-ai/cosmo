@@ -126,7 +126,7 @@ describe('each agent gets the servers in its own way, and no saved value in word
   it('OpenCode: a configuration with comments is not written over, and the user is told', async () => {
     await addFour()
     const delivery = await launch('opencode', { env: [['OPENCODE_CONFIG_CONTENT', '{ /* mine */ }']] })
-    expect(delivery).toEqual({ args: [], env: [], files: [], servers: [], skipped: [expect.stringContaining('not plain JSON')] })
+    expect(delivery).toEqual({ args: [], env: [], files: [], servers: [], own: false, skipped: [expect.stringContaining('not plain JSON')] })
   })
 
   it('over the ACP: in the opening of the session; Cosmo stands in for a server with saved values', async () => {
@@ -145,12 +145,13 @@ describe('each agent gets the servers in its own way, and no saved value in word
     const { db } = await addFour()
     const names = async (agent: string, acp = true) => (await launch(agent, { acp, cosmoServer: true })).servers.map(({ name }) => name)
     expect(await names('kimi')).toEqual(['cosmo', 'files', 'db', 'tracker', 'docs'])
+    expect((await launch('kimi', { acp: true, cosmoServer: true })).own).toBe(true)
     store.setAgent(db, 'kimi', false)
     expect(await names('kimi')).toEqual(['cosmo', 'files', 'tracker', 'docs'])
     expect(await names('goose')).toContain('db')
     store.setAllAgents(db, false)
     expect(await names('goose')).not.toContain('db')
-    expect(await launch('kimi', { acp: false, cosmoServer: true })).toEqual({ args: [], env: [], files: [], servers: [], skipped: [] })
+    expect(await launch('kimi', { acp: false, cosmoServer: true })).toEqual({ args: [], env: [], files: [], servers: [], own: false, skipped: [] })
   })
 
   it('on another machine: without those whose saved values would have to come from this one', async () => {
@@ -180,7 +181,7 @@ describe('each agent gets the servers in its own way, and no saved value in word
   })
 
   it('nothing to hand over writes nothing', async () => {
-    const empty = { args: [], env: [], files: [], servers: [], skipped: [] }
+    const empty = { args: [], env: [], files: [], servers: [], own: false, skipped: [] }
     expect(await launch('claude_code')).toEqual(empty)
     await addFour()
     expect(await launch('antigravity', { cosmoServer: true })).toEqual(empty)

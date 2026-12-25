@@ -29,7 +29,7 @@ for group in $groups; do kill -KILL -$group; done`
 const groups = new Set<number>()
 let guard: ChildProcess | null = null
 
-/** From now on the group `id` ends with this process, whatever ends that. Windows has no such groups: nothing watches there. */
+/** From now on the group `id` ends with this process, whatever ends that. Windows has no such groups; there the system ends a child with its parent. */
 export function watchOver(id: number): void {
   if (process.platform === 'win32') return
   groups.add(id)

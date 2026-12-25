@@ -6,6 +6,7 @@ import { anyRecord, permissionReply, usageOf } from '../session/claude'
 import { filled, items, number, text, type Json } from '../session/json'
 import { claudeLimit, errorLimit, type UsageLimit } from '../session/limit_text'
 import { permissionDetail } from '../session/tools'
+import type { LeftCommand } from '../session/types'
 import { Adapter, type Change, type Opening } from './adapter'
 import { type Live, withGaps } from './live'
 
@@ -21,7 +22,7 @@ interface Asked {
   questions: { request: string; question: string; answer: string | null }[]
 }
 
-/** A helper of Claude's own that works in the background. */
+/** What Claude has in the background: a helper of its own, or a command. */
 interface Helper {
   id: string
   /** What it does, in a few words. */
@@ -55,20 +56,23 @@ export interface ClaudeState {
   /** It is meant to judge by itself what is safe. Not every account, model and company has that mode. */
   judges: boolean
   helpers: Helper[]
-  /** One of them ended, and Claude has not been told: it begins a turn for that, or hears of it in the one that runs. */
+  /** The commands it left running. */
+  commands: Helper[]
+  /** One of all these ended, and Claude has not been told: it begins a turn for that, or hears of it in the one that runs. */
   owed: boolean
 }
 
 export const claudeState = (): ClaudeState => ({
   calls: 0, open: {}, session: null, ready: false, turn: false, message: null, whole: 0, live: {}, window: 0, asked: [], limit: null, told_key: false,
-  spoke: false, judges: false, helpers: [], owed: false
+  spoke: false, judges: false, helpers: [], commands: [], owed: false
 })
 
 /** How the lines begin that are only pieces of a reply. */
 export const CLAUDE_PASSING = ['{"type":"stream_event"']
 
-/** What works by itself and tells Claude when it is done. A command left running (`local_bash`) may be a server, which never is. */
+/** What works by itself. Claude hears when it is done, as it does of a command left running; but that may be a server, which never is. */
 const HELPERS = new Set(['local_agent', 'remote_agent', 'local_workflow'])
+const COMMAND = 'local_bash'
 
 const MODES: Record<Permission, string> = { cli: 'default', inherit: 'default', plan: 'plan', auto: 'auto', full: 'bypassPermissions' }
 
@@ -87,6 +91,10 @@ export class ClaudeAdapter extends Adapter<ClaudeState> {
 
   override get helpers(): readonly string[] {
     return this.state.helpers.map(({ title }) => title)
+  }
+
+  override get leftRunning(): readonly LeftCommand[] {
+    return this.state.commands.map(({ title }) => ({ title, pid: null }))
   }
 
   override get goesOn(): boolean {
@@ -263,17 +271,19 @@ export class ClaudeAdapter extends Adapter<ClaudeState> {
       case 'compact_boundary':
         return out.status(`c:${text(message.uuid)}:0:s`, t('link.compacted'))
       case 'background_tasks_changed':
-        return this.helpersAre(items(message.tasks))
+        return this.goingOn(items(message.tasks))
     }
   }
 
   /** All that runs in the background now. */
-  private helpersAre(tasks: readonly Json[]): void {
+  private goingOn(tasks: readonly Json[]): void {
     const { state } = this
-    const all = tasks.filter((one) => HELPERS.has(text(one.task_type)) && !one.ambient)
-      .map((one): Helper => ({ id: text(one.task_id), title: text(one.description), inner: filled(one.parent_task_id) !== null }))
-    state.owed ||= state.helpers.some(({ id, inner }) => !inner && !all.some((one) => one.id === id))
-    state.helpers = all
+    const those = (wanted: (type: string) => boolean): Helper[] => tasks.filter((one) => wanted(text(one.task_type)) && !one.ambient)
+      .map((one) => ({ id: text(one.task_id), title: text(one.description), inner: filled(one.parent_task_id) !== null }))
+    const [helpers, commands] = [those((type) => HELPERS.has(type)), those((type) => type === COMMAND).filter(({ inner }) => !inner)]
+    const now = new Set([...helpers, ...commands].map(({ id }) => id))
+    state.owed ||= [...state.helpers, ...state.commands].some(({ id, inner }) => !inner && !now.has(id))
+    Object.assign(state, { helpers, commands })
   }
 
   private turnStarts(): void {

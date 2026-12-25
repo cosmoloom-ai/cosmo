@@ -3,6 +3,7 @@ import type { Permission } from '../providers'
 import { Emit } from '../session/emit'
 import { slashCommand } from '../session/composer_text'
 import { text, type Json } from '../session/json'
+import type { LeftCommand } from '../session/types'
 
 /** What a session begins with. A null leaves something as the agent has it. */
 export interface Opening {
@@ -19,6 +20,10 @@ export interface Opening {
   folders: string[]
   /** MCP servers, for a protocol that has a place for them. */
   servers: AcpServer[]
+  /** Whether Cosmo's own server is one of them. */
+  own_server: boolean
+  /** What the agent is to know from the start, for one that has a place for it. */
+  rules: string | null
   /** The user chose in Cosmo that it runs on an API key. */
   own_key: boolean
 }
@@ -58,6 +63,19 @@ export abstract class Adapter<State extends object = object> {
   get goesOn(): boolean {
     return false
   }
+
+  /** Commands it left running when its turn was over. A server is one, too. */
+  get leftRunning(): readonly LeftCommand[] {
+    return []
+  }
+
+  /** It is in a turn that it began by itself and does not say the end of: that is over once nothing comes for a while. */
+  get endsQuietly(): boolean {
+    return false
+  }
+
+  /** Nothing came for a while. */
+  wentQuiet(): void {}
 
   /** The agent's own record of the session, where it says which file that is. */
   get record(): string | null {

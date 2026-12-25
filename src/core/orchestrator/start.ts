@@ -143,7 +143,7 @@ export async function startAgent(sessions: Sessions, run: Run, setup: boolean, e
   cancelled()
 
   const meta = { kind: 'agent', workspace: root, title: info.title, agent: info.agent }
-  if (connection) return connect(sessions, run, { ...plan, connection, servers: mcp.servers }, settings, command, env, meta)
+  if (connection) return connect(sessions, run, { ...plan, connection, servers: mcp.servers, own_server: mcp.own }, settings, command, env, meta)
   follow(sessions, run, plan, settings, cwd, account.home)
   proc.first_text = launch.typed
   const [cols, rows] = term.startSize()

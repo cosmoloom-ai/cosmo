@@ -117,8 +117,10 @@ export class Lifecycle {
   async interrupt(run: Run): Promise<void> {
     const helpers = this.sessions.children(run).filter((helper) => helper.owes && helper.busy)
     for (const helper of helpers) helper.owes = false
+    // Its answer waits for nothing it left running any more.
+    run.proc.lets_go = true
     await Promise.all([this.endTurn(run), ...helpers.map((helper) => (helper.info.state === 'queued' ? this.stop(helper) : this.interrupt(helper)))])
-    if (helpers.length > 0) this.sessions.wake(run)
+    this.sessions.wake(run)
   }
 
   private async endTurn(run: Run): Promise<void> {
@@ -127,11 +129,12 @@ export class Lifecycle {
     // At rest the same key means something else.
     if (!atWork || !proc.alive) return
     if (proc.link) return this.interruptLink(run, proc.link)
-    const { interrupt } = run.abilities
-    if (interrupt.length === 0) throw new Error(tf('chat.cannot_interrupt', { agent: AgentKind.label(info.agent) }))
+    const { interrupt, stop_helpers } = run.abilities
+    const keys = proc.in_turn === false && ownHelpers.length > 0 ? stop_helpers : interrupt
+    if (keys.length === 0) throw new Error(tf('chat.cannot_interrupt', { agent: AgentKind.label(info.agent) }))
     run.chat.setQueuePaused(true)
     proc.interrupted = true
-    for (const [i, key] of interrupt.entries()) {
+    for (const [i, key] of keys.entries()) {
       if (i > 0) await sleep(BETWEEN_KEYS_MS)
       proc.running?.write(key)
     }

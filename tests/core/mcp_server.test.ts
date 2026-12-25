@@ -101,6 +101,9 @@ describe('the tools', () => {
     expect(await size(helper)).toBeLessThan(4900)
     const instructions = async (to: Serve): Promise<string> => (await ask('initialize', {}, to)).result.instructions as string
     expect([await instructions(server), await instructions(helper)].map((text) => text.includes('delegate_task'))).toEqual([true, false])
+    // Agents have subagents of their own, and take those when they are not told. Not all of them read the instructions.
+    const [delegate] = (await ask('tools/list')).result.tools as { description: string }[]
+    for (const text of [await instructions(server), delegate!.description]) expect(text).toMatch(/divided? [^.]*subagent/)
   })
 
   it('in Plan mode change no file', async () => {

@@ -9,6 +9,7 @@ import { isTrusted } from './config/workspace_trust'
 import { RunAccounts } from './orchestrator/account'
 import { AfterLimit } from './orchestrator/after_limit'
 import { Background } from './orchestrator/background'
+import { LeftRunning } from './orchestrator/left_running'
 import { Budgets, spentBy } from './orchestrator/budget'
 import { Branching, type RewindCheck } from './orchestrator/branching'
 import { Delegation, type HandedOver, type Order } from './orchestrator/delegation'
@@ -101,7 +102,7 @@ export class Orchestrator {
     this.router = new Router(sessions, permissions)
     this.branching = new Branching(sessions, launcher, this.snapshots)
     this.background = new Background(sessions, this.lifecycle)
-    this.rules = new TimeRules(sessions, this.background, new AfterLimit(sessions, this.mail))
+    this.rules = new TimeRules(sessions, this.background, new LeftRunning(sessions), new AfterLimit(sessions, this.mail))
     const exits = new Exits(sessions, permissions, this.router, this.mail, this.ways)
     this.follower = new Follower(
       sessions,

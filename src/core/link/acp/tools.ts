@@ -1,7 +1,9 @@
 import { added, hunks } from '../../session/diff'
 import type { Emit } from '../../session/emit'
-import { filled, items, text, type Json } from '../../session/json'
+import { filled, items, number, text, type Json } from '../../session/json'
+import { OWN_NAME } from '../../mcp/launch'
 import { permissionDetail, summarizeTool, toolDiff } from '../../session/tools'
+import type { LeftCommand } from '../../session/types'
 
 /** A tool call of an ACP agent, put together from the updates about it. */
 export interface AcpTool {
@@ -52,6 +54,15 @@ export function showChanges(out: Emit, id: string, { name, input }: AcpTool, upd
   if (shown.length > 0 || !input) return
   const change = toolDiff(name, input)
   if (change) out.diff(`diff:${id}:0`, change.file, change.hunks)
+}
+
+/** A tool of Cosmo's own server, which allows no more than the session may do: Claude Code does not ask for them either. */
+export const isOwnTool = ({ rawInput }: Json): boolean => text(rawInput?.ServerName) === OWN_NAME
+
+/** The command that a call which is over left running: such an agent (OpenCode) tells its process. */
+export function leftBy(tool: AcpTool, { rawOutput }: Json): LeftCommand | null {
+  const pid = number(rawOutput?.metadata?.pid)
+  return pid > 0 && text(rawOutput?.metadata?.status) === 'running' ? { title: subject(tool), pid } : null
 }
 
 /** What a call gave: the text it shows, else what the tool itself returned. */

@@ -14,6 +14,8 @@ import type { ChatItem, Signal } from '../../../src/core/session/types'
 // file (allowed), a command, a second message in the running turn where that is possible, and a long answer that was stopped.
 // `claude_helpers`: Claude Code starts a helper of its own and a command that does not end, takes a message meanwhile, goes on by itself when
 // the helper is done, and is stopped while a second one works.
+// `codex_helpers`: Codex leaves a helper and a command, is told how each ended, and is stopped while the helper works once more. `opencode_helper` and
+// `opencode_command`: OpenCode leaves one of them and goes on by itself.
 
 interface Line {
   way: '<' | '>'
@@ -27,13 +29,15 @@ const recorded = (agent: string): Line[] => (
 interface Heard {
   chat: Chat
   signals: Signal[]
+  /** What it was at, each time that changed. */
+  at: string[]
   /** What the adapter said by itself: the recording holds what Cosmo said, so nothing. */
   said: string[]
 }
 
 /** What an adapter makes of a recording. `again`: before that line the app was restarted, and a new adapter goes on with the saved state. */
 function hear(lines: readonly Line[], make: (state: object, put: (text: string) => void) => Adapter, state: object, again = -1): Heard {
-  const got: Heard = { chat: new Chat(), signals: [], said: [] }
+  const got: Heard = { chat: new Chat(), signals: [], at: [], said: [] }
   const put = (text: string): void => void got.said.push(text)
   let adapter = make(state, put)
   lines.forEach(({ way, line }, i) => {
@@ -45,6 +49,8 @@ function hear(lines: readonly Line[], make: (state: object, put: (text: string) 
     else adapter.heard(line)
     got.chat.apply(adapter.out.takeOps())
     got.signals.push(...adapter.out.takeSignals())
+    const now = [adapter.inTurn ? 'in a turn' : 'at rest', ...adapter.helpers.map((title) => `helper ${title}`), ...adapter.leftRunning.map(({ title }) => `left ${title}`)].join(', ')
+    if (now !== got.at.at(-1)) got.at.push(now)
   })
   return got
 }
@@ -54,7 +60,10 @@ const AGENTS = {
   claude_helpers: { make: (state: object, put: (text: string) => void) => new ClaudeAdapter({ ...claudeState(), ...state }, put), state: claudeState },
   codex: { make: (state: object, put: (text: string) => void) => new CodexAdapter({ ...codexState(), ...state }, put), state: codexState },
   agy: { make: (state: object, put: (text: string) => void) => new AcpAdapter({ ...acpState(), ...state }, put), state: acpState },
-  opencode: { make: (state: object, put: (text: string) => void) => new AcpAdapter({ ...acpState(), ...state }, put), state: acpState }
+  codex_helpers: { make: (state: object, put: (text: string) => void) => new CodexAdapter({ ...codexState(), ...state }, put), state: codexState },
+  opencode: { make: (state: object, put: (text: string) => void) => new AcpAdapter({ ...acpState(), ...state }, put), state: acpState },
+  opencode_helper: { make: (state: object, put: (text: string) => void) => new AcpAdapter({ ...acpState(), ...state }, put), state: acpState },
+  opencode_command: { make: (state: object, put: (text: string) => void) => new AcpAdapter({ ...acpState(), ...state }, put), state: acpState }
 }
 type Agent = keyof typeof AGENTS
 
@@ -89,6 +98,7 @@ describe.each(Object.keys(AGENTS) as Agent[])('%s', (agent) => {
     const heard = play(agent)
     expect(shown(heard)).toMatchSnapshot('chat')
     expect(kinds(heard)).toMatchSnapshot('signals')
+    expect(heard.at).toMatchSnapshot('what it was at')
   })
 
   it('is the same when the app is restarted at any line', () => {

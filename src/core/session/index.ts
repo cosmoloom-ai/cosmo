@@ -13,6 +13,6 @@ export type { ReaderContext, SourceReader } from './reader'
 export { ChatSource, readerWithSettings } from './source'
 export { ContextUsage, clip } from './types'
 export type {
-  ChatEntry, ChatItem, ChatOp, Delivery, DiffHunk, DiffLine, DiffLineKind, PermissionState, PlanStep, Signal, StepStatus, ToolStatus
+  ChatEntry, ChatItem, ChatOp, Delivery, DiffHunk, DiffLine, DiffLineKind, Left, LeftCommand, PermissionState, PlanStep, Signal, StepStatus, ToolStatus
 } from './types'
 export { newUuid } from './uuid'

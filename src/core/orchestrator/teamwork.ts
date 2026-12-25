@@ -11,19 +11,14 @@ const ONLY_LOOKS = 'Change no files. Answer with what you found, the most import
 
 /**
  * What the agent of a session with a team is told about dividing its work, with a message and unseen; empty: it works as usual.
- * The lead decides itself what is worth handing over: what it is told are the habits that cost time or tokens when they are missing.
+ * The lead decides itself what is worth handing over. How it is done well stands in the description of the tool, for every session.
  */
 export function howToWork(config: AppConfig, { info, spec }: Pick<Run, 'info' | 'spec'>): string {
   if (info.parent !== null || spec.team === null || !config.cosmo_mcp_server) return ''
   const team = Team.find(config.teams, spec.team)
   if (team === null && spec.team !== ANYONE) return ''
   return `<how_to_work>
-You lead this task and may divide it. First read just enough to see its parts; do not read what a part will read again.
-- Hand over a part with \`delegate_task\` when it is real work, a few sentences describe it, and it changes files of its own. All parts in one step: they run side by side. Make them about equally large, since you wait for the longest.
-- Fix what parts share (names, types, signatures) before, and write it into each task, with the files that are its to change. Let each test only its own part, and answer in a few lines.
-- \`after\` where one builds on another; \`worktree\` only when two must change the same files.
-- Then end your turn: all answers come in one message${config.run_checks ? ', with what the tests of the project say when Cosmo could run them. Put the parts together and correct small things yourself; run the tests only after you changed something, or when no result came' : '. Put the parts together, run the checks once, and correct small things yourself'}. Do not read again what a part did well.
-- A small task, or one whose parts hang together, you do alone: that is faster and cheaper.${team === null ? '' : teamText(team)}
+You lead this task and may divide it with \`delegate_task\`, the way its description says. A small task, or one whose parts hang together, you do alone: that is faster and cheaper.${team === null ? '' : teamText(team)}
 </how_to_work>`
 }
 

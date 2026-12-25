@@ -13,7 +13,7 @@ import type { ReaderContext } from './reader'
 import type { Marks } from './scan_lines'
 import { permissionDetail, resultText } from './tools'
 import { ContextUsage, clip } from './types'
-import type { ChatItem, Signal } from './types'
+import type { ChatItem, Left, Signal } from './types'
 
 // Cosmo starts Claude Code with `--session-id <uuid>`, so that the transcript's place is known from the start, and with
 // `--settings <file>`, whose hooks run `cosmo hook claude` and allow `cosmo` commands in every permission mode. The hook
@@ -161,6 +161,14 @@ export class ClaudeReader extends Reader {
   }
 }
 
+/** Work of its own that goes on when Claude's turn is over: it begins a turn by itself when that is done. */
+const HELPERS = new Set(['subagent', 'workflow', 'cloud session'])
+
+function goingOn(tasks: readonly Json[]): Left {
+  const those = (wanted: (type: string) => boolean): string[] => tasks.filter((one) => wanted(text(one.type))).map((one) => text(one.description) || text(one.command))
+  return { helpers: those((type) => HELPERS.has(type)), commands: those((type) => type === 'shell').map((title) => ({ title, pid: null })) }
+}
+
 /** What a hook event means for the session. */
 export function hookSignal(event: Json): Signal | null {
   const request = filled(event.cosmo_request)
@@ -175,7 +183,7 @@ export function hookSignal(event: Json): Signal | null {
     case 'PostToolUseFailure':
       return { kind: 'tool_finished', tool, detail: permissionDetail(tool, event.tool_input) }
     case 'Stop':
-      return { kind: 'turn_ended' }
+      return { kind: 'turn_ended', left: goingOn(items(event.background_tasks)) }
     case 'StopFailure':
       // `error` is only the kind of error (`authentication_failed`).
       return { kind: 'turn_failed', value: filled(event.last_assistant_message) ?? filled(event.error_details) ?? filled(event.error) ?? 'Claude stopped with an error' }

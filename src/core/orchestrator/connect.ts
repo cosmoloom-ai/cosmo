@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises'
 import type { ProviderSettings } from '../config'
 import { Link, PASSING } from '../link/link'
-import type { AcpServer } from '../mcp/launch'
+import { type AcpServer, OWN_NAME } from '../mcp/launch'
 import type { Connection, Env, Launch } from '../providers'
 import { choice } from '../providers/launch'
 import { readerWithSettings } from '../session'
@@ -11,6 +11,9 @@ import { reason } from '../util/paths'
 import type { Run } from './run'
 import type { Sessions } from './sessions'
 import type { Plan } from './start'
+
+/** What a session that may hand work over is to know, where the agent does not read what Cosmo's server says of itself. */
+const DIVIDES = `This session runs in Cosmo. When work is to be divided among agents, always use the tool \`delegate_task\` of the MCP server \`${OWN_NAME}\`, never a subagent tool of your own.`
 
 /** The command that starts an agent Cosmo is connected to. `servers`: the arguments for its MCP servers. */
 export function connectedCommand({ protocol, program, args }: Connection, launch: Launch, servers: readonly string[], isOwn = false): [program: string, args: string[]] {
@@ -23,14 +26,14 @@ export function connectedCommand({ protocol, program, args }: Connection, launch
 export async function connect(
   sessions: Sessions,
   run: Run,
-  plan: Plan & { connection: Connection; servers: AcpServer[] },
+  plan: Plan & { connection: Connection; servers: AcpServer[]; own_server: boolean },
   settings: ProviderSettings,
   [program, args]: [string, string[]],
   env: Env,
   meta: Record<string, unknown>
 ): Promise<void> {
   const { info, proc } = run
-  const { connection, servers, seat, resume, prompt } = plan
+  const { connection, servers, own_server, seat, resume, prompt } = plan
   if (resume === null) info.session = plan.fresh
   else await readRest(sessions, run, settings)
   const [before] = run.source
@@ -49,7 +52,8 @@ export async function connect(
   // Stopped while it started.
   if (proc.cancelled.signal.aborted) return link.kill()
   const { model, level } = choice(seat.agent, settings, seat.model, seat.effort)
-  link.open({ cwd: info.cwd, resume, model, effort: level, access: seat.permission, modes, folders: plan.folders, servers, own_key: settings.auth === 'api_key' })
+  const rules = info.parent === null && own_server ? DIVIDES : null
+  link.open({ cwd: info.cwd, resume, model, effort: level, access: seat.permission, modes, folders: plan.folders, servers, own_server, rules, own_key: settings.auth === 'api_key' })
 }
 
 /** What an earlier process wrote in its terminal and nobody has read yet belongs into the chat. */

@@ -1,6 +1,7 @@
 import type { Protocol } from '../providers'
 import { parse } from '../session/json'
 import type { Deliver } from '../session/reader'
+import type { LeftCommand } from '../session/types'
 import { logWarn } from '../store'
 import { Emitter } from '../util/emitter'
 import { fields, num, oneOf, strs } from '../util/fields'
@@ -55,7 +56,7 @@ export class Link extends Emitter<{ change: void; exit: boolean }> {
   private readonly told: { seen: number; sent: string[]; state: object | null }
   private fresh = true
   /** What it was at then. */
-  private was: { in_turn: boolean; helpers: readonly string[]; goes_on: boolean } = { in_turn: false, helpers: [], goes_on: false }
+  private was: { in_turn: boolean; helpers: readonly string[]; left: readonly LeftCommand[]; goes_on: boolean } = { in_turn: false, helpers: [], left: [], goes_on: false }
   private readonly born = performance.now()
   /** When the agent said something last. */
   private heard_at = this.born
@@ -106,9 +107,20 @@ export class Link extends Emitter<{ change: void; exit: boolean }> {
     return this.timer === undefined ? this.adapter.helpers : this.was.helpers
   }
 
-  /** One of them is done, and the agent is to begin a turn by itself for that. */
+  /** Commands it left running when its turn was over. */
+  get leftRunning(): readonly LeftCommand[] {
+    if (this.wire.exited !== null) return []
+    return this.timer === undefined ? this.adapter.leftRunning : this.was.left
+  }
+
+  /** Something of that is done, and the agent is to begin a turn by itself for it. */
   get goesOn(): boolean {
     return this.adapter.goesOn || (this.timer !== undefined && this.was.goes_on)
+  }
+
+  /** It is in a turn of which it will not say the end. */
+  get endsQuietly(): boolean {
+    return this.wire.exited === null && this.adapter.endsQuietly
   }
 
   /** For the record of the session. What came in since the last delivery is not in the chat yet, and not in here. */
@@ -171,6 +183,11 @@ export class Link extends Emitter<{ change: void; exit: boolean }> {
     this.act((adapter) => adapter.reply(request, text))
   }
 
+  /** Nothing came from it for a while: such a turn is over. */
+  wentQuiet(): void {
+    this.act((adapter) => adapter.wentQuiet())
+  }
+
   waitsFor(request: string): boolean {
     return this.wire.exited === null && this.adapter.waitsFor(request)
   }
@@ -218,7 +235,7 @@ export class Link extends Emitter<{ change: void; exit: boolean }> {
     if (!this.deliver) return
     Object.assign(this.told, { seen: this.wire.number, sent: [...this.wire.unsure], state: null })
     this.fresh = true
-    this.was = { in_turn: this.adapter.inTurn, helpers: this.adapter.helpers, goes_on: this.adapter.goesOn }
+    this.was = { in_turn: this.adapter.inTurn, helpers: this.adapter.helpers, left: this.adapter.leftRunning, goes_on: this.adapter.goesOn }
     const { out } = this.adapter
     const [ops, signals] = [out.takeOps(), out.takeSignals()]
     if (ops.length > 0 || signals.length > 0) this.deliver(ops, signals)

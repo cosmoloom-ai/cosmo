@@ -81,3 +81,19 @@ One task, Claude Opus 5.6 at high effort: sign in to a running web application, 
 * Each picture that never came was waited for for 20 seconds, and the agent tried again. The tokens are saved by `steps` (about eight in a call) and by pictures that come with the answer.
 * The first round of "after" still had a fault that swallowed presses; the second is without it.
 * This is the hard case. With Cosmo's window in front its pages were drawn before, too; how much is gained there was not measured with an agent.
+
+## Dividing in a plain chat, measured on 2026-12-25
+
+The task in six parts, Claude Opus 5.6 at high effort, in a plain chat (not in Divided mode), with the wish: "Divide this among several agents that work at the same time, as far as its parts do not depend on each other. Then put their work together and check it."
+
+| Who helps, and what the agent was told | Cost | Time | Hidden tests, of 105 |
+| --- | --- | --- | --- |
+| Claude Code's own subagents, no word about `delegate_task` | $5.97, $8.76 | 679 s, 1,509 s | 105, 105 |
+| `delegate_task`, one sentence in the instructions of Cosmo's server | $7.51, $7.36 | 689 s, 719 s | 104, 104 |
+| `delegate_task`, and how to divide well in its description | $6.31, $5.99 | 576 s, 510 s | 105, 104 |
+| For comparison: Divided mode | $6.62, $6.01 | 400 s, 513 s | 105, 105 |
+
+* **The sentence alone was dear** because the agent did not know how to divide: it read again all that the others had written, or did no part itself. Divided mode told it; a plain chat did not. Now the description of the tool does, for both.
+* The two rounds of the third line differ in one sentence of the instructions, which was made firmer in between.
+* **Claude Code's own subagents differ widely** from one round to the next. In the second one it did no module itself and read four of the five again. About ten of its minutes went into deleting the thousands of folders that one of them had made for a trial.
+* **The test that is missed** is the same one in all three rounds: which place an error names when a function gets too many arguments. In two of them the agent had read everything again and did not see it either. No round with Claude Code's own subagents or in Divided mode missed it, and two rounds of each are too few to say whether that is chance.

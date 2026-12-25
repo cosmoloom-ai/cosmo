@@ -34,10 +34,15 @@ export function signal(pid: number, name: NodeJS.Signals): void {
   }
 }
 
+/** The system ends what is killed a moment later. */
+const ENDS_WITHIN_MS = 200
+
 /** Kill what still runs of the tree under `root`; an id that another program got meanwhile is left alone. */
 async function killRest(before: ProcessTable, root: number): Promise<void> {
   const left = before.tree(root).filter((pid) => before.get(pid) && processAlive(pid))
   if (!left.length) return
   const now = await processTable(0).catch(() => before)
-  for (const pid of left) if (now.get(pid)?.started === before.get(pid)!.started) signal(pid, 'SIGKILL')
+  const killed = left.filter((pid) => now.get(pid)?.started === before.get(pid)!.started)
+  for (const pid of killed) signal(pid, 'SIGKILL')
+  for (let waited = 0; waited < ENDS_WITHIN_MS && killed.some(processAlive); waited += 5) await sleep(5)
 }

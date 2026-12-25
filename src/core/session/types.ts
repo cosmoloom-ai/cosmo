@@ -153,7 +153,10 @@ export type Signal =
   | { kind: 'tool_finished'; tool: string; detail: string }
   /** `text`: the prompt it began with, when the agent says it. */
   | { kind: 'turn_started'; text?: string }
-  | { kind: 'turn_ended' }
+  /** `left`: what goes on without it, when the agent says it. */
+  | { kind: 'turn_ended'; left?: Left }
+  /** What the agent left running is done, and it does not hear of that by itself. `text`: what to tell it. */
+  | { kind: 'left_done'; what: 'helpers' | 'command'; text: string }
   /** The user broke a turn off, some time ago: whether the agent works again, its screen shows. */
   | { kind: 'interrupted' }
   /** An error ended the turn. */
@@ -164,6 +167,18 @@ export type Signal =
   | { kind: 'no_link'; reason: string; sign_in: boolean }
   /** The agent stopped on a usage limit. */
   | { kind: 'usage_limit'; value: UsageLimit }
+
+/** A command that an agent left running when its turn was over. `pid`: where the agent tells it. */
+export interface LeftCommand {
+  title: string
+  pid: number | null
+}
+
+/** What goes on when a turn is over: what the agent's own helpers do, and commands. */
+export interface Left {
+  helpers: string[]
+  commands: LeftCommand[]
+}
 
 export const toolKey = (id: string): string => `tool:${id}`
 

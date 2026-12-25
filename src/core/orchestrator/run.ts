@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import type { Link } from '../link/link'
 import type { Effort, Permission } from '../providers'
 import { AgentKind } from '../providers'
-import { abilitiesOf, type Abilities, type Chat, type SourceReader } from '../session'
+import { abilitiesOf, type Abilities, type Chat, type Left, type LeftCommand, type SourceReader } from '../session'
 import * as claude from '../session/claude'
 import { rolloutOf } from '../session/codex'
 import type { TermSession } from '../term'
@@ -90,6 +90,14 @@ export class AgentProcess {
   hooks_active = false
   /** The turn as the agent's own hooks or records tell it; `null` until they said anything. */
   in_turn: boolean | null = null
+  /** When its last turn began. */
+  turn_at: number | null = null
+  /** What went on when its last turn was over, as an agent in a terminal says it. */
+  left: Left = { helpers: [], commands: [] }
+  /** Of the commands it left running: when they were seen to have ended, by their process. */
+  readonly gone = new Map<number, number>()
+  /** Its answer does not wait for them any more. */
+  lets_go = false
   /** The user ended its turn, and it has not come to rest since: word of that turn's start may still come. */
   interrupted = false
   /** Inside `cosmo wait`, at most until then (`performance.now()`; Infinity: it did not say). */
@@ -331,7 +339,12 @@ export class Run {
 
   /** What its agent has helpers of its own do, in its own program. That goes on when its turn is over. */
   get ownHelpers(): readonly string[] {
-    return this.proc.link?.helpers ?? []
+    return (this.proc.link ?? this.proc.left).helpers
+  }
+
+  /** Commands its agent says that it left running when its turn was over. */
+  get leftRunning(): readonly LeftCommand[] {
+    return this.proc.link?.leftRunning ?? this.proc.left.commands
   }
 
   /** What Cosmo can know of its agent and do with it. Of a record on another machine it sees nothing. */

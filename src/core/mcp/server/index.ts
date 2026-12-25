@@ -40,7 +40,8 @@ const ALWAYS = [...FILE_TOOLS, BROWSER_TOOL]
 
 const INSTRUCTIONS =
   'Cosmo is the desktop app this session runs in. It shows diagrams, UI screens and API contracts: when the user asks for one, read design_guide first.'
-const ABOUT_TASKS = ' For large work whose parts do not depend on each other there is delegate_task.'
+/** An agent takes the helpers it has itself when it is not told: those have no page, no limit and no other agent to go on for them. */
+const ABOUT_TASKS = ' When work is to be divided among agents, always use its delegate_task, never a subagent tool of your own.'
 const ABOUT_PROJECT = ' project_context finds things in the code faster than a search.'
 
 /** What a session has besides the tools that everybody gets. */
