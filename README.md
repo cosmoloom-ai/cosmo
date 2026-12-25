@@ -16,7 +16,12 @@ Let them hand work to each other, and see in one place who needs you.
 
 [What it does](#what-it-does) · [Get started](#get-started) · [Command line](#the-cosmo-command) · [How it is built](#how-it-is-built)
 
-<img src="docs/pictures/agents.png" alt="One task, shared out among three agents: the lead waits for their answers, the panel shows what each does and what it used, and an agent of another task asks a question">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/agents-dark.png">
+  <img src="docs/pictures/agents-light.png" alt="One task, shared out among three agents: the lead waits for their answers, the panel shows what each does and what it used, and an agent of another task asks a question">
+</picture>
+
+The same window runs in your browser, on recorded work, at [cosmoloom.ai](https://cosmoloom.ai).
 
 </div>
 
@@ -42,13 +47,19 @@ In every chat: queue messages, attach files and pictures, dictate, rewind, fork,
 
 ### Review beside the chat
 
-<img src="docs/pictures/review.png" alt="The changes of a task beside its chat, with a note on a line">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/review-dark.png">
+  <img src="docs/pictures/review-light.png" alt="The changes of a task, with a note on a line">
+</picture>
 
 Write a note on a line and it goes to the agent. Stage, commit, push, open pull requests and see their checks and reviews. Conflicts have a three-way editor, and failed CI logs a *Fix with agent*.
 
 ### A browser that agents see too
 
-<img src="docs/pictures/browser.png" alt="The dev server's page beside the chat, with a note on its button">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/browser-dark.png">
+  <img src="docs/pictures/browser-light.png" alt="A page of the dev server, with a note on one of its buttons">
+</picture>
 
 Click an element and say what should change: the agent gets the element, its styles, its place in the source and a picture. Agents check their own work in the same browser. It has tabs, a console, phone sizes and developer tools.
 
@@ -56,28 +67,33 @@ Click an element and say what should change: the agent gets the element, its sty
 
 Ask for one in the chat, then go on drawing yourself. A note on any of them goes to an agent, a box of a diagram leads to its code, and Cosmo shows where the two differ. Switched on for a project, they follow the code by themselves.
 
-<table>
-<tr>
-<td width="50%"><img src="docs/pictures/diagram.png" alt="An ER diagram of a shop"></td>
-<td width="50%"><img src="docs/pictures/contract.png" alt="A UDP message as a table of its bytes"></td>
-</tr>
-<tr>
-<td><b>83 kinds of diagrams</b>, from ER, UML and BPMN to logic, RTL, circuits, Gantt and floor plans</td>
-<td><b>Contracts</b> of HTTP APIs, of events, and of TCP and UDP messages, byte by byte</td>
-</tr>
-<tr>
-<td><img src="docs/pictures/screens.png" alt="A screen an agent designed, running in a browser frame"></td>
-<td><img src="docs/pictures/board.png" alt="Worktrees as cards on a board, from Todo to Done"></td>
-</tr>
-<tr>
-<td><b>Screens that run</b>, for desktop, tablet and phone</td>
-<td><b>A board</b> of your worktrees, which agents keep up to date</td>
-</tr>
-</table>
+**83 kinds of diagrams**, from ER, UML and BPMN to logic, RTL, circuits and Gantt:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/diagrams-dark.png">
+  <img src="docs/pictures/diagrams-light.png" alt="An ER diagram, a logic diagram, a Gantt chart, a Sankey, a hardware architecture and a timing diagram">
+</picture>
+
+**Screens that run**, for desktop, tablet and phone:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/screens-dark.png">
+  <img src="docs/pictures/screens-light.png" alt="Two screens an agent designed: a shop on the web, and an order on a phone">
+</picture>
+
+**Contracts** of HTTP APIs, of events, and of TCP and UDP messages, byte by byte:
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/contract-dark.png">
+  <img src="docs/pictures/contract-light.png" alt="A UDP message as a table: offset, size, type, name and byte order of each field">
+</picture>
 
 ### What it costs
 
-<img src="docs/pictures/usage.png" alt="Tokens for each day and agent of a project, with sample numbers">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/usage-dark.png">
+  <img src="docs/pictures/usage-light.png" alt="Tokens for each day and agent of a project, with sample numbers">
+</picture>
 
 Tokens and estimated cost for each agent, model and day of a project, and the limits of every account. (The numbers in the picture are samples.)
 
@@ -87,7 +103,7 @@ Tokens and estimated cost for each agent, model and day of a project, and the li
 | --- | --- |
 | **Code** | An editor with quick open and search; viewers for Markdown, notebooks, tables, PDF and pictures |
 | **Terminals** | Split terminals that go on when the window is closed |
-| **Home** | What waits for you, what runs and what finished; an inbox for questions and permissions; automations on a schedule |
+| **Home** | What waits for you, what runs and what finished; a board of your worktrees that agents keep up to date; an inbox for questions and permissions; automations on a schedule |
 | **Everywhere** | SSH and WSL machines, port forwarding, several accounts, MCP servers in one place |
 | **More** | An Android emulator view, computer use, English and Turkish, dark and light |
 

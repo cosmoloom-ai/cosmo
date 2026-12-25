@@ -1,6 +1,6 @@
 # How Cosmo looks and works
 
-Pictures: `docs/pictures/`. The app tests make them, and many more (`COSMO_SHOTS`).
+Pictures: `docs/pictures/`, light and dark, of the real window and of parts of it. The app tests leave many more (`COSMO_SHOTS`).
 
 One person runs many coding agents at once. The window answers three questions, in this order: **who waits for me, what is going on, what came out of it?** Everything else is a step away, never in the way.
 
