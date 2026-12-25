@@ -7,7 +7,9 @@ import { replaceInFiles, type Options } from '../../src/core/search'
 import { replaceInText } from '../../src/core/search/replace'
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-project-files-')))
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+/** Windows makes and deletes some 500 files a second when it is busy. That is not what is measured here. */
+const MANY_MS = 240_000
+afterAll(() => fs.promises.rm(root, { recursive: true, force: true }), MANY_MS)
 
 let n = 0
 /** A new folder with these files; a name that ends in `/` is a folder. */
@@ -56,13 +58,16 @@ describe('one folder of the tree', () => {
   it('a folder of 50 000 files is there in a moment', async () => {
     const dir = path.join(root, 'many')
     fs.mkdirSync(dir)
-    for (let i = 0; i < 50_000; i++) fs.closeSync(fs.openSync(path.join(dir, `file ${i}.ts`), 'w'))
+    const make = async (first: number): Promise<void> => {
+      for (let i = first; i < 50_000; i += 16) await fs.promises.writeFile(path.join(dir, `file ${i}.ts`), '')
+    }
+    await Promise.all(Array.from({ length: 16 }, (_, first) => make(first)))
     const start = performance.now()
     const found = await listFolder(dir, '')
     const took = performance.now() - start
     expect(found.slice(0, 11).map((e) => e.name)).toEqual(Array.from({ length: 11 }, (_, i) => `file ${i}.ts`))
     expect(took).toBeLessThan(1500)
-  }, 60_000)
+  }, MANY_MS)
 })
 
 describe('deleting', () => {

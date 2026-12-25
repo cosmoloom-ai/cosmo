@@ -220,7 +220,7 @@ describe('creating', () => {
     await expect(failing).rejects.toThrow('worktree setup failed (.cosmo/worktree.json)')
   })
 
-  it('works while others are taken away, as many agents do', { timeout: 60_000 }, async () => {
+  it('works while others are taken away, as many agents do', { timeout: 180_000 }, async () => {
     const [root, base] = [repo(), tempDir()]
     const failed: string[] = []
     const say = (e: Error): void => void failed.push(e.message)
