@@ -64,6 +64,12 @@ export interface Ask {
 /** Every session of a list, helpers included. */
 export const flat = (work: readonly Work[]): Work[] => work.flatMap((one) => [one, ...flat(one.helpers)])
 
+/** The session the one row of a task speaks for and opens: the task's own, unless another that works for it waits for the user or failed. */
+export function speaker(work: Work): Work {
+  const all = flat([work])
+  return all.find(({ status }) => status === 'waiting') ?? all.find(({ status, group }) => status === 'error' && group === 'review') ?? work
+}
+
 /** Who waits for the user. */
 export const whoWaits = (work: readonly Work[]): Work[] => flat(work).filter(({ status }) => status === 'waiting')
 

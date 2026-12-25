@@ -10,7 +10,7 @@ import { api } from '../../lib/ipc'
 import { takeDraft } from '../chat/drafts'
 import { PopOutItem } from '../pop_outs/elsewhere'
 import { FolderItems } from '../worktrees/folder_items'
-import { PinItem, setPinned } from './pin_item'
+import { PinItem, setKept } from './pin_item'
 import { openWork } from './work'
 
 /** What can be done with a session, for the menus of its row and of its page. `ask` opens one of the questions below. */
@@ -45,8 +45,14 @@ export function useWorkQuestion(): { question: ReactNode; ask: (question: WorkQu
   const { kind, work } = asked
   const question = kind === 'rename'
     ? <Rename work={work} onClose={close} />
-    : <Confirm title={t('work.remove_title', { name: work.title })} text={t(work.live ? 'work.remove_live' : 'work.remove_text')} action={t('common.remove')} danger onClose={close} onConfirm={async () => void (await attempt(() => api.sessions.remove(work).then(() => { takeDraft(work); setPinned(work.id, false) })))} />
+    : <Confirm title={t('work.remove_title', { name: work.title })} text={t(work.live ? 'work.remove_live' : 'work.remove_text')} action={t('common.remove')} danger onClose={close} onConfirm={async () => void (await attempt(() => api.sessions.remove(work).then(() => forget(work))))} />
   return { question, ask }
+}
+
+function forget(work: Work): void {
+  takeDraft(work)
+  setKept('pinned_runs', work.id, false)
+  setKept('folded', work.id, false)
 }
 
 function Rename({ work, onClose }: { work: Work; onClose: () => void }) {

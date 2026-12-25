@@ -13,7 +13,7 @@ One person runs many coding agents at once. The window answers three questions, 
 
 ## The frame
 
-* **Sidebar** (272): project switcher, New task, the six places (Home, Diagrams & Screens, Code, Git, Terminals, Browser), then the tasks by state. Two lines a task: its title and age; who works on it and what it is doing or asking right now. Settings, the bell and the account at the foot.
+* **Sidebar** (272): project switcher, New task, the six places (Home, Diagrams & Screens, Code, Git, Terminals, Browser), then the tasks by state. Two lines a task: its title and age; who works on it and what it is doing or asking right now. Whom it handed work to hangs under it, a line each, with a way to fold them; its own row always opens the task itself. Settings, the bell and the account at the foot.
 * **Page**: one sheet from the top edge to the bottom. Its header (52) is also the window's title bar: title, state and branch at the left, at most three controls at the right, the rest under "…". There is no second bar of crumbs.
 * **Side panel** in a page (review, details): opens beside the content, resizes, closes with Escape, and is remembered.
 * **Status bar**: only what is out of the ordinary (an update, a limit near its end, a hidden terminal). When all is well there is none.

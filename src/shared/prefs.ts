@@ -68,7 +68,7 @@ export interface NoticePrefs {
 }
 
 export interface SidebarPrefs {
-  /** Folded groups: a workspace's root, or `root|worktree path`. */
+  /** The tasks whose helpers are folded away. */
   folded: string[]
   width: number
   hidden: boolean

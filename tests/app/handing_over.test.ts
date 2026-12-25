@@ -8,7 +8,6 @@ import { launch, type TestApp } from './harness'
 const AGENT = claude(`const until = async (file) => { while (!fs.existsSync(file)) await wait(50) }
 heard(async (text) => {
   if (text.startsWith('Build the checkout')) {
-    await until('opened')
     await cosmo(['task', 'start', '--title', 'Discount rules', 'Write the rules for discount codes'])
     await cosmo(['task', 'start', '--title', 'Refund states', 'Find out which refund states are final'])
     say('Two others are on it.')
@@ -36,9 +35,6 @@ it('shows work an agent handed to others in its chat, with what they ask, and gi
   await tasks.getByRole('button', { name: /Checkout/ }).first().click()
   const chat = page.getByRole('log', { name: 'Checkout' })
   await chat.waitFor()
-  // Only now: the row of a task whose helper asks something opens the helper.
-  const say = (what: string): void => fs.writeFileSync(path.join(t.home, 'shop', what), '')
-  say('opened')
   await chat.getByText('Two others are on it.').waitFor({ timeout: 20_000 })
   const cards = chat.getByRole('list', { name: 'Handed to other agents' })
   const card = (name: string) => cards.getByRole('button', { name: new RegExp(name) })
@@ -49,8 +45,10 @@ it('shows work an agent handed to others in its chat, with what they ask, and gi
   const main = page.getByRole('main')
   await main.getByRole('button', { name: 'Allow Y' }).waitFor({ timeout: 20_000 })
   await main.getByText('npm test -- rules').first().waitFor()
-  say('asked')
+  fs.writeFileSync(path.join(t.home, 'shop/asked'), '')
   await main.getByText('1 of 2').waitFor({ timeout: 20_000 })
+  // The one that asks says so under its task, and is answered there too.
+  await tasks.getByRole('group', { name: 'Working for Checkout' }).locator('[data-asks]').filter({ hasText: 'Discount rules' }).waitFor()
   await t.shot('tasks-asks')
   await t.shotOther('tasks-asks')
   await main.getByRole('button', { name: 'Allow Y' }).click()
@@ -82,5 +80,28 @@ it('shows work an agent handed to others in its chat, with what they ask, and gi
   await agents.getByRole('button', { name: /Refund states/ }).click()
   await page.getByRole('log', { name: 'Refund states' }).getByText('Only succeeded is final.').waitFor()
   expect(await page.evaluate(() => (globalThis as unknown as { changesSeen: number }).changesSeen)).toBe(0)
+
+  // In the sidebar they stand under the task: its row opens the task and never one of them, theirs open them.
+  const tree = tasks.getByRole('group', { name: 'Working for Checkout' })
+  const row = (name: string) => tree.getByRole('button', { name: new RegExp(name) })
+  const lead = tasks.locator('[data-row]').first()
+  expect(await tree.locator('[data-row]').count()).toBe(2)
+  expect(await row('Refund states').getAttribute('aria-current')).toBe('page')
+  expect(await lead.getAttribute('aria-current')).toBe(null)
+  await lead.click()
+  await chat.waitFor()
+  await t.shot('tasks-tree')
+  await t.shotOther('tasks-tree')
+  await row('Discount rules').click()
+  await page.getByRole('log', { name: 'Discount rules' }).waitFor()
+  // Folded away, the one on screen stays until another is.
+  const fold = tasks.getByRole('button', { name: /^2 helper/ })
+  await fold.click()
+  await expect.poll(() => tree.locator('[data-row]').count()).toBe(1)
+  await lead.click()
+  await tree.waitFor({ state: 'detached' })
+  await t.shot('tasks-folded')
+  await fold.click()
+  await row('Refund states').waitFor()
   expect(t.errors).toEqual([])
 }, 60_000)

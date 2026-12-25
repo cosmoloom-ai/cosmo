@@ -12,9 +12,6 @@ export const useWork = (): Work[] | undefined => useLive(live.sessions.work, 'al
 
 export const inGroup = (work: readonly Work[], group: WorkGroup): Work[] => work.filter((one) => one.group === group)
 
-/** The session a row speaks for: the one of those that work for it that put it into its group. */
-export const speaker = (work: Work): Work => flat([work]).find((one) => one.group === work.group && one.helpers.every(({ group }) => group !== work.group)) ?? work
-
 /** What a row says under its title. */
 export function saying(work: Work): string {
   const [ask] = work.asks
