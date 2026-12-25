@@ -109,13 +109,22 @@ export const EXAMPLES: Diagram[] = [
   ], 'radio'),
   make('rf-bench', 'Measuring a transceiver', [
     ['sim', 'zone', 'Simulation', within('studio', 'model', 'pc')], ['studio', 'software', 'Waveforms'], ['model', 'software', 'Channel model'], ['pc', 'bench-computer', 'Workstation'],
-    ['lab', 'zone', 'Test and measurement', within('gpib', 'gen', 'vsa', 'spec')], ['gpib', 'interconnect', 'GPIB'], ['gen', 'signal-generator', 'Signal generator'], ['vsa', 'vector-analyzer', 'Vector signal analyzer'], ['spec', 'spectrum-analyzer', 'Spectrum analyzer'],
+    ['lab', 'zone', 'Test and measurement', within('gpib', 'gen', 'vsa', 'spec')], ['gpib', 'bus-bar', 'GPIB'], ['gen', 'signal-generator', 'Signal generator'], ['vsa', 'vector-analyzer', 'Vector signal analyzer'], ['spec', 'spectrum-analyzer', 'Spectrum analyzer'],
     ['hw', 'zone', 'Hardware', within('bb', 'dac', 'lpf', 'mix', 'lo', 'bpf', 'pa', 'tx', 'rx', 'rbpf', 'lna', 'rmix', 'rlo', 'rlpf', 'adc', 'rbb')],
     ['bb', 'processor', 'Baseband and MAC'], ['dac', 'dac', ''], ['lpf', 'low-pass', '', { value: '20 MHz' }], ['mix', 'mixer', ''], ['lo', 'oscillator', 'LO', { value: '2.4 GHz' }], ['bpf', 'band-pass', ''], ['pa', 'amplifier', 'PA', { value: '27 dBm' }], ['tx', 'antenna', ''],
     ['rx', 'antenna', ''], ['rbpf', 'band-pass', ''], ['lna', 'amplifier', 'LNA', { value: '15 dB' }], ['rmix', 'mixer', ''], ['rlo', 'oscillator', 'LO'], ['rlpf', 'low-pass', ''], ['adc', 'adc', ''], ['rbb', 'processor', 'Baseband and MAC'],
   ], [
     ['studio', 'pc', 'data'], ['model', 'pc', 'data'], ['pc', 'gpib', 'bus'], ['gpib', 'gen', 'bus'], ['gpib', 'vsa', 'bus'], ['gpib', 'spec', 'bus'], ['gen', 'mix', 'probe', 'IF'], ['pa', 'spec', 'probe'], ['rlpf', 'vsa', 'probe'],
     ['bb', 'dac'], ['dac', 'lpf'], ['lpf', 'mix'], ['lo', 'mix'], ['mix', 'bpf'], ['bpf', 'pa'], ['pa', 'tx'], ['tx', 'rx', 'radio', 'multipath'], ['rx', 'rbpf'], ['rbpf', 'lna'], ['lna', 'rmix'], ['rlo', 'rmix'], ['rmix', 'rlpf'], ['rlpf', 'adc'], ['adc', 'rbb'],
+  ], 'rf'),
+  make('rf-bench', 'Front end with one antenna', [
+    ['i', 'dac', ''], ['q', 'dac', ''], ['mod', 'iq-modulator', ''], ['ref', 'oscillator', '10 MHz'], ['pll', 'synthesizer', '', { value: '1.2 GHz' }], ['x2', 'frequency-multiplier', '', { value: 'N = 2' }], ['shift', 'phase-shifter', ''], ['pa', 'amplifier', 'PA'], ['iso', 'isolator', ''],
+    ['cpl', 'coupler', '', { value: '20 dB' }], ['dup', 'duplexer', ''], ['array', 'antenna-array', '', { value: '4 × 4' }], ['lim', 'limiter', ''], ['lna', 'amplifier', 'LNA'], ['stop', 'band-stop', ''], ['sw', 'rf-switch', ''], ['load', 'termination', ''], ['demod', 'iq-demodulator', ''], ['ai', 'adc', ''], ['aq', 'adc', ''],
+    ['det', 'detector', ''], ['circ', 'circulator', ''], ['div', 'frequency-divider', '', { value: 'N = 8' }],
+    ['meter', 'power-meter', 'Power meter'], ['count', 'frequency-counter', 'Counter'], ['noise', 'noise-source', 'Noise source'], ['supply', 'bench-supply', 'Supply'], ['fading', 'channel-emulator', 'Channel emulator'],
+  ], [
+    ['i', 'mod'], ['q', 'mod'], ['ref', 'pll'], ['pll', 'x2'], ['x2', 'mod'], ['mod', 'shift'], ['shift', 'pa'], ['pa', 'iso'], ['iso', 'cpl'], ['cpl', 'dup'], ['dup', 'array'], ['dup', 'lim'], ['lim', 'lna'], ['lna', 'stop'], ['stop', 'sw'], ['sw', 'demod'], ['sw', 'load'], ['demod', 'ai'], ['demod', 'aq'],
+    ['cpl', 'meter', 'probe'], ['pll', 'div'], ['div', 'count'], ['noise', 'lna', 'probe'], ['supply', 'pa', 'power', '28 V'], ['fading', 'circ'], ['circ', 'det'], ['circ', 'load'],
   ], 'rf'),
   make('kanban', 'Sprint 4', [['todo', 'column', 'To do', within('a', 'b')], ['doing', 'column', 'Doing', { ...within('c'), value: '3' }], ['done', 'column', 'Done', within('d')], ['a', 'card', 'Export as PDF', { elements: ['export'], owner: 'Ada' }], ['b', 'card', 'Search in chats', { text: 'By words, over all projects.', elements: ['chat', 'search'] }], ['c', 'card', 'Usage per agent', { owner: 'Lin' }], ['d', 'card', 'Browser tabs']]),
   make('story-map', 'Shop', [['find', 'activity', 'Find', within('u1', 's1', 's2')], ['buy', 'activity', 'Buy', within('u2', 's3')], ['u1', 'user-step', 'Search'], ['s1', 'story', 'Search by name', { elements: ['v1'] }], ['s2', 'story', 'Filter by price', { elements: ['v2'] }], ['u2', 'user-step', 'Pay'], ['s3', 'story', 'Pay by card', { elements: ['v1'] }]]),

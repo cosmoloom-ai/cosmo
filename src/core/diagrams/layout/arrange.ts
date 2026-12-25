@@ -79,6 +79,19 @@ interface Drawing {
   size: Size
 }
 
+/** Makes a bar as long as the row that hangs on it, so that its lines run straight. */
+function stretchBars(levelOf: Map<string, Level>, sizeOf: Map<string, Size>, bars: ReadonlySet<string>, gap: number): void {
+  for (const { members, links } of levelOf.values()) {
+    members.forEach((id, bar) => {
+      if (!bars.has(id)) return
+      const rows = [links.filter((l) => l.from === bar).map((l) => l.to), links.filter((l) => l.to === bar).map((l) => l.from)]
+      const long = rows.map((row) => [...new Set(row)].reduce((sum, i) => sum + (sizeOf.get(members[i]!)?.w ?? 0) + gap, 0))
+      const { w, h } = sizeOf.get(id)!
+      sizeOf.set(id, { w: Math.max(w, ...long), h })
+    })
+  }
+}
+
 /** `runsDown`: the frames whose contents do, whatever way the drawing runs. */
 function arrange(levelOf: Map<string, Level>, sizeOf: Map<string, Size>, flow: Flow, runsDown: ReadonlySet<string>): Drawing {
   const at = new Map<string, Pos>()
@@ -156,8 +169,12 @@ export function arrangeAll(d: Diagram): Diagram {
   const spacing = isModel ? MODEL_SPACING : isHardware ? HARDWARE_SPACING : isBanded ? BAND_SPACING : SPACING
   const horizontal = asked?.horizontal ?? Kind.horizontal(kind)
   // A bar lies across what hangs on it.
-  const bars = new Set(d.nodes.filter((n) => n.type === 'interconnect').map((n) => n.id))
+  const bars = new Set(d.nodes.filter((n) => n.type === 'interconnect' || n.type === 'bus-bar').map((n) => n.id))
   const runsDown = new Set(isBanded && !asked ? [...levelOf].flatMap(([frame, { members }]) => members.some((id) => bars.has(id) || (frame === ROOT && levelOf.has(id))) ? [frame] : []) : [])
+  if (runsDown.size) {
+    stretchBars(levelOf, sizeOf, bars, spacing.gap)
+    for (const n of out.nodes) if (bars.has(n.id)) n.data.size = { ...sizeOf.get(n.id)! }
+  }
   let drawing = arrange(levelOf, sizeOf, { ...spacing, horizontal }, runsDown)
   if (!asked && !isModel && !isHardware && !isBanded && Kind.lines(kind) !== 'onward' && fitZoom(drawing.size) * BETTER < 1) {
     const turned = arrange(levelOf, sizeOf, { ...spacing, horizontal: !horizontal }, runsDown)

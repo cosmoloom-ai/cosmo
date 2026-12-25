@@ -16,7 +16,7 @@ import { boxInk } from './series'
 import type { Ink, Paint, Stroke } from './types'
 
 export const FORM_OUTLINES: Partial<Record<Form, Outline>> = {
-  round: 'rect', pill: 'pill', ellipse: 'ellipse', cloud: 'ellipse', hexagon: 'hexagon', parallelogram: 'parallelogram', trapezoid: 'trapezoid', document: 'document', chevron: 'chevron', tag: 'tag', triangle: 'triangle',
+  round: 'rect', pill: 'pill', ellipse: 'ellipse', cloud: 'ellipse', hexagon: 'hexagon', parallelogram: 'parallelogram', trapezoid: 'trapezoid', document: 'document', chevron: 'chevron', 'both-ways': 'both-ways', tag: 'tag', triangle: 'triangle',
   cube: 'symbol', drum: 'symbol',
 }
 

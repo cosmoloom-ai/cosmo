@@ -210,10 +210,11 @@ const KINDS = {
     horizontal: true,
     banded: true,
     nodes: [
-      'signal-generator', 'spectrum-analyzer', 'vector-analyzer', 'network-analyzer', 'oscilloscope', 'bench-computer', 'software', 'interconnect', 'processor', 'dac', 'adc', 'low-pass', 'high-pass', 'band-pass',
-      'mixer', 'oscillator', 'amplifier', 'attenuator', 'splitter', 'antenna', 'chip', 'zone', 'note',
+      'signal-generator', 'spectrum-analyzer', 'vector-analyzer', 'network-analyzer', 'oscilloscope', 'power-meter', 'frequency-counter', 'channel-emulator', 'noise-source', 'bench-supply', 'bench-computer', 'software', 'bus-bar',
+      'processor', 'dac', 'adc', 'iq-modulator', 'iq-demodulator', 'low-pass', 'high-pass', 'band-pass', 'band-stop', 'mixer', 'oscillator', 'synthesizer', 'frequency-multiplier', 'frequency-divider',
+      'amplifier', 'attenuator', 'limiter', 'phase-shifter', 'detector', 'splitter', 'coupler', 'circulator', 'isolator', 'duplexer', 'rf-switch', 'termination', 'antenna', 'antenna-array', 'chip', 'zone', 'note',
     ],
-    edges: ['rf', 'probe', 'bus', 'control', 'data', 'radio'],
+    edges: ['rf', 'probe', 'bus', 'control', 'data', 'power', 'radio'],
   },
 
   'nn-architecture': { tag: 'Model', group: 'ml', icon: 'brain-circuit', nodes: ['layer', 'block', 'note'], edges: ['forward', 'skip', 'attention'] },

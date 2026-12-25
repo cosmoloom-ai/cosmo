@@ -171,6 +171,23 @@ const instrument = (screen: readonly Layer[], sockets: number): Symbol => ({
 const grid = pen('M32.5 12V60M49 12V60M65.5 12V60M16 24H82M16 36H82M16 48H82', 'blue', 0.4)
 const shifts = [-3, -1, 1, 3]
 
+/** Figures of a display, of the strokes a to g. */
+const STROKES: Readonly<Record<string, string>> = { 0: 'abcdef', 1: 'bc', 2: 'abdeg', 3: 'abcdg', 4: 'bcfg', 5: 'acdfg', '-': 'g' }
+function figures(text: string, x: number, y: number, h: number): string {
+  const [w, mid, low] = [h / 2, y + h / 2, y + h]
+  let left = x
+  return [...text].map((c) => {
+    if (c === '.') {
+      left += w * 0.5
+      return run([[left - w * 0.62, low], [left - w * 0.38, low]])
+    }
+    const right = left + w
+    const lines: Record<string, readonly Point[]> = { a: [[left, y], [right, y]], b: [[right, y], [right, mid]], c: [[right, mid], [right, low]], d: [[left, low], [right, low]], e: [[left, mid], [left, low]], f: [[left, y], [left, mid]], g: [[left, mid], [right, mid]] }
+    left += w * 1.6
+    return [...STROKES[c]!].map((stroke) => run(lines[stroke]!)).join('')
+  }).join('')
+}
+
 const LABORATORY: Readonly<Record<string, Symbol>> = {
   'bench-computer': {
     w: 118, h: 88, layers: [
@@ -183,6 +200,22 @@ const LABORATORY: Readonly<Record<string, Symbol>> = {
   'spectrum-analyzer': instrument([grid, pen('M18 53L24 51L28 54L33 50L38 52L43 49L47 20L51 48L56 52L61 49L64 35L67 51L72 53L80 51', 'accent', 1.6)], 1),
   'vector-analyzer': instrument([pen('M49 14V58M18 36H80', 'blue', 0.8), spot(shifts.flatMap((x) => shifts.map((y) => oval(49 + x * 8, 36 + y * 5.6, 1.9))).join(''), 'accent')], 2),
   'network-analyzer': instrument([pen(`${oval(49, 36, 21)}M28 36H70${oval(59.5, 36, 10.5)}M70 36A21 21 0 0 1 49 15M70 36A21 21 0 0 0 49 57`, 'blue', 0.9), pen('M34 30C40 18 56 20 58 33C59 42 50 44 48 38', 'accent', 1.7)], 2),
+  'power-meter': instrument([pen(figures('-10.4', 20, 20, 17), 'accent', 2), face('blue', 0.1, slab(22, 48, 54, 6, 2)), spot(slab(22, 48, 34, 6, 2), 'accent', 0.6)], 1),
+  'frequency-counter': instrument([pen(figures('2.4000', 20, 20, 13), 'accent', 1.7), pen('M21 53V44H30V53H39V44H48V53H57V44H66V53H76', 'blue', 1.4)], 2),
+  'channel-emulator': instrument([pen('M19 54H79M22 54V17', 'blue', 1), pen('M29 54V20M39 54V31M48 54V26M58 54V41M69 54V46', 'accent', 2), spot([[29, 20], [39, 31], [48, 26], [58, 41], [69, 46]].map(([x, y]) => oval(x!, y!, 2.6)).join(''), 'accent')], 4),
+  'noise-source': {
+    w: 118, h: 60, layers: [
+      face('fg3', 0.3, slab(78, 21, 10, 18, 1)), face('orange', 0.42, slab(88, 17, 17, 26, 2)), pen('M92 17V43M96.5 17V43M101 17V43', 'orange', 0.9), pen('M105 30H114', 'fg2', 2.4),
+      face('fg3', 0.14, slab(4, 8, 74, 44, 6)), pen('M12 30L16 24L19 37L23 18L27 41L31 26L34 33L38 16L42 44L46 23L50 36L54 21L58 39L62 27L66 33L70 30', 'accent', 1.5),
+    ],
+  },
+  'bench-supply': {
+    w: 148, h: 84, layers: [
+      face('fg3', 0.4, `${slab(16, 74, 18, 7, 2)}${slab(114, 74, 18, 7, 2)}`), face('fg3', 0.12, slab(4, 4, 140, 72, 6)), face('blue', 0.16, `${slab(14, 12, 56, 26, 3)}${slab(78, 12, 56, 26, 3)}`),
+      pen(figures('12.0', 23, 18, 14), 'ok', 1.8), pen(figures('1.50', 87, 18, 14), 'note', 1.8), face('fg3', 0.34, `${oval(28, 56, 9)}${oval(56, 56, 9)}`), pen('M28 56L33 50M56 56L52 49', 'fg', 1.6),
+      face('danger', 0.6, oval(86, 56, 6)), face('fg3', 0.6, oval(106, 56, 6)), face('ok', 0.5, oval(126, 56, 6)),
+    ],
+  },
   oscilloscope: instrument([grid, pen('M18 34C23 14 29 14 34 34C39 54 45 54 50 34C55 14 61 14 66 34C70 48 76 50 80 40', 'note', 1.7), pen('M18 52H28V44H40V52H52V44H64V52H80', 'ok', 1.4)], 3),
 }
 

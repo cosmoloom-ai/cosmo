@@ -53,7 +53,7 @@ export function build(d: Diagram, opts: Opts): Scene {
   for (const f of frames) draw('frame', f.id, () => drawFrame(drawing, f, boxFor(f).r))
 
   const crossings = cdcCrossings(d)
-  const styles = d.edges.map((e) => edgeStyle(e, crossings.get(e.id), opts.t, lineInk(drawing, e)))
+  const styles = d.edges.map((e) => edgeStyle(e, crossings.get(e.id), opts.t, lineInk(drawing, e), kind === 'rf-bench'))
   const solids = new Map(d.nodes.map((n) => [n.id, routeBox(n, boxFor(n))]))
   const routes = routeEdges(
     [...solids.values()],

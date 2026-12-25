@@ -146,9 +146,10 @@ const OWN: Record<Kind, string> = {
 - a \`cell\` around what one station serves, a \`coverage\` area around the cells of a macrocell; each ${FRAME}
 - \`radio\` for what goes through the air, \`satellite-link\` to and from satellites, \`link\` for cable and fibre; the band or the standard in \`data.technology\` of a node ("3.5 GHz", "LTE") or in the label of the edge ("GPS")`,
   'rf-bench': `- instruments and the signal chain they measure; \`data.value\` what counts of a part ("2.4 GHz", "20 dB", "BW 20 MHz"), \`data.technology\` the model of an instrument, null when it is not known
-- a transmitter runs from \`processor\` over \`dac\`, filter, \`mixer\` and \`amplifier\` to its \`antenna\`, a receiver from its \`antenna\` to the \`processor\`, both with \`rf\`; \`radio\` from antenna to antenna; an \`oscillator\` feeds LO of a \`mixer\`
+- a transmitter runs from \`processor\` over \`dac\`, filter, \`mixer\` and \`amplifier\` to its \`antenna\`, a receiver from its \`antenna\` to the \`processor\`, both with \`rf\`; \`radio\` from antenna to antenna; an \`oscillator\` or a \`synthesizer\` feeds LO of a \`mixer\`
+- transmitter and receiver share an antenna over a \`duplexer\`, a \`circulator\` or an \`rf-switch\`; what is measured on the way leaves at CPL of a \`coupler\`; a port that is not used ends in a \`termination\`
 - \`data.sourcePin\` and \`data.targetPin\` name a terminal: ${pins('rf-bench')}
-- \`probe\` from an instrument to where it feeds in or from where it measures; \`bus\` for GPIB, LAN or USB, over an \`interconnect\` when several share it; a \`zone\` (simulation, measurement, hardware) ${FRAME}`,
+- \`probe\` from an instrument to where it feeds in or from where it measures; \`bus\` for GPIB, LAN or USB, over a \`bus-bar\` when several share it; \`power\` from a \`bench-supply\`; a \`zone\` (simulation, measurement, hardware) ${FRAME}`,
 
   kanban: board('a `column` for each state of the work ("To do", "Doing", "Done"), its limit in `data.value` ("3")', '`card`: tags in `data.elements`, who has it in `data.owner`'),
   'story-map': board('an `activity` for each thing the user wants to reach, in the order they come', 'in it first a `user-step`, then its `story`s, the most important first; the release in `data.elements`'),

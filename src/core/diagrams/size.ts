@@ -196,7 +196,7 @@ export function nodeSize(n: Node): Size {
 }
 
 /** The plain shapes of a free canvas. They hold their words whatever size they are given. */
-const FREE_SHAPES = new Set(['box', 'rounded', 'ellipse', 'diamond', 'hexagon', 'triangle', 'parallelogram', 'cloud', 'document', 'note', 'interconnect'])
+const FREE_SHAPES = new Set(['box', 'rounded', 'ellipse', 'diamond', 'hexagon', 'triangle', 'parallelogram', 'cloud', 'document', 'note', 'interconnect', 'bus-bar'])
 
 /** Whether the user sets its size: frames and plain shapes. Every other box is as large as what is in it. */
 export const isResizable = (n: Node): boolean => isContainer(n) || FREE_SHAPES.has(n.type) || isExact(n.type)

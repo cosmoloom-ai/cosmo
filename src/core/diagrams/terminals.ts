@@ -17,7 +17,11 @@ export function terminals(n: Node, r: Rect): Terminal[] {
 }
 
 /** What an edge of a type, or one from a type of box, is for: the terminals it goes to first. */
-const MEANT: Readonly<Record<string, readonly string[]>> = { clock: ['CLK'], control: ['sel', 'op', 'EN', 'S'], oscillator: ['LO'] }
+const MEANT: Readonly<Record<string, readonly string[]>> = { clock: ['CLK'], control: ['sel', 'op', 'EN', 'S'], power: ['V+'], oscillator: ['LO'], synthesizer: ['LO'], 'frequency-multiplier': ['LO'], antenna: ['ANT'], 'antenna-array': ['ANT'] }
+/** What is measured comes from where a part gives a little of its signal away. */
+const SAMPLE = 'CPL'
+/** Where a second signal leaves a part, when the right side has no place left. */
+const SECOND = new Set(['3', 'RX', SAMPLE])
 
 export interface Ends {
   source: Terminal | null
@@ -54,9 +58,9 @@ export function terminalEnds(d: Diagram, boxes: ReadonlyMap<string, Rect>): Ends
         take((free.length ? free : spots).toSorted((a, c) => far(a) - far(c)), one)
         continue
       }
-      const meant = end === 'target' ? spots.filter(({ name }) => MEANT[edge.type]?.includes(name) || MEANT[typeOf.get(other) ?? '']?.includes(name)) : []
+      const meant = spots.filter(({ name }) => (name === SAMPLE && edge.type === 'probe') || (end === 'target' && (MEANT[edge.type]?.includes(name) || MEANT[typeOf.get(other) ?? '']?.includes(name))))
       const side = spots.filter((spot) => spot.side === (end === 'source' ? 'r' : 'l'))
-      const choice = [...meant, ...side.filter((spot) => free.includes(spot)), ...side, ...(spots.length === 1 ? spots : [])]
+      const choice = [...meant, ...side.filter((spot) => free.includes(spot)), ...(end === 'source' ? free.filter(({ name }) => SECOND.has(name)) : []), ...side, ...(spots.length === 1 ? spots : [])]
       if (choice.length) take(choice, one)
     }
   }

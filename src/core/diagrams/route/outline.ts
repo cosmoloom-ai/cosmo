@@ -20,6 +20,10 @@ export function corners(outline: Outline, { x, y, w, h }: Rect): Pos[] | null {
       return path([x, y], [right, y], [right - 18, bottom], [x + 18, bottom])
     case 'chevron':
       return path([x, y], [right - 18, y], [right, cy], [right - 18, bottom], [x, bottom], [x + 18, cy])
+    case 'both-ways': {
+      const [from, to, top, under] = [x + 26, right - 26, y + 9, bottom - 9]
+      return path([x, cy], [from, y], [from, top], [to, top], [to, y], [right, cy], [to, bottom], [to, under], [from, under], [from, bottom])
+    }
     case 'tag':
       return path([x, y], [right - 14, y], [right, cy], [right - 14, bottom], [x, bottom])
     case 'triangle':

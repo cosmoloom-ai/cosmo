@@ -12,8 +12,8 @@ import { EXAMPLES } from '../fixtures/diagram_examples'
 import { diagram, edge, labelRect, node, scene } from './util/diagram'
 
 /** The example of a kind as the app shows it. */
-function shown(kind: Kind): { d: Diagram; s: Scene; r: (id: string) => Rect; route: (source: string, target: string) => Pos[] } {
-  const [d] = arrangeForView(EXAMPLES.find((one) => one.kind === kind)!)
+function shown(kind: Kind, nth = 0): { d: Diagram; s: Scene; r: (id: string) => Rect; route: (source: string, target: string) => Pos[] } {
+  const [d] = arrangeForView(EXAMPLES.filter((one) => one.kind === kind)[nth]!)
   const s = scene(d)
   return { d, s, r: (id) => s.boxes.get(id)!.r, route: (source, target) => s.routes[d.edges.findIndex((e) => e.source === source && e.target === target)]!.pts }
 }
@@ -150,6 +150,34 @@ describe('radio', () => {
     for (const id of ['gen', 'vsa', 'spec']) expect(r(id).y).toBeGreaterThan(Rect.bottom(r('gpib')))
     const chain = ['bb', 'dac', 'lpf', 'mix', 'bpf', 'pa', 'tx'].map((id) => r(id).x)
     expect(chain).toEqual(chain.toSorted((a, b) => a - b))
+  })
+
+  it('a bus is as long as what hangs on it, and speaks both ways', () => {
+    const instruments = ['signal-generator', 'spectrum-analyzer', 'oscilloscope', 'power-meter', 'frequency-counter', 'bench-supply'].map((type, i) => node(`i${i}`, type))
+    const d = arrangeAll(diagram('rf-bench', [node('gpib', 'bus-bar'), ...instruments], instruments.map(({ id }) => edge('gpib', id, 'bus'))))
+    const s = scene(d)
+    const bar = s.boxes.get('gpib')!.r
+    for (const { pts } of s.routes) {
+      expect(new Set(pts.map((p) => p.x)).size).toBe(1)
+      // On the shaft of the arrow, not at its heads or beside it.
+      expect(pts[0]!.y).toBeCloseTo(Rect.bottom(bar) - 9)
+      expect(pts[0]!.x).toBeGreaterThan(bar.x + 26)
+      expect(pts[0]!.x).toBeLessThan(Rect.right(bar) - 26)
+    }
+    const heads = s.items.filter((i) => i.kind === 'path' && i.fill?.ink === 'edge')
+    expect(heads).toHaveLength(2 * instruments.length)
+    // Placed again it stays as it is.
+    expect(arrangeAll(d).nodes.map((n) => [n.position, n.data.size])).toEqual(d.nodes.map((n) => [n.position, n.data.size]))
+  })
+
+  it('a part gives its second signal, its sample and its supply their own places', () => {
+    const { d, r, route } = shown('rf-bench', 1)
+    const at = (id: string, name: string): Pos => {
+      const { x, y } = terminals(Diagram.node(d, id)!, r(id)).find((t) => t.name === name)!
+      return { x, y }
+    }
+    for (const [from, to, name] of [['dup', 'array', 'ANT'], ['dup', 'lim', 'RX'], ['cpl', 'dup', 'out'], ['cpl', 'meter', 'CPL'], ['circ', 'det', '2'], ['circ', 'load', '3'], ['demod', 'ai', 'I'], ['demod', 'aq', 'Q']] as const) expect(route(from, to)[0], `${from} ${to}`).toMatchObject(at(from, name))
+    for (const [from, to, name] of [['i', 'mod', 'I'], ['q', 'mod', 'Q'], ['x2', 'mod', 'LO'], ['ref', 'pll', 'ref'], ['supply', 'pa', 'V+'], ['cpl', 'dup', 'TX']] as const) expect(route(from, to).at(-1), `${from} ${to}`).toMatchObject(at(to, name))
   })
 })
 

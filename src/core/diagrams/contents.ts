@@ -66,7 +66,8 @@ export function symbolBox(n: Node): SymbolBox {
   if (high && !isFree('b') && isFree('t') && (pins.every((pin) => pin.side === 'b') || !(isFree('r') || isFree('l')))) {
     // Above: something leads in from below, and at its sides an antenna sends and a mixer has its signals.
     const w = Math.max(sw, wide)
-    const axis = pins.find((pin) => pin.side !== 'b')?.y
+    const beside = pins.filter((pin) => pin.side !== 'b')
+    const axis = beside.length ? beside.reduce((sum, pin) => sum + pin.y, 0) / beside.length : undefined
     const h = axis === undefined ? high + 4 + sh : 2 * Math.max(high + 4 + axis, sh - axis)
     const y = axis === undefined ? high + 4 : h / 2 - axis
     return { w, h, core: { x: (w - sw) / 2, y, w: sw, h: sh }, words, value, text: { x: 0, y: y - high - 4, w, align: 'center' } }

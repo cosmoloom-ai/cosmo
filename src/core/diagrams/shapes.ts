@@ -22,6 +22,8 @@ export type Form =
   | 'delay'
   | 'cloud'
   | 'chevron'
+  /** Pointed at both sides, like an arrow both ways. */
+  | 'both-ways'
   /** Pointed at the right. */
   | 'tag'
   | 'triangle'
@@ -114,8 +116,12 @@ export const LOOKS: Readonly<Record<string, Look>> = {
   macrocell: radio, 'small-cell': radio, femtocell: radio, relay: radio, 'wifi-router': radio, satellite: radio, 'ground-station': radio, aircraft: radio, drone: radio, vehicle: radio, 'mobile-phone': radio, tablet: radio,
   'laptop-computer': radio, 'tower-server': radio, cell: { icon: 'circle-dashed' }, coverage: { icon: 'hexagon' },
   'signal-generator': instrument, 'spectrum-analyzer': instrument, 'vector-analyzer': instrument, 'network-analyzer': instrument, oscilloscope: instrument, 'bench-computer': instrument,
+  'power-meter': instrument, 'noise-source': instrument, 'frequency-counter': instrument, 'bench-supply': instrument, 'channel-emulator': instrument,
+  'bus-bar': { icon: 'arrow-left-right', form: 'both-ways', ink: 'warn', w: 440, h: 52 },
   software: { icon: 'app-window', form: 'card', glyph: true, ink: 'violet', w: 160, h: 64 },
   antenna: radio, amplifier: part, mixer: part, oscillator: part, 'low-pass': part, 'high-pass': part, 'band-pass': part, attenuator: part, splitter: part, dac: part, adc: part,
+  'band-stop': part, coupler: part, circulator: part, isolator: part, duplexer: part, 'rf-switch': part, 'phase-shifter': part, limiter: part, termination: part, detector: part, synthesizer: part, 'frequency-multiplier': part, 'frequency-divider': part,
+  'iq-modulator': part, 'iq-demodulator': part, 'antenna-array': radio,
 
   // ---- planning
   card: { icon: 'ticket' }, column: { icon: 'columns-3' }, story: { icon: 'ticket' }, activity: { icon: 'activity' }, 'user-step': { icon: 'step-forward' },
@@ -157,6 +163,8 @@ export function insetsOf(form: Form | undefined, w: number): { side: number; top
     case 'trapezoid':
     case 'chevron':
       return { side: 20, top: 0, bottom: 0 }
+    case 'both-ways':
+      return { side: 30, top: 8, bottom: 8 }
     case 'bars':
       return { side: 10, top: 0, bottom: 0 }
     case 'delay':

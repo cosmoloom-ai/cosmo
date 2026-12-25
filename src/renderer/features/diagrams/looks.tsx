@@ -38,11 +38,18 @@ export const TypeIcon = memo(function TypeIcon({ type, size = 14 }: { type: stri
   const symbol = symbolOf(type)
   if (!symbol) return <Drawn name={lookOf(type)?.icon ?? 'box'} size={size} />
   if (symbol.layers) return <Picture symbol={symbol} size={size} />
-  const { w, h, body, lines, solid } = symbol
+  const { w, h, body, lines, solid, letters = [] } = symbol
+  // What tells a box from another one; the names of terminals are too small to read here.
+  const word = letters.length === 1 ? letters[0]! : null
   return (
     <svg width={size * 1.5} height={size} viewBox={`-1 -1 ${w + 2} ${h + 2}`} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinejoin="round" aria-hidden>
       {[body, lines].map((d, i) => d && <path key={i} d={d} vectorEffect="non-scaling-stroke" />)}
       {solid && <path d={solid} fill="currentColor" stroke="none" />}
+      {word && (
+        <text x={word[0]} y={word[1]} fontSize={Math.min(22, 62 / word[2].length)} fontWeight={600} textAnchor="middle" dominantBaseline="central" fill="currentColor" stroke="none">
+          {word[2]}
+        </text>
+      )}
     </svg>
   )
 })

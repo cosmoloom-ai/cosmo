@@ -113,6 +113,7 @@ const FIELDS: Readonly<Record<string, readonly FieldOf<Node>[]>> = {
   ...same('card story user-step', [TAGS, OWNER, DESCRIPTION]), column: [n('limit', 'value')], activity: [DESCRIPTION],
   ...same('text-field dropdown', [VALUE]), ...same('item-list nav-bar', [ELEMENTS]), 'browser-window': [n('route', 'route')],
   ...same('resistor capacitor inductor diode led transistor mosfet op-amp voltage-source current-source battery fuse lamp motor crystal switch antenna amplifier mixer oscillator low-pass high-pass band-pass attenuator splitter dac adc', [VALUE, DESCRIPTION]),
+  ...same('band-stop coupler circulator isolator duplexer rf-switch phase-shifter limiter termination detector synthesizer frequency-multiplier frequency-divider iq-modulator iq-demodulator antenna-array', [VALUE, DESCRIPTION]),
   ...same(Object.keys(PICTURES).join(' '), [TECHNOLOGY, DESCRIPTION]), ...same('cell coverage', [DESCRIPTION]),
 }
 

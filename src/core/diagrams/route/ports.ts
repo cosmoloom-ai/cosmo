@@ -78,12 +78,16 @@ interface Port {
 
 const middle = (s: BoxSide): number => (s.from + s.to) / 2
 
+/** What the head of a broad arrow takes of its long sides. */
+const ARROW_HEAD = 40
+
 /** Edges keep off the corners, and close to the tips of diamonds and the crests of round shapes. */
 function usable(box: RouteBox, side: Side): BoxSide {
   const { outline } = box
   const r = faceOf(box)
   const [start, length] = isSideways(side) ? [r.y, r.h] : [r.x, r.w]
-  const inset = outline === 'rect' ? Math.min(16, length / 4) : length / 4
+  const room = outline === 'rect' ? 16 : outline === 'both-ways' && !isSideways(side) ? ARROW_HEAD : Infinity
+  const inset = Math.min(room, length / 4)
   return { from: start + inset, to: start + length - inset, ports: [] }
 }
 

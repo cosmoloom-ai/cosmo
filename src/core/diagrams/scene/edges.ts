@@ -73,7 +73,8 @@ const PLAIN_ENDS = new Set(['follows', 'merges', 'link', 'wireless', 'tunnel', '
 const netWidth = (bus: string | null | undefined): number => (bus === 'power' ? 2.6 : bus == null || bus === 'GPIO' || bus === 'other' ? 1.3 : 1.7)
 const NET_DASH: Record<string, [number, number]> = { 'SWD/JTAG': [5, 3], clock: [5, 3], RF: [2, 3] }
 
-export function edgeStyle(e: Edge, crossing: Crossing | undefined, t: Opts['t'], color: Ink | null = null): EdgeStyle {
+/** `isBench`: instruments listen and answer on a bus. */
+export function edgeStyle(e: Edge, crossing: Crossing | undefined, t: Opts['t'], color: Ink | null = null, isBench = false): EdgeStyle {
   const d = e.data
   const style: EdgeStyle = { stroke: line(ink('edge'), 1.3), start: 'none', end: 'none', label: edgeText(e), src_card: null, tgt_card: null, curve: null }
   switch (e.type) {
@@ -120,6 +121,7 @@ export function edgeStyle(e: Edge, crossing: Crossing | undefined, t: Opts['t'],
         src_card: d.sourceCardinality || null,
         tgt_card: d.targetCardinality || null,
         ...(e.type === 'radio' && { bolt: true }),
+        ...(e.type === 'bus' && isBench && { start: 'broad', end: 'broad' }),
       }
     }
   }

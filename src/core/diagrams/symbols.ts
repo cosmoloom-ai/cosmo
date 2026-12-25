@@ -35,6 +35,9 @@ export interface Symbol {
 
 const circle = (x: number, y: number, r: number): string => `M${x - r} ${y}A${r} ${r} 0 1 0 ${x + r} ${y}A${r} ${r} 0 1 0 ${x - r} ${y}Z`
 
+/** An antenna whose top is at `x`, as wide as `half` to both sides. */
+const horn = (x: number, half: number, deep: number): string => `M${x - half} 2H${x + half}L${x} ${deep}Z`
+
 const AND = 'M1 1H34A21 21 0 0 1 34 43H1Z'
 const OR = 'M1 1H18Q42 2 55 22Q42 42 18 43H1Q11 22 1 1Z'
 /** The same behind a second curve. */
@@ -80,15 +83,37 @@ export const SYMBOLS: Readonly<Record<string, Symbol>> = {
   crystal: { w: 60, h: 34, body: 'M25 3H35V31H25Z', lines: 'M0 17H19M19 6V28M41 6V28M41 17H60', pins: { 1: [0, 17, 'l'], 2: [60, 17, 'r'] } },
 
   // ---- radio
-  antenna: { w: 36, h: 48, body: 'M2 2H34L18 24Z', lines: 'M18 2V48', pins: { 1: [18, 48, 'b'] } },
-  amplifier: { w: 60, h: 44, body: 'M9 2V42L50 22Z', lines: 'M0 22H9M50 22H60', pins: { in: [0, 22, 'l'], out: [60, 22, 'r'] } },
+  antenna: { w: 36, h: 48, body: horn(18, 16, 24), lines: 'M18 2V48', pins: { 1: [18, 48, 'b'] } },
+  amplifier: { w: 60, h: 44, body: 'M9 2V42L50 22Z', lines: 'M0 22H9M50 22H60', pins: { in: [0, 22, 'l'], out: [60, 22, 'r'], 'V+': [24, 9, 't'] } },
   mixer: { w: 60, h: 44, body: circle(30, 22, 17), lines: 'M0 22H13M47 22H60M30 39V44M18 10L42 34M42 10L18 34', pins: { in: [0, 22, 'l'], out: [60, 22, 'r'], LO: [30, 44, 'b'] } },
   oscillator: { w: 48, h: 40, body: circle(20, 20, 18), lines: 'M38 20H48M9 20C12 9 17 9 20 20C23 31 28 31 31 20', pins: { out: [48, 20, 'r'] } },
   'low-pass': { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64M15 13H32L45 30', pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
   'high-pass': { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64M19 30L32 13H49', pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
   'band-pass': { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64M14 30L24 13H40L50 30', pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
+  'band-stop': { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64M14 11H23L28 30H36L41 11H50', pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
   attenuator: { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64', letters: [[32, 20, 'dB']], pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
   splitter: { w: 60, h: 56, body: 'M9 2H51V54H9Z', lines: 'M0 28H22M22 28L38 14H60M22 28L38 42H60', pins: { in: [0, 28, 'l'], 1: [60, 14, 'r'], 2: [60, 42, 'r'] } },
+  coupler: { w: 64, h: 50, body: 'M7 2H57V42H7Z', lines: 'M0 14H64M18 32H46V50M25 18L39 28M39 18L25 28', pins: { in: [0, 14, 'l'], out: [64, 14, 'r'], CPL: [46, 50, 'b'] } },
+  circulator: { w: 60, h: 48, body: circle(30, 22, 17), lines: 'M0 22H13M47 22H60M30 39V48M20.9 24.5A9.5 9.5 0 1 1 33 31', solid: 'M26.5 32.2L32.4 27.4L34.4 34.2Z', pins: { 1: [0, 22, 'l'], 2: [60, 22, 'r'], 3: [30, 48, 'b'] } },
+  isolator: { w: 60, h: 44, body: circle(30, 22, 17), lines: 'M0 22H13M47 22H60M19 22H33', solid: 'M41 22L32 17V27Z', pins: { in: [0, 22, 'l'], out: [60, 22, 'r'] } },
+  duplexer: { w: 72, h: 54, body: 'M7 2H65V46H7Z', lines: 'M0 24H7M65 24H72M36 46V54M13 34L18 15H27L32 34M40 34L45 15H54L59 34', pins: { TX: [0, 24, 'l'], ANT: [72, 24, 'r'], RX: [36, 54, 'b'] } },
+  'rf-switch': { w: 60, h: 56, body: 'M9 2H51V54H9Z', lines: 'M0 28H18M42 14H60M42 42H60M20 27L39 15', solid: `${circle(20, 28, 2.6)}${circle(41, 14, 2.6)}${circle(41, 42, 2.6)}`, pins: { in: [0, 28, 'l'], 1: [60, 14, 'r'], 2: [60, 42, 'r'] } },
+  'phase-shifter': { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64M33 30L46 13', solid: 'M50 8L48.4 15.6L43 11.4Z', letters: [[21, 20, 'φ']], pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
+  limiter: { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64M13 30H24L40 10H51', pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
+  termination: { w: 66, h: 40, body: 'M8 10H50V30H8Z', lines: 'M0 20H8M50 20H56M56 9V31M60.5 13V27M65 17V23', letters: [[29, 20, '50 Ω']], pins: { in: [0, 20, 'l'] } },
+  detector: { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64M14 20H26M38 20H50M38 12V28', solid: 'M26 12L38 20L26 28Z', pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
+  synthesizer: { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64', letters: [[32, 20, 'PLL']], pins: { ref: [0, 20, 'l'], out: [64, 20, 'r'] } },
+  'frequency-multiplier': { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64', letters: [[32, 20, '×N']], pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
+  'frequency-divider': { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64', letters: [[32, 20, '÷N']], pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
+  'iq-modulator': {
+    w: 84, h: 68, body: 'M8 2H76V58H8Z', lines: `M0 16H8M0 44H8M76 30H84M46 58V68${circle(46, 30, 13)}M36.8 20.8L55.2 39.2M55.2 20.8L36.8 39.2`, letters: [[19, 16, 'I'], [19, 44, 'Q']],
+    pins: { I: [0, 16, 'l'], Q: [0, 44, 'l'], out: [84, 30, 'r'], LO: [46, 68, 'b'] },
+  },
+  'iq-demodulator': {
+    w: 84, h: 68, body: 'M8 2H76V58H8Z', lines: `M0 30H8M76 16H84M76 44H84M38 58V68${circle(38, 30, 13)}M28.8 20.8L47.2 39.2M47.2 20.8L28.8 39.2`, letters: [[65, 16, 'I'], [65, 44, 'Q']],
+    pins: { in: [0, 30, 'l'], I: [84, 16, 'r'], Q: [84, 44, 'r'], LO: [38, 68, 'b'] },
+  },
+  'antenna-array': { w: 92, h: 56, body: [16, 46, 76].map((x) => horn(x, 13, 19)).join(''), lines: 'M16 2V37H76V2M46 2V56', pins: { 1: [46, 56, 'b'] } },
   dac: { w: 68, h: 44, body: 'M8 2H44L60 22L44 42H8Z', lines: 'M0 22H8M60 22H68', letters: [[30, 22, 'DAC']], pins: { in: [0, 22, 'l'], out: [68, 22, 'r'] } },
   adc: { w: 68, h: 44, body: 'M24 2H60V42H24L8 22Z', lines: 'M0 22H8M60 22H68', letters: [[38, 22, 'ADC']], pins: { in: [0, 22, 'l'], out: [68, 22, 'r'] } },
 

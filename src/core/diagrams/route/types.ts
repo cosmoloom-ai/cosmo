@@ -14,6 +14,7 @@ export type Outline =
   | 'parallelogram'
   | 'trapezoid'
   | 'chevron'
+  | 'both-ways'
   | 'tag'
   | 'triangle'
   | 'document'
