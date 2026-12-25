@@ -3,7 +3,7 @@ import path from 'node:path'
 import * as accounts from './accounts'
 import { Accounts } from './accounts'
 import type { Source } from './activity'
-import type { AppConfig } from './config'
+import { AppConfig } from './config'
 import * as liveRuns from './config/live_runs'
 import { isTrusted } from './config/workspace_trust'
 import { RunAccounts } from './orchestrator/account'
@@ -21,6 +21,7 @@ import { LinkReader } from './orchestrator/link_reader'
 import { LiveChanges } from './orchestrator/live_changes'
 import { Mail } from './orchestrator/mail'
 import { Permissions } from './orchestrator/permissions'
+import { ProjectUsage } from './orchestrator/project_usage'
 import { hooksFile } from './orchestrator/records'
 import { restore } from './orchestrator/restore'
 import { Router } from './orchestrator/router'
@@ -40,6 +41,7 @@ import type { ChatChange } from './session'
 import type { Connected } from './session/composer'
 import { latestTurns } from './session/turns'
 import type { Turn } from './session/history'
+import type { Stats } from './session/stats'
 import type { Spent, Tokens } from './session/usage_ledger'
 import type { TermSession } from './term'
 import { sleep } from './util/async'
@@ -81,6 +83,7 @@ export class Orchestrator {
   private readonly background: Background
   private readonly rules: TimeRules
   private readonly ways: Ways
+  private readonly projectUsage: ProjectUsage
   private readonly inboxChanged = coalesce(() => this.permissions.reconcile(), 0, 50)
   private readonly stopListening: () => void
   /** The runs last noted as running. */
@@ -102,6 +105,7 @@ export class Orchestrator {
     this.router = new Router(sessions, permissions)
     this.branching = new Branching(sessions, launcher, this.snapshots)
     this.background = new Background(sessions, this.lifecycle)
+    this.projectUsage = new ProjectUsage(workspace.root, () => AppConfig.worktreeBase(sessions.config), sessions.records.db)
     this.rules = new TimeRules(sessions, this.background, new LeftRunning(sessions), new AfterLimit(sessions, this.mail))
     const exits = new Exits(sessions, permissions, this.router, this.mail, this.ways)
     this.follower = new Follower(
@@ -271,6 +275,11 @@ export class Orchestrator {
   async spent(id: string): Promise<Spent | null> {
     const run = this.sessions.get(id)
     return run && spentBy(run)
+  }
+
+  /** What the agents used in this project in the last `days` days, today included; null: ever. */
+  usage(days: number | null): Promise<Stats> {
+    return this.projectUsage.read(days)
   }
 
   /** The titles of the work a session waits for before it begins. */

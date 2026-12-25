@@ -55,6 +55,30 @@ describe('ACP', () => {
     expect(t.wire.next()).toMatchObject({ method: 'session/prompt', params: { prompt: [{ type: 'text', text: 'Hello' }] } })
   })
 
+  it('tells what each turn used, however the agent counts', async () => {
+    const t = await opened({}, [option('model', 'model', 'big', ['big'])])
+    const turn = async (result: object, before: object[] = []): Promise<unknown> => {
+      const { id } = t.wire.next()
+      for (const update of before) t.wire.says({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 's1', update } })
+      t.wire.says(answer(id, { stopReason: 'end_turn', ...result }))
+      await settled()
+      const told = t.signals.findLast(({ kind }) => kind === 'turn_used')
+      t.signals.length = 0
+      t.link.send('More')
+      return told && { ...told, turn: undefined }
+    }
+    const used = (input: number, output: number, cache_read: number, cost: object | null = null): object => ({ kind: 'turn_used', model: 'big', tokens: { input, output, cache_read, cache_write: 0 }, cost })
+    // Antigravity: its thoughts are part of the output. OpenCode: they are not, and it says what the conversation cost so far.
+    expect(await turn({ usage: { inputTokens: 14007, outputTokens: 202, cachedReadTokens: 9407, cachedWriteTokens: 0, thoughtTokens: 132, totalTokens: 23616 } })).toEqual(used(14007, 202, 9407))
+    const cost = { sessionUpdate: 'usage_update', used: 16_710, size: 200_000, cost: { amount: 0.5, currency: 'USD' } }
+    expect(await turn({ usage: { inputTokens: 3784, outputTokens: 34, totalTokens: 16710, thoughtTokens: 92, cachedReadTokens: 12800 } }, [cost])).toEqual(used(3784, 126, 12800, { usd: 0.5, of: 'conversation' }))
+    // Grok, as its documents say: what it read from the cache is part of the input.
+    const grok = { inputTokens: 48210, outputTokens: 1893, cachedReadTokens: 41000, reasoningTokens: 412, totalTokens: 50103, costUsdTicks: 126_890_500 }
+    expect(await turn({ _meta: { usage: grok } })).toEqual(used(7210, 1893, 41000, { usd: 0.01268905, of: 'turn' }))
+    expect(await turn({ _meta: { usage: { ...grok, costIsPartial: true } } })).toMatchObject({ cost: { usd: 0.5 } })
+    expect(await turn({})).toBeUndefined()
+  })
+
   it('gets its MCP servers with the session, those by URL as a program where it takes none', async () => {
     const files: AcpServer = { name: 'files', command: '/bin/files', args: ['-x'], env: [] }
     const docs = { type: 'http', name: 'docs', url: 'https://docs.example/mcp', headers: [], program: { name: 'docs', command: '/bin/cosmo', args: ['mcp', 'run', 'mcp-1'], env: [] } } satisfies AcpServer

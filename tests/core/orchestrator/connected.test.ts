@@ -46,6 +46,15 @@ describe('an agent of the user’s own', () => {
   })
 })
 
+it('what a connected agent used is counted for the project, turn by turn', async () => {
+  const { o, id } = await start('antigravity', 'hello there')
+  await resting(o, id)
+  o.sendFromChat(id, 'and again', false)
+  await eventually(() => says(o, id)).toHaveLength(2)
+  await resting(o, id)
+  expect((await o.usage(1)).models).toMatchObject([{ agent: 'antigravity', tokens: { input: 200, output: 40, cache_read: 60, cache_write: 0 } }])
+})
+
 describe.each(AGENTS)('%s, connected', (agent) => {
   it('gets the message and answers, without a terminal', async () => {
     const { o, id } = await start(agent, 'hello there')

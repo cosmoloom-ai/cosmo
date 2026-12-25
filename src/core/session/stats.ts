@@ -1,7 +1,8 @@
 import { now } from '../model'
-import type { HistoryAgent, Roots } from './session_files'
-import { usageSince } from './usage_ledger'
-import type { Tokens as Counts } from './usage_ledger'
+import type { AgentKind } from '../providers'
+import type { HistoryAgent, Roots, SessionFile } from './session_files'
+import { usageOfEach, usageSince } from './usage_ledger'
+import type { Account, Request, Tokens as Counts } from './usage_ledger'
 
 export type Tokens = Counts
 
@@ -9,9 +10,14 @@ export const Tokens = {
   total: (t: Tokens): number => t.input + t.output + t.cache_read + t.cache_write
 }
 
+/** Who used it: those with records by their name in these, the others by their kind. */
+export type Counted = HistoryAgent | AgentKind
+
+export const kindOf = (agent: Counted): AgentKind => (agent === 'claude' ? 'claude_code' : agent)
+
 /** What one agent used of one model. */
 export interface ModelRow {
-  agent: HistoryAgent
+  agent: Counted
   model: string
   tokens: Tokens
   /** Estimated USD; null: the model's price is not known. */
@@ -22,8 +28,13 @@ export interface ModelRow {
 export interface DayRow {
   /** The local date, `YYYY-MM-DD`. */
   day: string
-  agent: HistoryAgent
+  agent: Counted
   tokens: Tokens
+}
+
+/** What a conversation used of one model on one day. */
+export interface UsedRow extends Omit<ModelRow, 'agent'> {
+  day: string
 }
 
 export interface Stats {
@@ -45,21 +56,42 @@ export async function collect(roots: Roots, days: number): Promise<Stats> {
   const since = now() - days * 86_400
   const byDay = new Map<string, DayRow>()
   const byModel = new Map<string, ModelRow>()
-  // The transcript of a resumed or forked session repeats the requests of the old one.
   const counted = new Set<string>()
-  for (const { agent, requests } of await usageSince(roots, since)) {
-    for (const [id, { at, model, tokens, cost }] of requests) {
-      if (at < since || counted.has(id)) continue
-      if (!id.startsWith('#')) counted.add(id)
+  for (const account of await usageSince(roots, since)) {
+    const { agent } = account
+    for (const { at, model, tokens, cost } of notCounted(account, counted, since)) {
       const day = dayOf(at)
       add(byDay, `${day} ${agent}`, () => ({ day, agent, tokens: none() }), tokens)
-      const row = add(byModel, `${agent} ${model}`, () => ({ agent, model, tokens: none(), cost: 0 }), tokens)
-      row.cost = row.cost === null || cost === null ? null : row.cost + cost
+      addCost(add(byModel, `${agent} ${model}`, () => ({ agent, model, tokens: none(), cost: 0 }), tokens), cost)
     }
   }
   return {
     days: [...byDay].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, row]) => row),
     models: [...byModel.values()].sort((a, b) => Tokens.total(b.tokens) - Tokens.total(a.tokens))
+  }
+}
+
+/** What each of these conversations used, by day and model. What several of them repeat counts for the first. */
+export async function usedIn(files: readonly SessionFile[]): Promise<UsedRow[][]> {
+  const counted = new Set<string>()
+  return (await usageOfEach(files)).map((accounts) => {
+    const rows = new Map<string, UsedRow>()
+    for (const account of accounts) {
+      for (const { at, model, tokens, cost } of notCounted(account, counted)) {
+        const day = dayOf(at)
+        addCost(add(rows, `${day} ${model}`, () => ({ day, model, tokens: none(), cost: 0 }), tokens), cost)
+      }
+    }
+    return [...rows.values()]
+  })
+}
+
+/** The transcript of a resumed or forked session repeats the requests of the old one: each counts once. */
+function* notCounted({ requests }: Account, counted: Set<string>, since = 0): Generator<Request> {
+  for (const [id, request] of requests) {
+    if (request.at < since || counted.has(id)) continue
+    if (!id.startsWith('#')) counted.add(id)
+    yield request
   }
 }
 
@@ -72,11 +104,17 @@ function add<T extends { tokens: Tokens }>(rows: Map<string, T>, key: string, em
   return row
 }
 
+/** One price that is not known leaves the sum unknown. */
+function addCost(row: { cost: number | null }, cost: number | null): void {
+  row.cost = row.cost === null || cost === null ? null : row.cost + cost
+}
+
 /** Clocks change by quarters of an hour at the finest, so all requests in one have the same date. */
 const QUARTER = 900
 const dates = new Map<number, string>()
 
-function dayOf(at: number): string {
+/** The local date of a time in Unix seconds, `YYYY-MM-DD`. */
+export function dayOf(at: number): string {
   const quarter = Math.floor(at / QUARTER)
   let day = dates.get(quarter)
   if (day === undefined) {

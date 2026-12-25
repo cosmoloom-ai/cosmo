@@ -2,9 +2,12 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { backup, DatabaseSync } from 'node:sqlite'
 import type { SavedChat } from '../session/chat'
+import type { Counted, Stats, UsedRow } from '../session/stats'
+import type { TurnUsage } from '../session/types'
 import { keepAside, logWarn } from '../store'
 import { reason } from '../util/paths'
 import { change, transaction } from '../util/sqlite'
+import * as usage from './usage_table'
 
 export const FILE = 'sessions.db'
 /** A copy that is at most a day older: it takes the place of a damaged database. */
@@ -12,7 +15,7 @@ export const COPY = 'sessions.copy.db'
 const COPY_EVERY_MS = 24 * 3600 * 1000
 
 /** Later versions only add tables and columns, so that an older Cosmo still reads what it knows. */
-const VERSION = 1
+const VERSION = 2
 const TABLES = `
   CREATE TABLE sessions (no INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, record TEXT NOT NULL, chat TEXT NOT NULL DEFAULT '{}', written INTEGER NOT NULL);
   CREATE INDEX sessions_written ON sessions(written);
@@ -96,6 +99,30 @@ export class SessionDb {
     if (isFile(path.join(this.dir, COPY))) this.copy_at = 0
   }
 
+  /** The conversations with agents that the sessions had, by the agents' own ids. */
+  conversations(): Set<string> {
+    const rows = this.use((db) => db.prepare("SELECT json_extract(record, '$.session') AS id FROM sessions").all()) as { id: string | null }[]
+    return new Set(rows.flatMap(({ id }) => id ?? []))
+  }
+
+  /** What each of these conversations used, as its record says it now. */
+  putUsage(all: readonly { agent: Counted; conversation: string; rows: readonly UsedRow[] }[]): void {
+    if (all.length === 0) return
+    this.use((db) => transaction(db, () => {
+      for (const { agent, conversation, rows } of all) usage.putConversation(db, agent, conversation, rows)
+    }))
+  }
+
+  /** What a turn used, from an agent that keeps no record. */
+  putTurn(agent: Counted, conversation: string, day: string, used: TurnUsage): void {
+    this.use((db) => transaction(db, () => usage.putTurn(db, agent, conversation, day, used)))
+  }
+
+  /** What was used from the date `from` on. */
+  usage(from: string): Stats {
+    return this.use((db) => usage.sums(db, from))
+  }
+
   /** It opens again when it is asked something. */
   async close(): Promise<void> {
     await this.copying
@@ -176,7 +203,8 @@ function open(file: string): DatabaseSync {
     db.exec('PRAGMA auto_vacuum = INCREMENTAL; PRAGMA trusted_schema = OFF; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON')
     transaction(db, () => {
       const { user_version: version } = db.prepare('PRAGMA user_version').get() as { user_version: number }
-      if (version === 0) db.exec(`${TABLES} PRAGMA user_version = ${VERSION}`)
+      if (version >= VERSION) return
+      db.exec(`${version === 0 ? TABLES : ''} ${usage.TABLE} PRAGMA user_version = ${VERSION}`)
     })
     return db
   } catch (e) {

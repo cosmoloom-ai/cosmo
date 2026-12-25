@@ -40,3 +40,4 @@ Take a line out when it is no longer true.
 
 * Two Azure organisations on dev.azure.com share one saved sign-in. `me@host` and `host` count as two machines.
 * The prices of OpenAI's models before GPT-5.5 were not checked against today's; the later ones were on 2026-12-24, and Claude's the day before. What Codex writes to its cache is counted as fresh input: its records do not say more.
+* What a project used (Home, Usage) lacks agents without records in two cases: when they run in a terminal, and in a turn they begin by themselves or that ends with an error, since only the answer to a message has the numbers. How Grok tells its numbers is taken from its documents, not yet seen from the real one. The prices of Google's and xAI's models are of 2026-12-25; that a very long request to Grok costs twice as much is not counted.

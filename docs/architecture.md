@@ -14,7 +14,7 @@ One page for whoever wants to know where something is and why it is so. The deta
 | Tools for agents | `src/core/mcp/server` | a small program beside each agent, with Cosmo's tools; it talks to the app over a local socket |
 | Command | `src/cmd` | `cosmo`, for agents, scripts and people |
 
-The sessions of a workspace and their chats are in a database, `.cosmo/runs/sessions.db` (`src/core/orchestrator/session_db.ts`), the index and the memory of a project in two more, all SQLite. Everything an agent, the user or git reads too stays in files (`src/core/store`): diagrams, screens, contracts, messages, the Inbox. There is no server and no account.
+The sessions of a workspace and their chats are in a database, `.cosmo/runs/sessions.db` (`src/core/orchestrator/session_db.ts`), beside a table of what the agents used (`usage_table.ts`), the index and the memory of a project in two more, all SQLite. Everything an agent, the user or git reads too stays in files (`src/core/store`): diagrams, screens, contracts, messages, the Inbox. There is no server and no account.
 
 ## The way of a task
 

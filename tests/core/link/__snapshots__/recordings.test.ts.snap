@@ -22,12 +22,15 @@ exports[`agy > becomes chat > signals 1`] = `
   "turn_started",
   "permission_asked",
   "permission_taken",
+  "turn_used",
   "turn_ended",
   "turn_started",
   "permission_asked",
   "permission_taken",
+  "turn_used",
   "turn_ended",
   "turn_started",
+  "turn_used",
   "turn_ended",
 ]
 `;
@@ -281,8 +284,10 @@ exports[`opencode > becomes chat > signals 1`] = `
   "session_id",
   "ready",
   "turn_started",
+  "turn_used",
   "turn_ended",
   "turn_started",
+  "turn_used",
   "turn_ended",
   "turn_started",
   "turn_ended",
@@ -317,6 +322,7 @@ exports[`opencode_command > becomes chat > signals 1`] = `
   "ready",
   "turn_started",
   "commands",
+  "turn_used",
   "turn_ended",
   "turn_started",
 ]
@@ -348,6 +354,7 @@ exports[`opencode_helper > becomes chat > signals 1`] = `
   "ready",
   "turn_started",
   "commands",
+  "turn_used",
   "turn_ended",
   "turn_started",
 ]

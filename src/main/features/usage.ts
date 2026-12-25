@@ -17,13 +17,15 @@ async function readNow(): Promise<UsageNow> {
   const { days } = await stats.collect(Roots.user(), 1)
   const midnight = new Date()
   const today = [midnight.getFullYear(), String(midnight.getMonth() + 1).padStart(2, '0'), String(midnight.getDate()).padStart(2, '0')].join('-')
-  return { limits: await limitsNow(), today: days.filter(({ day }) => day === today).map(({ agent, tokens }) => ({ agent: HistoryAgent.kind(agent), tokens: stats.Tokens.total(tokens) })) }
+  return { limits: await limitsNow(), today: days.filter(({ day }) => day === today).map(({ agent, tokens }) => ({ agent: stats.kindOf(agent), tokens: stats.Tokens.total(tokens) })) }
 }
 
 /** What the agents used, from their own records on this computer. */
 export const usageFeature = (app: App) => ({
   call: {
     stats: (days: number): Promise<stats.Stats> => stats.collect(Roots.user(), days),
+    /** What was used in one project; `days` null: ever. */
+    project: (root: string, days: number | null): Promise<stats.Stats> => app.sessions.of(root).usage(days),
     limits: limitsNow
   },
   live: {

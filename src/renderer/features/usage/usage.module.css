@@ -1,8 +1,12 @@
 /* Told apart by colour-blind readers too, on both grounds; the names stand beside the colours everywhere. */
-:global([data-mode='light']) .totals { --claude: #257de0; --codex: #00b894 }
-:global([data-mode='dark']) .totals { --claude: #338ced; --codex: #00a888 }
+:global([data-mode='light']) .totals { --claude: #257de0; --codex: #00b894; --antigravity: #f47230; --opencode: #6a4ce2; --grok: #ee7fac }
+:global([data-mode='dark']) .totals { --claude: #338ced; --codex: #00a888; --antigravity: #e76624; --opencode: #9887ef; --grok: #e24d8b }
 .totals [data-agent='claude'] { background: var(--claude) }
 .totals [data-agent='codex'] { background: var(--codex) }
+.totals [data-agent='antigravity'] { background: var(--antigravity) }
+.totals [data-agent='opencode'] { background: var(--opencode) }
+.totals [data-agent='grok'] { background: var(--grok) }
+.totals [data-agent='others'] { background: var(--fg4) }
 
 .totals { display: flex; flex-direction: column; gap: 16px; padding: 0 12px }
 .totals dl { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 32px; margin: 0 }
@@ -40,6 +44,17 @@
 .models th:first-child { text-align: start }
 .models td:first-child { width: 100%; white-space: normal; overflow-wrap: anywhere }
 .models td:first-child > span { display: flex; align-items: center; gap: 10px }
+
+/* What an agent used, and under it by model. */
+.agents tbody + tbody td { border-top: 1px solid var(--line) }
+.agents tr[data-model] :is(td, td + td) { height: 28px; border-top: 0; font-size: var(--small); color: var(--fg3) }
+.agents tr[data-model] td:first-child { padding-left: 40px }
+.agents tr:not([data-model]) td { height: 38px; font-weight: 500 }
+.agents tbody::after { content: ''; display: block; height: 6px }
+
+.scroll { flex: 1; min-height: 0; overflow-y: auto }
+.page { display: flex; flex-direction: column; gap: 28px; width: 100%; max-width: 920px; margin: 0 auto; padding: 24px 32px 48px }
+.page > p { padding: 0 12px; font-size: var(--small); line-height: 18px; color: var(--fg3) }
 
 .windows { display: flex; flex-direction: column; gap: 6px; padding-left: 30px }
 .windows li { display: grid; grid-template-columns: 88px 1fr 40px 116px; align-items: center; gap: 12px; font-size: var(--small) }

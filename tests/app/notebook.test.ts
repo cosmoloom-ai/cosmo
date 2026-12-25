@@ -95,6 +95,13 @@ it('shows, changes and runs the cells of a notebook', async () => {
   await page.getByRole('button', { name: 'Interrupt' }).first().click()
   await expect.poll(() => cells.count()).toBe(4)
   await cells.nth(3).getByRole('textbox').click()
+  // What marks the cell that is written in is not cut off at any side of it.
+  const room = await cells.nth(3).evaluate((cell) => {
+    const [around, editor] = [cell, cell.querySelector('.cm-editor')!.closest('[class*="editor"]')!].map((one) => one.getBoundingClientRect())
+    return Math.min(editor!.left - around!.left, around!.right - editor!.right, editor!.top - around!.top, around!.bottom - editor!.bottom)
+  })
+  expect(room).toBeGreaterThanOrEqual(3)
+  await t.shot('notebook-writing')
   await page.keyboard.type('total')
   await page.keyboard.press('ControlOrMeta+Enter')
   await cells.nth(3).getByText('seen: total').waitFor()

@@ -9,7 +9,7 @@ import { repository } from './repository'
 // L1: every page at 1000 × 680 with the sidebar open, in Turkish. The pages of Code, Plan and the settings have tests of their own.
 
 const PAGES = [
-  ...['now', 'board', 'activity', 'history', 'automations'].map((view) => ({ place: 'home', view })),
+  ...['now', 'board', 'activity', 'history', 'automations', 'usage'].map((view) => ({ place: 'home', view })),
   ...['changes', 'history', 'pulls', 'issues', 'ci'].map((view) => ({ place: 'git', view })),
   { place: 'terminals', shell: null }
 ]

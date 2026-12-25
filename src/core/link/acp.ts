@@ -8,6 +8,7 @@ import type { LeftCommand, PlanStep, StepStatus } from '../session/types'
 import { VERSION } from '../version'
 import { modeFor, modelFor, type OptionKind, optionsFrom, type SessionOption } from './acp/options'
 import { type AcpTool, detail, isOwnTool, leftBy, outputOf, showChanges, subject, toolWith } from './acp/tools'
+import { costSoFar, turnCost, turnTokens } from './acp/usage'
 import type { Change, Opening } from './adapter'
 import { RpcAdapter, type RpcError, type RpcId, type RpcState, rpcState } from './rpc'
 
@@ -65,6 +66,8 @@ export interface AcpState extends RpcState {
   blocks: number
   tools: Record<string, AcpTool>
   asked: Asked[]
+  /** What it says the conversation cost so far, in USD. */
+  cost: number | null
 }
 
 export const acpState = (): AcpState => ({
@@ -90,7 +93,8 @@ export const acpState = (): AcpState => ({
   block: null,
   blocks: 0,
   tools: {},
-  asked: []
+  asked: [],
+  cost: null
 })
 
 /** The Agent Client Protocol (ACP, version 1), which many agents speak by themselves. */
@@ -252,6 +256,7 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
         return this.fulfil()
       }
       case 'session/prompt':
+        this.used(result)
         return this.turnOver(text(result.stopReason))
     }
   }
@@ -333,6 +338,15 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
     Object.assign(this.state, { turn: false, own: false, block: null, tools: {}, asked: [] })
   }
 
+  /** What the turn used, where the agent says it. */
+  private used(result: Json): void {
+    const { tag, turns, cost } = this.state
+    const tokens = turnTokens(result)
+    if (!tokens) return
+    const model = this.option('model')?.value ?? 'unknown'
+    this.out.signal({ kind: 'turn_used', turn: `${tag}:${turns}`, model, tokens, cost: turnCost(result) ?? (cost === null ? null : { usd: cost, of: 'conversation' }) })
+  }
+
   private turnOver(reason: string): void {
     this.endTurn()
     if (reason === 'cancelled') this.out.status(this.key(), t('chat.interrupted'))
@@ -374,6 +388,7 @@ export class AcpAdapter extends RpcAdapter<AcpState> {
       case 'plan':
         return this.out.op({ kind: 'upsert', key: `plan:${state.tag}:${state.turns}`, item: { type: 'plan', steps: items(update.entries).map(step) } })
       case 'usage_update':
+        state.cost = costSoFar(update) ?? state.cost
         if (number(update.used) === 0) return
         return this.out.usage({
           model: this.option('model')?.value ?? '', input: number(update.used), cache_read: 0, cache_write: 0, output: 0, window: number(update.size)

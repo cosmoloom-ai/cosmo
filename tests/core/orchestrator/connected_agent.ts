@@ -318,7 +318,7 @@ function acp() {
     },
     end: (how) => {
       waiting.clear()
-      if (how === 'done' || how === 'interrupted') answer(prompt, { stopReason: how === 'done' ? 'end_turn' : 'cancelled' })
+      if (how === 'done' || how === 'interrupted') answer(prompt, { stopReason: how === 'done' ? 'end_turn' : 'cancelled', usage: { inputTokens: 100, outputTokens: 20, cachedReadTokens: 30, totalTokens: 150 } })
       else refuse(prompt, -32603, how === 'limit' ? 'You have hit your usage limit' : 'The model is overloaded')
     }
   }

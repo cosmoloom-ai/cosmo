@@ -28,6 +28,7 @@ export class Signals {
       info.session = signal.value
       return sessions.touch(run)
     }
+    if (signal.kind === 'turn_used') return sessions.records.used(run, signal)
     // Read after the run ended: it changes nothing any more.
     if (signal.kind === 'source_path' || !run.live) return
     if (signal.kind === 'no_link') return this.ways.fallBack(run, signal.reason, signal.sign_in)

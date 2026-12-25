@@ -65,6 +65,16 @@ const PRICES: Record<HistoryAgent, Record<string, Rates>> = {
   }
 }
 
+/** Models of agents that keep no record of their requests. What Google's models write to their cache is billed as fresh input. */
+const OTHERS: Record<string, Rates> = {
+  'gemini-4-carbon': [4, 20, 0.2, 4],
+  'gemini-4-neon': [3, 15, 0.15, 3],
+  'gemini-4-hydrogen': [1.5, 7.5, 0.075, 1.5],
+  'gemini-helium': [1.5, 7.5, 0.075, 1.5],
+  'grok-4.7': [2, 6, 0.5, 2],
+  'grok-4.6': [2, 6, 0.5, 2]
+}
+
 /** What is written to Claude's cache for an hour costs this many times fresh input. */
 const FOR_AN_HOUR = 2
 /** Models that cost more when a request sends more than `above` tokens: `sent` times as much for what it sends, `answered` for the answer. */
@@ -82,6 +92,20 @@ export function estimateCost(agent: HistoryAgent, model: string, t: Tokens, hour
   const { sent, answered } = long && t.input + t.cache_read + t.cache_write > long.above ? long : { sent: 1, answered: 1 }
   const written = (t.cache_write - hour) * cacheWrite + hour * input * FOR_AN_HOUR
   return ((t.input * input + t.cache_read * cacheRead + written) * sent + t.output * output * answered) / 1_000_000
+}
+
+/**
+ * Estimated USD for all requests of a turn to `model`, which may have its vendor before it (`openai/gpt-6-sol`). Whether one of them was
+ * so long that it costs more, the sum of a turn does not say.
+ */
+export function estimateTurn(model: string, t: Tokens): number | null {
+  const name = model.slice(model.lastIndexOf('/') + 1).toLowerCase()
+  const [claude, codex] = [claudePriceKey(name), codexPriceKey(name)]
+  const other = Object.keys(OTHERS).find((known) => name === known || name.startsWith(`${known}-`))
+  const rates = claude ? PRICES.claude[claude] : codex ? PRICES.codex[codex] : other && OTHERS[other]
+  if (!rates) return null
+  const [input, output, cacheRead, cacheWrite] = rates
+  return (t.input * input + t.output * output + t.cache_read * cacheRead + t.cache_write * cacheWrite) / 1_000_000
 }
 
 const FAMILY = '(fable|mythos|opus|sonnet|haiku)'

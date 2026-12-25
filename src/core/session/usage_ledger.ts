@@ -123,14 +123,20 @@ const oneAtATime = limiter(1)
 export function usageSince(roots: Roots, since: number): Promise<Account[]> {
   return oneAtATime(async () => {
     const found: Account[] = []
-    for (const file of await sessionFiles(roots, since)) {
-      const own = file.agent === 'claude' ? await subagentFiles(file, since) : []
-      for (const one of [file, ...own]) found.push(await accountOf(one))
-    }
+    for (const file of await sessionFiles(roots, since)) found.push(...(await withSubagents(file, since)))
     for (const path of accounts.keys()) {
       if (accounts.size <= found.length + SPARE) break
       accounts.delete(path)
     }
+    return found
+  })
+}
+
+/** What each of these conversations says about usage, its subagents included. */
+export function usageOfEach(files: readonly SessionFile[]): Promise<Account[][]> {
+  return oneAtATime(async () => {
+    const found: Account[][] = []
+    for (const file of files) found.push(await withSubagents(file, 0))
     return found
   })
 }
@@ -147,9 +153,8 @@ export function usageIn(transcript: string, agent: HistoryAgent): Promise<Spent>
     const total: Tokens = { input: 0, output: 0, cache_read: 0, cache_write: 0 }
     let cost: number | null = 0
     for (const file of await written([transcript], agent, 0)) {
-      const own = agent === 'claude' ? await subagentFiles(file, 0) : []
-      for (const one of [file, ...own]) {
-        for (const { tokens, cost: price } of (await accountOf(one)).requests.values()) {
+      for (const { requests } of await withSubagents(file, 0)) {
+        for (const { tokens, cost: price } of requests.values()) {
           for (const kind of Object.keys(total) as (keyof Tokens)[]) total[kind] += tokens[kind]
           cost = cost === null || price === null ? null : cost + price
         }
@@ -157,6 +162,12 @@ export function usageIn(transcript: string, agent: HistoryAgent): Promise<Spent>
     }
     return { tokens: total, cost }
   })
+}
+
+async function withSubagents(file: SessionFile, since: number): Promise<Account[]> {
+  const found = [await accountOf(file)]
+  for (const own of file.agent === 'claude' ? await subagentFiles(file, since) : []) found.push(await accountOf(own))
+  return found
 }
 
 async function accountOf(file: SessionFile): Promise<Account> {

@@ -299,9 +299,9 @@ export const APP: Section = {
         }),
         command({
           name: 'usage',
-          usage: '[--days N]',
-          about: 'tokens the agents used, what they cost, and how much of the limits is left',
-          flags: { days: 'count' },
+          usage: '[--days N] [--project]',
+          about: 'tokens the agents used, on this computer or in this project, what they cost, and how much of the limits is left',
+          flags: { days: 'count', project: 'switch' },
           run: async (c, a) => (await import('../usage')).usage(c, a)
         })
       ]

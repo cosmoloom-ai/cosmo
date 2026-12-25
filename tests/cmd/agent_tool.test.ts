@@ -143,6 +143,7 @@ describe('what the window shows, by command', () => {
 
   it('what the agents used, a page put before the user, a session ended', async () => {
     expect(await good('usage --days 1')).toContain('Last 1 days: 0 tokens')
+    expect(await good('usage --project')).toContain('Last 7 days in this project: 0 tokens')
     expect(JSON.parse(await good('usage --json'))).toMatchObject({ days: [], models: [], total: { tokens: 0 } })
     app.answers = { 'page.show': {}, 'agent.stop': {} }
     expect([await good('app show diagrams .cosmo/diagrams/shop.json'), await good('app show board'), await good('agent stop r-1')]).toEqual(['On screen now: diagrams .cosmo/diagrams/shop.json', 'On screen now: board', 'Done.'])

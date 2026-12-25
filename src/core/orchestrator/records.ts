@@ -1,8 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { SavedLink } from '../link/link'
+import { now } from '../model'
 import { slashCommand, type SlashItem } from '../session/composer_text'
 import { Chat, NOTHING_SAVED, SAVED_REVISION } from '../session/chat'
+import { dayOf } from '../session/stats'
+import type { TurnUsage } from '../session/types'
 import { logWarn, type Store } from '../store'
 import { bool, fields, list, num, oneOf, optNum, optStr, str, strs } from '../util/fields'
 import { reason } from '../util/paths'
@@ -156,7 +159,7 @@ interface Known {
 
 /** The saved sessions of a workspace. A run is saved a moment after it changed, and only what differs from what is saved. */
 export class Records {
-  private readonly db: SessionDb
+  readonly db: SessionDb
   private readonly known = new Map<string, Known>()
   private readonly due = new Map<Run, { timer: NodeJS.Timeout; at: number }>()
 
@@ -204,6 +207,15 @@ export class Records {
     if (known && known.at <= at) return
     clearTimeout(known?.timer)
     this.due.set(run, { at, timer: setTimeout(() => this.write(run), ms) })
+  }
+
+  /** Note what a turn of `run` used. That stays when the session is removed. */
+  used({ id, info }: Run, used: TurnUsage): void {
+    try {
+      this.db.putTurn(info.agent, info.session ?? id, dayOf(now()), used)
+    } catch (e) {
+      logWarn(`what a turn of session ${id} used is not counted: ${reason(e)}`)
+    }
   }
 
   /** Remove a run, with what is due for it. */

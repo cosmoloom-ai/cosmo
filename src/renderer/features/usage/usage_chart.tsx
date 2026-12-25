@@ -1,19 +1,32 @@
 import { useState } from 'react'
-import type { HistoryAgent } from '../../../core/session/history'
-import type { DayRow } from '../../../core/session/stats'
+import type { Counted, DayRow } from '../../../core/session/stats'
+import { agentName } from '../../lib/agent_names'
 import { compact, day as shortDay } from '../../lib/format'
 import { t } from '../../lib/i18n'
 import styles from './usage.module.css'
 
-/** The agents that keep records, in the order of their colours: an agent keeps its colour whoever else is there. */
-export const AGENTS: readonly { id: HistoryAgent; kind: string; label: string }[] = [{ id: 'claude', kind: 'claude_code', label: 'Claude Code' }, { id: 'codex', kind: 'codex', label: 'Codex' }]
+const OTHERS = 'others'
+/** The agents that have a colour, in the order of the colours, and the others together: an agent keeps its colour whoever else is there. */
+const PARTS: readonly (Counted | typeof OTHERS)[] = ['claude', 'codex', 'antigravity', 'opencode', 'grok', OTHERS]
+const partOf = (agent: Counted): number => (PARTS.includes(agent) ? PARTS.indexOf(agent) : PARTS.length - 1)
+
+/** Who used it, as an agent of the catalogue. Those with records are told by their name in these. */
+export const kindOf = (agent: Counted) => (agent === 'claude' ? 'claude_code' : agent)
+const nameOf = (part: Counted | typeof OTHERS): string => (part === OTHERS ? t('usage.others') : agentName(kindOf(part)))
+
+/** What each part of the chart used, those without any left out. */
+export const byPart = (rows: readonly { agent: Counted; tokens: DayRow['tokens'] }[]): { id: string; label: string; tokens: number }[] =>
+  PARTS.map((id, part) => ({ id, label: nameOf(id), tokens: sumOf(rows, part) })).filter(({ tokens }) => tokens > 0)
 
 export const total = ({ input, output, cache_read, cache_write }: DayRow['tokens']): number => input + output + cache_read + cache_write
+
+const sumOf = (rows: readonly { agent: Counted; tokens: DayRow['tokens'] }[], part: number): number =>
+  rows.reduce((sum, row) => (partOf(row.agent) === part ? sum + total(row.tokens) : sum), 0)
 
 interface Day {
   date: Date
   sum: number
-  /** By agent, in the order of `AGENTS`. */
+  /** By agent, in the order of `PARTS`. */
   parts: number[]
 }
 
@@ -24,7 +37,7 @@ export function fillDays(rows: readonly DayRow[], count: number, today = new Dat
     const date = new Date(today.getFullYear(), today.getMonth(), today.getDate() - (count - 1 - i))
     const key = [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-')
     const used = byDay.get(key) ?? []
-    const parts = AGENTS.map(({ id }) => used.reduce((sum, row) => (row.agent === id ? sum + total(row.tokens) : sum), 0))
+    const parts = PARTS.map((_, part) => sumOf(used, part))
     return { date, parts, sum: parts.reduce((a, b) => a + b, 0) }
   })
 }
@@ -46,7 +59,7 @@ export function UsageChart({ rows, count }: { rows: readonly DayRow[]; count: nu
     <figure className={styles.chart}>
       <figcaption aria-live="polite">
         {shown
-          ? <><b>{compact(shown.sum)}</b><span>{shortDay(shown.date)}</span>{shown.sum > 0 && AGENTS.map(({ id, label }, i) => shown.parts[i]! > 0 && <span key={id}><i data-agent={id} />{label} {compact(shown.parts[i]!)}</span>)}</>
+          ? <><b>{compact(shown.sum)}</b><span>{shortDay(shown.date)}</span>{shown.sum > 0 && PARTS.map((id, i) => shown.parts[i]! > 0 && <span key={id}><i data-agent={id} />{nameOf(id)} {compact(shown.parts[i]!)}</span>)}</>
           : <span>{t('usage.per_day')}</span>}
       </figcaption>
       <div
@@ -64,7 +77,7 @@ export function UsageChart({ rows, count }: { rows: readonly DayRow[]; count: nu
           // The whole height answers to the pointer, not only the column.
           <div key={date.getTime()} className={styles.day} data-on={i === at || undefined} onPointerEnter={() => setAt(i)}>
             <div className={styles.column} style={{ height: `${(sum / top) * 100}%` }}>
-              {AGENTS.map(({ id }, part) => parts[part]! > 0 && <i key={id} data-agent={id} style={{ flexGrow: parts[part] }} />)}
+              {PARTS.map((id, part) => parts[part]! > 0 && <i key={id} data-agent={id} style={{ flexGrow: parts[part] }} />)}
             </div>
           </div>
         ))}

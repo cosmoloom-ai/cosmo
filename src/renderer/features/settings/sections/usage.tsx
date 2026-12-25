@@ -6,14 +6,15 @@ import { Segments } from '../../../kit/choice'
 import { Icon } from '../../../kit/icon'
 import { Setting, SettingGroup } from '../../../kit/setting'
 import { AgentGlyph } from '../../../kit/status'
-import { Empty } from '../../../kit/text'
 import { attempt } from '../../../kit/toasts'
+import { agentName } from '../../../lib/agent_names'
 import { compact, dollars, moment, percent, whole } from '../../../lib/format'
 import { ago, t } from '../../../lib/i18n'
 import { api } from '../../../lib/ipc'
+import { kindOf } from '../../usage/usage_chart'
+import { Totals } from '../../usage/usage_totals'
+import styles from '../../usage/usage.module.css'
 import { SettingsPage } from '../page'
-import { AGENTS, total, UsageChart } from '../usage_chart'
-import styles from '../usage.module.css'
 
 const PERIODS = ['7', '30', '90'] as const
 type Period = (typeof PERIODS)[number]
@@ -53,7 +54,7 @@ export default function Usage() {
       <Segments label={t('usage.period')} value={period} onChange={setPeriod} items={PERIODS.map((days) => ({ value: days, label: t('usage.days', { days }) }))} />
       <IconButton icon="refresh-cw" tip={t('usage.reload')} aria-busy={busy} disabled={busy} onClick={() => load(Number(period), () => true)} />
     </>}>
-      {read && <Totals {...read} />}
+      {read && <Totals {...read} hint={t('usage.no_stats_hint')} />}
       {read && read.stats.models.length > 0 && (
         <SettingGroup name="usage.by_model"><Models rows={read.stats.models} /></SettingGroup>
       )}
@@ -67,31 +68,13 @@ export default function Usage() {
   )
 }
 
-function Totals({ days, stats }: { days: number; stats: Stats }) {
-  const { models } = stats
-  if (!models.length) return <Empty icon="gauge" title={t('usage.no_stats')} hint={t('usage.no_stats_hint')} />
-  const priced = models.filter(({ cost }) => cost !== null)
-  const used = AGENTS.map((agent) => ({ ...agent, tokens: models.reduce((sum, row) => (row.agent === agent.id ? sum + total(row.tokens) : sum), 0) })).filter(({ tokens }) => tokens > 0)
-  return (
-    <section className={styles.totals} data-setting="usage.tokens">
-      <dl>
-        <div><dt>{t('usage.tokens')}</dt><dd data-testid="usage-tokens">{compact(models.reduce((sum, row) => sum + total(row.tokens), 0))}</dd></div>
-        {priced.length > 0 && <div><dt>{t('usage.cost')}</dt><dd data-testid="usage-cost">{dollars(priced.reduce((sum, { cost }) => sum + cost!, 0))}</dd></div>}
-        <ul>{used.map(({ id, label, tokens }) => <li key={id}><i data-agent={id} />{label}<span>{compact(tokens)}</span></li>)}</ul>
-      </dl>
-      {priced.length > 0 && <p>{t(priced.length < models.length ? 'usage.cost_partial' : 'usage.cost_note')}</p>}
-      <UsageChart rows={stats.days} count={days} />
-    </section>
-  )
-}
-
 const Models = ({ rows }: { rows: readonly ModelRow[] }) => (
   <table className={styles.models}>
     <thead><tr><th>{t('usage.model')}</th><th>{t('usage.input')}</th><th>{t('usage.output')}</th><th>{t('usage.cache')}</th><th>{t('usage.cost_short')}</th></tr></thead>
     <tbody>
       {rows.map(({ agent, model, tokens, cost }) => (
         <tr key={`${agent} ${model}`}>
-          <td><span><AgentGlyph agent={AGENTS.find(({ id }) => id === agent)!.kind} size={16} /><span>{model}</span></span></td>
+          <td><span><AgentGlyph agent={kindOf(agent)} size={16} /><span>{model}</span></span></td>
           {[tokens.input, tokens.output, tokens.cache_read + tokens.cache_write].map((n, i) => <td key={i} data-tip={whole(n)}>{compact(n)}</td>)}
           <td className={cost === null ? 'dim' : undefined}>{cost === null ? t('usage.unpriced') : dollars(cost)}</td>
         </tr>
@@ -102,7 +85,7 @@ const Models = ({ rows }: { rows: readonly ModelRow[] }) => (
 
 /** How much of its limits an agent has used, as it said last. */
 function Limits({ of: { agent, windows, seen_at, limit } }: { of: AgentLimits }) {
-  const label = AGENTS.find(({ kind }) => kind === agent)?.label ?? agent
+  const label = agentName(agent)
   return (
     <Setting
       label={label} lead={<AgentGlyph agent={agent} size={20} />} hint={Date.now() / 1000 - seen_at < FRESH_S ? undefined : t('usage.seen', { when: ago(seen_at) })}

@@ -1,6 +1,7 @@
 import type { AgentKind } from '../providers'
 import type { SlashItem } from './composer_text'
 import type { UsageLimit } from './limit_text'
+import type { Tokens } from './usage_ledger'
 
 export type ToolStatus = 'running' | 'ok' | 'error'
 
@@ -167,6 +168,17 @@ export type Signal =
   | { kind: 'no_link'; reason: string; sign_in: boolean }
   /** The agent stopped on a usage limit. */
   | { kind: 'usage_limit'; value: UsageLimit }
+  /** What a turn used, from an agent that keeps no record Cosmo reads. */
+  | ({ kind: 'turn_used' } & TurnUsage)
+
+export interface TurnUsage {
+  /** The turn's own name: what is told twice counts once. */
+  turn: string
+  model: string
+  tokens: Tokens
+  /** What the agent says it cost, in USD: this turn, or the conversation so far. */
+  cost: { usd: number; of: 'turn' | 'conversation' } | null
+}
 
 /** A command that an agent left running when its turn was over. `pid`: where the agent tells it. */
 export interface LeftCommand {
