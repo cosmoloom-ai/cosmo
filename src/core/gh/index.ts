@@ -62,12 +62,12 @@ export const issue = async (root: string, number: number): Promise<IssueDetail> 
   IssueDetail.from(await ghJson(root, ['issue', 'view', String(number), '--json', 'number,title,body,state,url,labels,author,createdAt,comments']))
 
 const DETAIL_FIELDS =
-  'number,title,body,state,url,headRefName,baseRefName,isDraft,reviewDecision,mergeable,author,additions,deletions,changedFiles,createdAt,statusCheckRollup'
+  'number,title,body,state,url,headRefName,headRefOid,baseRefName,isDraft,reviewDecision,mergeable,author,additions,deletions,changedFiles,createdAt,statusCheckRollup'
 
 export const pullRequest = async (root: string, number: number): Promise<PullDetail> =>
   PullDetail.from(await ghJson(root, ['pr', 'view', String(number), '--json', `${DETAIL_FIELDS},reviews,comments`]))
 
-/** The pull request whose head is `branch`, if there is one (open, merged or closed). Its comments come with `reviewComments`. */
+/** The pull request whose head is `branch`, or that has this number, if there is one (open, merged or closed). Its comments come with `reviewComments`. */
 export async function prForBranch(cwd: string, branch: string): Promise<PullDetail | null> {
   try {
     return PullDetail.from(await ghJson(cwd, ['pr', 'view', branch, '--json', DETAIL_FIELDS]))

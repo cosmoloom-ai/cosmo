@@ -24,6 +24,17 @@ export function projectMethods({ app, rooms }: Desk): Methods {
       }
       return app.designUpdates.choices(root)
     },
+    async 'pull.follow'(params, request) {
+      const root = rooms.workspace(params.text('workspace'), request.workspace)
+      const [number, on, cwd] = [params.number('number'), params.get('on'), params.text('cwd') ?? root]
+      if (number !== null) {
+        if (typeof on !== 'boolean') throw invalid('`on` is true or false')
+        const { checkouts } = app.git
+        const key = { root, cwd: checkouts.mainOf(root, checkouts.top(cwd)), number }
+        await (on ? app.follows.start(key) : app.follows.end(key))
+      }
+      return app.follows.all(root)
+    },
     async 'project.look_up'(params) {
       const { root, cwd } = asking(params)
       const find = params.need('find')

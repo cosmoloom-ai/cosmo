@@ -210,6 +210,13 @@ const DESIGNS: Group[] = [
         about: 'what of these follows the code of this project by itself: after a change an agent corrects it, which costs tokens',
         takes: [0, 2],
         run: async (c, a) => (await designs()).autoUpdate(c, a)
+      }),
+      command({
+        name: 'follow',
+        usage: '[<pull request> on|off]',
+        about: 'an agent repairs failed checks and review comments of this pull request, 3 times at most, and Cosmo pushes it; merging stays with the user',
+        takes: [0, 2],
+        run: async (c, a) => (await import('../follow')).follow(c, a)
       })
     ]
   }

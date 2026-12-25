@@ -51,7 +51,7 @@ export interface HandedOver {
 }
 
 /** How work ended. */
-interface Answer {
+export interface Answer {
   ok: boolean
   text: string
 }
@@ -362,7 +362,7 @@ export function waitsForHelpers(sessions: Sessions, run: Run): boolean {
 }
 
 /** Where a session is with what it was asked. `rests`: the user interrupted it, or it comes back by itself; nobody waits for it now. */
-function standingOf(sessions: Sessions, run: Run): 'at_work' | 'rests' | Answer {
+export function standingOf(sessions: Sessions, run: Run): 'at_work' | 'rests' | Answer {
   const { info, chat, limit, proc } = run
   if (run.busy) return 'at_work'
   if (limit !== null) {

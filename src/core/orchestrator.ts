@@ -12,7 +12,7 @@ import { Background } from './orchestrator/background'
 import { LeftRunning } from './orchestrator/left_running'
 import { Budgets, spentBy } from './orchestrator/budget'
 import { Branching, type RewindCheck } from './orchestrator/branching'
-import { Delegation, type HandedOver, type Order } from './orchestrator/delegation'
+import { type Answer, Delegation, type HandedOver, type Order, standingOf } from './orchestrator/delegation'
 import { Exits } from './orchestrator/exits'
 import { Follower } from './orchestrator/follow'
 import { Launcher } from './orchestrator/launch'
@@ -264,6 +264,12 @@ export class Orchestrator {
   lastWords(id: string): string | null {
     const item = this.sessions.get(id)?.chat.entries().findLast(({ item }) => item.type === 'agent_text')?.item
     return item?.type === 'agent_text' ? item.text : null
+  }
+
+  /** What came of what a session was asked last. `rests`: it was interrupted, or comes back by itself. Null: the session is gone. */
+  outcome(id: string): 'at_work' | 'rests' | Answer | null {
+    const run = this.sessions.get(id)
+    return run && standingOf(this.sessions, run)
   }
 
   /** The tokens a session's conversation used so far; see `spent`. */

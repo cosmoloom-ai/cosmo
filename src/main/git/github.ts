@@ -4,10 +4,12 @@ import { parseDiff } from '../../core/git/diff'
 import * as projects from '../../core/integrations/gh_projects'
 import { workspaceSlug } from '../../core/integrations'
 import { cancelRun, rerun, resolveThread, runDetail, submitReview } from '../../core/review/github'
+import type { Broken, Standing } from '../../core/pull_follow'
 import { fixChecksPrompt } from '../../core/sc_ai'
 import { issueCommand, renderIssueCommand } from '../../core/work_items'
 import type { Board, BoardName, CheckRow, IssueRow, Job, Layer, ListState, Outcome, PullFile, PullRow, PullState, RunRow, Talk, Verdict } from '../../shared/forge'
 import type { ForgeSource, IssueSource, PullSource, RunSource } from './forge'
+import { briefOf } from './pulls'
 
 const ID = 'github:'
 
@@ -148,15 +150,30 @@ const pullsOf = (root: string): PullSource => ({
   },
   async checksBrief(id) {
     const pull = await gh.pullRequest(root, Number(id))
-    const failed = pull.status_check_rollup.filter((check) => gh.Check.outcome(check) === 'failed')
-    const logs = await Promise.all(failed.slice(0, LOGS).map((check) => logOf(root, gh.Check.url(check))))
-    const named = failed.map((check): [string, string] => [gh.Check.label(check), gh.Check.url(check)])
-    return { title: pull.title, branch: pull.head_ref_name, prompt: (checkout) => fixChecksPrompt(pull.number, pull.title, pull.url, checkout, named, logs.filter(Boolean).join('\n\n')) }
-  }
+    const named = pull.status_check_rollup.filter((check) => gh.Check.outcome(check) === 'failed').map(nameOf)
+    const logs = await logsOf(root, named)
+    return { title: pull.title, branch: pull.head_ref_name, prompt: (checkout) => fixChecksPrompt(pull.number, pull.title, pull.url, checkout, named, logs) }
+  },
+  async standing(id): Promise<Standing> {
+    const [pull, comments] = await Promise.all([gh.prForBranch(root, id), gh.reviewComments(root, Number(id))])
+    if (!pull) throw new gh.GhError('other', `no pull request #${id}`)
+    const { number, title, url, head_ref_name, head_ref_oid, status_check_rollup: checks } = pull
+    const [passed, failed, running] = gh.PullDetail.checkCounts(pull)
+    return {
+      number, title, url, branch: head_ref_name, head: head_ref_oid, comments, broken: checks.filter(gh.Check.isBroken).map(nameOf), running: running > 0,
+      state: briefOf(pull).state, passed: passed > 0 && failed + running === 0
+    }
+  },
+  logs: (broken) => logsOf(root, broken)
 })
+
+const nameOf = (check: gh.Check): Broken => [gh.Check.label(check), gh.Check.url(check)]
 
 /** Failed checks whose logs an agent gets. */
 export const LOGS = 3
+
+const logsOf = async (root: string, failed: readonly Broken[]): Promise<string> =>
+  (await Promise.all(failed.slice(0, LOGS).map(([, url]) => logOf(root, url)))).filter(Boolean).join('\n\n')
 
 /** The end of a failed job's log; empty where it cannot be had: the agent then looks itself. */
 async function logOf(root: string, url: string): Promise<string> {

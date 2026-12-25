@@ -119,6 +119,12 @@ button.check:hover { background: var(--hover) }
 .steps { padding: 2px 0 6px 24px }
 .steps .check { min-height: 26px; font-size: var(--small); color: var(--fg2) }
 .log { max-height: 420px; margin: 2px 8px 8px 32px; padding: 10px 12px; overflow: auto; border-radius: 8px; background: var(--sheet); font: 400 11px / 17px var(--mono); white-space: pre; user-select: text; cursor: text }
+.follow { flex: none; display: flex; align-items: center; gap: 12px; margin: 0 12px 10px 16px; padding: 8px 12px; border-radius: 8px; background: var(--bubble) }
+.follow > div { flex: 1; min-width: 0 }
+.follow h3 { font-size: var(--body); font-weight: 500; line-height: 20px }
+.follow h3 span { margin-left: 8px; font-weight: 400; color: var(--fg3) }
+.follow p { overflow-wrap: anywhere; font-size: var(--small); line-height: 18px; color: var(--fg3) }
+.follow p[data-bad] { color: var(--err) }
 .warning { flex: none; padding: 0 12px 10px 16px }
 .settable { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 0 12px 10px 16px }
 .hinted { flex: none; padding: 0 10px; font-size: var(--small); color: var(--fg3) }

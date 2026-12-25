@@ -14,6 +14,10 @@ export interface ReviewComment {
   url: string | null
   is_outdated: boolean
   created_at: string
+  /** Its author may write to the repository, and so to what an agent makes of it. */
+  may_write: boolean
+  /** It came with an approval. */
+  approves: boolean
 }
 
 /** Comments as the panel lists them: a review thread with its replies, or a comment on its own. */
@@ -30,9 +34,9 @@ export const CommentGroup = {
 
 // Threads come page by page; of the reviews and the conversation, the latest are enough.
 const REVIEW_QUERY = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){
-reviewThreads(first:100,after:$endCursor){nodes{id isResolved isOutdated path line startLine diffSide comments(first:100){nodes{databaseId author{login} body url createdAt}}} pageInfo{hasNextPage endCursor}}
-reviews(last:50){nodes{databaseId author{login} body url submittedAt}}
-comments(last:100){nodes{databaseId author{login} body url createdAt}}}}}`
+reviewThreads(first:100,after:$endCursor){nodes{id isResolved isOutdated path line startLine diffSide comments(first:100){nodes{databaseId author{login} authorAssociation body url createdAt}}} pageInfo{hasNextPage endCursor}}
+reviews(last:50){nodes{databaseId author{login} authorAssociation state body url submittedAt}}
+comments(last:100){nodes{databaseId author{login} authorAssociation body url createdAt}}}}}`
 
 /** A pull request's review feedback. */
 export const reviewComments = async (cwd: string, number: number): Promise<CommentGroup[]> => parseReviewComments(await queryPages(cwd, REVIEW_QUERY, { number }))
@@ -61,6 +65,8 @@ function readThread(raw: unknown): CommentGroup | null {
   return root ? { kind: 'thread', thread_id: strAt(raw, 'id'), resolved: boolAt(raw, 'isResolved'), root, replies } : null
 }
 
+const WRITERS = new Set(['OWNER', 'MEMBER', 'COLLABORATOR'])
+
 function readComment(raw: unknown): ReviewComment {
   const from = (raw ?? {}) as Record<string, unknown>
   return {
@@ -73,7 +79,9 @@ function readComment(raw: unknown): ReviewComment {
     start_line: null,
     url: str(from.url) || null,
     is_outdated: false,
-    created_at: str(from.createdAt) || str(from.submittedAt)
+    created_at: str(from.createdAt) || str(from.submittedAt),
+    may_write: WRITERS.has(str(from.authorAssociation)),
+    approves: from.state === 'APPROVED'
   }
 }
 

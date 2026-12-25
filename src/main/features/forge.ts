@@ -6,7 +6,7 @@ import { moveCard } from '../../core/integrations/gh_projects'
 import type { ReviewVerb } from '../../core/review/github'
 import type { Action } from '../../core/sc_ai'
 import { Emitter } from '../../core/util/emitter'
-import { list as worktrees } from '../../core/worktrees'
+import type { FollowState } from '../../shared/pull_follow'
 import type {
   Board, BoardName, Count, ForgeKey, ForgePlaces, IssueAct, IssueChange, IssueGroup, IssueList, IssueListKey, IssuePage, ListKey, NewIssue, Outcome, PullAct, PullFile, PullPage, PullRow, RunAct, RunPage, RunRow, WorkBrief
 } from '../../shared/forge'
@@ -14,21 +14,19 @@ import type { App } from '../app'
 import { canOf, type ForgeBrief, type ForgeSource, splitId } from '../git/forge'
 import { Counts } from '../git/counts'
 import { board, boardNames } from '../git/github'
-import { placesOf, repositoryOf } from '../git/places'
+import { folderOf, noCheckout, placesOf, repositoryOf } from '../git/places'
+import type { PullKey } from '../git/pull_follow'
 import { tellAgent } from '../git/tell'
 import { snapshot } from '../ipc/live'
 import { text } from '../text'
 
-const PULL_ACTS: readonly PullAct[] = ['files', 'review', 'merge', 'setOpen', 'markReady', 'stack', 'commentsBrief', 'checksBrief']
+const PULL_ACTS: readonly PullAct[] = ['files', 'review', 'merge', 'setOpen', 'markReady', 'stack', 'commentsBrief', 'checksBrief', 'standing']
 const ISSUE_ACTS: readonly IssueAct[] = ['setOpen', 'edit', 'update']
 const RUN_ACTS: readonly RunAct[] = ['rerun', 'cancel', 'brief']
 
 /** A repository of a project, and a source by its name. */
 type SourceKey = Pick<ListKey, 'root' | 'cwd' | 'source'>
 type RepositoryKey = Pick<ListKey, 'root' | 'cwd'>
-
-/** A branch is not on this computer: an agent needs a checkout of it first. */
-const noCheckout = (branch: string): Error => Object.assign(new Error(text('forge.no_checkout', { branch })), { kind: 'no_checkout', data: { branch } })
 
 /** What a page asks for; a service without it is not asked. */
 function having<T>(part: T | undefined): T {
@@ -47,7 +45,6 @@ export const forgeFeature = (app: App) => {
   workspace_trust.onChange(again)
   integrations.onChange(again)
 
-  const folderOf = async (cwd: string, branch: string): Promise<string | null> => (await worktrees(cwd)).find((tree) => tree.branch === branch)?.path ?? null
   /** What the user asked for; the lists and pages that show it are read again after it. */
   const doing = <T>({ root, cwd, id }: ForgeKey, work: (source: ForgeSource, id: string) => Promise<T> | undefined): Promise<T> => {
     app.workspaces.get(root)
@@ -73,6 +70,7 @@ export const forgeFeature = (app: App) => {
     if (cwd === null) throw noCheckout(branch)
     return tellAgent(repo, { root: key.root, cwd, run: null, title, action, prompt: prompt(cwd) })
   }
+  const pullOf = ({ root, cwd, id }: ForgeKey): PullKey => ({ root: app.workspaces.get(root).root, cwd, number: Number(splitId(id)[1]) })
   /** A page or a list that is read again from time to time while it is on screen, sooner while something in it runs. */
   const page = <K extends { root: string }, T>(read: (key: K) => Promise<T>, outcomes: (value: T) => readonly Outcome[] = () => []) => {
     const running = new Map<string, boolean>()
@@ -118,6 +116,9 @@ export const forgeFeature = (app: App) => {
       askToFixChecks: (key: ForgeKey): Promise<string> => tell(key, 'fixChecks', (source, id) => source.pulls?.checksBrief?.(id)),
       /** Gives an agent a failed run with the end of its log. */
       askToFix: (key: ForgeKey): Promise<string> => tell(key, 'fixChecks', (source, id) => source.runs?.brief?.(id)),
+
+      /** From now on an agent repairs what the checks and the reviewers of a pull request find, or not any more. */
+      follow: async (key: ForgeKey, on: boolean): Promise<void> => (on ? userAsked(() => app.follows.start(pullOf(key))) : app.follows.end(pullOf(key))),
 
       repositoryOf: (root: string, cwd: string): Promise<string> => repositoryOf(app.workspaces.get(root).root, cwd),
       /** What a task for an issue or a pull request starts with. */
@@ -170,6 +171,7 @@ export const forgeFeature = (app: App) => {
         const pull = await having(pulls).get(own)
         return { ...pull, can: canOf(pulls!, PULL_ACTS), checkout: await folderOf(cwd, pull.branch) }
       }, ({ checks }) => checks.map(({ state }) => state)),
+      follow: snapshot<ForgeKey, FollowState>((key) => app.follows.of(pullOf(key)), ({ root }, changed) => app.follows.on('change', (event) => event.root === root && changed())),
       issue: page<ForgeKey, IssuePage>(async ({ cwd, id }) => {
         const [{ issues }, own] = await forges.of({ cwd, id })
         return { ...(await having(issues).get(own)), can: canOf(issues!, ISSUE_ACTS) }

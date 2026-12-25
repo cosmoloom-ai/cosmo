@@ -19,6 +19,7 @@ import { Emulators } from './emulators'
 import { Files } from './files'
 import { Git } from './git'
 import { tellOfChecks } from './git/check_news'
+import { PullFollows } from './git/pull_follow'
 import { KeyBindings } from './keys'
 import { Machines } from './machines'
 import { MainWindow } from './main_window'
@@ -62,6 +63,7 @@ export class App {
   readonly emulators = new Emulators(() => this.sessions.inFront)
   readonly computerUse = new ComputerUse(this)
   readonly automations = runAutomations(this.workspaces, this.sessions, this.notices)
+  readonly follows = new PullFollows(this.git, this.notices)
   readonly quitting = new Quitting(this)
   readonly popOuts = new PopOuts(this)
   readonly control = new Control(this)
@@ -73,7 +75,7 @@ export class App {
     followWorkspaces(this.notices, this.workspaces)
     showBadge(this.sessions, this.workspaces)
     tellOfTerminals(this.terminals, this.notices)
-    tellOfChecks(this.git, this.messages)
+    tellOfChecks(this.git, this.follows, this.messages)
     damaged.on('file', ({ file, kept }) => this.messages.tell({ title: text('store.damaged', { name: path.basename(file) }), detail: text('store.damaged_kept', { kept: path.basename(kept) }), tone: 'err' }))
     this.tellProblems()
   }

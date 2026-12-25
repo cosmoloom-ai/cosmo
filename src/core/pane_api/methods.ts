@@ -222,6 +222,12 @@ export const METHODS: readonly Method[] = [
     params: [WS_OPT, ['part', 'string', false, 'diagrams, screens or contracts'], ['on', 'boolean', false, 'costs tokens after each change of the code']],
     returns: '{diagrams, screens, contracts, can}'
   },
+  {
+    name: 'pull.follow',
+    summary: 'The pull requests of a project that Cosmo follows: an agent repairs what their checks and reviewers find, and Cosmo pushes it. With `number` and `on` one is followed, or not any more.',
+    params: [WS_OPT, ['number', 'integer', false, 'the pull request'], ['on', 'boolean', false, 'costs tokens and pushes; it never merges'], ['cwd', 'string', false, 'a checkout of its repository; default: the project']],
+    returns: '[{cwd, number, on, word, detail, tries, most, run}]'
+  },
   { name: 'agent.list', summary: 'Agent sessions (of one workspace, or of all).', params: [WS_OPT], returns: '{agents}' },
   { name: 'agent.get', summary: 'One agent session.', params: [AGENT], returns: 'agent' },
   {

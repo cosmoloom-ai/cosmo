@@ -6,6 +6,7 @@ import { key as keyOf, Meta, updateFile } from '../../src/core/worktree_meta'
 import { tellOfChecks } from '../../src/main/git/check_news'
 import { Counts } from '../../src/main/git/counts'
 import { Forges } from '../../src/main/git/forge'
+import type { PullFollows } from '../../src/main/git/pull_follow'
 import { Pulls } from '../../src/main/git/pulls'
 import type { Messages } from '../../src/main/messages'
 import type { Live, LiveUpdate } from '../../src/shared/ipc'
@@ -15,7 +16,7 @@ import { tempDir } from '../core/util/repo'
 describe('the notice that checks failed', () => {
   const pull: PullBrief = { number: 7, title: 'Gift cards', url: '', state: 'open', draft: false, checks: { passed: 1, failed: 2, running: 0 }, review: '', conflicts: false }
 
-  it('comes for a worktree, and not for one that is muted or of a project that was closed', async () => {
+  it('comes for a worktree, and not for one that is muted, of a project that was closed, or that an agent repairs', async () => {
     const store = new Store(tempDir())
     const [loud, quiet] = ['loud', 'quiet'].map((name) => path.join(store.root(), name)) as [string, string]
     updateFile(store, (file) => {
@@ -24,7 +25,9 @@ describe('the notice that checks failed', () => {
     })
     const [pulls, tell] = [new Pulls(() => true), vi.fn()]
     const git = { pulls, workspaces: { find: (root: string) => (root === store.root() ? { root, ws: { store } } : undefined) } }
-    tellOfChecks(git as unknown as Parameters<typeof tellOfChecks>[0], { tell } as unknown as Messages)
+    const follows = { all: () => [{ on: true, number: 8 }] } as unknown as PullFollows
+    tellOfChecks(git as unknown as Parameters<typeof tellOfChecks>[0], follows, { tell } as unknown as Messages)
+    pulls.emit('failed', { root: store.root(), top: loud, pull: { ...pull, number: 8 } })
     pulls.emit('failed', { root: store.root(), top: quiet, pull })
     pulls.emit('failed', { root: '/closed', top: loud, pull })
     pulls.emit('failed', { root: store.root(), top: loud, pull })

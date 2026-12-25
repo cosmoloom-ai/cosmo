@@ -37,6 +37,8 @@ const pullDetail = shape({
   state: str,
   url: str,
   head_ref_name: str,
+  /** Its last commit. */
+  head_ref_oid: str,
   base_ref_name: str,
   is_draft: bool,
   review_decision: str,
@@ -94,7 +96,9 @@ export const Check = {
     return !of.workflow_name || of.workflow_name === name ? name : `${of.workflow_name} / ${name}`
   },
   url: (of: Check): string => of.details_url || of.target_url,
-  outcome: (of: Check): CheckState => OUTCOMES[(of.conclusion || of.state).toUpperCase()] ?? 'pending'
+  outcome: (of: Check): CheckState => OUTCOMES[(of.conclusion || of.state).toUpperCase()] ?? 'pending',
+  /** It failed for a reason that is in the code or its workflow: nobody cancelled it, and it waits for nobody. */
+  isBroken: (of: Check): boolean => Check.outcome(of) === 'failed' && !['CANCELLED', 'ACTION_REQUIRED'].includes(of.conclusion.toUpperCase())
 }
 
 export const PullDetail = {

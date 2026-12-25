@@ -1,4 +1,5 @@
 import type { DiffLine } from '../../core/git'
+import type { Broken, Standing } from '../../core/pull_follow'
 import type { ReviewVerb } from '../../core/review/github'
 import { Emitter } from '../../core/util/emitter'
 import type { IssueChange, IssueGroup, IssueList, IssuePage, IssueQuery, ListState, NewIssue, PullFile, PullPage, PullRow, RunPage, RunRow, WorkBrief } from '../../shared/forge'
@@ -41,11 +42,14 @@ export interface PullSource {
   stack?(id: string, below: string): Promise<void>
   /** True when it waits in a merge queue now. */
   mergeStack?(id: string): Promise<boolean>
-  /** The open comments, for an agent. */
-  /** Its open comments, or one thread of them. */
+  /** Its open comments, or one thread of them, for an agent. */
   commentsBrief?(id: string, thread: string | null): Promise<ForgeBrief>
   /** The failed checks with the ends of their logs, for an agent. */
   checksBrief?(id: string): Promise<ForgeBrief>
+  /** What following it needs to know, in one look. */
+  standing?(id: string): Promise<Standing>
+  /** The ends of the logs of failed checks; empty where there are none to be had. */
+  logs?(broken: readonly Broken[]): Promise<string>
 }
 
 export interface IssueSource {

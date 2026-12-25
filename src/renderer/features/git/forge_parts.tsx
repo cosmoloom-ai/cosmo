@@ -56,8 +56,13 @@ export async function askAgent(root: string, work: () => Promise<string>, worktr
   try {
     tellSent(t('forge.agent_has_it'), await work(), { root, cwd: root }, null)
   } catch (reason) {
-    const { kind, message } = reason as RemoteError
-    const offer = kind === 'no_checkout' && worktree ? [{ label: t('forge.new_worktree'), run: () => openOverlay('worktree', { create: worktree }) }] : []
-    toast({ title: message, tone: offer.length > 0 ? 'info' : 'err', stay: 10_000, actions: offer })
+    offerTree(reason, worktree)
   }
+}
+
+/** Says why an agent cannot have it; where only the branch is missing on this computer, a worktree of it is one click away. */
+export function offerTree(reason: unknown, worktree: Overlays['worktree']['create']): void {
+  const { kind, message } = reason as RemoteError
+  const offer = kind === 'no_checkout' && worktree ? [{ label: t('forge.new_worktree'), run: () => openOverlay('worktree', { create: worktree }) }] : []
+  toast({ title: message, tone: offer.length > 0 ? 'info' : 'err', stay: 10_000, actions: offer })
 }

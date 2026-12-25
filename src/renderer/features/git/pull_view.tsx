@@ -17,6 +17,7 @@ import { LineCounts } from '../review/counts'
 import { MergeButton } from '../review/merge_button'
 import { type FileOf, FilesDiff } from './files_diff'
 import { askAgent, OutcomeIcon, PULL_STATES, Waiting } from './forge_parts'
+import { Follow } from './follow'
 import { type Asked, ForgeProblem } from './forge_problem'
 import styles from './git.module.css'
 import { JobLog } from './job_log'
@@ -57,6 +58,7 @@ export function PullView({ of, at, pulls, pick, onClose }: PullViewProps) {
         ]} />
         <LineCounts added={pull.added} removed={pull.removed} />
       </div>
+      {isOpen && pull.can.includes('standing') && <Follow of={of} worktree={isAlone(of) ? treeFor(of, pull) : undefined} />}
       {pull.warning && <div className={styles.warning}><Note>{t('forge.part_missing', { reason: pull.warning })}</Note></div>}
       {tab === 'talk' ? <><Conversation of={of} author={pull.author} created={pull.created} body={pull.body} talk={pull.talk} onAsk={isOpen && pull.can.includes('commentsBrief') ? (thread) => void askAgent(of.root, () => api.forge.askToAddress(of, thread), isAlone(of) ? treeFor(of, pull) : undefined) : undefined} /><Write of={of} pull={pull} /></>
         : tab === 'files' ? <Files of={of} version={`${pull.updated} ${pull.added} ${pull.removed}`} /> : <Checks of={of} pull={pull} failed={failed} />}

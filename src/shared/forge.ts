@@ -129,7 +129,7 @@ export interface Layer {
 }
 
 /** What can be done with a pull request, an issue or a run besides reading it. No service offers all of it. */
-export type PullAct = 'files' | 'review' | 'merge' | 'setOpen' | 'markReady' | 'stack' | 'commentsBrief' | 'checksBrief'
+export type PullAct = 'files' | 'review' | 'merge' | 'setOpen' | 'markReady' | 'stack' | 'commentsBrief' | 'checksBrief' | 'standing'
 export type IssueAct = 'setOpen' | 'edit' | 'update'
 export type RunAct = 'rerun' | 'cancel' | 'brief'
 

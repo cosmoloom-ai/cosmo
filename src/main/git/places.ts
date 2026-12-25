@@ -3,7 +3,9 @@ import * as integrations from '../../core/integrations'
 import { Connection, type Forge, Provider } from '../../core/integrations'
 import { mapLimit } from '../../core/util/async'
 import { samePath } from '../../core/util/paths'
+import { list as worktrees } from '../../core/worktrees'
 import type { ForgePlaces, IssuePlace, Part, RepositoryPlace } from '../../shared/forge'
+import { text } from '../text'
 import { repositoriesIn } from './repositories'
 
 const AT_ONCE = 8
@@ -72,5 +74,10 @@ export async function repositoryOf(root: string, cwd: string): Promise<string> {
   const own = places.find((place) => samePath(place.cwd, cwd)) ?? places.find(({ repository }) => repository && cwd.endsWith(`/${repository}`))
   return (own ?? places[0]!).repository
 }
+
+/** The checkout of a branch on this computer. */
+export const folderOf = async (cwd: string, branch: string): Promise<string | null> => (await worktrees(cwd)).find((tree) => tree.branch === branch)?.path ?? null
+/** A branch is not on this computer: an agent needs a checkout of it first. */
+export const noCheckout = (branch: string): Error => Object.assign(new Error(text('forge.no_checkout', { branch })), { kind: 'no_checkout', data: { branch } })
 
 export const isTracker = (source: string): boolean => TRACKERS.some((service) => source === service || source.startsWith(`${service}:`))
