@@ -142,6 +142,13 @@ const OWN: Record<Kind, string> = {
 - \`data.sourcePin\` and \`data.targetPin\`: ${pins('pipeline')}`,
   circuit: `- the name of a part in \`label\` ("R1"), its value in \`data.value\` ("10 kΩ"), null when it is not known; \`data.rotation\` 90, 180 or 270
 - a \`wire\` joins two terminals, \`data.sourcePin\` and \`data.targetPin\` say which: ${pins('circuit')}; as many \`ground\`s as keep it easy to read; every circuit is closed`,
+  'wireless-network': `- everything is drawn as what it is: \`macrocell\`, \`small-cell\` (pico, micro), \`femtocell\` (at home), \`relay\`, then what talks to them; \`tower-server\` for the core network and the backhaul
+- a \`cell\` around what one station serves, a \`coverage\` area around the cells of a macrocell; each ${FRAME}
+- \`radio\` for what goes through the air, \`satellite-link\` to and from satellites, \`link\` for cable and fibre; the band or the standard in \`data.technology\` of a node ("3.5 GHz", "LTE") or in the label of the edge ("GPS")`,
+  'rf-bench': `- instruments and the signal chain they measure; \`data.value\` what counts of a part ("2.4 GHz", "20 dB", "BW 20 MHz"), \`data.technology\` the model of an instrument, null when it is not known
+- a transmitter runs from \`processor\` over \`dac\`, filter, \`mixer\` and \`amplifier\` to its \`antenna\`, a receiver from its \`antenna\` to the \`processor\`, both with \`rf\`; \`radio\` from antenna to antenna; an \`oscillator\` feeds LO of a \`mixer\`
+- \`data.sourcePin\` and \`data.targetPin\` name a terminal: ${pins('rf-bench')}
+- \`probe\` from an instrument to where it feeds in or from where it measures; \`bus\` for GPIB, LAN or USB, over an \`interconnect\` when several share it; a \`zone\` (simulation, measurement, hardware) ${FRAME}`,
 
   kanban: board('a `column` for each state of the work ("To do", "Doing", "Done"), its limit in `data.value` ("3")', '`card`: tags in `data.elements`, who has it in `data.owner`'),
   'story-map': board('an `activity` for each thing the user wants to reach, in the order they come', 'in it first a `user-step`, then its `story`s, the most important first; the release in `data.elements`'),

@@ -3,6 +3,7 @@
 import type { Rect } from './geometry'
 import type { Node } from './model'
 import type { Ink } from './scene/types'
+import { PICTURES } from './pictures'
 import { SYMBOLS, type Symbol } from './symbols'
 
 /** The outline of a box with words in it. */
@@ -53,6 +54,8 @@ export interface Look {
 const device = (icon: string, ink?: Ink): Look => ({ icon, form: 'card', glyph: true, named: true, w: 170, h: 92, ink })
 const gate: Look = { icon: 'binary' }
 const part: Look = { icon: 'zap' }
+const radio: Look = { icon: 'radio-tower' }
+const instrument: Look = { icon: 'audio-waveform' }
 
 export const LOOKS: Readonly<Record<string, Look>> = {
   // ---- software
@@ -108,6 +111,11 @@ export const LOOKS: Readonly<Record<string, Look>> = {
   'pipeline-stage': { icon: 'chevrons-right', form: 'chevron', ink: 'accent', w: 200, h: 76 }, instruction: { icon: 'list-checks' },
   resistor: part, capacitor: part, inductor: part, diode: part, led: part, transistor: part, mosfet: part, 'op-amp': part, 'voltage-source': part, 'current-source': part, battery: part, ground: { ...part, silent: true }, switch: part, fuse: part, lamp: part,
   motor: part, crystal: part, chip: device('microchip', 'blue'),
+  macrocell: radio, 'small-cell': radio, femtocell: radio, relay: radio, 'wifi-router': radio, satellite: radio, 'ground-station': radio, aircraft: radio, drone: radio, vehicle: radio, 'mobile-phone': radio, tablet: radio,
+  'laptop-computer': radio, 'tower-server': radio, cell: { icon: 'circle-dashed' }, coverage: { icon: 'hexagon' },
+  'signal-generator': instrument, 'spectrum-analyzer': instrument, 'vector-analyzer': instrument, 'network-analyzer': instrument, oscilloscope: instrument, 'bench-computer': instrument,
+  software: { icon: 'app-window', form: 'card', glyph: true, ink: 'violet', w: 160, h: 64 },
+  antenna: radio, amplifier: part, mixer: part, oscillator: part, 'low-pass': part, 'high-pass': part, 'band-pass': part, attenuator: part, splitter: part, dac: part, adc: part,
 
   // ---- planning
   card: { icon: 'ticket' }, column: { icon: 'columns-3' }, story: { icon: 'ticket' }, activity: { icon: 'activity' }, 'user-step': { icon: 'step-forward' },
@@ -121,7 +129,8 @@ export const LOOKS: Readonly<Record<string, Look>> = {
 }
 
 export const lookOf = (type: string): Look | null => (Object.hasOwn(LOOKS, type) ? LOOKS[type]! : null)
-export const symbolOf = (type: string): Symbol | null => (Object.hasOwn(SYMBOLS, type) ? SYMBOLS[type]! : null)
+const DRAWN: Readonly<Record<string, Symbol>> = { ...SYMBOLS, ...PICTURES }
+export const symbolOf = (type: string): Symbol | null => (Object.hasOwn(DRAWN, type) ? DRAWN[type]! : null)
 
 /** Boxes that are drawn at the size they are given, however small. */
 const EXACT = new Set(['image', 'button', 'text-field', 'dropdown', 'item-list', 'nav-bar', 'panel'])

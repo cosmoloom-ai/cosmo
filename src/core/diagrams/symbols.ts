@@ -1,10 +1,22 @@
-/** The symbols of engineering drawings, each on a grid of its own: gates, parts of a circuit and marks of processes. Path data with absolute commands. */
+/** The symbols of engineering drawings, each on a grid of its own: gates, parts of circuits and radios, and marks of processes. Path data with absolute commands. */
 
 import type { Side } from './geometry'
+import type { Ink } from './scene/types'
+
+/** A part of a picture, above those before it. */
+export interface Layer {
+  d: string
+  /** A colour, and how strongly it tints the colour of a card. */
+  fill?: readonly [color: Ink, alpha: number]
+  line?: Ink
+  width?: number
+}
 
 export interface Symbol {
   w: number
   h: number
+  /** A picture in its own colours; nothing else is drawn then. */
+  layers?: readonly Layer[]
   /** The body, filled with the colour of a card. */
   body?: string
   /** Lines alone. */
@@ -66,6 +78,19 @@ export const SYMBOLS: Readonly<Record<string, Symbol>> = {
   lamp: { w: 52, h: 36, body: circle(26, 18, 16), lines: 'M0 18H10M42 18H52M14.7 6.7L37.3 29.3M37.3 6.7L14.7 29.3', pins: { 1: [0, 18, 'l'], 2: [52, 18, 'r'] } },
   motor: { w: 52, h: 44, body: circle(26, 22, 20), lines: 'M0 22H6M46 22H52M18 30V14L26 24L34 14V30', pins: { 1: [0, 22, 'l'], 2: [52, 22, 'r'] } },
   crystal: { w: 60, h: 34, body: 'M25 3H35V31H25Z', lines: 'M0 17H19M19 6V28M41 6V28M41 17H60', pins: { 1: [0, 17, 'l'], 2: [60, 17, 'r'] } },
+
+  // ---- radio
+  antenna: { w: 36, h: 48, body: 'M2 2H34L18 24Z', lines: 'M18 2V48', pins: { 1: [18, 48, 'b'] } },
+  amplifier: { w: 60, h: 44, body: 'M9 2V42L50 22Z', lines: 'M0 22H9M50 22H60', pins: { in: [0, 22, 'l'], out: [60, 22, 'r'] } },
+  mixer: { w: 60, h: 44, body: circle(30, 22, 17), lines: 'M0 22H13M47 22H60M30 39V44M18 10L42 34M42 10L18 34', pins: { in: [0, 22, 'l'], out: [60, 22, 'r'], LO: [30, 44, 'b'] } },
+  oscillator: { w: 48, h: 40, body: circle(20, 20, 18), lines: 'M38 20H48M9 20C12 9 17 9 20 20C23 31 28 31 31 20', pins: { out: [48, 20, 'r'] } },
+  'low-pass': { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64M15 13H32L45 30', pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
+  'high-pass': { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64M19 30L32 13H49', pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
+  'band-pass': { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64M14 30L24 13H40L50 30', pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
+  attenuator: { w: 64, h: 40, body: 'M7 2H57V38H7Z', lines: 'M0 20H7M57 20H64', letters: [[32, 20, 'dB']], pins: { in: [0, 20, 'l'], out: [64, 20, 'r'] } },
+  splitter: { w: 60, h: 56, body: 'M9 2H51V54H9Z', lines: 'M0 28H22M22 28L38 14H60M22 28L38 42H60', pins: { in: [0, 28, 'l'], 1: [60, 14, 'r'], 2: [60, 42, 'r'] } },
+  dac: { w: 68, h: 44, body: 'M8 2H44L60 22L44 42H8Z', lines: 'M0 22H8M60 22H68', letters: [[30, 22, 'DAC']], pins: { in: [0, 22, 'l'], out: [68, 22, 'r'] } },
+  adc: { w: 68, h: 44, body: 'M24 2H60V42H24L8 22Z', lines: 'M0 22H8M60 22H68', letters: [[38, 22, 'ADC']], pins: { in: [0, 22, 'l'], out: [68, 22, 'r'] } },
 
   // ---- marks of processes
   'start-event': { w: 40, h: 40, body: circle(20, 20, 19) },

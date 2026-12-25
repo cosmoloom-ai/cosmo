@@ -24,6 +24,8 @@ type Spacing = Omit<Flow, 'horizontal'>
 const SPACING: Spacing = { gap: 64, rankGap: 84, wrapBelow: 0.25 }
 const MODEL_SPACING: Spacing = { gap: 48, rankGap: 34, wrapBelow: 0 }
 const HARDWARE_SPACING: Spacing = { gap: 70, rankGap: 130, wrapBelow: 1 }
+/** Long chains in rows, like text. */
+const BAND_SPACING: Spacing = { gap: 52, rankGap: 60, wrapBelow: 0.9 }
 
 /** Links that do not say what comes after what: shortcuts of a model; clocks, resets and interrupts of a circuit. */
 function ordersBoxes(kind: Kind, e: Edge): boolean {
@@ -77,7 +79,8 @@ interface Drawing {
   size: Size
 }
 
-function arrange(levelOf: Map<string, Level>, sizeOf: Map<string, Size>, flow: Flow): Drawing {
+/** `runsDown`: the frames whose contents do, whatever way the drawing runs. */
+function arrange(levelOf: Map<string, Level>, sizeOf: Map<string, Size>, flow: Flow, runsDown: ReadonlySet<string>): Drawing {
   const at = new Map<string, Pos>()
   /** Size of a level's contents; the places of its members are written relative to it. */
   const visit = (frame: string): Size => {
@@ -88,7 +91,7 @@ function arrange(levelOf: Map<string, Level>, sizeOf: Map<string, Size>, flow: F
       const { side, top } = frameLook(levelOf.get(id)!.type)
       return { w: inner.w + 2 * side, h: inner.h + top + side }
     })
-    const placed = arrangeBoxes(sizes, links, flow)
+    const placed = arrangeBoxes(sizes, links, runsDown.has(frame) ? { ...flow, horizontal: false } : flow)
     members.forEach((id, i) => at.set(id, placed.at[i]!))
     return placed.size
   }
@@ -149,11 +152,15 @@ export function arrangeAll(d: Diagram): Diagram {
 
   const isModel = kind === 'nn-architecture'
   const isHardware = Kind.isHardware(kind)
-  const spacing = isModel ? MODEL_SPACING : isHardware ? HARDWARE_SPACING : SPACING
+  const isBanded = Kind.isBanded(kind)
+  const spacing = isModel ? MODEL_SPACING : isHardware ? HARDWARE_SPACING : isBanded ? BAND_SPACING : SPACING
   const horizontal = asked?.horizontal ?? Kind.horizontal(kind)
-  let drawing = arrange(levelOf, sizeOf, { ...spacing, horizontal })
-  if (!asked && !isModel && !isHardware && Kind.lines(kind) !== 'onward' && fitZoom(drawing.size) * BETTER < 1) {
-    const turned = arrange(levelOf, sizeOf, { ...spacing, horizontal: !horizontal })
+  // A bar lies across what hangs on it.
+  const bars = new Set(d.nodes.filter((n) => n.type === 'interconnect').map((n) => n.id))
+  const runsDown = new Set(isBanded && !asked ? [...levelOf].flatMap(([frame, { members }]) => members.some((id) => bars.has(id) || (frame === ROOT && levelOf.has(id))) ? [frame] : []) : [])
+  let drawing = arrange(levelOf, sizeOf, { ...spacing, horizontal }, runsDown)
+  if (!asked && !isModel && !isHardware && !isBanded && Kind.lines(kind) !== 'onward' && fitZoom(drawing.size) * BETTER < 1) {
+    const turned = arrange(levelOf, sizeOf, { ...spacing, horizontal: !horizontal }, runsDown)
     if (fitZoom(turned.size) > fitZoom(drawing.size) * BETTER) drawing = turned
   }
   let below = rows.length < d.nodes.length ? ORIGIN + drawing.size.h + 40 : ORIGIN

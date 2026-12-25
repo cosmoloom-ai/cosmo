@@ -4,12 +4,12 @@ import { Group, Kind } from '../../src/core/diagrams/kinds'
 import { arrangeAll, arrangeForView } from '../../src/core/diagrams/layout'
 import { Diagram, type Pos } from '../../src/core/diagrams/model'
 import { normalize, problems } from '../../src/core/diagrams/rules'
-import type { Prim, Scene } from '../../src/core/diagrams/scene'
+import type { Prim, Route, Scene } from '../../src/core/diagrams/scene'
 import { Palette, toSvg } from '../../src/core/diagrams/svg'
 import { terminals } from '../../src/core/diagrams/terminals'
 import { table } from '../../src/core/i18n'
 import { EXAMPLES } from '../fixtures/diagram_examples'
-import { diagram, edge, node, scene } from './util/diagram'
+import { diagram, edge, labelRect, node, scene } from './util/diagram'
 
 /** The example of a kind as the app shows it. */
 function shown(kind: Kind): { d: Diagram; s: Scene; r: (id: string) => Rect; route: (source: string, target: string) => Pos[] } {
@@ -93,6 +93,63 @@ describe('symbols of circuits', () => {
     const d = diagram('logic', [node('g', 'and', {}, { label: '' }), node('a', 'input', {}, { label: '' })])
     normalize(d)
     expect(d.nodes.map((n) => n.label)).toEqual(['', 'a'])
+  })
+})
+
+describe('radio', () => {
+  const flashes = (s: Scene): Rect[] => s.items.flatMap((i) => (i.kind === 'path' && i.fill?.ink === 's4' ? [Rect.bounds([...i.d.matchAll(/(-?[\d.]+) (-?[\d.]+)/g)].map(([, x, y]) => ({ x: Number(x), y: Number(y), w: 0, h: 0 })))!] : []))
+
+  it('links have a flash each, beside their label', () => {
+    for (const kind of ['wireless-network', 'rf-bench'] as const) {
+      const { d, s } = shown(kind)
+      const all = flashes(s)
+      expect(all).toHaveLength(d.edges.filter((e) => e.type === 'radio').length)
+      for (const label of s.routes.flatMap((r) => labelRect(r) ?? [])) for (const flash of all) expect(Rect.intersects(flash, label), kind).toBe(false)
+    }
+  })
+
+  it('goes straight from antenna to antenna, and a signal over their feeds', () => {
+    const d = diagram('rf-bench', [node('pa', 'amplifier'), node('tx', 'antenna'), node('rx', 'antenna'), node('lna', 'amplifier')], [edge('pa', 'tx', 'rf'), edge('tx', 'rx', 'radio'), edge('rx', 'lna', 'rf')])
+    const s = scene(arrangeAll(d))
+    const [feed, air, out] = s.routes as [Route, Route, Route]
+    const foot = (id: string): Pos => ({ x: middle(s.boxes.get(id)!.r).x, y: Rect.bottom(s.boxes.get(id)!.r) })
+    expect([feed.pts.at(-1), out.pts[0]]).toEqual([foot('tx'), foot('rx')])
+    // Its name is above it, not in the way.
+    expect(air.curve).toBe(true)
+    for (const i of s.items) if (i.kind === 'text' && ['tx', 'rx'].includes(i.text)) expect(i.y + 14).toBeLessThan(air.pts[0]!.y)
+    expect(air.pts[0]!.y).toBeCloseTo(air.pts.at(-1)!.y)
+  })
+
+  it('an oscillator feeds the LO of a mixer', () => {
+    const { d, r, route } = shown('rf-bench')
+    const lo = terminals(Diagram.node(d, 'mix')!, r('mix')).find((t) => t.name === 'LO')!
+    expect(route('lo', 'mix').at(-1)).toMatchObject({ x: lo.x, y: lo.y })
+    // Its name is above it: below, the oscillator's line comes in.
+    const s = scene(diagram('rf-bench', [{ ...node('m', 'mixer'), position: { x: 0, y: 0 } }]))
+    const name = s.items.find((i): i is Extract<Prim, { kind: 'text' }> => i.kind === 'text')!
+    expect(name.y).toBeLessThan(middle(s.boxes.get('m')!.r).y - 22)
+  })
+
+  it('a cell leaves its corners out, but none of its members', () => {
+    const { d, r } = shown('wireless-network')
+    const cells = d.nodes.filter((n) => n.type === 'cell')
+    expect(cells).toHaveLength(4)
+    for (const cell of cells) {
+      const { x, y, w, h } = r(cell.id)
+      const round = Math.min(110, w / 2, h / 2)
+      for (const m of cell.data.contains!.map(r)) for (const [px, py] of [[m.x, m.y], [Rect.right(m), m.y], [m.x, Rect.bottom(m)], [Rect.right(m), Rect.bottom(m)]] as const) {
+        const [dx, dy] = [Math.max(0, x + round - px, px - (x + w - round)), Math.max(0, y + round - py, py - (y + h - round))]
+        expect(Math.hypot(dx, dy)).toBeLessThan(round)
+      }
+    }
+  })
+
+  it('a bench has its zones below each other, a bus across what hangs on it and signals from left to right', () => {
+    const { r } = shown('rf-bench')
+    expect(Rect.bottom(r('sim'))).toBeLessThan(r('lab').y)
+    for (const id of ['gen', 'vsa', 'spec']) expect(r(id).y).toBeGreaterThan(Rect.bottom(r('gpib')))
+    const chain = ['bb', 'dac', 'lpf', 'mix', 'bpf', 'pa', 'tx'].map((id) => r(id).x)
+    expect(chain).toEqual(chain.toSorted((a, b) => a - b))
   })
 })
 

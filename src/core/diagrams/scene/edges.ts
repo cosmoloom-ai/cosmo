@@ -20,6 +20,8 @@ export type Head =
   | 'triangle_filled'
   | 'diamond'
   | 'diamond_filled'
+  /** For a line that is broad itself. */
+  | 'broad'
   /** A small open circle: where a message begins. */
   | 'circle'
   // ends of a relationship
@@ -34,6 +36,8 @@ export interface EdgeStyle {
   src_card: string | null
   tgt_card: string | null
   curve: 'l' | 'r' | null
+  /** A flash on the line. */
+  bolt?: true
 }
 
 /** Says a crow's foot the same without text? */
@@ -61,9 +65,10 @@ const LINES: Record<string, { width?: number; ink?: Ink; end?: Head; start?: Hea
   'sequence-flow': { end: 'filled' }, 'message-flow': { start: 'circle', end: 'triangle' },
   bus: { width: 3.4 }, data: { width: 1.6, end: 'filled' }, control: { ink: 'warn', end: 'filled' }, power: { ink: 'danger', width: 2, end: 'filled' }, forwarding: { ink: 'orange', width: 1.6, end: 'filled' },
   wire: { width: 1.5 }, branch: { width: 1.5 },
+  radio: { ink: 'warn', width: 1.2 }, 'satellite-link': { ink: 'blue', width: 1.5, start: 'filled', end: 'filled', dash: [7, 4] }, rf: { width: 1.8, end: 'filled' }, probe: { ink: 'orange', width: 4, end: 'broad' },
 }
 /** Lines without a direction. */
-const PLAIN_ENDS = new Set(['follows', 'merges', 'link', 'wireless', 'tunnel', 'joins', 'bus', 'wire', 'branch'])
+const PLAIN_ENDS = new Set(['follows', 'merges', 'link', 'wireless', 'tunnel', 'joins', 'bus', 'wire', 'branch', 'radio'])
 
 const netWidth = (bus: string | null | undefined): number => (bus === 'power' ? 2.6 : bus == null || bus === 'GPIO' || bus === 'other' ? 1.3 : 1.7)
 const NET_DASH: Record<string, [number, number]> = { 'SWD/JTAG': [5, 3], clock: [5, 3], RF: [2, 3] }
@@ -114,13 +119,14 @@ export function edgeStyle(e: Edge, crossing: Crossing | undefined, t: Opts['t'],
         end: own?.end ?? HEADS[e.type] ?? (PLAIN_ENDS.has(e.type) ? 'none' : 'open'),
         src_card: d.sourceCardinality || null,
         tgt_card: d.targetCardinality || null,
+        ...(e.type === 'radio' && { bolt: true }),
       }
     }
   }
 }
 
 /** How far a line stops before its end, so that it does not show through the head. */
-const HEAD_LENGTH: Partial<Record<Head, number>> = { triangle: 12, triangle_filled: 12, circle: 8, diamond: 15, diamond_filled: 15, filled: 8 }
+const HEAD_LENGTH: Partial<Record<Head, number>> = { triangle: 12, triangle_filled: 12, circle: 8, diamond: 15, diamond_filled: 15, filled: 8, broad: 13 }
 
 /** The line of an edge, its corners as round as `radius`. */
 export function drawLine(paint: Painter, style: EdgeStyle, { pts, curve }: Route, radius: number): void {
@@ -138,6 +144,37 @@ export function drawLine(paint: Painter, style: EdgeStyle, { pts, curve }: Route
   paint.path(curve ? curvePath(shortened) : roundedPath(shortened, radius), null, style.stroke)
 }
 
+/** Half a flash, from its middle to its tip; the other half is the same, turned. Along the line and across it. */
+const FLASH = [[0.04, 0.1], [0.5, 0], [-0.14, 0.9], [-0.04, 0.1]] as const
+const FLASH_L = 76
+
+/** A flash on the longest piece of a line that its label leaves free. */
+export function drawBolt(paint: Painter, { pts, curve, label_at: label, label_size: size }: Route): void {
+  const path = curve ? [pts[0]!, pts.at(-1)!] : pts
+  let best = { from: 0, to: 0, a: { x: 0, y: 0 }, u: { x: 1, y: 0 } }
+  path.slice(1).forEach((b, i) => {
+    const a = path[i]!
+    const far = Math.hypot(b.x - a.x, b.y - a.y)
+    if (!far) return
+    const u = { x: (b.x - a.x) / far, y: (b.y - a.y) / far }
+    const pieces = [[0, far]]
+    if (label) {
+      const [dx, dy] = [label.x - a.x, label.y - a.y]
+      const [at, aside] = [dx * u.x + dy * u.y, Math.abs(dy * u.x - dx * u.y)]
+      const half = Math.min(size.w / 2 / Math.abs(u.x), size.h / 2 / Math.abs(u.y))
+      if (aside < (size.w * Math.abs(u.y) + size.h * Math.abs(u.x)) / 2) pieces.splice(0, 1, [0, at - half], [at + half, far])
+    }
+    for (const [from, to] of pieces as [number, number][]) if (to - from > best.to - best.from) best = { from, to, a, u }
+  })
+  const { from, to, a, u } = best
+  const length = Math.min(FLASH_L, to - from - 4)
+  if (length < 14) return
+  const middle = (from + to) / 2
+  const at = (along: number, across: number): Pos => ({ x: a.x + u.x * (middle + along) - u.y * across, y: a.y + u.y * (middle + along) + u.x * across })
+  const broad = Math.max(4, length * 0.12)
+  paint.polygon([1, -1].flatMap((side) => FLASH.map(([along, across]) => at(side * along * length, side * across * broad))), ink('s4'), line(ink('warn'), 1))
+}
+
 /** The mark at the end of an edge: `tip` on the box, `dir` (unit vector) into it. */
 export function drawHead(paint: Painter, head: Head, tip: Pos, dir: Pos, stroke: Stroke): void {
   const color = stroke.paint
@@ -151,6 +188,9 @@ export function drawHead(paint: Painter, head: Head, tip: Pos, dir: Pos, stroke:
       return
     case 'filled':
       paint.polygon([tip, back(10, 4.5), back(10, -4.5)], color, line(color, 1))
+      return
+    case 'broad':
+      paint.polygon([tip, back(15, 8), back(15, -8)], color)
       return
     case 'triangle':
     case 'triangle_filled':
@@ -189,6 +229,7 @@ function headRoom(head: Head): number {
     case 'open':
     case 'filled':
       return 10
+    case 'broad':
     case 'triangle':
     case 'triangle_filled':
       return 15

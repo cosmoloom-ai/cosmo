@@ -42,7 +42,7 @@ export interface SymbolBox extends Size {
   words: string[]
   /** A second line: 10 kΩ. */
   value: string | null
-  /** Where the words stand: below, or at a side where no line ends. */
+  /** Where the words stand: below, or where no line ends. */
   text: { x: number; y: number; w: number; align: 'left' | 'center' | 'right' }
 }
 
@@ -63,6 +63,14 @@ export function symbolBox(n: Node): SymbolBox {
   const wide = Math.min(160, Math.ceil(Math.max(0, ...words.map((l) => width(l, NAME)), value ? width(value, SUB) : 0)) + 4)
   const pins = turnedPins(n)
   const isFree = (side: Side): boolean => !pins.some((pin) => pin.side === side)
+  if (high && !isFree('b') && isFree('t') && (pins.every((pin) => pin.side === 'b') || !(isFree('r') || isFree('l')))) {
+    // Above: something leads in from below, and at its sides an antenna sends and a mixer has its signals.
+    const w = Math.max(sw, wide)
+    const axis = pins.find((pin) => pin.side !== 'b')?.y
+    const h = axis === undefined ? high + 4 + sh : 2 * Math.max(high + 4 + axis, sh - axis)
+    const y = axis === undefined ? high + 4 : h / 2 - axis
+    return { w, h, core: { x: (w - sw) / 2, y, w: sw, h: sh }, words, value, text: { x: 0, y: y - high - 4, w, align: 'center' } }
+  }
   if (high && !isFree('b') && (isFree('r') || isFree('l'))) {
     const h = Math.max(sh, high)
     const isRight = isFree('r')

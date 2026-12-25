@@ -113,7 +113,7 @@ describe('the rules of a kind', () => {
   })
 
   it('every kind belongs to a group and has a name', () => {
-    expect(Kind.all()).toHaveLength(59)
+    expect(Kind.all()).toHaveLength(61)
     for (const kind of Kind.all()) {
       expect(Kind.fromId(kind)).toBe(kind)
       expect(Group.all()).toContain(Kind.group(kind))

@@ -2,6 +2,7 @@
 
 import { symbolBox, turnedPins, type Terminal } from './contents'
 import type { Rect } from './geometry'
+import { AIRBORNE } from './kinds'
 import type { Diagram, Node } from './model'
 import { symbolOf } from './shapes'
 
@@ -15,8 +16,8 @@ export function terminals(n: Node, r: Rect): Terminal[] {
   return turnedPins(n).map((pin) => ({ ...pin, x: r.x + core.x + pin.x, y: r.y + core.y + pin.y }))
 }
 
-/** What an edge of a type is for: the terminals it goes to first. */
-const MEANT: Readonly<Record<string, readonly string[]>> = { clock: ['CLK'], control: ['sel', 'op', 'EN', 'S'] }
+/** What an edge of a type, or one from a type of box, is for: the terminals it goes to first. */
+const MEANT: Readonly<Record<string, readonly string[]>> = { clock: ['CLK'], control: ['sel', 'op', 'EN', 'S'], oscillator: ['LO'] }
 
 export interface Ends {
   source: Terminal | null
@@ -26,8 +27,9 @@ export interface Ends {
 /** Both ends of every edge that meet a terminal. An edge that names none gets a free one: in a circuit the nearest, else out at the right and in at the left. */
 export function terminalEnds(d: Diagram, boxes: ReadonlyMap<string, Rect>): Ends[] {
   const ends = d.edges.map((): Ends => ({ source: null, target: null }))
+  const typeOf = new Map(d.nodes.map((n) => [n.id, n.type]))
   const met = Map.groupBy(
-    d.edges.flatMap((edge, i) => [{ edge, i, end: 'source' as const, id: edge.source, other: edge.target }, { edge, i, end: 'target' as const, id: edge.target, other: edge.source }]),
+    d.edges.flatMap((edge, i) => AIRBORNE.has(edge.type) ? [] : [{ edge, i, end: 'source' as const, id: edge.source, other: edge.target }, { edge, i, end: 'target' as const, id: edge.target, other: edge.source }]),
     ({ id }) => id,
   )
   for (const n of d.nodes) {
@@ -52,9 +54,9 @@ export function terminalEnds(d: Diagram, boxes: ReadonlyMap<string, Rect>): Ends
         take((free.length ? free : spots).toSorted((a, c) => far(a) - far(c)), one)
         continue
       }
-      const meant = end === 'target' ? spots.filter((spot) => MEANT[edge.type]?.includes(spot.name)) : []
+      const meant = end === 'target' ? spots.filter(({ name }) => MEANT[edge.type]?.includes(name) || MEANT[typeOf.get(other) ?? '']?.includes(name)) : []
       const side = spots.filter((spot) => spot.side === (end === 'source' ? 'r' : 'l'))
-      const choice = [...meant, ...side.filter((spot) => free.includes(spot)), ...side]
+      const choice = [...meant, ...side.filter((spot) => free.includes(spot)), ...side, ...(spots.length === 1 ? spots : [])]
       if (choice.length) take(choice, one)
     }
   }

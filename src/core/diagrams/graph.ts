@@ -3,7 +3,7 @@
 import { Diagram, type Node } from './model'
 
 /** Types that are frames even with nothing in them. */
-const FRAMES = new Set(['zone', 'trust-boundary', 'lane', 'rack', 'structure', 'column', 'activity', 'browser-window', 'phone-screen'])
+const FRAMES = new Set(['zone', 'trust-boundary', 'lane', 'rack', 'structure', 'column', 'activity', 'browser-window', 'phone-screen', 'cell', 'coverage'])
 
 /** Frames: zones, lanes, columns and the like always; packages, a use case diagram's `system` and a model's `block` when they list members. */
 export function isContainer(n: Node): boolean {

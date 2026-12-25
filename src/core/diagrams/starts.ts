@@ -81,6 +81,14 @@ export const STARTS: Partial<Record<Kind, Start>> = {
     nodes: [['g1', 'ground', ''], ['v1', 'battery', 'V1', { value: '9 V', rotation: 180 }], ['r1', 'resistor', 'R1', { value: '330 Ω' }], ['d1', 'led', 'D1'], ['g', 'ground', '']],
     edges: [['g1', 'v1', 'wire', undefined, { targetPin: '-' }], ['v1', 'r1', 'wire', undefined, { sourcePin: '+', targetPin: '1' }], ['r1', 'd1', 'wire', undefined, { sourcePin: '2', targetPin: '1' }], ['d1', 'g', 'wire', undefined, { sourcePin: '2' }]],
   },
+  'wireless-network': {
+    nodes: [['core', 'tower-server'], ['macro', 'macrocell'], ['home', 'cell', '#', within('femto', 'phone')], ['femto', 'femtocell'], ['phone', 'mobile-phone']],
+    edges: [['core', 'macro', 'link'], ['macro', 'femto', 'radio'], ['femto', 'phone', 'radio']],
+  },
+  'rf-bench': {
+    nodes: [['source', 'signal-generator'], ['mixer', 'mixer'], ['lo', 'oscillator', 'LO'], ['amp', 'amplifier'], ['tx', 'antenna'], ['analyzer', 'spectrum-analyzer']],
+    edges: [['source', 'mixer', 'rf'], ['lo', 'mixer', 'rf'], ['mixer', 'amp', 'rf'], ['amp', 'tx', 'rf'], ['amp', 'analyzer', 'probe']],
+  },
 
   kanban: { nodes: [['todo', 'column', '@todo', within('a')], ['doing', 'column', '@doing', { value: '3' }], ['done', 'column', '@done'], ['a', 'card']] },
   'story-map': { nodes: [['a', 'activity', '#', within('a1', 'a2')], ['b', 'activity', '#', within('b1', 'b2')], ['a1', 'user-step'], ['a2', 'story'], ['b1', 'user-step'], ['b2', 'story']] },

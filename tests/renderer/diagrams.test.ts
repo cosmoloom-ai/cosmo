@@ -175,6 +175,16 @@ describe('a drawing that is changed in part', () => {
     expect(patched(old.parts, [], new Set(['c'])).some(({ of }) => of === 'c')).toBe(false)
   })
 
+  it('knows the room of what is round', () => {
+    const d = diagram('gitflow', [{ ...node('c', 'commit', {}, { label: '' }), position: { x: 300, y: 40 } }])
+    const { bounds } = toDrawn(scene(d)).parts[0]!
+    const r = scene(d).boxes.get('c')!.r
+    expect(bounds.x).toBeLessThanOrEqual(r.x + 1)
+    expect(bounds.x + bounds.w).toBeGreaterThanOrEqual(r.x + r.w - 1)
+    expect(bounds.y + bounds.h).toBeGreaterThanOrEqual(r.y + r.h - 1)
+    expect(bounds.w).toBeLessThan(3 * r.w)
+  })
+
   it('keeps every piece of a line that is pulled level or upright', () => {
     const pts = [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 80 }, { x: 100, y: 80 }]
     expect(stretch({ pts, curve: false }, 'target', 20, 10)).toEqual([{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 90 }, { x: 120, y: 90 }])

@@ -68,6 +68,14 @@ type Draw = (drawing: Drawing, n: Node, r: Rect) => void
 /** The title of a frame at the left, or in its middle. */
 const title = ({ paint }: Drawing, n: Node, { x, y, w }: Rect, align: 'left' | 'center' = 'left'): void => paint.text(x + 14, y + 10, w - 28, n.label, { size: 12, weight: 'bold', align })
 
+/** The name of a frame without corners, in a gap of its border: `x` is the middle of the room it has there. */
+function onBorder({ paint }: Drawing, n: Node, x: number, y: number, most: number): void {
+  const wide = Math.min(most, width(n.label, { size: 11.5, bold: true }) + 16)
+  const chip = box(x - wide / 2, y - 10, wide, 20)
+  paint.rect(chip, 10, ink('bg'))
+  paint.text(chip.x + 6, chip.y + 2, wide - 12, n.label, { size: 11.5, weight: 'bold', align: 'center', ink: 'fg2' })
+}
+
 /** Frames with a look of their own. */
 const DRAW: Record<string, Draw> = {
   package: drawPackage,
@@ -94,6 +102,19 @@ const DRAW: Record<string, Draw> = {
     paint.rect(r, 30, ink('card'), line(ink('fg3'), 3))
     paint.text(r.x + 26, r.y + 10, r.w - 52, n.label, { size: 10.5, weight: 'medium', align: 'center', ink: 'fg3' })
     if (r.w > 120) paint.rect(box(r.x + r.w / 2 - 34, Rect.bottom(r) - 10, 68, 4), 2, ink('fg4'))
+  },
+  cell(drawing, n, r) {
+    // Not rounder than its members leave room for.
+    drawing.paint.rect(r, Math.min(110, r.w / 2, r.h / 2), ink('card'), line(tint('accent', 0.55), 1.3))
+    // Below: what a station is reached by comes from above.
+    onBorder(drawing, n, r.x + r.w / 2, Rect.bottom(r), r.w - 8)
+  },
+  coverage(drawing, n, r) {
+    const [right, bottom] = [Rect.right(r), Rect.bottom(r)]
+    const cut = Math.min(84, r.w / 4, r.h / 3)
+    const corners = [[r.x + cut, r.y], [right - cut, r.y], [right, r.y + cut], [right, bottom - cut], [right - cut, bottom], [r.x + cut, bottom], [r.x, bottom - cut], [r.x, r.y + cut]].map(([x, y]) => ({ x: x!, y: y! }))
+    drawing.paint.polygon(corners, tint('ok', 0.1), line(tint('ok', 0.6), 1.5))
+    onBorder(drawing, n, r.x + r.w / 2, r.y, r.w - 2 * cut)
   },
   panel({ paint }, _, r) {
     paint.rect(r, 10, ink('card'), BORDER)

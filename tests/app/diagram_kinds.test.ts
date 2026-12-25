@@ -9,7 +9,7 @@ import { MOD, type TestApp } from './harness'
 
 // The kinds that are more than boxes and lines: found, begun, drawn and written.
 
-const NAMES = ['protocol', 'logic', 'rtl', 'pipeline', 'circuit', 'hw-block', 'hw-architecture', 'uml-timing', 'kanban', 'bpmn', 'gitflow', 'risk-tree', 'rack', 'wireframe']
+const NAMES = ['protocol', 'logic', 'rtl', 'pipeline', 'circuit', 'hw-block', 'hw-architecture', 'uml-timing', 'kanban', 'bpmn', 'gitflow', 'risk-tree', 'rack', 'wireframe', 'wireless-network', 'rf-bench']
 const SHOWN = Object.fromEntries(NAMES.map((kind) => [`.cosmo/diagrams/${kind}.json`, Diagram.toText(EXAMPLES.find((d) => d.kind === kind)!)]))
 const search = (t: TestApp) => t.page.getByTestId('diagram-kind-search')
 const kinds = (t: TestApp): Promise<string[]> => t.page.getByTestId(/^diagram-kind-(?!search)/).evaluateAll((all) => all.map((one) => one.dataset.testid!.slice('diagram-kind-'.length)))
@@ -94,8 +94,8 @@ it('draws each of them, with parts of its own in the list', async () => {
     await open(t, name)
     await page.waitForTimeout(250)
     await t.shot(`kind-${name}`)
-    if (['protocol', 'logic', 'uml-timing'].includes(name)) await t.shotOther(`kind-${name}`)
-    if (['logic', 'circuit', 'wireframe'].includes(name)) {
+    if (['protocol', 'logic', 'uml-timing', 'wireless-network', 'rf-bench'].includes(name)) await t.shotOther(`kind-${name}`)
+    if (['logic', 'circuit', 'wireframe', 'wireless-network', 'rf-bench'].includes(name)) {
       await page.getByTestId('diagram-add').click()
       await page.getByTestId(/^diagram-part-/).first().waitFor()
       await page.waitForTimeout(300)

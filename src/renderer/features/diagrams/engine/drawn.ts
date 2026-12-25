@@ -27,12 +27,23 @@ export interface Drawn {
 /** The room path data takes; the engine writes absolute coordinates only. */
 function pathBounds(d: string): Rect {
   let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
-  let isX = true
-  for (const [number] of d.matchAll(/-?\d+(?:\.\d+)?/g)) {
-    const v = Number(number)
-    if (isX) [left, right] = [Math.min(left, v), Math.max(right, v)]
-    else [top, bottom] = [Math.min(top, v), Math.max(bottom, v)]
-    isX = !isX
+  let [x, y] = [0, 0]
+  const reach = (rx = 0, ry = 0): void => {
+    ;[left, right] = [Math.min(left, x - rx), Math.max(right, x + rx)]
+    ;[top, bottom] = [Math.min(top, y - ry), Math.max(bottom, y + ry)]
+  }
+  for (const [, command, numbers] of d.matchAll(/([MLQCA])([^A-Z]*)/g)) {
+    const n = numbers!.match(/-?\d+(?:\.\d+)?/g)!.map(Number)
+    if (command === 'A') {
+      // No arc is more than half of its ellipse: it stays within a radius of both ends.
+      const [rx, ry] = [n[0]!, n[1]!]
+      reach(rx, ry)
+      ;[x, y] = [n[5]!, n[6]!]
+      reach(rx, ry)
+    } else for (let i = 0; i < n.length; i += 2) {
+      ;[x, y] = [n[i]!, n[i + 1]!]
+      reach()
+    }
   }
   return right < left ? { x: 0, y: 0, w: 0, h: 0 } : { x: left, y: top, w: right - left, h: bottom - top }
 }

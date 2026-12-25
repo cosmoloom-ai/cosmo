@@ -48,6 +48,8 @@ interface KindInfo extends KindRules {
   icon: string
   /** Drawn left to right: wide structures. */
   horizontal?: true
+  /** Its frames lie below each other, whatever way what is in them runs. */
+  banded?: true
   layout?: Layout
   lines?: Lines
   /** Drawn from what its boxes say, not from places they have. */
@@ -190,6 +192,29 @@ const KINDS = {
     nodes: ['resistor', 'capacitor', 'inductor', 'diode', 'led', 'transistor', 'mosfet', 'op-amp', 'voltage-source', 'current-source', 'battery', 'ground', 'switch', 'fuse', 'lamp', 'motor', 'crystal', 'chip', 'note'],
     edges: ['wire'],
   },
+  'wireless-network': {
+    tag: 'Radio',
+    group: 'hardware',
+    icon: 'radio-tower',
+    lines: 'straight',
+    nodes: [
+      'macrocell', 'small-cell', 'femtocell', 'relay', 'wifi-router', 'mobile-phone', 'tablet', 'laptop-computer', 'vehicle', 'drone', 'aircraft', 'satellite', 'ground-station', 'tower-server', 'internet',
+      'cell', 'coverage', 'zone', 'note',
+    ],
+    edges: ['radio', 'link', 'satellite-link'],
+  },
+  'rf-bench': {
+    tag: 'RF',
+    group: 'hardware',
+    icon: 'audio-waveform',
+    horizontal: true,
+    banded: true,
+    nodes: [
+      'signal-generator', 'spectrum-analyzer', 'vector-analyzer', 'network-analyzer', 'oscilloscope', 'bench-computer', 'software', 'interconnect', 'processor', 'dac', 'adc', 'low-pass', 'high-pass', 'band-pass',
+      'mixer', 'oscillator', 'amplifier', 'attenuator', 'splitter', 'antenna', 'chip', 'zone', 'note',
+    ],
+    edges: ['rf', 'probe', 'bus', 'control', 'data', 'radio'],
+  },
 
   'nn-architecture': { tag: 'Model', group: 'ml', icon: 'brain-circuit', nodes: ['layer', 'block', 'note'], edges: ['forward', 'skip', 'attention'] },
 
@@ -231,12 +256,16 @@ export const Kind = {
   icon: (kind: Kind): string => info(kind).icon,
   rules: (kind: Kind): KindRules => info(kind),
   horizontal: (kind: Kind): boolean => info(kind).horizontal === true,
+  isBanded: (kind: Kind): boolean => info(kind).banded === true,
   layout: (kind: Kind): Layout | null => info(kind).layout ?? null,
   lines: (kind: Kind): Lines | null => info(kind).lines ?? null,
   /** Whether what its boxes say gives them their places: nobody moves them. */
   isWhole: (kind: Kind): boolean => info(kind).whole === true,
   isHardware: (kind: Kind): boolean => info(kind).pins === true,
 }
+
+/** Edge types that cross the air: straight, and to no terminal. */
+export const AIRBORNE: ReadonlySet<string> = new Set(['radio', 'satellite-link'])
 
 /** Edge types drawn dashed (asynchronous or "weak" relations). */
 export const DASHED_EDGES: ReadonlySet<string> = new Set([

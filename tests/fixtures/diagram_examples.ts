@@ -96,6 +96,27 @@ export const EXAMPLES: Diagram[] = [
   ]),
   make('pipeline', 'RISC-V', [['if', 'pipeline-stage', 'Fetch', { text: 'PC, I-cache' }], ['r1', 'register', 'IF/ID'], ['id', 'pipeline-stage', 'Decode'], ['r2', 'register', 'ID/EX'], ['ex', 'pipeline-stage', 'Execute'], ['r3', 'register', 'EX/WB'], ['wb', 'pipeline-stage', 'Write back'], ['i1', 'instruction', 'lw x1, 0(x2)', { cycle: 1, stages: ['IF', 'ID', 'EX', 'WB'] }], ['i2', 'instruction', 'add x3, x1, x4', { cycle: 2, stages: ['IF', 'ID', 'stall', 'EX', 'WB'] }], ['i3', 'instruction', 'sub x5, x3, x1', { cycle: 3, stages: ['IF', 'stall', 'ID', 'EX', 'WB'] }]], [['if', 'r1'], ['r1', 'id'], ['id', 'r2'], ['r2', 'ex'], ['ex', 'r3'], ['r3', 'wb'], ['wb', 'id', 'forwarding', 'rd']], 'data'),
   make('circuit', 'LED with a switch', [['v', 'battery', 'V1', { value: '9 V' }], ['s', 'switch', 'S1'], ['r', 'resistor', 'R1', { value: '330 Ω' }], ['d', 'led', 'D1'], ['g', 'ground', 'GND'], ['q', 'transistor', 'Q1', { value: 'BC547' }]], [['v', 's', 'wire', undefined, { sourcePin: '-', targetPin: '1' }], ['s', 'r', 'wire', undefined, { sourcePin: '2', targetPin: '1' }], ['r', 'd', 'wire', undefined, { sourcePin: '2', targetPin: 'A' }], ['d', 'q', 'wire', undefined, { sourcePin: 'K', targetPin: 'C' }], ['q', 'g', 'wire', undefined, { sourcePin: 'E' }]]),
+  make('wireless-network', 'City and home', [
+    ['net', 'internet', 'Internet'], ['core', 'tower-server', 'Backhaul'], ['gps', 'satellite', 'GPS'], ['sat', 'satellite', 'Sat-Com'], ['plane', 'aircraft', 'Aeronautical communications'],
+    ['area', 'coverage', 'Macrocell', within('macro', 'user', 'pico', 'home', 'far', 'near')], ['macro', 'macrocell', '', { technology: '1.8 GHz' }], ['user', 'mobile-phone', 'Phone'],
+    ['pico', 'cell', 'Picocell', within('ps', 'pp')], ['ps', 'small-cell', '', { technology: '3.5 GHz' }], ['pp', 'mobile-phone', ''],
+    ['home', 'cell', 'Femtocell', within('fs', 'fp')], ['fs', 'femtocell', ''], ['fp', 'mobile-phone', ''],
+    ['far', 'cell', 'Relay', within('rs', 'rt')], ['rs', 'relay', ''], ['rt', 'tablet', ''],
+    ['near', 'cell', 'D2D (ad hoc)', within('d1', 'd2')], ['d1', 'mobile-phone', ''], ['d2', 'mobile-phone', ''],
+  ], [
+    ['net', 'core', 'link'], ['core', 'macro', 'link', 'fibre'], ['core', 'fs', 'link'], ['macro', 'user'], ['macro', 'ps'], ['macro', 'rs'], ['ps', 'pp'], ['fs', 'fp'], ['rs', 'rt'], ['d1', 'd2'],
+    ['gps', 'plane', 'satellite-link', 'navigation'], ['sat', 'plane', 'satellite-link'], ['plane', 'macro'],
+  ], 'radio'),
+  make('rf-bench', 'Measuring a transceiver', [
+    ['sim', 'zone', 'Simulation', within('studio', 'model', 'pc')], ['studio', 'software', 'Waveforms'], ['model', 'software', 'Channel model'], ['pc', 'bench-computer', 'Workstation'],
+    ['lab', 'zone', 'Test and measurement', within('gpib', 'gen', 'vsa', 'spec')], ['gpib', 'interconnect', 'GPIB'], ['gen', 'signal-generator', 'Signal generator'], ['vsa', 'vector-analyzer', 'Vector signal analyzer'], ['spec', 'spectrum-analyzer', 'Spectrum analyzer'],
+    ['hw', 'zone', 'Hardware', within('bb', 'dac', 'lpf', 'mix', 'lo', 'bpf', 'pa', 'tx', 'rx', 'rbpf', 'lna', 'rmix', 'rlo', 'rlpf', 'adc', 'rbb')],
+    ['bb', 'processor', 'Baseband and MAC'], ['dac', 'dac', ''], ['lpf', 'low-pass', '', { value: '20 MHz' }], ['mix', 'mixer', ''], ['lo', 'oscillator', 'LO', { value: '2.4 GHz' }], ['bpf', 'band-pass', ''], ['pa', 'amplifier', 'PA', { value: '27 dBm' }], ['tx', 'antenna', ''],
+    ['rx', 'antenna', ''], ['rbpf', 'band-pass', ''], ['lna', 'amplifier', 'LNA', { value: '15 dB' }], ['rmix', 'mixer', ''], ['rlo', 'oscillator', 'LO'], ['rlpf', 'low-pass', ''], ['adc', 'adc', ''], ['rbb', 'processor', 'Baseband and MAC'],
+  ], [
+    ['studio', 'pc', 'data'], ['model', 'pc', 'data'], ['pc', 'gpib', 'bus'], ['gpib', 'gen', 'bus'], ['gpib', 'vsa', 'bus'], ['gpib', 'spec', 'bus'], ['gen', 'mix', 'probe', 'IF'], ['pa', 'spec', 'probe'], ['rlpf', 'vsa', 'probe'],
+    ['bb', 'dac'], ['dac', 'lpf'], ['lpf', 'mix'], ['lo', 'mix'], ['mix', 'bpf'], ['bpf', 'pa'], ['pa', 'tx'], ['tx', 'rx', 'radio', 'multipath'], ['rx', 'rbpf'], ['rbpf', 'lna'], ['lna', 'rmix'], ['rlo', 'rmix'], ['rmix', 'rlpf'], ['rlpf', 'adc'], ['adc', 'rbb'],
+  ], 'rf'),
   make('kanban', 'Sprint 4', [['todo', 'column', 'To do', within('a', 'b')], ['doing', 'column', 'Doing', { ...within('c'), value: '3' }], ['done', 'column', 'Done', within('d')], ['a', 'card', 'Export as PDF', { elements: ['export'], owner: 'Ada' }], ['b', 'card', 'Search in chats', { text: 'By words, over all projects.', elements: ['chat', 'search'] }], ['c', 'card', 'Usage per agent', { owner: 'Lin' }], ['d', 'card', 'Browser tabs']]),
   make('story-map', 'Shop', [['find', 'activity', 'Find', within('u1', 's1', 's2')], ['buy', 'activity', 'Buy', within('u2', 's3')], ['u1', 'user-step', 'Search'], ['s1', 'story', 'Search by name', { elements: ['v1'] }], ['s2', 'story', 'Filter by price', { elements: ['v2'] }], ['u2', 'user-step', 'Pay'], ['s3', 'story', 'Pay by card', { elements: ['v1'] }]]),
   make('wireframe', 'Sign in', [

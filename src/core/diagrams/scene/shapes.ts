@@ -102,6 +102,12 @@ export function symbolShape(drawing: Drawing, n: Node, r: Rect): void {
   const turned = quartersOf(n)
   const color = boxInk(drawing, n.id) ?? SYMBOL_INKS[n.type]
   const pen = line(ink(color ?? 'fg'), n.type === 'end-event' ? 3 : 1.5)
+  for (const { d, fill, line: edge, width = 1.2 } of symbol.layers ?? []) {
+    const path = placed(d, symbol, at, turned)
+    // What is behind a tinted surface does not show through it.
+    if (fill && edge) paint.path(path, ink('card'))
+    paint.path(path, fill ? tint(...fill) : null, edge ? line(ink(edge), width) : null)
+  }
   if (symbol.body) {
     const body = placed(symbol.body, symbol, at, turned)
     paint.path(body, ink('card'))

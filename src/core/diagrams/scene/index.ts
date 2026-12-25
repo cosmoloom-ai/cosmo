@@ -7,7 +7,7 @@ import { Rect } from '../geometry'
 import { symbolBox, type Terminal } from '../contents'
 import { ancestors, isContainer, parentMap } from '../graph'
 import { cdcCrossings, PIN_STUB, pinBox, type PinBox } from '../hw'
-import { Kind } from '../kinds'
+import { AIRBORNE, Kind } from '../kinds'
 import { boxOf } from '../layout/frames'
 import { Diagram, type Edge, type Node, type Pos } from '../model'
 import { routeEdges, type EdgeSpec, type PinEnd, type RouteBox } from '../route'
@@ -15,7 +15,7 @@ import { bodyOf, isSolid, symbolOf } from '../shapes'
 import { meets } from '../route/outline'
 import { terminalEnds } from '../terminals'
 import { buildWhole } from '../whole'
-import { drawEnds, drawLabel, drawLine, edgeStyle, type EdgeStyle } from './edges'
+import { drawBolt, drawEnds, drawLabel, drawLine, edgeStyle, type EdgeStyle } from './edges'
 import { drawFrame } from './frames'
 import { drawModelCard } from './model_card'
 import { drawNode, outline } from './nodes'
@@ -65,6 +65,7 @@ export function build(d: Diagram, opts: Opts): Scene {
   const forks = isWired ? forksOf(routes) : new Map<Route, Pos>()
   eachEdge('line', (style, r) => {
     drawLine(paint, style, r, isWired ? 2 : 7)
+    if (style.bolt) drawBolt(paint, r)
     const fork = forks.get(r)
     if (fork) paint.ellipse({ x: fork.x - 3, y: fork.y - 3, w: 6, h: 6 }, style.stroke.paint)
   })
@@ -139,7 +140,7 @@ function edgeSpecs(d: Diagram, styles: readonly EdgeStyle[], at: ReadonlyMap<str
     curve: styles[i]!.curve,
     label: styles[i]!.label,
     downward: e.type === 'forward',
-    way,
+    way: AIRBORNE.has(e.type) ? 'straight' : way,
   }))
 }
 

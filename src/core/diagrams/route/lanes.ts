@@ -15,6 +15,8 @@ const FRAME_CLEAR = 6
 /** How far to look for the walls of a channel; one wider than `WIDE` is open ground, where edges stay near their box. */
 const REACH = 400
 const WIDE = 240
+/** The room of a piece that turns back to the side it comes from: further out it would only be longer. */
+const NEAR = 60
 const EPS = 0.5
 
 /** A piece of a route between two turns that can move sideways; `at` is where it runs, `start`–`end` how far. */
@@ -105,7 +107,12 @@ function findRoom(p: Piece, axis: 'x' | 'y', walls: RectIndex, boxes: readonly R
   const room = high - low
   p.low = low + Math.min(lowClear, room / 3)
   p.high = high - Math.min(highClear, room / 3)
+  if (!isLoop(p)) return
+  if (p.startTurn < 0) p.high = Math.min(p.high, Math.max(p.at, p.low) + NEAR)
+  else p.low = Math.max(p.low, Math.min(p.at, p.high) - NEAR)
 }
+
+const isLoop = (p: Piece): boolean => p.startTurn !== 0 && p.startTurn === p.endTurn
 
 /** Pieces that run beside each other in the same room. */
 interface Channel {
@@ -165,7 +172,7 @@ function settle({ pieces, low, high }: Channel, paths: readonly Pos[][], axis: '
   const lanes = Math.max(...pieces.map((p) => p.lane)) + 1
   const step = lanes > 1 ? Math.min(LANE, (high - low) / (lanes - 1)) : 0
   const half = (step * (lanes - 1)) / 2
-  const middle = high - low <= WIDE ? (low + high) / 2 : pieces.reduce((sum, p) => sum + p.at, 0) / pieces.length
+  const middle = high - low <= WIDE && !pieces.every(isLoop) ? (low + high) / 2 : pieces.reduce((sum, p) => sum + p.at, 0) / pieces.length
   const first = Math.min(high - half, Math.max(low + half, middle)) - half
   for (const p of pieces) {
     const at = first + p.lane * step

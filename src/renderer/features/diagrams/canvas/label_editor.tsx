@@ -67,9 +67,9 @@ export function LabelEditor({ tools: { board }, doc, id }: { tools: Tools; doc: 
   )
 }
 
-/** The middle of a box's title as it is drawn: other lines may stand above and below it. */
-function titleOf(board: Tools['board'], id: string): Pos | null {
-  const lines = board.shown?.parts.find((part) => part.what === 'box' && part.of === id)?.items.filter((item) => item.kind === 'text' && item.weight === 'bold') ?? []
+/** The middle of a title as it is drawn: other lines may stand above and below it. */
+function titleOf(board: Tools['board'], id: string, isFrame: boolean): Pos | null {
+  const lines = board.shown?.parts.find((part) => part.what === (isFrame ? 'frame' : 'box') && part.of === id)?.items.filter((item) => item.kind === 'text' && item.weight === 'bold') ?? []
   const [first, last] = [lines[0], lines.at(-1)]
   return first?.kind === 'text' && last?.kind === 'text' ? { x: first.x + first.w / 2, y: (first.y + last.y + last.size * 1.45) / 2 } : null
 }
@@ -77,7 +77,8 @@ function titleOf(board: Tools['board'], id: string): Pos | null {
 /** Where a name stands, and how much room it has. */
 function placeOf(board: Tools['board'], id: string, isFrame: boolean): { p: Pos; w: number } | null {
   const r = board.rectOf(id)
-  if (r) return isFrame ? { p: { x: r.x + r.w / 2, y: r.y + 18 }, w: r.w - 40 } : { p: titleOf(board, id) ?? Rect.center(r), w: r.w - 16 }
+  const title = titleOf(board, id, isFrame)
+  if (r) return isFrame ? { p: { x: r.x + r.w / 2, y: title?.y ?? r.y + 18 }, w: r.w - 40 } : { p: title ?? Rect.center(r), w: r.w - 16 }
   const route = board.routeOf(id)
   const p = route && (route.label_at ?? route.pts[Math.floor(route.pts.length / 2)])
   return p ? { p, w: 100 } : null

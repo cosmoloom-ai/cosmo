@@ -69,7 +69,7 @@ Click an element and say what should change: the agent gets the element, its sty
 
 Ask for one in the chat, then go on drawing yourself. A note on any of them goes to an agent, a box of a diagram leads to its code, and Cosmo shows where the two differ. Switched on for a project, they follow the code by themselves.
 
-**59 kinds of diagrams** for software and hardware, from ER, UML and cloud to logic, RTL and circuits:
+**61 kinds of diagrams** for software and hardware, from ER, UML and cloud to logic, RTL, circuits and wireless networks:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/pictures/diagrams-dark.png">

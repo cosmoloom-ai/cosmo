@@ -5,6 +5,7 @@ import { type Group, Kind } from '../../../../core/diagrams/kinds'
 import { columnsToText, linesToList, membersToText, textToColumns, textToMembers } from '../../../../core/diagrams/members'
 import { Diagram, type Edge, type EdgeData, type ModelInfo, type Node, type NodeData } from '../../../../core/diagrams/model'
 import { formatCount, linesToParams, paramsToLines, parseCount } from '../../../../core/diagrams/nn'
+import { PICTURES } from '../../../../core/diagrams/pictures'
 import { symbolOf } from '../../../../core/diagrams/shapes'
 
 export interface FieldOf<T> {
@@ -111,7 +112,8 @@ const FIELDS: Readonly<Record<string, readonly FieldOf<Node>[]>> = {
   instruction: [list('stages', 'stages'), number<NodeData>('cycle', 'cycle')],
   ...same('card story user-step', [TAGS, OWNER, DESCRIPTION]), column: [n('limit', 'value')], activity: [DESCRIPTION],
   ...same('text-field dropdown', [VALUE]), ...same('item-list nav-bar', [ELEMENTS]), 'browser-window': [n('route', 'route')],
-  ...same('resistor capacitor inductor diode led transistor mosfet op-amp voltage-source current-source battery fuse lamp motor crystal switch', [VALUE, DESCRIPTION]),
+  ...same('resistor capacitor inductor diode led transistor mosfet op-amp voltage-source current-source battery fuse lamp motor crystal switch antenna amplifier mixer oscillator low-pass high-pass band-pass attenuator splitter dac adc', [VALUE, DESCRIPTION]),
+  ...same(Object.keys(PICTURES).join(' '), [TECHNOLOGY, DESCRIPTION]), ...same('cell coverage', [DESCRIPTION]),
 }
 
 const LABEL_ONLY = new Set(['initial', 'final', 'fork', 'join', 'merge', 'text'])

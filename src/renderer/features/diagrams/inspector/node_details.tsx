@@ -73,7 +73,7 @@ export function NodeDetails({ board, doc, node }: { board: Board; doc: Diagram; 
         {marks && <ChoiceRow label={t('diagrams.f_marker')} value={node.data.marker || marks[0]!} options={marks.map((mark) => ({ value: mark, label: markName(mark) }))} onChange={(mark) => change((n) => void (n.data.marker = mark === marks[0] ? undefined : mark))} />}
         {(node.type === 'checkbox' || node.type === 'toggle') && <ChoiceRow label={t('diagrams.f_state')} value={node.data.value ? 'on' : 'off'} options={['off', 'on'].map((mark) => ({ value: mark, label: markName(mark) }))} onChange={(state) => change((n) => void (n.data.value = state === 'on' ? 'on' : undefined))} />}
         {rest.map(row)}
-        {symbolOf(node.type) && !marks && <ChoiceRow label={t('diagrams.f_rotation')} value={TURNS[quartersOf(node)]!} options={TURNS.map((turn) => ({ value: turn, label: `${turn}°` }))} onChange={(turn) => change((n) => void (n.data.rotation = Number(turn) || undefined))} />}
+        {symbolOf(node.type) && !symbolOf(node.type)!.layers && !marks && <ChoiceRow label={t('diagrams.f_rotation')} value={TURNS[quartersOf(node)]!} options={TURNS.map((turn) => ({ value: turn, label: `${turn}°` }))} onChange={(turn) => change((n) => void (n.data.rotation = Number(turn) || undefined))} />}
         {filled.map(row)}
         {frames.length > 0 && (
           <ChoiceRow
