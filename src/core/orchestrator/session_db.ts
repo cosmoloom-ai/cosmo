@@ -6,7 +6,7 @@ import type { Counted, Stats, UsedRow } from '../session/stats'
 import type { TurnUsage } from '../session/types'
 import { keepAside, logWarn } from '../store'
 import { reason } from '../util/paths'
-import { change, transaction } from '../util/sqlite'
+import { change, isDamage, transaction } from '../util/sqlite'
 import * as usage from './usage_table'
 
 export const FILE = 'sessions.db'
@@ -212,11 +212,6 @@ function open(file: string): DatabaseSync {
     throw e
   }
 }
-
-const SQLITE_CORRUPT = 11
-const SQLITE_NOTADB = 26
-/** The low byte is the kind of error, the rest says more about it. */
-const isDamage = (e: unknown): boolean => [SQLITE_CORRUPT, SQLITE_NOTADB].includes(((e as { errcode?: number }).errcode ?? 0) & 0xff)
 
 const isFile = (file: string): boolean => fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ?? false
 

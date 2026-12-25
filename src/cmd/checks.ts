@@ -69,14 +69,15 @@ interface Search extends Words {
   limit: number | null
 }
 
-/** Searches the agents' own transcripts. */
+/** Searches what was said to agents and by them: in their own records, and in the sessions of this project. */
 export async function search(c: Context, a: Search): Promise<void> {
-  const [{ now }, history] = await Promise.all([import('../core/model'), import('../core/session/history')])
-  const agent = a.agent === null ? null : history.HistoryAgent.parse(a.agent)
-  if (a.agent !== null && agent === null) throw new Usage(`unknown agent \`${a.agent}\`: claude or codex`)
+  const [{ now }, { Roots }, { searchChats }, { agentByName }] = await Promise.all([import('../core/model'), import('../core/session/history'), import('../core/chat_search'), import('../core/orchestrator/agent_name')])
+  const agent = a.agent === null ? null : agentByName(a.agent)
+  if (a.agent !== null && agent === null) throw new Usage(`unknown agent \`${a.agent}\` (see \`cosmo agent installed\`)`)
   const seconds = a.since === null ? null : sinceSecs(a.since)
   if (a.since !== null && seconds === null) throw new Usage(`bad --since \`${a.since}\`: like 7d, 24h or 3`)
-  const hits = await history.search(history.Roots.user(), a.words.join(' '), {
+  const { hits } = await searchChats({ roots: Roots.user(), projects: [c.root] }, {
+    query: a.words.join(' '),
     agent,
     since: seconds === null ? null : now() - seconds,
     folder: a.folder === null ? null : pathOf(a.folder),
@@ -85,7 +86,7 @@ export async function search(c: Context, a: Search): Promise<void> {
   c.answer(hits, () => {
     if (hits.length === 0) c.say('No sessions match.')
     for (const { session, snippet, count } of hits) {
-      c.say(`${session.agent ?? '-'}  ${session.id}  ${session.title}  ${session.cwd}`)
+      c.say(`${session.agent}  ${session.id}  ${session.title}  ${session.cwd}`)
       c.say(`    ${snippet}${count > 1 ? `  (+${count - 1} more)` : ''}`)
     }
   })

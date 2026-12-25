@@ -14,6 +14,7 @@ import { inEnglish, t } from '../../lib/i18n'
 import { type GitView, goTo, goToPlace, type HomeView, type MainPlace, openOverlay, type Page, useNav } from '../../lib/nav'
 import { openFile } from '../code/code_state'
 import { VIEWS as DESIGN_VIEWS } from '../design/views'
+import { lookInChats } from '../history/look'
 import { findSettings } from '../settings/search'
 import { SECTIONS } from '../settings/sections'
 import { nameOf as shellName } from '../terminals/leaves'
@@ -23,7 +24,7 @@ import { openFolder, switchTo } from '../workspaces/workspaces'
 import { openTree } from '../worktrees/open_tree'
 import { fit, type Ranked } from './rank'
 
-export type Group = 'sessions' | 'terminals' | 'recent' | 'suggested' | 'places' | 'commands' | 'files' | 'trees' | 'branches' | 'new' | 'projects' | 'settings' | 'help'
+export type Group = 'sessions' | 'terminals' | 'recent' | 'suggested' | 'places' | 'commands' | 'files' | 'trees' | 'branches' | 'new' | 'projects' | 'settings' | 'help' | 'chats'
 
 export interface Item extends Ranked {
   group: Group
@@ -59,6 +60,11 @@ export const sessionItems = (work: readonly Work[], projectOf: (root: string) =>
     id: `session ${one.root} ${one.id}`, group: 'sessions', root: one.root, name: one.title, about: [projectOf(one.root), one.branch, one.agent].filter(Boolean).join(' '),
     detail: [projectOf(one.root), saying(speaker(one))].filter(Boolean).join(' · '), lead: <StatusDot status={one.status} />, run: () => openWork(one)
   }))
+
+/** Letters somebody types before it is worth while to look through all that was ever said. */
+const SAID = 3
+export const chatItems = (query: string): Item[] =>
+  query.length < SAID ? [] : [{ id: 'chats', group: 'chats', icon: 'message-square', name: t('palette.in_chats', { text: query }), run: () => lookInChats(query) }]
 
 const PLACES: Record<MainPlace, IconName> = { home: 'house', design: 'shapes', code: 'code', git: 'git-branch', terminals: 'square-terminal', browser: 'globe' }
 export const placeItems = (): Item[] => (Object.keys(PLACES) as MainPlace[]).map((place) => ({

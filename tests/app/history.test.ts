@@ -62,23 +62,32 @@ it('finds old conversations by what they were about and what was said, and goes 
   await page.getByRole('button', { name: 'Agent', exact: true }).click()
   await page.getByRole('menuitemradio', { name: 'All agents' }).click()
 
-  // What only the agent said is found by looking inside.
+  // What only the agent said is found while it is typed.
   await field.fill('succeeded')
-  await main.getByText('No conversation is about that').waitFor()
-  await page.keyboard.press('Enter')
   await main.getByText('One conversation contains that').waitFor()
-  await main.getByText('Only succeeded refunds count').waitFor()
+  await main.locator('mark', { hasText: 'succeeded' }).waitFor()
   await t.shot('history-inside')
   await page.keyboard.press('ArrowDown')
   await page.keyboard.press('Enter')
   await main.getByText('Now write a test for it').waitFor()
   await t.shot('history-open')
   await t.shotOther('history-open')
+  await field.fill('zebra')
+  await main.getByText('No conversation contains that').waitFor()
+  // From the search over everything, in all folders or here.
+  await page.keyboard.press('ControlOrMeta+k')
+  await page.getByTestId('palette-search').fill('refunds count')
+  await t.shot('history-palette')
+  await page.getByRole('option', { name: 'Find “refunds count” in all conversations' }).click()
+  await main.getByText('One conversation contains that').waitFor()
   await main.getByRole('button', { name: 'Resume', exact: true }).click()
 
   // Its chat is there from the start, and the agent goes on where it was.
   await main.getByRole('heading', { name: 'Handle refunds in the webhook' }).waitFor()
   await main.getByText('Only succeeded refunds count as final.').waitFor({ timeout: 20_000 })
+  // It opens where that was said.
+  await main.getByRole('search').getByText('1 / 1').waitFor({ timeout: 20_000 })
+  await t.shot('history-found')
   await main.getByRole('textbox').last().fill('And the docs?')
   await page.keyboard.press('Enter')
   await main.getByText('I go on: And the docs?').waitFor({ timeout: 20_000 })
@@ -86,6 +95,9 @@ it('finds old conversations by what they were about and what was said, and goes 
   // It is a session of Cosmo now: the history leads to it instead of starting a second one.
   await page.getByTestId('place-home').click()
   await page.getByRole('radio', { name: 'History' }).click()
+  // What was looked for is still there.
+  expect(await field.inputValue()).toBe('refunds count')
+  await field.fill('')
   await main.getByRole('button', { name: /Handle refunds/ }).click()
   await main.getByRole('button', { name: 'Open session' }).click()
   await main.getByText('I go on: And the docs?').waitFor()

@@ -1,18 +1,19 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
 import { now } from '../model'
+import type { AgentKind } from '../providers'
 import { mapLimit } from '../util/async'
 import { canonical, comparable } from '../util/paths'
 import { filled, parse, seconds, text } from './json'
 import type { Json } from './json'
-import { sessionFiles } from './session_files'
-import type { HistoryAgent, Roots, SessionFile } from './session_files'
+import { HistoryAgent, sessionFiles } from './session_files'
+import type { Roots, SessionFile } from './session_files'
 import { subagentCount, turnOf } from './turns'
 import { clip, oneLine } from './types'
 
 /** One conversation on disk. */
 export interface SessionSummary {
-  agent: HistoryAgent
+  agent: AgentKind
   /** The agent's own session id (what its resume flag takes). */
   id: string
   path: string
@@ -30,20 +31,7 @@ export interface SessionSummary {
   subagents: number
 }
 
-/** All that a filter looks at, by session: views ask again with every key typed. */
-const haystacks = new WeakMap<SessionSummary, string>()
-
 export const SessionSummary = {
-  /** Whether every word of `query` is in its title, folder, branch, model, prompts or id. */
-  matches(s: SessionSummary, query: string): boolean {
-    let all = haystacks.get(s)
-    if (all === undefined) {
-      all = [s.title, s.cwd, s.branch, s.model, s.first_prompt, s.last_prompt, s.id].join('\n').toLowerCase()
-      haystacks.set(s, all)
-    }
-    return wordsOf(query).every((word) => all.includes(word))
-  },
-
   /** Whether it ran in `folder` or below it. */
   inside(s: SessionSummary, folder: string): boolean {
     // Agents write real paths. The session's own folder may be gone, so only text is compared.
@@ -51,11 +39,9 @@ export const SessionSummary = {
     return [folder, canonical(folder)].map(comparable).some((dir) => dir !== '' && (cwd === dir || cwd.startsWith(`${dir}/`)))
   },
 
-  /** The command that resumes it in a terminal. */
+  /** The command that goes on with an agent's own conversation in a terminal. */
   resumeCommand: (s: SessionSummary): string => (s.agent === 'codex' ? `codex resume ${s.id}` : `claude --resume ${s.id}`)
 }
-
-export const wordsOf = (query: string): string[] => query.toLowerCase().split(/\s+/).filter(Boolean)
 
 /** Conversations of every agent, the last written first: at most `limit`, written in the last `days` days. */
 export async function scan(roots: Roots, days: number, limit: number): Promise<SessionSummary[]> {
@@ -96,7 +82,7 @@ async function summarize(file: SessionFile): Promise<SessionSummary | null> {
   const updated = Math.floor(file.modified / 1000)
   const subagents = file.agent === 'claude' ? await subagentCount(file.path) : 0
   return {
-    agent: file.agent, id, path: file.path, cwd, branch, model, title: oneLine(title, 120), first_prompt: first, last_prompt: last,
+    agent: HistoryAgent.kind(file.agent), id, path: file.path, cwd, branch, model, title: oneLine(title, 120), first_prompt: first, last_prompt: last,
     created: created ?? updated, updated, subagents
   }
 }

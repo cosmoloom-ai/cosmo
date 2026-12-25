@@ -2,10 +2,9 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { age, folder, write } from './util/session'
-import { HistoryAgent, handoffPrompt, Roots, scan, search, SessionSummary, subagentChat, subagents } from '../../src/core/session/history'
+import { HistoryAgent, handoffPrompt, Roots, scan, SessionSummary, subagentChat, subagents } from '../../src/core/session/history'
 import { scanLines } from '../../src/core/session/scan_lines'
 import { sessionFiles } from '../../src/core/session/session_files'
-import { snippet } from '../../src/core/session/session_search'
 import { workedIn } from '../../src/core/session/worked_in'
 
 const rootsIn = (base: string): Roots => ({ claude_projects: path.join(base, 'claude'), codex_sessions: path.join(base, 'codex') })
@@ -66,7 +65,7 @@ describe('list', () => {
     const { roots } = seed()
     const all = await scan(roots, 3650, 100)
     expect(all).toHaveLength(2)
-    const claude = all.find((s) => s.agent === 'claude')!
+    const claude = all.find((s) => s.agent === 'claude_code')!
     // The agent's own title wins.
     expect(claude).toMatchObject({
       id: 's1', title: 'Login bug fix', first_prompt: 'Fix the login bug in auth.rs', last_prompt: 'Now add a test', branch: 'main', model: 'claude-opus-4-5', subagents: 1,
@@ -77,7 +76,6 @@ describe('list', () => {
     const codex = all.find((s) => s.agent === 'codex')!
     expect(codex).toMatchObject({ id: 'c-1', title: 'Speed up the build', branch: 'dev', model: 'gpt-5.5' })
     expect(SessionSummary.resumeCommand(codex)).toBe('codex resume c-1')
-    expect([SessionSummary.matches(codex, 'build gpt-5.5'), SessionSummary.matches(codex, 'login')]).toEqual([true, false])
     const [sub] = await subagents(claude.path)
     expect(sub).toMatchObject({ description: 'Find files', agent_type: 'Explore', tool_use: 'toolu_1' })
     expect((await subagentChat(sub!.path)).map(({ item }) => item)).toEqual([{ type: 'user_message', text: 'List files' }])
@@ -140,47 +138,8 @@ describe('list', () => {
   })
 })
 
-describe('search', () => {
-  it('finds turns, not tool output', async () => {
-    const { roots } = seed()
-    const hits = await search(roots, 'expiry inverted')
-    expect(hits).toMatchObject([{ user: false, count: 1, session: { id: 's1' }, snippet: 'The token expiry check was inverted.' }])
-    expect(await search(roots, 'zebra')).toEqual([])
-    expect(await search(roots, 'login', { agent: 'codex' })).toEqual([])
-    expect(await search(roots, 'incremental', { agent: 'codex' })).toHaveLength(1)
-    expect(await search(roots, 'login', { folder: '/elsewhere' })).toEqual([])
-    expect(await search(roots, '  ')).toEqual([])
-  })
-
-  it('finds words that are written otherwise in the file, and what newer Codex builds wrote', async () => {
-    const base = folder('history')
-    write(path.join(base, 'claude/p/a.jsonl'), [prompt('say "hello" in C:\\new\\dir')])
-    write(path.join(base, 'codex/2026/01/01/rollout-x.jsonl'), [
-      '{"type":"session_meta","payload":{"id":"n","cwd":"/w"}}',
-      '{"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"u","content":[{"type":"text","text":"Paint the fence"}]}}}'
-    ])
-    const found = async (query: string): Promise<number> => (await search(rootsIn(base), query)).length
-    expect([await found('"hello"'), await found('c:\\new\\dir'), await found('fence')]).toEqual([1, 1, 1])
-    expect((await scan(rootsIn(base), 30, 9)).map((s) => s.title)).toContain('Paint the fence')
-  })
-
-  it('takes a reply written in several records as one', async () => {
-    const base = folder('history')
-    const reply = (text: string): string => JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text }] } })
-    write(path.join(base, 'claude/p/a.jsonl'), [prompt('go'), reply('first the red'), reply('then the blue'), prompt('red'), reply('blue')])
-    expect(await search(rootsIn(base), 'red blue')).toMatchObject([{ count: 1, user: false }])
-  })
-
-  it('stops when the user typed on', async () => {
-    const { roots } = seed()
-    expect(await search(roots, 'expiry', { signal: AbortSignal.abort() })).toEqual([])
-    const stop = new AbortController()
-    const asked = search(roots, 'expiry', { signal: stop.signal })
-    stop.abort()
-    expect(await asked).toEqual([])
-  })
-
-  it('stops in the middle of a long conversation too', async () => {
+describe('a long conversation', () => {
+  it('is not read to its end when nobody wants it any more', async () => {
     const file = write(path.join(folder(), 'a.jsonl'), Array.from({ length: 50_000 }, (_, i) => prompt(`${i} ${'x'.repeat(100)}`)))
     const stop = new AbortController()
     let taken = 0
@@ -191,15 +150,6 @@ describe('search', () => {
     await scanLines(file, 0, { any: ['"user"'] }, read, stop.signal)
     expect(taken).toBeGreaterThan(0)
     expect(taken).toBeLessThan(10_000)
-  })
-
-  it('shows the match with what is around it', () => {
-    const text = `${'a '.repeat(200)}NEEDLE ${'b '.repeat(200)}`
-    const shown = snippet(text, 'needle', 60)
-    expect(shown).toMatch(/^….*NEEDLE.*…$/)
-    expect(shown.length).toBeLessThanOrEqual(62)
-    // Lower case can be longer than the text itself.
-    expect(snippet('\u0130\u0130\u0130 needle', 'needle', 60)).toContain('needle')
   })
 })
 

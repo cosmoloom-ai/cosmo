@@ -1,9 +1,9 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { DatabaseSync } from 'node:sqlite'
-import { pathToFileURL } from 'node:url'
+import type { DatabaseSync } from 'node:sqlite'
 import { CELL_CHARS, type CellRequest, type DatabaseInfo, type RowsRequest, type TableRows } from '../../shared/databases'
 import { reason } from '../util/paths'
+import { lookInto } from '../util/sqlite'
 
 /** What is in the databases of a folder. Nothing here writes, not even the files that SQLite puts beside a database. */
 export const reader = {
@@ -48,20 +48,9 @@ const sizeOf = (file: string): number => fs.statSync(file, { throwIfNoEntry: fal
 const namesIn = (dir: string): string[] =>
   (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []).filter((one) => one.isFile() && one.name.endsWith('.db')).map(({ name }) => name).sort((a, b) => a.length - b.length || a.localeCompare(b))
 
-/** Opened for one question. The project may be somebody else's: what their file defines gets no rights. */
 function use<T>(dir: string, name: string, ask: (db: DatabaseSync) => T): T {
   if (!namesIn(dir).includes(name)) throw new Error(`no database ${name}`)
-  const file = path.join(dir, name)
-  const still = pathToFileURL(file)
-  still.searchParams.set('immutable', '1')
-  // Without a log beside it nobody has it open, and it is read as it lies there: opened the usual way, it would get a new log.
-  const db = new DatabaseSync(fs.existsSync(`${file}-wal`) ? file : still, { readOnly: true, defensive: true, timeout: 1000 })
-  try {
-    db.exec('PRAGMA trusted_schema = OFF')
-    return ask(db)
-  } finally {
-    db.close()
-  }
+  return lookInto(path.join(dir, name), ask)
 }
 
 const quoted = (name: string): string => `"${name.replaceAll('"', '""')}"`

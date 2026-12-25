@@ -76,7 +76,12 @@ it('finds commands, files, places, settings, branches and worktrees, and what wa
   await page.keyboard.press('Escape')
   await page.getByRole('dialog', { name: 'Settings' }).waitFor({ state: 'detached' })
 
+  // Nothing has that name: what is left is to look for it in what was said.
   await open('zzqqxx')
+  await option('Find “zzqqxx” in all conversations').waitFor()
+  expect(await palette.getByRole('option').count()).toBe(1)
+  await t.shot('palette-chats')
+  await search.fill('zq')
   await palette.getByText('No results').waitFor()
   await t.shot('palette-none')
   await page.keyboard.press('Escape')

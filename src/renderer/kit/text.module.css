@@ -19,3 +19,4 @@
 .note[data-tone='wait'] { color: var(--wait-text); background: var(--wait-soft) }
 .note[data-tone='accent'] { color: var(--accent-text); background: var(--accent-soft) }
 .count { display: flex; align-items: center; justify-content: center; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px; background: var(--count-bg); color: var(--count-fg); font-size: var(--micro); line-height: 15px; font-weight: 600 }
+.found { border-radius: 2px; background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit }

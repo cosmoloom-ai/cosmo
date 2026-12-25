@@ -16,7 +16,7 @@ import { useRoot } from '../../lib/nav'
 import { currentPrefs, usePrefs } from '../../lib/prefs'
 import { useWork } from '../work/work'
 import { useWorkspaces } from '../workspaces/workspaces'
-import { branchItems, commandItems, fileItems, helpItems, type Item, type Mode, newTreeItems, offeredCommands, placeItems, PREFIXES, projectItems, readQuery, sessionItems, settingItems, shellItems, SUGGESTED, treeItems, viewItems } from './items'
+import { branchItems, chatItems, commandItems, fileItems, helpItems, type Item, type Mode, newTreeItems, offeredCommands, placeItems, PREFIXES, projectItems, readQuery, sessionItems, settingItems, shellItems, SUGGESTED, treeItems, viewItems } from './items'
 import styles from './palette.module.css'
 import { rank } from './rank'
 import { recent, remember } from './recent'
@@ -183,7 +183,7 @@ function useFound(mode: Mode, query: string, only: string | null): { items: Item
     const make = project?.git ? newTreeItems(project.root, query, trees.filter((tree) => only === null || tree.root === only), pull) : []
     if (mode === 'help') return helpItems()
     if (mode === 'commands') return rank(commands, query, usedAt, MOST)
-    if (mode === 'sessions') return query ? rank([...sessions, ...terminals].filter(isIn), query, usedAt, MOST) : [...sessions, ...terminals].filter(isIn).slice(0, MOST)
+    if (mode === 'sessions') return query ? [...rank([...sessions, ...terminals].filter(isIn), query, usedAt, MOST), ...chatItems(query)] : [...sessions, ...terminals].filter(isIn).slice(0, MOST)
     if (mode === 'files') return root && files ? fileItems(root, files.list, files.query, query, true).slice(0, MOST) : []
     if (mode === 'settings') return query ? rank(settingItems(query), query, usedAt, MOST) : settingItems('')
     const mine = root === null ? [] : branchItems(root, branches, trees.filter((tree) => tree.root === root), query)
@@ -201,7 +201,7 @@ function useFound(mode: Mode, query: string, only: string | null): { items: Item
       const suggested = SUGGESTED.flatMap((id) => (last.some((item) => item.id === id) ? [] : (known.get(id) ?? [])))
       return [...sessions.slice(0, NUMBERED), ...last.map((item): Item => ({ ...item, group: 'recent' })), ...suggested.map((item): Item => ({ ...item, group: 'suggested' }))]
     }
-    return rank([...sessions, ...rest, ...settingItems(query), ...found, ...mine.slice(0, 5)], query, usedAt, MOST)
+    return [...rank([...sessions, ...rest, ...settingItems(query), ...found, ...mine.slice(0, 5)], query, usedAt, MOST), ...chatItems(query)]
     // The names of the rows are in the language on screen.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locale, mode, query, work, workspaces, offered, used, trees, shells, branches, files, root, only, project])

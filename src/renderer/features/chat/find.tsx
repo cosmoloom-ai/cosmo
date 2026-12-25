@@ -1,4 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useMemo, useState } from 'react'
+import { folded } from '../../../core/util/folded'
 import { IconButton } from '../../kit/button'
 import { Field } from '../../kit/field'
 import { Leaving } from '../../kit/leave'
@@ -7,12 +8,12 @@ import { t } from '../../lib/i18n'
 import { type Block, textOf } from './blocks'
 import styles from './chat.module.css'
 
-/** Finding in a chat: in all of it, also what is not drawn. The matches in view are marked. */
-export function useFind(blocks: readonly Block[], show: (index: number) => void, box: RefObject<HTMLElement | null>): { bar: ReactNode; close: () => void } {
-  const [query, setQuery] = useState<string | null>(null)
+/** Finding in a chat: in all of it, also what is not drawn. The matches in view are marked. `first`: what to look for from the start. */
+export function useFind(first: string | null, blocks: readonly Block[], show: (index: number) => void, box: RefObject<HTMLElement | null>): { bar: ReactNode; close: () => void } {
+  const [query, setQuery] = useState(first)
   const [at, setAt] = useState(0)
-  const wanted = query?.trim().toLocaleLowerCase() ?? ''
-  const found = useMemo(() => (wanted ? blocks.flatMap((block, i) => (textOf(block).toLocaleLowerCase().includes(wanted) ? [i] : [])) : []), [blocks, wanted])
+  const wanted = folded(query?.trim() ?? '')
+  const found = useMemo(() => (wanted ? blocks.flatMap((block, i) => (folded(textOf(block)).includes(wanted) ? [i] : [])) : []), [blocks, wanted])
   useCommand('view.find', () => setQuery((now) => now ?? ''))
 
   const go = (to: number): void => {
@@ -21,13 +22,14 @@ export function useFind(blocks: readonly Block[], show: (index: number) => void,
     setAt(next)
     show(found[next]!)
   }
-  // The newest first: that is where the user is.
+  // The newest first: that is where the user is. A chat that opens has nothing in it yet.
+  const any = found.length > 0
   useEffect(() => {
-    if (found.length === 0) return
+    if (!any) return
     setAt(found.length - 1)
     show(found.at(-1)!)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [wanted])
+  }, [wanted, any])
   useMarks(box, wanted, blocks)
 
   const close = (): void => setQuery(null)
@@ -55,10 +57,8 @@ function useMarks(box: RefObject<HTMLElement | null>, wanted: string, blocks: re
       const ranges: Range[] = []
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
       for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-        const text = node.textContent!.toLocaleLowerCase()
+        const text = folded(node.textContent!)
         for (let from = text.indexOf(wanted); from >= 0; from = text.indexOf(wanted, from + wanted.length)) {
-          // Some letters change their length in lower case.
-          if (from + wanted.length > node.textContent!.length) break
           const range = document.createRange()
           range.setStart(node, from)
           range.setEnd(node, from + wanted.length)

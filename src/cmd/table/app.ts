@@ -302,8 +302,8 @@ export const APP: Section = {
       commands: [
         command({
           name: 'search',
-          usage: '<query> [--agent claude|codex] [--since 7d|24h|N] [--folder PATH] [--limit N]',
-          about: "search the agents' past sessions",
+          usage: '<query> [--agent NAME] [--since 7d|24h|N] [--folder PATH] [--limit N]',
+          about: 'find what was said in past conversations with agents, in Cosmo or not',
           takes: [1, MANY],
           text: 0,
           flags: { agent: 'text', since: 'text', folder: 'text', limit: 'count' },

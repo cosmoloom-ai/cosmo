@@ -17,6 +17,7 @@ import { type Block, blocksOf, sameBlocks, textOf } from './blocks'
 import styles from './chat.module.css'
 import { addToDraft, focusBox, replyTo } from './drafts'
 import { useFind } from './find'
+import { takeFirst } from './find_first'
 import { fileOf, linkHost } from './links'
 import { Saying } from './saying'
 import { EditedFiles, Steps } from './steps'
@@ -64,7 +65,8 @@ export function Conversation({ session, cwd, name, entries, working, acts, now, 
     if (sent > 0) toEnd()
   }, [sent, toEnd])
   const host = useMemo<MarkdownHost>(() => linkHost(session, cwd), [session, cwd])
-  const find = useFind(blocks, (i) => list.scrollToIndex(i, { align: 'center' }), box)
+  const [first] = useState(() => takeFirst(session))
+  const find = useFind(first, blocks, (i) => list.scrollToIndex(i, { align: 'center' }), box)
   useCommand('chat.show', (text) => {
     const at = blocks.findLastIndex((block) => textOf(block) === text)
     if (at < 0) return false
