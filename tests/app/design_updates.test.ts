@@ -23,9 +23,9 @@ const ANSWER = `<<<<<<< contracts/shop.yaml
 {"nodes":[{"id":"Refund","type":"class","label":"Refund"}],"edges":[{"source":"Order","target":"Refund","type":"association"}]}
 >>>>>>>
 `
-/** Answers after a moment, and keeps what it was asked. */
+/** Answers after a moment, and keeps what it was asked; not that Cosmo asks for its models too. */
 const agent = claude(`
-if (args.includes('-p')) {
+if (args.includes('-p') && !args.includes('stream-json')) {
   fs.writeFileSync(path.join(process.env.COSMO_HOME_DIR, 'asked.txt'), args.join(' ') + '\\n' + fs.readFileSync(0, 'utf8'))
   setTimeout(() => process.stdout.write(${JSON.stringify(ANSWER)}), 1500)
 }`)

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { _electron, type ElectronApplication, type Page } from 'playwright'
-import { expect, inject } from 'vitest'
+import { expect, inject, vi } from 'vitest'
 import { AgentKind } from '../../src/core/providers'
 
 const electron = createRequire(import.meta.url)('electron') as string
@@ -144,7 +144,13 @@ export async function launch({ prefs = {}, config = {}, projects = {}, programs 
     fs.mkdirSync(path.join(home, 'Downloads'), { recursive: true })
     await app.evaluate(({ app }, folder) => app.setPath('downloads', folder), path.join(home, 'Downloads'))
   }
-  const page = await app.firstWindow().catch(async (error: unknown) => {
+  // Pages in windows of their own can be there before the main one.
+  const main = (): Promise<Page> => vi.waitFor(() => {
+    const window = app.windows().find((one) => one.url().includes('view=main'))
+    if (!window) throw new Error('no main window')
+    return window
+  }, { timeout: 10_000, interval: 20 })
+  const page = await app.firstWindow().then(main).catch(async (error: unknown) => {
     // Nothing is left running, and what the app wrote says why there is none.
     const windows = await Promise.race([app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => `${window.isVisible() ? 'shown' : 'hidden'} ${window.webContents.getURL()}`)), new Promise((done) => setTimeout(done, 2000, 'no answer'))]).catch(String)
     const log = ['config/logs/cosmo.log', 'config/cosmo.log', 'data/cosmo.log'].map((file) => path.join(home, file)).find((file) => fs.existsSync(file))

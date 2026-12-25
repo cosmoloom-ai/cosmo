@@ -17,7 +17,7 @@
   "doctor.gh_signed_out": "The GitHub CLI is installed but not signed in.",
   "doctor.not_repo": "Not a Git repository; Git checks skipped.",
   "doctor.not_trusted": "The workspace is not trusted, so Cosmo runs no git there; Git checks skipped.",
-  "doctor.not_trusted_fix": "Trust it in Settings › Repositories to check its remote.",
+  "doctor.not_trusted_fix": "Trust it in Settings › This project to check its remote.",
   "doctor.no_remote": "No Git remote is configured.",
   "doctor.no_remote_fix": "Add one with: git remote add origin <url>",
   "doctor.remote_ok": "Remote \"{remote}\" is reachable.",

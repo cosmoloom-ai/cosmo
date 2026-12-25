@@ -78,6 +78,16 @@ Worktrees with setup and cleanup; the board of all worktrees; line notes on a di
   * *What can go wrong:* the agent writes nothing itself. Its answer names lines and boxes; Cosmo changes only documents that were asked about, each as a whole or not at all, and only if it can still be read afterwards. What a document plans and the code does not have yet stays. Every change can be taken back where it is shown.
   * New documents are never made this way.
 
+## A pull request that an agent keeps in order
+
+A switch over a pull request, *Auto-fix with an agent*, or `cosmo follow 12 on` (`src/core/pull_follow` decides, `src/main/git/pull_follow.ts` does it). It is off at first, for each pull request.
+
+* **What it does.** Cosmo asks GitHub once a minute while something is to come, else every three minutes, also when nobody looks. When all checks are done and some failed, or somebody wrote comments, both go to an agent in one message, with the ends of the logs. When its turn is over, Cosmo commits what it changed, in the agent's words, and pushes.
+* **Who does it.** The session that worked on the branch, since it knows why things are as they are; a new one where there is none. The recipes for checks and comments hold here too.
+* **Where it ends.** After three tries, when the agent fails or is stopped, or when the commit or the push is refused: the user is told why, and nothing more happens until the switch is turned on again. An agent that changes nothing is not asked again about the same commit. It never merges, never pushes by force, and writes no comment.
+* **Whose words count.** Only comments of people who may write to the repository. Anybody can comment on a public one, and those words would steer an agent whose work is pushed. An approval, a resolved thread and a check that somebody cancelled ask for nothing.
+* **What is safe.** It begins only in a checkout with no other work in it: nothing uncommitted, nothing unpushed, no agent in a turn. Until then it says what it waits for. What was left half done after a restart or a failure stays as files for the user to look at.
+
 ## Where ideas come from
 
 Other products are looked at for what they can do and how it feels to use them. For the harness (`docs/harness.md`) the public source of one was also read, to understand which problems come up and how they can be solved; whoever read it wrote down ideas in our own words and no code, and those who write Cosmo's code work from that. Nothing is copied, and no other product's name appears in this project. Every line here is our own, under Apache 2.0; packages we use are in the notices.

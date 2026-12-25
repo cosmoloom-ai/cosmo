@@ -54,6 +54,8 @@ In every chat: queue messages, attach files and pictures, dictate, rewind, fork,
 
 Write a note on a line and it goes to the agent. Stage, commit, push, open pull requests and see their checks and reviews. Conflicts have a three-way editor, and failed CI logs a *Fix with agent*.
 
+Switch *Auto-fix* on for a pull request, and an agent takes care of failed checks and of what reviewers ask for, three times at most. Merging always stays with you.
+
 ### A browser that agents see too
 
 <picture>
@@ -103,7 +105,7 @@ Tokens and estimated cost for each agent, model and day of a project, and the li
 | --- | --- |
 | **Code** | An editor with quick open and search; viewers for Markdown, notebooks, tables, PDF and pictures |
 | **Terminals** | Split terminals that go on when the window is closed |
-| **Home** | What waits for you, what runs and what finished; a board of your worktrees that agents keep up to date; an inbox for questions and permissions; automations on a schedule |
+| **Home** | What waits for you, what runs and what finished; a board of your worktrees that agents keep up to date; every old conversation, found while you type; an inbox for questions and permissions; automations on a schedule |
 | **Everywhere** | SSH and WSL machines, port forwarding, several accounts, MCP servers in one place |
 | **More** | An Android emulator view, computer use, English and Turkish, dark and light |
 
@@ -125,7 +127,7 @@ npm run dist         # the package for this computer, in dist/
 | Linux | x64, Arm64 | `.AppImage`, `.deb` |
 | macOS | Apple silicon | `.dmg` |
 
-There is no release to download yet. [`ci.yml`](.github/workflows/ci.yml) tests and packs every push on these systems, and the packages of a run that passed are at the bottom of its page. They are not signed, so Windows and macOS warn when you open them.
+There is no release to download yet. [`ci.yml`](.github/workflows/ci.yml) tests and packs every push to `main` and every pull request on these systems, and the packages of a run that passed are at the bottom of its page. They are not signed, so Windows and macOS warn when you open them.
 
 Agents are not included: Cosmo shows how to install the ones you do not have.
 
@@ -141,7 +143,7 @@ Any other command-line agent can be added in the settings.
 
 ## The `cosmo` command
 
-It comes with the app. Agents use it to talk to you and to each other, and you can use it in scripts.
+The app puts it into the terminals and agents it starts, and into `bin` in its settings folder. Agents use it to talk to you and to each other, and you can use it in scripts.
 
 ```sh
 cosmo ask --wait "One cache for each user, or one for all?"
@@ -168,6 +170,7 @@ Agents run as their own programs. Cosmo is connected to them directly: over the 
 
 | Read | About |
 | --- | --- |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | how to report a bug, and how to send a change |
 | [`architecture.md`](docs/architecture.md) | what Cosmo is made of, and why so |
 | [`orchestration.md`](docs/orchestration.md) | how agents work together |
 | [`harness.md`](docs/harness.md) | how Cosmo drives agents, and what it only believes |

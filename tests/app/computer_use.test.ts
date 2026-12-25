@@ -1,13 +1,15 @@
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type { Page } from 'playwright'
-import { afterAll, beforeAll, expect, it, vi } from 'vitest'
+import { afterAll, beforeAll, expect, test, vi } from 'vitest'
 import { claude } from './agents'
-import { launch, MOD, type TestApp } from './harness'
+import { launch, MOD, type TestApp, writeProgram } from './harness'
 
 /**
- * The windows of a computer that does not exist: Cosmo's Windows driver talks to this stand-in for PowerShell, on every system. No window
- * of whoever runs the tests is read, no pointer moved and no key pressed; the key for the stop is only noted, not taken.
+ * The windows of a computer that does not exist: Cosmo's Windows driver talks to this stand-in for PowerShell. No window of
+ * whoever runs the tests is read, no pointer moved and no key pressed; the key for the stop is only noted, not taken. Not on Windows:
+ * PowerShell is started by its whole path there, so it would be the real one.
  */
 const POWERSHELL = `
 const log = (line) => fs.appendFileSync(path.join(process.env.COSMO_HOME_DIR, 'desktop.log'), line + '\\n')
@@ -31,8 +33,20 @@ const AGENT = claude(`heard(async (text) => {
   await endTurn()
 })`)
 
-beforeAll(() => void vi.stubEnv('COSMO_TEST_DESKTOP', 'win32'))
-afterAll(() => void vi.unstubAllEnvs())
+const it = test.skipIf(process.platform === 'win32')
+const windows = path.join(os.tmpdir(), `cosmo-windows-${process.pid}`)
+
+beforeAll(() => {
+  const folder = path.join(windows, 'System32/WindowsPowerShell/v1.0')
+  fs.mkdirSync(folder, { recursive: true })
+  writeProgram(folder, 'powershell.exe', POWERSHELL)
+  vi.stubEnv('SystemRoot', windows)
+  vi.stubEnv('COSMO_TEST_DESKTOP', 'win32')
+})
+afterAll(() => {
+  vi.unstubAllEnvs()
+  fs.rmSync(windows, { recursive: true, force: true })
+})
 
 const root = (t: TestApp): string => path.join(t.home, 'shop')
 const until = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 8000, interval: 50 })
@@ -41,7 +55,7 @@ const allowed = (t: TestApp): string[] => (JSON.parse(fs.readFileSync(path.join(
 
 /** A task whose agent waits for orders. The system's settings and its keys are answered here. */
 async function start(size?: [number, number]): Promise<TestApp> {
-  const t = await launch({ trusted: true, projects: { shop: {} }, programs: { claude: AGENT, 'powershell.exe': POWERSHELL }, size })
+  const t = await launch({ trusted: true, projects: { shop: {} }, programs: { claude: AGENT }, size })
   await t.app.evaluate(({ systemPreferences, shell, globalShortcut }) => {
     const seen = ((globalThis as { seen?: { opened: string[]; keys: Record<string, () => void> } }).seen = { opened: [] as string[], keys: {} as Record<string, () => void> })
     systemPreferences.isTrustedAccessibilityClient = () => false
@@ -145,7 +159,7 @@ it('reads the permission from its file at every command', async () => {
   expect(t.errors).toEqual([])
 })
 
-it.skipIf(process.platform === 'win32')('says where it does not work, and asks for nothing there', async () => {
+it('says where it does not work, and asks for nothing there', async () => {
   vi.stubEnv('COSMO_TEST_DESKTOP', '')
   await using t = await start()
   const { page } = t

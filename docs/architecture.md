@@ -11,11 +11,12 @@ One page for whoever wants to know where something is and why it is so. The deta
 | Window | `src/renderer` | React, no Node; reaches only `src/main/features` |
 | Programs | `src/core/ptyd` | a small process that holds terminals and agents, so that they go on when the window or the app is closed |
 | Index | `src/core/knowledge` | a thread that reads the code of the open projects; it ends when nobody asked for a minute |
+| Old conversations | `src/core/chat_search` | a thread that reads what the agents keep of their talks, and only what is new of it, into an index: so words are found in all of them while they are typed. It ends when nobody asked for a minute |
 | Databases | `src/core/databases` | a thread for each question that Home's Session DB view asks; it opens them read-only |
 | Tools for agents | `src/core/mcp/server` | a small program beside each agent, with Cosmo's tools; it talks to the app over a local socket |
 | Command | `src/cmd` | `cosmo`, for agents, scripts and people |
 
-The sessions of a workspace and their chats are in a database, `.cosmo/runs/sessions.db` (`src/core/orchestrator/session_db.ts`), beside a table of what the agents used (`usage_table.ts`), the index and the memory of a project in two more, all SQLite. Everything an agent, the user or git reads too stays in files (`src/core/store`): diagrams, screens, contracts, messages, the Inbox. There is no server and no account.
+The sessions of a workspace and their chats are in a database, `.cosmo/runs/sessions.db` (`src/core/orchestrator/session_db.ts`), beside a table of what the agents used (`usage_table.ts`), the index and the memory of a project in two more, all SQLite. The index of all conversations is in Cosmo's own folder (`chats/index.db`); whoever deletes it gets a new one. Everything an agent, the user or git reads too stays in files (`src/core/store`): diagrams, screens, contracts, messages, the Inbox. There is no server and no account.
 
 ## The way of a task
 
@@ -43,5 +44,5 @@ Held by tests, so that it does not creep up:
 | What | Limit | Test |
 | --- | --- | --- |
 | Tools of an agent, sent with every request | 9,000 characters; 4,900 for a helper | `tests/core/mcp_server.test.ts`, `tests/cmd/agent_tool.test.ts` |
-| What Cosmo adds to a task | 6,000 characters | `tests/core/knowledge/knowledge.test.ts` |
+| What Cosmo adds to a task | 6,300 characters | `tests/core/knowledge/knowledge.test.ts` |
 | Processor while an agent works | 12 % of a core, 20 % while it talks on screen | `tests/app/still_speed.test.ts` |

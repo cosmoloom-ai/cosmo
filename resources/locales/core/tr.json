@@ -17,7 +17,7 @@
   "doctor.gh_signed_out": "GitHub CLI kurulu ama oturum açılmamış.",
   "doctor.not_repo": "Git deposu değil; Git denetimleri atlandı.",
   "doctor.not_trusted": "Çalışma alanına güvenilmediği için Cosmo orada git çalıştırmıyor; Git denetimleri atlandı.",
-  "doctor.not_trusted_fix": "Uzak deposunu denetlemek için Ayarlar › Depolar'dan ona güvenin.",
+  "doctor.not_trusted_fix": "Uzak deposunu denetlemek için Ayarlar › Bu proje'den ona güvenin.",
   "doctor.no_remote": "Hiç Git uzak deposu ayarlı değil.",
   "doctor.no_remote_fix": "Şununla ekleyin: git remote add origin <url>",
   "doctor.remote_ok": "\"{remote}\" uzak deposuna ulaşılabiliyor.",
