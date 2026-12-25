@@ -13,6 +13,7 @@ import { isAllowedFile } from './guard'
 import { settled } from './hands'
 import { type Command, COMMANDS } from './agent_commands'
 import { byText } from './in_page'
+import { lineOf, type Refused } from './log'
 import { hideHighlight, highlight } from './point'
 import type { Tab } from './tab'
 import type { TaskBrowser } from './task_browser'
@@ -27,6 +28,8 @@ export interface Caller {
 
 /** The most characters of what changed after an action, and of a page that is new to the agent. */
 const [CHANGES, FIRST_LOOK] = [2000, 3000]
+/** So many new errors are told with the answer; the console has all of them. */
+const ERRORS = 3
 /** An agent counts as using the browser this long after its last command. */
 const USES_MS = 20_000
 /** How long an agent waits for the user to allow a site. */
@@ -38,6 +41,8 @@ export class AgentUse {
   private timer: NodeJS.Timeout | null = null
   /** What an agent read last, of which page. */
   seen: { session: string; tab: Tab; page: number; lines: string[] } | null = null
+  /** When an agent last did something in the page. */
+  actedAt = Infinity
 
   constructor(readonly browser: TaskBrowser, readonly starts: () => Promise<Starts>, readonly filesDir: (session: string) => string) {}
 
@@ -84,6 +89,7 @@ export class AgentUse {
     const use = new Use(this, caller, params, gone, isStep)
     try {
       if (!command.opens) await use.ready(command.answersDialog ?? false)
+      if (command.acts) this.actedAt = performance.now()
       const answer = await command.run(use)
       paused()
       return answer
@@ -129,6 +135,15 @@ export class Use {
     return this.tab.cdp!
   }
   starts = (): Promise<Starts> => this.desk.starts()
+  /** What the page sent because of the agent's last action, and was refused. */
+  get refused(): Refused | null {
+    const { refused } = this.tab.log
+    return refused && refused.at >= this.desk.actedAt ? refused : null
+  }
+  /** Whether what the last action began is still on its way. */
+  get isUnderWay(): boolean {
+    return this.tab.loading || this.tab.log.isWaiting(this.desk.actedAt)
+  }
   get filesDir(): string {
     return this.desk.filesDir(this.caller.session)
   }
@@ -266,7 +281,7 @@ export class Use {
     // What a page wrote that is gone again is not in the console any more.
     const errors = Math.min(tab.log.errors, tab.log.everErrors - (this.errorsBefore.get(tab) ?? 0))
     return {
-      ...more, url: tab.url, title: tab.title, ...(tab.failure && { failed: tab.failure.code }), ...(tab.loading && { loading: true }), ...(errors > 0 && { new_errors: errors }),
+      ...more, url: tab.url, title: tab.title, ...(tab.failure && { failed: tab.failure.code }), ...(tab.loading && { loading: true }), ...(errors > 0 && { new_errors: errors, errors: tab.log.latest(errors, ERRORS).map(lineOf) }),
       ...(dialog && { dialog: { type: dialog.dialog, text: dialog.text } }), ...(browser.tabs.length > 1 && { tabs: browser.tabs.map(({ id, url, title }) => ({ id, url, title, active: id === tab.id })) })
     }
   }

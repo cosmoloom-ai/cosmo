@@ -64,7 +64,7 @@ In *New task* more than one agent can be chosen: each gets the same words and a 
 
 Worktrees with setup and cleanup; the board of all worktrees; line notes on a diff and on a page of the project's browser that go to the agent; conflicts that are seen before a merge; agents put to sleep and woken again; several accounts; SSH and WSL machines; automations on a schedule; one feed of what happened over all projects.
 
-**Agents check their work in the browser beside the task**, with one tool. What an agent foresees it does in one call (`steps`: open, type, press, look), which ends at the first step that does not go; the answer says once what changed on the page, and has the pictures in it. This way a check costs a few requests and not one for every press.
+**Agents check their work in the browser beside the task**, with one tool. What an agent foresees it does in one call (`steps`: open, type, press, look), which ends at the first step that does not go; the answer says once what changed on the page and which requests failed, and has the pictures in it. This way a check costs a few requests and not one for every press.
 
 **Diagrams, screens and contracts** are made in the talk: the user asks, the agent reads `design_guide` and saves the file, and it stands under *Diagrams & Screens*. From there a note or a wish goes back into a talk.
 

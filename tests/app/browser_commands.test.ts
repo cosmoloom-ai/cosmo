@@ -1,6 +1,8 @@
 import fs from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
 import path from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, onTestFinished } from 'vitest'
 import { DRIVEN, driven, goTo, pageView, shop } from './browser_kit'
 import { launch } from './harness'
 
@@ -113,5 +115,42 @@ it('fills, presses and looks at whatever a page has, and says why something does
   expect(await agent('open', '--tab', 'none')).toContain('tab none not found')
   await agent()
   await t.page.getByText('That is all.').waitFor()
+  expect(t.errors).toEqual([])
+})
+
+const ORDER = `<!doctype html><title>Order</title><p id="said">nothing</p>
+<button id="save" onclick="send(() => say('Not saved'))">Save</button>
+<button id="again" onclick="send(() => fetch('/slow').then(() => say('Loaded')))">Again</button>
+<button id="count" onclick="send(() => { let n = 0; const timer = setInterval(() => { say(++n + ' of 6'); if (n === 6) { clearInterval(timer); say('Done') } }, 450) })">Count</button>
+<script>const say = (text) => { said.textContent = text }; const send = (then) => fetch('/api/orders', { method: 'POST' }).then(then)</script>`
+
+it('says which request was refused, and does not wait for what cannot come any more', async () => {
+  const server = http.createServer(({ method, url }, answer) => {
+    if (method === 'POST') answer.writeHead(422).end('no')
+    else if (url === '/slow') setTimeout(() => answer.end('late'), 2600)
+    else answer.writeHead(200, { 'content-type': 'text/html' }).end(ORDER)
+  })
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
+  onTestFinished(() => void server.close())
+  await using t = await launch(shop(DRIVEN))
+  const site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const agent = await driven(t, 'Order')
+  await goTo(t, 'Order')
+  pageView(t)
+  await agent('open', site)
+  const clicked = await agent('click', '--selector', '#save')
+  expect(clicked).toContain(`new errors: 1\n  "failed request: POST 422 ${site}/api/orders"\n`)
+  const start = performance.now()
+  const waited = await agent('wait', 'Thank you')
+  expect(waited).toContain(`it did not come: the page sent "POST ${site}/api/orders", which failed (422), and nothing has moved since`)
+  expect(performance.now() - start).toBeLessThan(8000)
+  // Who waits again is taken at their word.
+  expect(await agent('wait', 'Thank you', '--timeout', '2500')).toContain('it did not come within 2500 ms')
+  // What still loads or moves is waited for, whatever was refused before it.
+  await agent('click', '--selector', '#again')
+  expect(await agent('wait', 'Loaded')).toMatch(/waited ms: \d+/)
+  await agent('click', '--selector', '#count')
+  expect(await agent('wait', 'Done')).toMatch(/waited ms: \d+/)
+  await agent()
   expect(t.errors).toEqual([])
 })

@@ -327,7 +327,8 @@ export class TaskBrowser extends Emitter<Events> implements TabHost {
     const tab = this.tabs.find((one) => one.contents === contents)
     if (!tab) return null
     return {
-      folder: this.folder, failed: (url, why) => tab.log.request(url, why), sent: (method, url, status) => tab.log.sent(method, url, status), saved: (file) => this.host.saved(file),
+      folder: this.folder, failed: (url, why) => tab.log.request(url, why), saved: (file) => this.host.saved(file),
+      asked: (id) => tab.log.asked(id), answered: (id, method, url, result) => tab.log.answered(id, method, url, result),
       ask: async (question: Question) => (await this.asks.put(question, tab)) !== null
     }
   }

@@ -21,8 +21,9 @@ export interface Guarded {
   /** Asks the user; false also when the page is gone before they answer. */
   ask(question: Question): Promise<boolean>
   failed(url: string, why: string): void
-  /** A script of the page got an answer. */
-  sent(method: string, url: string, status: number): void
+  /** A script of the page sent a request, and what came of it: a status, why there was no answer, or null when the page gave it up. */
+  asked(id: number): void
+  answered(id: number, method: string, url: string, result: number | string | null): void
   saved(file: string): void
 }
 
@@ -75,13 +76,16 @@ export function sessionOf(root: string, find: (contents: WebContents) => Guarded
     const page = pageOf(webContents)
     answer({ cancel: !page || !isAllowedFile(url, page.folder) })
   })
-  session.webRequest.onCompleted(({ url, statusCode, method, webContents, resourceType }) => {
-    if (resourceType === 'xhr') pageOf(webContents)?.sent(method, url, statusCode)
+  session.webRequest.onSendHeaders({ urls: ['<all_urls>'], types: ['xhr'] }, ({ id, webContents }) => pageOf(webContents)?.asked(id))
+  session.webRequest.onCompleted(({ id, url, statusCode, method, webContents, resourceType }) => {
+    if (resourceType === 'xhr') pageOf(webContents)?.answered(id, method, url, statusCode)
     if (statusCode >= 400) pageOf(webContents)?.failed(url, `${method} ${statusCode}`)
   })
-  session.webRequest.onErrorOccurred(({ url, error, method, webContents }) => {
+  session.webRequest.onErrorOccurred(({ id, url, error, method, webContents, resourceType }) => {
     // Left before it was there: a new page, or a script that changed its mind.
-    if (!/ERR_ABORTED|ERR_BLOCKED_BY_CLIENT|ERR_CACHE_MISS/.test(error) && !url.startsWith('file:')) pageOf(webContents)?.failed(url, `${method} ${error.replace(/^net::/, '')}`)
+    const why = /ERR_ABORTED|ERR_BLOCKED_BY_CLIENT|ERR_CACHE_MISS/.test(error) || url.startsWith('file:') ? null : error.replace(/^net::/, '')
+    if (resourceType === 'xhr') pageOf(webContents)?.answered(id, method, url, why)
+    if (why !== null) pageOf(webContents)?.failed(url, `${method} ${why}`)
   })
 
   session.on('will-download', (event, item, contents) => {

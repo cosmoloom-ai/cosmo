@@ -6,7 +6,7 @@ import { MethodError } from '../../src/core/control'
 import { Asks } from '../../src/main/browser/asks'
 import { isAllowedFile } from '../../src/main/browser/guard'
 import { readKey } from '../../src/main/browser/hands'
-import { PageLog } from '../../src/main/browser/log'
+import { lineOf, PageLog } from '../../src/main/browser/log'
 import type { Tab } from '../../src/main/browser/tab'
 import { type Desk, Params } from '../../src/main/control/method'
 import { browserMethods } from '../../src/main/control/methods/browser'
@@ -85,6 +85,40 @@ it('counts errors, says the same one once, and does not grow without end', () =>
   expect([log.errors, log.warnings, log.entries.map(({ source }) => source)]).toEqual([1, 0, ['http://localhost/next']])
   log.clear()
   expect([log.errors, log.entries.length]).toEqual([0, 0])
+})
+
+it('tells the newest errors, a failed request before what it brought about', () => {
+  const log = new PageLog(() => {})
+  log.console('error', 'Old', '', 0)
+  for (let i = 0; i < 2; i++) log.console('error', 'Not saved', 'http://localhost/app.js', 4)
+  log.console('warning', 'Slow', '', 0)
+  log.request('http://localhost/api', 'POST 422')
+  expect(log.latest(3, 3).map(lineOf)).toEqual(['failed request: POST 422 http://localhost/api', 'error: Not saved (http://localhost/app.js:4) ×2'])
+  expect(log.latest(4, 2)).toHaveLength(2)
+  expect(log.latest(0, 3)).toEqual([])
+})
+
+it('knows which change was refused, until one goes through or another page comes', () => {
+  const log = new PageLog(() => {})
+  const start = performance.now()
+  log.asked(1)
+  expect(log.isWaiting(start)).toBe(true)
+  // A stream that was there before is not waited for.
+  expect(log.isWaiting(performance.now() + 1)).toBe(false)
+  log.answered(1, 'POST', 'http://localhost/api', 422)
+  expect([log.isWaiting(start), log.refused]).toEqual([false, expect.objectContaining({ request: 'POST http://localhost/api', why: '422' })])
+  // What only reads, and what the page gave up, says nothing about it.
+  log.answered(2, 'GET', 'http://localhost/api', 200)
+  log.answered(3, 'PUT', 'http://localhost/api', null)
+  expect(log.refused).not.toBeNull()
+  log.answered(4, 'POST', 'http://localhost/api', 201)
+  expect(log.refused).toBeNull()
+  log.answered(5, 'GET', 'http://localhost/api', 500)
+  expect(log.refused).toBeNull()
+  log.answered(6, 'DELETE', 'http://localhost/api', 'CONNECTION_REFUSED')
+  expect(log.refused?.why).toBe('CONNECTION_REFUSED')
+  log.leaves()
+  expect(log.refused).toBeNull()
 })
 
 it('reads keys as people write them', () => {

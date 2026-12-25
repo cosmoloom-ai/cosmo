@@ -8,7 +8,7 @@ const target: Param[] = [
   ['selector', 'string', false, '… or a CSS selector'],
   ['text_of', 'string', false, '… or a text it shows']
 ]
-const PAGE = 'url, title, new_errors, dialog, tabs'
+const PAGE = 'url, title, new_errors, errors, dialog, tabs'
 
 /** `cosmo browser …`: the browser beside a task. An agent reaches the one of its own worktree only. */
 export const BROWSER_METHODS: readonly Method[] = [
@@ -38,7 +38,7 @@ export const BROWSER_METHODS: readonly Method[] = [
   { name: 'browser.scroll', summary: 'Scroll the page, a box in it, or to an element.', params: [['to', 'string', false, 'up | down | top | bottom'], ...target, session], returns: `{scrolled_to, ${PAGE}}` },
   {
     name: 'browser.wait',
-    summary: 'Wait until the page shows something.',
+    summary: 'Wait until the page shows something. Ends early when a request to change something was refused and nothing moves any more.',
     params: [
       ['text', 'string', false, 'this text is there'], ['gone', 'string', false, 'this text is gone'], ['selector', 'string', false, 'an element matches'], ['url', 'string', false, 'the address has this in it'],
       ['timeout_ms', 'integer', false, 'at most 120000 (default 10000)'], session

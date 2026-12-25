@@ -8,7 +8,8 @@ import { inside } from '../../core/util/paths'
 import { type Device, MOST_TABS, type PageScheme } from '../../shared/browser'
 import type { Use } from './agent'
 import { click, hover, press, readKey, settled } from './hands'
-import { choose, nameOf, pointOf, prepare, scroll } from './in_page'
+import { choose, nameOf, pointOf, prepare, scroll, traceOf } from './in_page'
+import { lineOf } from './log'
 
 export interface Command {
   /** It changes the page, or what the user sees of it. */
@@ -23,6 +24,8 @@ export interface Command {
 /** The most characters of a snapshot, and of what a script gives back. */
 const [OUTLINE, RESULT] = [12_000, 10_000]
 const [WAIT_MS, LONGEST_WAIT_MS] = [10_000, 120_000]
+/** After a refused request a page in which nothing moves is waited for this long, or this part of the time that was asked for. */
+const [STILL_MS, STILL_PART] = [1500, 1 / 5]
 /** A script may wait for something itself. */
 const SCRIPT_MS = 20_000
 /** A page of any length fits into a picture up to here. */
@@ -172,13 +175,26 @@ export const COMMANDS: Record<string, Command> = {
       const has = (words: string): string => `document.body?.innerText.replace(/\\s+/g, ' ').includes(${JSON.stringify(words.replace(/\s+/g, ' '))})`
       const test = [text !== null && has(text), without !== null && `!${has(without)}`, selector !== null && `!!document.querySelector(${JSON.stringify(selector)})`].filter(Boolean).join(' && ') || 'true'
       const start = performance.now()
+      let trace: number | null | undefined = null
+      let movedAt = start
       for (;;) {
         // Between two pages there is nothing to ask.
         const there = !tab.loading && (url === null || tab.url.includes(url)) && (await use.orDialog(cdp.evaluate<boolean>(test)).catch(() => false))
         const waited = Math.round(performance.now() - start)
         if (there || use.browser.asks.dialogOf(tab)) return use.outcome({ waited_ms: waited })
         if (gone.aborted || use.browser.acting?.paused) return use.answer()
-        if (waited > limit) throw new MethodError('timeout', `it did not come within ${limit} ms`)
+        const { refused } = use
+        const why = refused && `the page sent ${JSON.stringify(refused.request)}, which failed (${refused.why})`
+        if (waited > limit) throw new MethodError('timeout', `it did not come within ${limit} ms${why ? `; ${why}` : ''}`)
+        if (why) {
+          const now = await use.orDialog(cdp.evaluate<number>(`(${traceOf.toString()})()`)).catch(() => null)
+          if (now !== trace || use.isUnderWay) [trace, movedAt] = [now, performance.now()]
+          else if (performance.now() - movedAt > Math.max(STILL_MS, limit * STILL_PART)) {
+            // Who waits again knows better: then it is waited for to the end.
+            tab.log.refused = null
+            throw new MethodError('refused', `it did not come: ${why}, and nothing has moved since`)
+          }
+        }
         await sleep(100, gone)
       }
     }
@@ -226,7 +242,7 @@ export const COMMANDS: Record<string, Command> = {
       }
       const all = use.params.is('all')
       const lines = log.entries.filter(({ level }) => all || level !== 'info').slice(-60)
-      const page = lines.map(({ level, text, source, count }) => `${level === 'request' ? 'failed request' : level}: ${level === 'request' ? `${text} ${source}` : `${text.slice(0, 600)}${source ? ` (${source})` : ''}`}${count > 1 ? ` ×${count}` : ''}`).join('\n')
+      const page = lines.map(lineOf).join('\n')
       if (use.params.is('clear')) log.clear()
       return use.answer({ page: page || '(nothing)' })
     }

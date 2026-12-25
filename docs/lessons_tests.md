@@ -104,6 +104,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **P16** `app/browser_agent` 'keeps the page drawn that an agent works in while nobody sees it, and leaves the keyboard and the window alone'
 - **P17** `app/agent_tools` 'gives an agent the browser with its tabs, and screens'
 - **P18** `core/mcp_browser` 'does several steps in one call, all of them read before the first is done', 'says which step did not go, and what was not tried', 'brings a picture with the answer, but not one that is too tall to be read'
+- **P19** `app/browser_commands` 'says which request was refused, and does not wait for what cannot come any more'; `main/browser` 'knows which change was refused, until one goes through or another page comes'
 - **U1** `core/update/apply` 'puts the new version in place and keeps the old one aside', 'brings the old version back when the new one cannot go in', 'the old one opens again when it failed, and the next start says why, once'
 - **U2** `core/update/apply` 'waits until the version before has ended (%s)'; `core/update/updater` 'a download is broken off, and nothing goes in: not even what was staged before'
 - **U3** `core/update/signature` 'by any of the keys will do, also while a key is being replaced'; `core/update/release_script` 'is not made without the key the app asks for'; `core/update/stage` 'names the team that signed it', 'must be intact'. That another team is refused needs two real certificates: read in `src/core/update/stage.ts`

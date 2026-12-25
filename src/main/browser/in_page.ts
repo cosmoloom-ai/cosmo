@@ -19,6 +19,14 @@ export function byText(wanted: string, isField: boolean): Element | null {
   return (isField && !best?.matches('input, textarea, select') && best?.closest('label')?.control) || best
 }
 
+/** A number for what the page shows: another one as soon as something in it changes. */
+export function traceOf(): number {
+  const text = document.body?.innerText ?? ''
+  let trace = document.getElementsByTagName('*').length
+  for (let i = 0; i < text.length; i++) trace = (trace * 31 + text.charCodeAt(i)) | 0
+  return trace
+}
+
 /** Puts the middle of an element on screen and says where it is, or what lies over it. `block`: how far it scrolls for that. */
 export function pointOf(this: Element, block: 'nearest' | 'center'): { x: number; y: number } | { covered: string } | { hidden: true } {
   this.scrollIntoView({ block, inline: 'nearest', behavior: 'instant' })

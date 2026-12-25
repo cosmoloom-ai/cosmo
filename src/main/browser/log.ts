@@ -14,10 +14,29 @@ export interface Sent {
 }
 const MOST_SENT = 60
 
+/** A request of a script that was to change something, and did not. */
+export interface Refused {
+  /** `POST http://localhost:8080/api/orders` */
+  request: string
+  /** Its status, or why no answer came. */
+  why: string
+  at: number
+}
+
+const isError = ({ level }: LogEntry): boolean => level === 'error' || level === 'request'
+
+/** A line of the log as an agent reads it. */
+export const lineOf = ({ level, text, source, count }: LogEntry): string =>
+  `${level === 'request' ? `failed request: ${text} ${source}` : `${level}: ${text.slice(0, 600)}${source ? ` (${source})` : ''}`}${count > 1 ? ` ×${count}` : ''}`
+
 /** What a page wrote to its console, what its scripts asked for and which requests failed, since it was opened. */
 export class PageLog {
   entries: LogEntry[] = []
   requests: Sent[] = []
+  /** Requests of scripts that are still out, and since when. */
+  private readonly out = new Map<number, number>()
+  /** The last request that was to change something, when it was refused and none has gone through since. */
+  refused: Refused | null = null
   private made = 0
   /** The last line that was there when the page set out for another one. */
   private before = 0
@@ -38,12 +57,43 @@ export class PageLog {
     this.add('request', why, url)
   }
 
+  /** A script sent a request. */
+  asked(id: number): void {
+    this.out.set(id, performance.now())
+  }
+
+  /** What came of it: its status, or why there was no answer; null when the page gave it up itself. */
+  answered(id: number, method: string, url: string, result: number | string | null): void {
+    this.out.delete(id)
+    if (typeof result === 'number') this.sent(method, url, result)
+    if (result === null || /^(GET|HEAD|OPTIONS)$/.test(method)) return
+    const isRefused = typeof result === 'string' || result >= 400
+    this.refused = isRefused ? { request: `${method} ${url.length > 300 ? `${url.slice(0, 300)}…` : url}`, why: String(result), at: performance.now() } : null
+  }
+
+  /** Whether an answer is still to come to something a script sent after `since`. An older one can be a stream that never ends. */
+  isWaiting(since: number): boolean {
+    return [...this.out.values()].some((at) => at >= since)
+  }
+
   /** Only kept: nobody is shown these. */
-  sent(method: string, url: string, status: number): void {
+  private sent(method: string, url: string, status: number): void {
     const last = this.requests.at(-1)
     if (last?.url === url && last.method === method && last.status === status) last.count++
     else this.requests.push({ method, url: url.length > 300 ? `${url.slice(0, 300)}…` : url, status, count: 1 })
     if (this.requests.length > MOST_SENT) this.requests.shift()
+  }
+
+  /** The last `n` errors, a repeated one once and no more than `most`: failed requests first, they are mostly why the others came. */
+  latest(n: number, most: number): LogEntry[] {
+    const found: LogEntry[] = []
+    for (let i = this.entries.length - 1, left = n; i >= 0 && left > 0; i--) {
+      const entry = this.entries[i]!
+      if (!isError(entry)) continue
+      found.unshift(entry)
+      left -= entry.count
+    }
+    return found.sort((a, b) => Number(b.level === 'request') - Number(a.level === 'request')).slice(0, most)
   }
 
   private add(level: LogEntry['level'], text: string, source: string): void {
@@ -65,6 +115,8 @@ export class PageLog {
   leaves(): void {
     this.before = this.made
     this.requests = []
+    this.out.clear()
+    this.refused = null
   }
 
   /** Another page is there: what the one before wrote goes, what the new one could not load stays. */
