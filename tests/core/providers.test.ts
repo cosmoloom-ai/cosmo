@@ -70,7 +70,9 @@ describe('a launch', () => {
 
   it('is the plain command, with only what the user picked', async () => {
     expect(await start(claude, 'default', 'default', 'cli', 'Read brief.md')).toEqual({ program: 'claude', args: ['--', 'Read brief.md'], env: [], typed: null })
-    expect((await start(settings('grok'), 'grok-4.7', 'max', 'full', 'go')).args).toEqual(['--permission-mode', 'bypassPermissions', '--model', 'grok-4.7', '--effort', 'xhigh', '--', 'go'])
+    expect((await start(settings('grok'), 'grok-4.7', 'max', 'full', 'go')).args, 'no level its session did not name').toEqual(['--permission-mode', 'bypassPermissions', '--model', 'grok-4.7', '--', 'go'])
+    const listed = { at: 1, with_levels: true, models: [{ ...models.ModelEntry.new_('grok-4.7'), efforts: ['low', 'high', 'xhigh'] }] }
+    expect((await start(settings('grok', { listed }), 'grok-4.7', 'max', 'cli', 'go')).args).toEqual(['--model', 'grok-4.7', '--effort', 'xhigh', '--', 'go'])
     expect((await start(settings('codex'), 'default', 'low', 'plan', 'go')).args).toEqual(['-a', 'on-request', '-s', 'read-only', '-c', 'approvals_reviewer=user', '-c', 'model_reasoning_effort=low', '--', 'go'])
     expect(await start(settings('aider'), 'x', 'high', 'auto', 'go'), 'typed into its UI').toMatchObject({ args: ['--model', 'x', '--reasoning-effort', 'high'], typed: 'go' })
     expect((await start(settings('goose'), 'default', 'default', 'full', 'go')).env).toEqual([['GOOSE_MODE', 'auto']])

@@ -35,6 +35,7 @@ export class Agents extends Emitter<{ change: void }> {
   /** The offers that are being fetched, by their ids. */
   private readonly adding = new Map<string, Promise<AgentKind>>()
   private followers = 0
+  private isStarted = false
   private watch: NodeJS.Timeout | undefined
 
   constructor(private readonly settings: Settings) {
@@ -49,6 +50,7 @@ export class Agents extends Emitter<{ change: void }> {
     await this.look()
     const due = this.present().filter((settings) => models.due(settings, 'launch'))
     await models.listAll(due, (kind, listed) => this.keep(kind, listed))
+    this.isStarted = true
   }
 
   list(): AgentList {
@@ -90,6 +92,24 @@ export class Agents extends Emitter<{ change: void }> {
   async checkAgain(): Promise<void> {
     await importLoginShellPath()
     await this.look()
+    void this.askEach(this.present().filter(({ listed }) => !listed?.models.length))
+  }
+
+  /** The window is in front again: an agent may have been installed meanwhile. That reads folders; only a new agent is run. */
+  async lookForNew(): Promise<void> {
+    if (!this.isStarted) return
+    const there = new Set(await detect.installedAgents(this.settings.get()))
+    if (Kind.all().every((kind) => detect.installed(kind) === there.has(kind))) return
+    const known = new Set(this.present().map(({ kind }) => kind))
+    await detect.refresh(this.settings.get())
+    const found = this.present().filter(({ kind }) => !known.has(kind))
+    await Promise.all(found.map(({ kind }) => this.readSignIn(kind, null)))
+    await this.askEach(found)
+  }
+
+  /** One after the other, as after the start. */
+  private async askEach(all: ProviderSettings[]): Promise<void> {
+    for (const { kind, disabled } of all) if (!disabled) await this.askAgain(kind)
   }
 
   private async look(): Promise<void> {

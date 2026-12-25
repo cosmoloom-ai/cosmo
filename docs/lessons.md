@@ -86,6 +86,8 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **A20** Old results never replace those of a newer choice (session, file, account, search). (386de20)
 - **A21** What is asked again because something changed is asked again also while the old question is under way: its answer comes from before the change. (An account chosen while the models were being listed kept the models of the other one.)
 - **A22** A command that is written out goes with the first Enter; the list of suggestions does not take that key. (chat_menus: "gives back what could not be sent…")
+- **A23** An agent that is installed while Cosmo is open is there when the window is in front again, with its models. "Check again" and its page ask it, too, while it listed none: the button found Grok, and its list stayed empty. (main/agents: "an agent installed meanwhile…"; app/agents: the same in the window)
+- **A24** Levels that differ by account or model come from the agent, never from a list of Cosmo's: Grok refused all four that were offered for it. (main/agents: the same)
 
 ## R · Driving agents
 

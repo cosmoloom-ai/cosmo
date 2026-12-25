@@ -58,19 +58,6 @@ function tableRow(line: string): ModelEntry | null {
   return { ...ModelEntry.new_(`${provider}/${model}`, `${labelFromId(provider)} ${labelFromId(model)}`), no_effort: thinking === 'no' }
 }
 
-/** The first run of `*` / `-` bullets below `Available models:`. */
-function bulleted(out: string): ModelEntry[] {
-  const all = lines(out)
-  const found: ModelEntry[] = []
-  const heading = all.findIndex((line) => line.trim() === 'Available models:')
-  for (const line of heading < 0 ? [] : all.slice(heading + 1)) {
-    const id = /^\s*[*-]\s+([^\s(]+)/.exec(line)?.[1]
-    if (id) found.push(generated(id))
-    else if (!line.trim() && found.length) break
-  }
-  return found
-}
-
 function ompRow(row: Json): ModelEntry | null {
   const [provider, model] = [text(row.provider), text(row.id)]
   const id = text(row.selector) ?? (provider && model && `${provider}/${model}`)
@@ -210,7 +197,6 @@ const READERS: Record<Exclude<Reply, 'codex_rpc' | 'acp'>, (out: string) => Mode
   tab_separated: (out) => entries(lines(out), tabSeparated),
   dash_labelled: (out) => entries(lines(out), dashLabelled),
   table: (out) => entries(lines(out), tableRow),
-  bulleted,
   omp_json: (out) => entries(rows(jsonIn(out).models), ompRow),
   id_then_json: idThenJson,
   kiro_json: (out) => texts(rows(jsonIn(out).models).map((row) => row.model_id)).map(generated),

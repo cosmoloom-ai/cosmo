@@ -50,7 +50,6 @@ describe('what the CLIs print', () => {
     ['tab_separated', 'Gemini 3 Pro (High)\nLoading\n', [['Gemini 3 Pro (High)', 'Gemini 3 Pro (High)']]],
     ['dash_labelled', 'Available models\n\nauto - Auto (current, default)\ngpt-5.4 - GPT-5.4\nsonnet-5\nLoading...\n', [['auto', 'Auto'], ['gpt-5.4', 'GPT-5.4'], ['sonnet-5', 'sonnet-5']]],
     ['table', 'provider  model         context  max-out  thinking  images\nanthropic claude-opus-5-5 200K 64K yes yes\n', [['anthropic/claude-opus-5-5', 'Anthropic Claude Opus 5.5']]],
-    ['bulleted', 'Default: grok-9\nAvailable models:\n  * grok-4.7 (default)\n  - grok-4.6\n\nUse --model to pick.\n  * grok-x\n', [['grok-4.7', 'Grok 4.7'], ['grok-4.6', 'Grok 4.6']]],
     ['omp_json', 'Update available\n{"models":[{"provider":"anthropic","id":"claude-opus-5-5","name":"Claude Opus 5.5"},{"selector":"openai/gpt-5.5"}]}', [['anthropic/claude-opus-5-5', 'Claude Opus 5.5'], ['openai/gpt-5.5', 'Openai GPT 5.5']]],
     ['kiro_json', '{"models":[{"model_id":"auto"},{"model_id":"claude-sonnet-5"}],"default_model":"auto"}', [['auto', 'Auto'], ['claude-sonnet-5', 'Claude Sonnet 5']]],
     ['name_then_id', 'MODEL\n-----\n\u001b[1mQwen3 Coder Plus\u001b[0m (qwen/qwen3-coder-plus)\nbare-model\nWarning: sign in.\nVery Long Name (provider/abcdefgh…)\n', [['qwen/qwen3-coder-plus', 'Qwen3 Coder Plus'], ['bare-model', 'bare-model']]],
@@ -66,7 +65,7 @@ describe('what the CLIs print', () => {
 
   it('may be a notice, which is not a model', () => {
     const notice = 'No models available. Use /login to log into a provider via OAuth or API key. See:\n'
-    for (const reply of ['id_per_line', 'tab_separated', 'dash_labelled', 'table', 'bulleted', 'omp_json', 'name_then_id', 'id_and_note', 'claude_control', 'copilot_help'] as const) {
+    for (const reply of ['id_per_line', 'tab_separated', 'dash_labelled', 'table', 'omp_json', 'name_then_id', 'id_and_note', 'claude_control', 'copilot_help'] as const) {
       expect(parseReply(reply, notice), reply).toEqual([])
     }
   })
@@ -352,12 +351,12 @@ describe('asking', () => {
     /** Fails when another one is still at work. */
     const alone = (name: string, out: string) => program(name, `fs.mkdirSync(${JSON.stringify(running)}); setTimeout(() => { fs.rmdirSync(${JSON.stringify(running)}); console.log(${JSON.stringify(out)}) }, 60)`)
     const cursor = settings('cursor', { command: alone('list-cursor', 'auto - Auto\n'), listed: listing([ModelEntry.new_('auto', 'Auto')], 5) })
-    const grok = settings('grok', { command: alone('list-grok', 'Available models:\n * grok-5\n'), listed: listing([ModelEntry.new_('grok-4')], 5) })
+    const kilo = settings('kilocode', { command: alone('list-kilo', 'kilo/gpt-6\n{}\n'), listed: listing([ModelEntry.new_('kilo/gpt-5')], 5) })
     const pi = settings('pi', { command: alone('list-pi', 'No models available. Use /login to log in.\n') })
     const agy = settings('antigravity', { command: alone('list-agy', 'a-low\tA (Low)\n') })
     const heard: [AgentKind, string[], boolean][] = []
-    await models.listAll([cursor, pi, grok, agy, settings('kimi', { command: path.join(bin, 'not-there') })], (kind, listed, news) => heard.push([kind, ids(listed.models), news]))
-    expect(heard).toEqual([['cursor', ['auto'], false], ['grok', ['grok-5'], true], ['antigravity', ['a-low'], true]])
+    await models.listAll([cursor, pi, kilo, agy, settings('kimi', { command: path.join(bin, 'not-there') })], (kind, listed, news) => heard.push([kind, ids(listed.models), news]))
+    expect(heard).toEqual([['cursor', ['auto'], false], ['kilocode', ['kilo/gpt-6'], true], ['antigravity', ['a-low'], true]])
   })
 
   it('is shared by callers at the same moment, with the user’s variables and outside any project', async () => {
@@ -368,7 +367,11 @@ describe('asking', () => {
     expect(models.running('cursor') && !models.due(s, 'forced')).toBe(true)
     expect(await one).toBe(await two)
     expect(read(log)).toBe(`${home} x\n`)
-    expect([models.running('cursor'), models.due(s, 'picker'), models.due(s, 'launch'), models.due(s, 'forced')], 'an hour between tries, unless the user asks').toEqual([false, false, false, true])
+    expect([models.running('cursor'), models.due(s, 'picker'), models.due(s, 'launch'), models.due(s, 'forced')], 'a pause between tries, unless the user asks').toEqual([false, false, false, true])
+    const old = { ...s, listed: listing([ModelEntry.new_('auto')]) }
+    const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 61_000)
+    expect([models.due(s, 'picker'), models.due(old, 'picker')], 'a minute while it listed none, else an hour').toEqual([true, false])
+    later.mockRestore()
   })
 
   it('at a start leaves out agents that are off, and OpenCode once it has a listing', () => {
@@ -392,10 +395,10 @@ describe('asking', () => {
     expect(models.listingStale(settings('codex', { listed: saved }), 1100)).toBe(true)
     expect(models.isNews(saved, { ...saved, with_levels: true }), 'saved, so that it is not asked for each time').toBe(true)
     expect(models.listingStale(settings('codex', { listed: { ...saved, with_levels: true } }), 1100)).toBe(false)
-    expect(models.listingStale(settings('grok', { listed: saved }), 1100), 'its levels do not differ by model').toBe(false)
-    expect(models.listingStale(settings('grok', { listed: saved }), 1000 + 3601), 'its CLI may have been updated').toBe(true)
+    expect(models.listingStale(settings('cursor', { listed: saved }), 1100), 'its levels do not differ by model').toBe(false)
+    expect(models.listingStale(settings('cursor', { listed: saved }), 1000 + 3601), 'its CLI may have been updated').toBe(true)
     const costly = settings('opencode', { listed: { ...saved, with_levels: true } })
     expect([3601, 86_401].map((later) => models.listingStale(costly, 1000 + later))).toEqual([false, true])
-    expect(models.listingStale(settings('grok', { listed: listing([], 1100) }), 1100)).toBe(true)
+    expect(models.listingStale(settings('cursor', { listed: listing([], 1100) }), 1100)).toBe(true)
   })
 })

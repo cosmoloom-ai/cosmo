@@ -66,6 +66,41 @@ describe('after the start', () => {
     expect(calls()).toEqual([])
   })
 
+  test('an agent installed meanwhile is found when the window is in front again, and asked for its models at once', async () => {
+    const agents = new Agents(new Settings())
+    await agents.lookForNew()
+    expect(calls(), 'not while the start is still looking').toEqual([])
+    await agents.start()
+    fs.rmSync(log, { force: true })
+    await agents.lookForNew()
+    expect(calls(), 'nothing new, so nothing runs').toEqual([])
+    const file = program('grok', `${LOG}
+      require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+        const { id, method } = JSON.parse(line)
+        const model = { type: 'select', id: 'model', category: 'model', name: 'Model', currentValue: 'grok-9', options: [{ value: 'grok-9', name: 'Grok 9' }, { value: 'grok-8', name: 'Grok 8' }] }
+        const result = method === 'initialize' ? { protocolVersion: 1, agentCapabilities: {} } : { sessionId: 's', configOptions: [model] }
+        if (id !== undefined) console.log(JSON.stringify({ jsonrpc: '2.0', id, result }))
+      })`)
+    expect(kindOf(agents, 'grok')).toMatchObject({ installed: false, models: [] })
+    await agents.lookForNew()
+    const grok = kindOf(agents, 'grok')
+    expect([grok.installed, grok.models.map(({ id }) => id)]).toEqual([true, ['grok-9', 'grok-8']])
+    expect(effortsOf(grok, 'grok-9'), 'its session names no levels').toEqual([])
+    expect(calls()).toEqual(['grok agent stdio'])
+    fs.rmSync(file)
+    await agents.lookForNew()
+    expect(kindOf(agents, 'grok').installed, 'taken away again').toBe(false)
+  })
+
+  test('“Check again” also asks those that listed no models yet', async () => {
+    const settings = new Settings()
+    const agents = new Agents(settings)
+    await agents.start()
+    settings.get().providers.find(({ kind }) => kind === 'cursor')!.listed = null
+    await agents.checkAgain()
+    await vi.waitFor(() => expect(kindOf(agents, 'cursor').models.map(({ id }) => id)).toContain('swift-2'))
+  })
+
   test('says why the models could not be listed, when the user asked for them', async () => {
     const agents = new Agents(new Settings())
     await expect(agents.listModels('codex', 'forced')).rejects.toThrow(/Codex/)

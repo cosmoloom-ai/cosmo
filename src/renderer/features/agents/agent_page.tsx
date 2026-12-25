@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { AgentKind } from '../../../core/providers'
 import { type AgentInfo, type AgentPage as Page, type AgentPatch, effortThatFits, effortsOf } from '../../../shared/agents'
 import { Button, IconButton } from '../../kit/button'
@@ -77,6 +77,11 @@ function ApiKey({ agent, page }: Omit<PartProps, 'change'>) {
 
 function NewSessions({ agent, page, isDefault, change }: PartProps & { isDefault: boolean }) {
   const { defaults, models, listing } = agent
+  const canAsk = agent.installed && page.lists_models
+  // As a picker that opens: only when the last answer is old or there is none. Nobody asked, so a failure stays in the log.
+  useEffect(() => {
+    if (canAsk) void api.agents.listModels(agent.id, 'picker').catch(() => {})
+  }, [agent.id, canAsk])
   const efforts = effortsOf(agent, defaults.model)
   const setModel = (model: string): void => void change({ defaults: { model, effort: effortThatFits(effortsOf(agent, model), defaults.effort) } })
   const count = listing ? t('models.refreshing') : models.length ? t('models.listed', { count: models.length }) : t('models.not_listed')

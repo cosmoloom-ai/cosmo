@@ -3,7 +3,7 @@ import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import path from 'node:path'
 import { expect, test } from 'vitest'
-import { launch, MOD, type TestApp } from './harness'
+import { launch, MOD, type TestApp, writeProgram } from './harness'
 import { CLAUDE, CODEX, CURSOR, opencode } from './stand_ins'
 
 const programs = { claude: CLAUDE, codex: CODEX, opencode: opencode(400), 'cursor-agent': CURSOR }
@@ -96,6 +96,28 @@ test('models and efforts are what the CLI says, in a small window and in Turkish
   await expect.poll(() => saved(t, 'codex')?.default_effort).toBe('very-deep')
   const box = await page.getByRole('radiogroup', { name: 'Efor' }).evaluate((group) => group.scrollWidth <= group.clientWidth)
   expect(box).toBe(true)
+  expect(t.errors).toEqual([])
+})
+
+test('an agent installed while Cosmo is open is there with its models when one comes back to the window', async () => {
+  await using t = await launch({ projects: { shop: {} }, config: { trust_workspaces: false }, programs })
+  const { page } = t
+  await openAgents(t)
+  await page.getByText('Signed in as ada@example.com').first().waitFor()
+  const back = (): Promise<unknown> => t.app.evaluate(({ app }) => app.emit('browser-window-focus'))
+  writeProgram(path.join(t.home, 'bin'), 'grok', `
+    require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
+      const { id, method } = JSON.parse(line)
+      const model = { type: 'select', id: 'model', category: 'model', name: 'Model', currentValue: 'grok-9', options: [{ value: 'grok-9', name: 'Grok 9' }, { value: 'grok-8', name: 'Grok 8' }] }
+      const result = method === 'initialize' ? { protocolVersion: 1, agentCapabilities: {} } : { sessionId: 's', configOptions: [model] }
+      if (id !== undefined) console.log(JSON.stringify({ jsonrpc: '2.0', id, result }))
+    })`)
+  // Not before Cosmo is through with what it asks after its start.
+  await expect.poll(async () => { await back(); return saved(t, 'grok')?.listed?.models.length }, { timeout: 15_000 }).toBe(2)
+  await page.getByRole('button', { name: /^Grok/ }).click()
+  await page.getByText('2 models, as the agent lists them').waitFor()
+  await t.shot('agent-installed-meanwhile')
+  expect(await page.getByText('Effort', { exact: true }).count(), 'it names no levels').toBe(0)
   expect(t.errors).toEqual([])
 })
 

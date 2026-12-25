@@ -60,7 +60,7 @@ export type TrustPreset = 'claude' | 'codex' | 'cursor' | 'copilot' | 'qoder' | 
 
 /** The shape of what a listing command prints (read in `model_replies.ts`). */
 export type Reply =
-  | 'id_per_line' | 'tab_separated' | 'dash_labelled' | 'table' | 'bulleted' | 'omp_json' | 'id_then_json' | 'kiro_json' | 'name_then_id'
+  | 'id_per_line' | 'tab_separated' | 'dash_labelled' | 'table' | 'omp_json' | 'id_then_json' | 'kiro_json' | 'name_then_id'
   | 'claude_control' | 'copilot_help' | 'supported_in_help' | 'id_and_note' | 'kimi_json' | 'reasonix_json' | 'ante_json'
   /** Conversations over the program's stdio (`model_rpc.ts`). */
   | 'codex_rpc' | 'acp'

@@ -22,6 +22,8 @@ const HOUR = 3600
 const DAY = 24 * HOUR
 /** A listing waits this long before Cosmo asks again by itself. */
 const RETRY_PAUSE = HOUR
+/** The same while it listed none yet: it may have waited for a sign-in in a terminal, of which Cosmo hears nothing. */
+const FIRST_PAUSE = 60
 
 /** Agents whose listing names each model's reasoning levels. */
 const LEVELS_PER_MODEL = new Set<AgentKind>(['opencode', 'opencode2', 'codex', 'claude_code', 'claude_agent_teams', 'kimi', 'auggie', 'omp', 'ante'])
@@ -130,13 +132,14 @@ export const settled = async (kind: AgentKind): Promise<void> => void (await ask
 
 /**
  * Whether to ask an agent for its models now. `picker`: a model picker opened, and the last answer is old. `launch`: Cosmo
- * started, which asks however fresh the last answer is. `forced`: the user pressed Refresh. The first two leave an hour between tries.
+ * started, which asks however fresh the last answer is. `forced`: the user pressed Refresh. The first two leave an hour between tries, or a minute
+ * while it listed none.
  */
 export function due(settings: ProviderSettings, why: 'picker' | 'launch' | 'forced'): boolean {
   const { kind } = settings
   if (process.env.COSMO_NO_MODEL_LISTING !== undefined || !canList(kind) || running(kind)) return false
   if (why === 'forced') return true
-  if (now() - (lastAsked.get(kind) ?? 0) < RETRY_PAUSE) return false
+  if (now() - (lastAsked.get(kind) ?? 0) < (settings.listed?.models.length ? RETRY_PAUSE : FIRST_PAUSE)) return false
   return why === 'picker' ? listingStale(settings, now()) : askAtLaunch(settings)
 }
 

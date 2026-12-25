@@ -98,7 +98,10 @@ async function start(): Promise<void> {
     app.sessions.setFocused(focused)
     app.terminals.setFocused(focused)
   }
-  electron.on('browser-window-focus', () => focus(true))
+  electron.on('browser-window-focus', () => {
+    focus(true)
+    void app.agents.lookForNew().catch((e: unknown) => logWarn(`agents: ${reason(e)}`))
+  })
   electron.on('browser-window-blur', () => focus(BrowserWindow.getFocusedWindow() !== null))
   // Closing the window ends Cosmo; the agents go on in the background core.
   app.quitting.listen()

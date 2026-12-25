@@ -123,7 +123,8 @@ const ENTRIES: Entry[] = [
   {
     id: 'grok', catalog_id: 'grok', name: 'Grok', vendor: 'xAI', command: 'grok', homepage: 'https://x.ai/cli',
     prompt: ARG_AFTER_DASHES, permissions: { ask: ['--permission-mode', 'default'], full: ['--permission-mode', 'bypassPermissions'] },
-    model_flag: '--model', effort: effort('--effort', TO_XHIGH), list_models: lists(['models'], 'bulleted'), resume: '--resume {id}',
+    // Which levels there are depends on the account and the model, and `grok models` does not say: only a session does. It refuses the others.
+    model_flag: '--model', effort: effort('--effort', []), list_models: lists(['agent', 'stdio'], 'acp'), resume: '--resume {id}',
     key: ['XAI_API_KEY', 'xai'],
     connection: acp('agent', 'stdio')
   },
