@@ -12,13 +12,11 @@ Take a line out when it is no longer true.
 * **Long work of real agents.** Claude Code, Codex, Antigravity and OpenCode were tried on 2026-12-23, connected, with short messages: an answer, a permission, a stop, going on after an end, a change of effort, a small task with its report, and the way to the terminal and back. A real answer *in* its terminal was tried with OpenCode only. Work that Claude Code hands to other sessions of Claude Code was tried with the measurements of 2026-12-24 (`docs/benchmark.md`). The same day whole pieces of work were tried, each of a few minutes: a team of Claude Code, Codex and OpenCode, a team that Codex leads, work that goes on with Claude Code when the first agent is on its usage limit (that first agent was a stand-in for Codex), and work with a limit of tokens. Then all four were tried through the window itself, side by side, each in a worktree of its own: a command, a stop in the middle of one, going on after it and after a start of Cosmo, a pasted picture, a change with its commit, `/compact` (Claude Code, Codex), a rewind (Claude Code) and a hand-over to another agent. Work of hours was not.
 * **Computer use on a Mac** with real windows: this computer has not allowed the terminal it was built in to use other apps. What needs no permission was tried: the list of windows, the keys of the user's keyboard, characters outside it, places and sizes, pictures.
 * Phones and simulators, a real microphone, the global key for dictation.
-* A signed and notarised package, an update from one release to the next, and the workflow in `.github`.
+* An update from one release to the next. (A signed and notarised package was made on 2026-12-28, and macOS accepted it.)
 
 ## Before a release
 
-* A key for signed updates: `node scripts/release-manifest.mjs keygen <file>`.
-* The repository that releases come from.
-* Certificates for macOS and Windows.
+* A certificate for Windows. Its packages are not signed, by decision (2026-12-28): Windows warns of an unknown publisher.
 
 ## Missing
 

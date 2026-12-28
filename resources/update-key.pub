@@ -6,3 +6,4 @@
 # give the release the file's text as COSMO_UPDATE_SIGNING_KEY. Keep a copy of the file: without it the apps that know this
 # key take no update any more. To replace a key, list both here and give the release both files' text; drop the old one from
 # here at once, and from the release when no app that knows only the old key is left.
+f2c710d3c0e86fd41ea0850c5a76d58f99926c6d2e2f63a65d2ec04b8f182a6c since 2026-12-28
