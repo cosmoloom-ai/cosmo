@@ -48,6 +48,8 @@ jobs:
     environment: release
     timeout-minutes: 60
     strategy:
+      # What went wrong on one system is run again alone, with the packages of the others kept.
+      fail-fast: false
       matrix:
         # The runners of ci.yml, for the reasons given there.
         include:

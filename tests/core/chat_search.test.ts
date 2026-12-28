@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { age, folder, write } from './util/session'
 import { chatSearch, type Question } from '../../src/core/chat_search'
 import { snippet } from '../../src/core/chat_search/index'
@@ -22,6 +22,8 @@ function setUp() {
   const places = { roots, projects: [] as string[] }
   const file = path.join(base, 'index.db')
   let service = new Service(file)
+  // Windows deletes no folder with an open file in it.
+  onTestFinished(() => service.close())
   /** As if some time had gone by. */
   const again = (): void => {
     service.close()
