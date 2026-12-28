@@ -86,7 +86,7 @@ it('shows every page and every dialog whole in the smallest window, in Turkish a
     await dialog.waitFor()
     await looks(`over-${kind}`)
     // Over a dialog the box behind it does not count: the card goes down into the corner. The Inbox has the question itself, and then the card is gone.
-    if (!seen.size) expect.soft([kind, await card.boundingBox().then((at) => Math.round(at!.y + at!.height))]).toEqual([kind, 680 - 16])
+    if (!seen.size) await expect.poll(() => card.boundingBox().then((at) => [kind, Math.round(at!.y + at!.height)])).toEqual([kind, (await page.evaluate(() => innerHeight)) - 16])
     seen.add(await dialog.evaluate((element: HTMLElement) => element.innerHTML.replaceAll(/<svg.*?<\/svg>/g, '').slice(0, 2000)))
     for (let n = 0; n < 3 && (await dialog.count()) > 0; n++) {
       await page.keyboard.press('Escape')

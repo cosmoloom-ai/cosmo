@@ -2,8 +2,10 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { call } from './git_tools'
-import { launch, MOD, type TestApp } from './harness'
+import { IN_TERMINAL, launch as launchApp, MOD, type TestApp } from './harness'
 import { item, soon } from './menu_kit'
+
+const launch = (options: Parameters<typeof launchApp>[0]): Promise<TestApp> => launchApp({ unixShell: true, ...options })
 
 // Pictures given to a terminal, saved commands from its menu, colours of another terminal, and finding while a program goes on writing.
 
@@ -53,7 +55,7 @@ it('takes a picture from the clipboard, keeps it, and shows it again', async () 
   await menu(t)
   await item(t, 'Paste').click()
   // Its path is on the line, the picture is a file of the project's own folder.
-  await soon(async () => (await screens(t)).replace(/\n/g, '')).toMatch(/echo .*pasted\/picture-[0-9a-f]{8}\.png/)
+  await soon(async () => (await screens(t)).replace(/\n/g, '')).toMatch(/echo .*pasted[\\/]picture-[0-9a-f]{8}\.png/)
   await page.locator('[data-tip="Pictures given to this terminal"]').click()
   await t.shot('terminal-pictures')
   await page.getByRole('menuitem', { name: /^picture-/ }).click()
@@ -90,7 +92,7 @@ it('runs a saved command where its menu was opened, and one of the floating term
   const floating = page.getByTestId('floating')
   await page.keyboard.press(`${MOD}+Alt+a`)
   await floating.locator('[data-ready]').waitFor()
-  await page.keyboard.press(`${MOD}+d`)
+  await page.keyboard.press(IN_TERMINAL.split)
   await soon(() => floating.locator('[data-ready]').count()).toBe(2)
   await t.shot('terminal-floating-split')
   await floating.getByRole('button', { name: 'Expand pane' }).last().click()

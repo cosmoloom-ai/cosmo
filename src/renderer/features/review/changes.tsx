@@ -25,10 +25,12 @@ import { attempt } from '../../kit/toasts'
 import { t } from '../../lib/i18n'
 import { api, live, useLive, useLiveState } from '../../lib/ipc'
 import { goTo } from '../../lib/nav'
+import { fullPath } from '../../lib/paths'
 import { usePrefs } from '../../lib/prefs'
 import { askTrust } from '../workspaces/trust'
 import { AllRepositories } from './all_repositories'
 import { LineCounts } from './counts'
+import { NoGit } from '../git/no_git'
 import { FileView, type FileViewHandle } from './file_view'
 import { canDiscard, canStage, type FileActions, Files, groupsOf, keyOf } from './files'
 import { Foot } from './foot'
@@ -97,7 +99,7 @@ function CheckoutChanges({ root, cwd, run, onClose, children }: ChangesProps & {
       <MenuItem icon={row.viewed ? 'eye-off' : 'check'} onClick={() => setViewed(row, !row.viewed)}>{t(row.viewed ? 'review.not_viewed' : 'review.viewed')}</MenuItem>
       <MenuLine />
       <MenuItem icon="clipboard-copy" onClick={() => void navigator.clipboard.writeText(row.path)}>{t('sc.copy_rel_path')}</MenuItem>
-      <MenuItem onClick={() => void navigator.clipboard.writeText(`${changes?.cwd ?? cwd}/${row.path}`)}>{t('sc.copy_path')}</MenuItem>
+      <MenuItem onClick={() => void navigator.clipboard.writeText(fullPath(changes?.cwd ?? cwd, row.path))}>{t('sc.copy_path')}</MenuItem>
       {canDiscard(row) && <><MenuLine /><MenuItem icon="undo-2" danger onClick={() => void discard([row])}>{t('sc.discard')}</MenuItem></>}
     </>
   ))
@@ -172,5 +174,6 @@ function totals(rows: readonly ChangeRow[]): { added: number; removed: number; t
 export function Problem({ at, kind, message }: { at: Checkout; kind: string | null; message: string }) {
   if (kind === 'not_trusted') return <Empty icon="shield" title={t('review.not_trusted')} hint={t('git.trust_hint')}><Button onClick={() => void askTrust(at.root)}>{t('git.trust_action')}</Button></Empty>
   if (kind === 'no_repository') return <Empty icon="git-branch" title={t('git.not_repo')} hint={t('review.not_repo_hint')}><Button onClick={() => void attempt(() => api.review.init(at.root))}>{t('review.init')}</Button></Empty>
+  if (kind === 'not_started') return <NoGit />
   return <Empty icon="circle-alert" title={t('review.no_git')} hint={message} />
 }

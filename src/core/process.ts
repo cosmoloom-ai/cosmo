@@ -42,7 +42,7 @@ const MOST_FOUND = 500
 
 /** The program's file, looked for on PATH (with PATHEXT on Windows); null when there is none. */
 export function which(program: string): string | null {
-  if (/[/\\]/.test(program)) return fs.existsSync(program) ? program : null
+  if (/[/\\]/.test(program)) return fs.existsSync(program) || (WINDOWS && isWindowsProgram(program)) ? program : null
   const PATH = envValue(process.env, 'PATH') ?? ''
   const key = `${program}\0${PATH}`
   const known = found.get(key)
@@ -63,8 +63,18 @@ export function which(program: string): string | null {
 }
 
 function isProgram(file: string): boolean {
+  if (WINDOWS) return isWindowsProgram(file)
   const stat = fs.statSync(file, { throwIfNoEntry: false })
-  return !!stat?.isFile() && (WINDOWS || (stat.mode & 0o111) !== 0)
+  return !!stat?.isFile() && (stat.mode & 0o111) !== 0
+}
+
+/** What comes from the Microsoft Store, as PowerShell 7 often does, is on PATH as a link that can be started but not followed. */
+function isWindowsProgram(file: string): boolean {
+  try {
+    return !!fs.statSync(file, { throwIfNoEntry: false })?.isFile()
+  } catch {
+    return !!fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()
+  }
 }
 
 /** How to start a program. */

@@ -3,7 +3,7 @@ import path from 'node:path'
 import { expect, it } from 'vitest'
 import { claude } from './agents'
 import { git, repository, write } from './git_tools'
-import { launch, MOD } from './harness'
+import { IN_TERMINAL, launch, MOD } from './harness'
 
 const LONG = 'packages/checkout/src/components/payment/methods/credit-card/validation/expiry-date-in-the-past.test.ts'
 
@@ -131,7 +131,7 @@ it('frames the terminal that has the keyboard, and keeps the search box inside a
     await page.keyboard.press(mac ? 'Meta+d' : 'Control+Shift+O')
     await expect.poll(() => panes.count()).toBe(count)
   }
-  await page.keyboard.press(`${MOD}+f`)
+  await page.keyboard.press(IN_TERMINAL.find)
   const search = page.getByRole('search')
   await search.waitFor()
   const [box, pane] = [(await search.boundingBox())!, (await page.getByTestId('terminal').filter({ has: search }).boundingBox())!]

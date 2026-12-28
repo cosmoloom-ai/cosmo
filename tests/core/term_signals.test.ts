@@ -65,21 +65,27 @@ it('a message that ends in a backslash is still sent', () => {
 
 describe('dropped files', () => {
   it('are quoted for the shell that gets them', () => {
-    expect(quotePaths(['/work/a.png'], false)).toBe('/work/a.png ')
-    expect(quotePaths(["/work/O'Brien notes.txt", '/b'], false)).toBe("'/work/O'\\''Brien notes.txt' /b ")
-    expect(quotePaths(['C:\\Users\\me\\shot 1.png'], true)).toBe("'C:\\Users\\me\\shot 1.png' ")
-    expect(quotePaths(['/x\u2019y'], false)).toBe("'/x\u2019y' ")
+    expect(quotePaths(['/work/a.png'], '/bin/zsh', false)).toBe('/work/a.png ')
+    expect(quotePaths(["/work/O'Brien notes.txt", '/b'], '/bin/zsh', false)).toBe("'/work/O'\\''Brien notes.txt' /b ")
+    expect(quotePaths(["/O'Brien"], 'pwsh', false)).toBe("'/O''Brien' ")
+    expect(quotePaths(['/x\u2019y'], null, false)).toBe("'/x\u2019y' ")
+    // On Windows each of the shells has quotes of its own, and Linux other names for the same files.
+    const note = "C:\\Users\\me\\it's here.md"
+    for (const shell of ['C:\\Program Files\\PowerShell\\7\\pwsh.exe', 'powershell.exe', null]) expect(quotePaths([note], shell, true)).toBe("'C:\\Users\\me\\it''s here.md' ")
+    expect(quotePaths([note], 'cmd.exe', true)).toBe(`"${note}" `)
+    expect(quotePaths([note], 'C:\\Program Files\\Git\\bin\\bash.exe', true)).toBe("'C:\\Users\\me\\it'\\''s here.md' ")
+    expect(quotePaths([note, '\\\\wsl.localhost\\Ubuntu\\home\\me\\a.md'], 'wsl.exe', true)).toBe("'/mnt/c/Users/me/it'\\''s here.md' /home/me/a.md ")
   })
 
   it('cannot break out of the quotes', () => {
     // PowerShell ends a text at typographic quotes too.
-    expect(quotePaths(['C:\\x\u2019; calc; \u2018.png'], true)).toBe("'C:\\x\u2019\u2019; calc; \u2018\u2018.png' ")
-    for (const quote of "'\u201a\u201b") expect(quotePaths([`a${quote}b`], true)).toBe(`'a${quote}${quote}b' `)
+    expect(quotePaths(['C:\\x\u2019; calc; \u2018.png'], 'pwsh.exe', true)).toBe("'C:\\x\u2019\u2019; calc; \u2018\u2018.png' ")
+    for (const quote of "'\u201a\u201b") expect(quotePaths([`a${quote}b`], 'pwsh.exe', true)).toBe(`'a${quote}${quote}b' `)
   })
 
   it('whose names would press Enter are not pasted', () => {
-    expect(quotePaths(['a\nrm -rf /'], false)).toBeNull()
-    expect(quotePaths(['fine', ''], false)).toBeNull()
-    expect(quotePaths([], false)).toBeNull()
+    expect(quotePaths(['a\nrm -rf /'], null, false)).toBeNull()
+    expect(quotePaths(['fine', ''], null, false)).toBeNull()
+    expect(quotePaths([], null, false)).toBeNull()
   })
 })

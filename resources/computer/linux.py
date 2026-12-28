@@ -1,6 +1,7 @@
 # Computer use on Linux, for `python3` (src/core/computer/linux.ts): the windows and elements of other apps through AT-SPI, the accessibility
 # interface of the desktop. A line of JSON comes in for each question ({id, method, args}), and one goes out ({id, result} or {id, error}).
 
+import ctypes
 import json
 import math
 import os
@@ -11,12 +12,17 @@ import time
 import gi
 
 gi.require_version("Atspi", "2.0")
-from gi.repository import Atspi  # noqa: E402
+from gi.repository import Atspi, Gio, GLib  # noqa: E402
 
 DEEPEST = 100
-# Only an X server lets a program press keys, click and take pictures; on Wayland each of these asks the user.
-HAS_X = bool(os.environ.get("DISPLAY")) and os.environ.get("XDG_SESSION_TYPE") != "wayland"
+# Only an X server lets a program press keys, click and take pictures; on Wayland each of these asks the user. The X server that Wayland
+# has for old apps takes keys and clicks and does nothing with them, and its pictures are black. Not every session tells its type.
+HAS_X = bool(os.environ.get("DISPLAY")) and os.environ.get("XDG_SESSION_TYPE") != "wayland" and not os.environ.get("WAYLAND_DISPLAY")
 WINDOWS = {"frame", "window", "dialog", "file chooser", "alert"}
+# What is on or off. Not every app marks these as such.
+SWITCHES = {"check box", "radio button", "toggle button", "switch", "check menu item", "radio menu item"}
+# A character that the keyboard does not have gets a key for a moment: the app has to see it before the next one takes that key.
+FOREIGN_S = 0.01
 
 State, Component, Text, Value = Atspi.StateType, Atspi.Component, Atspi.Text, Atspi.Value
 
@@ -61,7 +67,25 @@ def window_of(at):
     return seen[place]
 
 
+def ask_apps_to_tell():
+    """Browsers and all apps made with web technology tell what is in them only when this switch of the desktop was on as they started."""
+    status = "org.a11y.Status", "IsEnabled"
+
+    def call(method, more, value):
+        bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        what = GLib.Variant(f"(ss{more})", (*status, *value))
+        return bus.call_sync("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", method, what, None, Gio.DBusCallFlags.NONE, 1000, None)
+
+    try:
+        if not call("Get", "", []).unpack()[0]:
+            call("Set", "v", [GLib.Variant("b", True)])
+    except GLib.Error:
+        pass  # Without the switch the other apps are still there.
+
+
 def windows():
+    if not seen:
+        ask_apps_to_tell()
     found = []
     for app in inside(Atspi.get_desktop(0)):
         try:
@@ -73,7 +97,7 @@ def windows():
                     "id": number(window), "pid": app.get_process_id(), "title": window.get_name() or "", "path": app.get_name() or "",
                     "left": left, "top": top, "right": right, "bottom": bottom, "minimized": has(window, State.ICONIFIED),
                 }))
-        except gi.repository.GLib.Error:
+        except GLib.Error:
             pass  # An app that ended meanwhile, or does not answer.
     # Nobody tells the order of the others.
     return [window for _, window in sorted(found, key=lambda one: one[0])]
@@ -83,8 +107,58 @@ def foreground():
     return next((window["id"] for window in windows() if has(window_of(window["id"]), State.ACTIVE)), 0)
 
 
+class Message(ctypes.Structure):
+    """An X event with words for the window manager; the rest of it is room that X wants."""
+    _fields_ = [
+        ("type", ctypes.c_int), ("serial", ctypes.c_ulong), ("sent", ctypes.c_int), ("display", ctypes.c_void_p), ("window", ctypes.c_ulong),
+        ("what", ctypes.c_ulong), ("format", ctypes.c_int), ("words", ctypes.c_long * 5), ("room", ctypes.c_long * 24),
+    ]
+
+
+# X ends a program that asks for a window which is just gone, unless the program hears of it itself.
+unheeded = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p)(lambda *_: 0)
+
+
 def raise_window(at):
-    Component.grab_focus(window_of(at))
+    """AT-SPI only moves the keyboard inside an app. The window manager brings a window to the front when it is asked as a taskbar asks."""
+    needs_x("bring to the front")
+    window = window_of(at)
+    x = ctypes.CDLL("libX11.so.6")
+    x.XSetErrorHandler(unheeded)
+    x.XOpenDisplay.restype = ctypes.c_void_p
+    x.XDefaultRootWindow.restype = x.XInternAtom.restype = ctypes.c_ulong
+    display = ctypes.c_void_p(x.XOpenDisplay(None))
+    if not display:
+        raise RuntimeError("the X server does not answer")
+    try:
+        root = ctypes.c_ulong(x.XDefaultRootWindow(display))
+
+        def atom(name):
+            return ctypes.c_ulong(x.XInternAtom(display, name.encode(), 0))
+
+        def told(where, name, kind):
+            """What a window has under a name: text as bytes, the others as numbers."""
+            type_, size, count, more, data = ctypes.c_ulong(), ctypes.c_int(), ctypes.c_ulong(), ctypes.c_ulong(), ctypes.c_void_p()
+            x.XGetWindowProperty(
+                display, ctypes.c_ulong(where), atom(name), ctypes.c_long(0), ctypes.c_long(4096), 0, ctypes.c_ulong(0),
+                ctypes.byref(type_), ctypes.byref(size), ctypes.byref(count), ctypes.byref(more), ctypes.byref(data))
+            if not data:
+                return b"" if kind == "text" else []
+            found = ctypes.string_at(data, count.value) if kind == "text" else list((ctypes.c_ulong * count.value).from_address(data.value))
+            x.XFree(data)
+            return found
+
+        pid, title = window.get_process_id(), (window.get_name() or "").encode()
+        # Those of the app, then those with the title: an app in a box of its own has another number inside.
+        all_of_them = [(told(one, "_NET_WM_PID", "numbers") == [pid], told(one, "_NET_WM_NAME", "text") == title, one) for one in told(root.value, "_NET_CLIENT_LIST", "numbers")]
+        ours = max(all_of_them, default=(False, False, 0))
+        if not (ours[0] or ours[1]):
+            raise RuntimeError("the window manager does not know the window")
+        CLIENT_MESSAGE, FROM_A_TASKBAR, FOR_THE_MANAGER = 33, 2, ctypes.c_long(0x180000)
+        ask = Message(type=CLIENT_MESSAGE, window=ours[2], what=atom("_NET_ACTIVE_WINDOW"), format=32, words=(FROM_A_TASKBAR, 0, 0, 0, 0))
+        x.XSendEvent(display, root, 0, FOR_THE_MANAGER, ctypes.byref(ask))
+    finally:
+        x.XCloseDisplay(display)
 
 
 # ---- the elements of a window
@@ -119,7 +193,8 @@ def actions(element):
 
 
 def written(element):
-    return Text.get_text(element, 0, Text.get_character_count(element))
+    """Without the marks that stand for the elements in between: those have lines of their own."""
+    return Text.get_text(element, 0, Text.get_character_count(element)).replace("\ufffc", "")
 
 
 def describe(element):
@@ -137,8 +212,8 @@ def describe(element):
     value = str(Value.get_current_value(element)) if number_here else ""
     if element.get_text_iface():
         value = written(element)
-    if has(element, State.CHECKABLE):
-        value = "on" if has(element, State.CHECKED) else "off"
+    if has(element, State.CHECKABLE) or element.get_role_name() in SWITCHES:
+        value = "on" if has(element, State.CHECKED) or has(element, State.PRESSED) else "off"
     return {
         "role": element.get_role_name() or "", "subrole": "", "name": element.get_name() or element.get_description() or "", "value": value,
         "disabled": not (has(element, State.SENSITIVE) or has(element, State.ENABLED)), "can": can,
@@ -216,7 +291,10 @@ def keys(strokes):
                 held.append(code)
                 ok = Atspi.generate_keyboard_event(code, None, Atspi.KeySynthType.PRESS) and ok
             if "text" in stroke:
-                ok = Atspi.generate_keyboard_event(0, stroke["text"], Atspi.KeySynthType.STRING) and ok
+                for character in stroke["text"]:
+                    ok = Atspi.generate_keyboard_event(0, character, Atspi.KeySynthType.STRING) and ok
+                    if not character.isascii():
+                        time.sleep(FOREIGN_S)
             else:
                 ok = Atspi.generate_keyboard_event(stroke["symbol"], None, Atspi.KeySynthType.SYM) and ok
         finally:

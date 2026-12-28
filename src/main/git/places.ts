@@ -1,4 +1,4 @@
-import { isNotTrusted } from '../../core/git_trust'
+import path from 'node:path'
 import * as integrations from '../../core/integrations'
 import { Connection, type Forge, Provider } from '../../core/integrations'
 import { mapLimit } from '../../core/util/async'
@@ -18,11 +18,8 @@ export const hostOfRemote = (url: string): string | null => /^(?:\w+:\/\/)?(?:[^
 
 /** Where a repository is. One whose remote says nothing is taken for GitHub's: `gh` knows servers of its own, and says what is missing. */
 async function placeOf(cwd: string, repository: string): Promise<RepositoryPlace> {
-  const url = await integrations.remoteUrl(cwd).catch((error: unknown) => {
-    // The lists say it, and how to change it.
-    if (isNotTrusted(error)) return null
-    throw error
-  })
+  // Not trusted, or no git on this computer: the lists say it, and how to change it. The trackers work all the same.
+  const url = await integrations.remoteUrl(cwd).catch(() => null)
   const repo = url === null ? null : integrations.parseRemote(url)
   if (!repo) return { cwd, repository, service: 'github', name: integrations.Forge.label('github'), host: (url !== null && hostOfRemote(url)) || '', path: '', has: HAS.github, closed: true }
   return { cwd, repository, service: repo.forge, name: integrations.Forge.label(repo.forge), host: repo.host, path: repo.path, has: HAS[repo.forge], closed: repo.forge === 'github' }
@@ -71,7 +68,7 @@ export async function placesOf(root: string): Promise<ForgePlaces> {
 /** The repository of the project that a checkout belongs to, as its items are named; empty when the project is the repository. */
 export async function repositoryOf(root: string, cwd: string): Promise<string> {
   const places = await repositoryPlaces(root)
-  const own = places.find((place) => samePath(place.cwd, cwd)) ?? places.find(({ repository }) => repository && cwd.endsWith(`/${repository}`))
+  const own = places.find((place) => samePath(place.cwd, cwd)) ?? places.find(({ repository }) => repository && cwd.split(path.sep).join('/').endsWith(`/${repository}`))
   return (own ?? places[0]!).repository
 }
 

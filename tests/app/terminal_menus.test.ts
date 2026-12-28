@@ -5,8 +5,10 @@ import { expect, it } from 'vitest'
 import type { Pane } from '../../src/core/panes'
 import { connectedScript } from '../core/orchestrator/connected_agent'
 import { call } from './git_tools'
-import { launch, MOD, type TestApp } from './harness'
+import { launch as launchApp, MOD, PWD, shellPath, type TestApp, unixCommand } from './harness'
 import { item, outside, soon } from './menu_kit'
+
+const launch = (options: Parameters<typeof launchApp>[0]): Promise<TestApp> => launchApp({ unixShell: true, ...options })
 
 // What the menus and keys of the terminals do beside the usual: each thing once, as a person reaches it.
 
@@ -60,7 +62,7 @@ it('opens what a terminal showed in the editor the user named, beside it', async
   await using t = await launch({ projects: PROJECT, trusted: true })
   const done = await outside(t)
   // Stands in for an editor: it shows the file and stays.
-  await t.app.evaluate(() => void (process.env.EDITOR = 'tail -f'))
+  await t.app.evaluate((_, editor) => void (process.env.EDITOR = editor), `${unixCommand('tail')} -f`)
   await open(t)
   await run(t, 'clear; echo "one $((1 + 1))"', 'one 2')
   await menu(t)
@@ -231,7 +233,7 @@ it('takes a terminal to another project, starts one in a chosen folder, and find
   await item(t, 'Choose a folder').click()
   await ready(t)
   await page.getByTestId('terminal').click()
-  await run(t, 'pwd', path.join(home, 'tags'))
+  await run(t, PWD, shellPath(path.join(home, 'tags')))
   expect(t.errors).toEqual([])
 })
 
@@ -259,7 +261,7 @@ it('goes through what was said with the keys of copy mode', async () => {
   expect(half).toBeLessThan(last)
   expect(page1).toBeLessThan(half)
   expect(line(await copied(['k', 'Control+b', 'Control+b', 'Control+f', 'Control+d', 'V']))).toBeGreaterThan(page1)
-  expect(await copied(['g', 'j', 'j', 'v', 'j', '$'])).toMatch(/^line \d+\nline \d+$/)
+  expect(await copied(['g', 'j', 'j', 'v', 'j', '$'])).toMatch(/^line \d+\r?\nline \d+$/)
   // Escape first gives up the selection, then copy mode; q ends it at once.
   await start()
   const hint = page.getByRole('status').filter({ hasText: /Copy mode|Selecting/ })

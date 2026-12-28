@@ -97,6 +97,16 @@ describe('after the start', () => {
     expect(kindOf(agents, 'grok').installed, 'taken away again').toBe(false)
   })
 
+  test('one whose command was changed to something that is not there says which, until it is right again', async () => {
+    const agents = new Agents(new Settings())
+    await agents.start()
+    expect([kindOf(agents, 'codex').lost_command, kindOf(agents, 'grok').lost_command], 'here, and never set').toEqual([null, null])
+    await agents.change('codex', { command: 'codex-work' })
+    expect(kindOf(agents, 'codex')).toMatchObject({ installed: false, lost_command: 'codex-work' })
+    await agents.change('codex', { command: '' })
+    expect(kindOf(agents, 'codex')).toMatchObject({ installed: true, lost_command: null })
+  })
+
   test('“Check again” also asks those that listed no models yet', async () => {
     const settings = new Settings()
     const agents = new Agents(settings)

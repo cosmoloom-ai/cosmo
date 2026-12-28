@@ -140,14 +140,25 @@ async function linkEntries(project: string, taskRoot: string, members: MemberChe
     if (taken.has(name.toLowerCase())) continue
     const [from, to] = [path.join(project, name), path.join(taskRoot, name)]
     try {
-      const isDir = fs.statSync(from).isDirectory()
-      await (isDir ? linkDir(from, to) : fsp.symlink(from, to, 'file'))
+      const stat = fs.statSync(from)
+      await (stat.isDirectory() ? linkDir(from, to) : linkFile(from, to, stat.size))
       linked.push(name)
     } catch {
-      // A broken link, or a file on a Windows that allows no links: the task folder goes without it.
+      // A broken link, or a large file where there can be none: the task folder goes without it.
     }
   }
   return linked
+}
+
+/** Larger files than what tells agents about a project are not copied. */
+const COPIED_MAX = 8 * 1024 * 1024
+
+/** Windows links files only for administrators and developers. There the file gets a second name, and on another drive a copy. */
+async function linkFile(from: string, to: string, size: number): Promise<void> {
+  await fsp.symlink(from, to, 'file').catch(() => fsp.link(from, to)).catch((e: unknown) => {
+    if (size > COPIED_MAX) throw e
+    return fsp.copyFile(from, to, fs.constants.COPYFILE_EXCL)
+  })
 }
 
 /** Undo a creation that failed: only what it made. */

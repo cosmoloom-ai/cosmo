@@ -9,7 +9,10 @@ export const AGENT = claude(`heard(async (text) => {
   if (text.startsWith('Use the tools')) {
     const given = args.find((arg) => arg.startsWith('--mcp-config=')).slice('--mcp-config='.length)
     const { command, args: argv, env } = JSON.parse(fs.readFileSync(given, 'utf8')).mcpServers.cosmo
-    const server = spawn(command, argv, { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ...env } })
+    // On Windows it is a script, which goes through cmd.exe as with an agent.
+    const windows = process.platform === 'win32'
+    const words = windows ? [[command, ...argv].map((word) => '"' + word + '"').join(' '), []] : [command, argv]
+    const server = spawn(...words, { stdio: ['pipe', 'pipe', 'inherit'], env: { ...process.env, ...env }, shell: windows })
     const waiting = new Map()
     require('readline').createInterface({ input: server.stdout }).on('line', (line) => { const { id, ...answer } = JSON.parse(line); waiting.get(id)?.(answer) })
     let next = 0

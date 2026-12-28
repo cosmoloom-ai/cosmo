@@ -1,6 +1,5 @@
 import { sizeAt } from '../../core/cleanup/evidence'
 import { userAsked } from '../../core/git'
-import { attribute, listeners } from '../../core/ports'
 import * as sparse from '../../core/sparse'
 import { inside } from '../../core/util/paths'
 import { load } from '../../core/worktree_meta'
@@ -9,6 +8,7 @@ import { list } from '../../core/worktrees'
 import type { FactsOfTrees, ReadName, SparsePreset, SparseState, TreeFacts } from '../../shared/trees'
 import type { App } from '../app'
 import { stream } from '../ipc/live'
+import { portsOf } from '../programs'
 
 /** Servers start and stop on their own: they are asked for again this often, only while somebody looks. */
 const PORTS_MS = 5000
@@ -76,9 +76,7 @@ export const treesFeature = (app: App) => {
           void count()
         }
         const ports = async (): Promise<void> => {
-          // Cosmo itself may have been started with the folder.
-          const others = (await listeners().catch(() => [])).filter(({ pid }) => pid !== process.pid)
-          const found = attribute(others, Object.keys(facts))
+          const found = await portsOf(app, Object.keys(facts)).catch(() => [])
           tell((path) => ({ ports: [...new Set(found.filter(({ owner }) => owner === path).map(({ port }) => port))].toSorted((a, b) => a - b) }))
         }
         const again = (): void => void look().catch(() => {})

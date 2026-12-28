@@ -89,7 +89,8 @@ it('writes what was said where the cursor is, by the key held down and by the ke
   await expect.poll(() => brief.inputValue()).toBe('Please fix the login page . Thanks')
   await page.keyboard.up('Shift')
   await page.keyboard.up('Control')
-  expect(await seen(t)).toEqual(['asked'])
+  // Only macOS has a question for this.
+  expect(await seen(t)).toEqual(process.platform === 'darwin' ? ['asked'] : [])
   const [first] = recordings(t.home)
   expect(first).toMatchObject({ model: 'ggml-base.bin', language: 'auto' })
   expect(first!.bytes).toBeGreaterThan(16_000)
@@ -144,13 +145,16 @@ it('says what is missing, what went wrong and what the system does not allow', a
   await page.getByText('Download a speech model to dictate.').waitFor()
   await t.shot('voice-no-model')
   model(t.home)
-  await press()
-  await page.getByText('Cosmo may not use the microphone').waitFor()
-  await t.shot('voice-denied')
-  await page.waitForTimeout(600)
-  await page.getByRole('button', { name: 'Open the settings' }).click()
-  expect((await seen(t))[0]).toMatch(/Privacy_Microphone|privacy-microphone/)
-  await system(t, 'granted')
+  // Linux keeps no list of who may.
+  if (process.platform !== 'linux') {
+    await press()
+    await page.getByText('Cosmo may not use the microphone').waitFor()
+    await t.shot('voice-denied')
+    await page.waitForTimeout(600)
+    await page.getByRole('button', { name: 'Open the settings' }).click()
+    expect((await seen(t))[0]).toMatch(/Privacy_Microphone|privacy-microphone/)
+    await system(t, 'granted')
+  }
   await press()
   await page.getByRole('status', { name: 'Listening' }).waitFor()
   await page.waitForTimeout(600)

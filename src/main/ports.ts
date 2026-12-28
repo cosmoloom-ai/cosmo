@@ -12,7 +12,7 @@ import { list as worktrees } from '../core/worktrees'
 import type { PortList, PortRow } from '../shared/ports'
 import type { Owner } from '../shared/programs'
 import type { App } from './app'
-import { ownerKey, runningPrograms, sessionOwner } from './programs'
+import { ancestors, ownerKey, runningPrograms, sessionOwner, startedIn } from './programs'
 import { why } from './text'
 
 /** Servers start and stop on their own: they are asked for again this often, only while somebody looks. */
@@ -120,7 +120,7 @@ export class Ports extends Emitter<{ change: void }> {
     const listed = found.filter(({ port, pid }) => !(tunnels.has(port) && pid !== null && table.get(pid)?.ppid === process.pid))
     const trees = (await Promise.all(roots.map(async (root) => (await worktrees(root).catch(() => [])).map((tree) => ({ root, path: tree.path }))))).flat()
     const folders = [...roots.map((root) => ({ root, path: root })), ...trees.filter((tree) => !samePath(tree.path, tree.root))]
-    const placed = new Map(attribute(listed, folders.map((folder) => folder.path)).map((one) => [keyOf(one), folders.find((folder) => folder.path === one.owner)!]))
+    const placed = new Map(attribute(listed, folders.map((folder) => folder.path), startedIn(running, listed, table)).map((one) => [keyOf(one), folders.find((folder) => folder.path === one.owner)!]))
 
     const nameOf = (pid: number): string => `${pid} ${table.get(pid)?.started ?? 0}`
     await this.recognise(listed.flatMap(({ pid }) => (pid === null || ancestors(table, pid).some((id) => byPid.has(id) || id === process.pid) ? [] : [{ pid, name: nameOf(pid) }])))
@@ -214,10 +214,3 @@ function programOf({ process, command }: Listener): Pick<PortRow, 'program' | 'r
 }
 
 const keyOf = ({ pid, port }: Pick<Listener, 'pid' | 'port'>): string => `${pid ?? ''}:${port}`
-
-/** A process and those above it, the nearest first. */
-function ancestors(table: ProcessTable, pid: number): number[] {
-  const found = [pid]
-  for (let at = table.get(pid); at && at.ppid > 1 && !found.includes(at.ppid); at = table.get(at.ppid)) found.push(at.ppid)
-  return found
-}

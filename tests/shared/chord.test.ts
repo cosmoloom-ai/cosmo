@@ -46,6 +46,11 @@ describe('chords', () => {
   })
 })
 
+it('gives a key of terminals and tabs to one command each: the tabs, which hear first, would keep the panes from theirs', () => {
+  const keys = (id: string): string[] => defaultChords(SHORTCUTS.find((shortcut) => shortcut.id === id)!, false).map((chord) => chordId(chord, false))
+  for (const [pane, tab] of [['pane.next', 'tab.nextSameType'], ['pane.previous', 'tab.previousSameType']] as const) expect(keys(tab).filter((key) => keys(pane).includes(key)), tab).toEqual([])
+})
+
 // T11
 it('leaves plain Ctrl and a letter to the program in a terminal on Windows and Linux: what works there has other keys too', () => {
   const isPrograms = (chord: ReturnType<typeof parseChord>): boolean => /^[a-z]$/.test(chord.key) && (chord.ctrl || chord.primary) && !chord.shift && !chord.alt && !chord.cmd

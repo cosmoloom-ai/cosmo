@@ -29,17 +29,28 @@ async function looseEntries(tf: TaskFolder): Promise<string[]> {
   const members = new Set([...tf.members.map((m) => m.relative_path), ...tf.unverified])
   const parents = new Set([...members].flatMap((rel) => rel.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/'))))
   const linked = new Set(tf.linked_root_entries)
+  const isTheProjects = async (entry: fs.Dirent, rel: string): Promise<boolean> =>
+    linked.has(rel) && (entry.isSymbolicLink() || (entry.isFile() && (await isSameFile(path.join(tf.project_root, rel), path.join(tf.task_root, rel)))))
   const loose: string[] = []
   const look = async (dir: string): Promise<void> => {
     for (const entry of await fsp.readdir(path.join(tf.task_root, dir), { withFileTypes: true })) {
       const rel = dir ? `${dir}/${entry.name}` : entry.name
-      if (members.has(rel) || rel === MANIFEST || rel === '.cosmo' || (linked.has(rel) && entry.isSymbolicLink())) continue
+      if (members.has(rel) || rel === MANIFEST || rel === '.cosmo' || (await isTheProjects(entry, rel))) continue
       if (parents.has(rel) && entry.isDirectory()) await look(rel)
       else loose.push(rel)
     }
   }
   await look('')
   return loose
+}
+
+/** Where files could not be linked, `copy` is another name of the project's file or a copy: nobody wrote into it since. */
+async function isSameFile(file: string, copy: string): Promise<boolean> {
+  const [one, other] = await Promise.all([file, copy].map((at) => fsp.stat(at, { bigint: true }).catch(() => null)))
+  if (!one || !other || one.size !== other.size) return false
+  if (one.ino === other.ino && one.dev === other.dev) return true
+  const [text, copied] = await Promise.all([fsp.readFile(file), fsp.readFile(copy)])
+  return text.equals(copied)
 }
 
 export interface Removed {

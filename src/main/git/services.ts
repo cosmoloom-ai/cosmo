@@ -1,6 +1,7 @@
 import { parseTime } from '../../core/gh'
 import * as integrations from '../../core/integrations'
 import { type Check, type CheckState, Connection, Issue, IssueDetail, type Issues, type Note, type Pipeline, type Pipelines, Provider, type Review, type Reviews } from '../../core/integrations'
+import { RunError, which } from '../../core/process'
 import { fixChecksPrompt } from '../../core/sc_ai'
 import type { CheckRow, IssueRow, Job, Outcome, PullRow, RunRow, Talk } from '../../shared/forge'
 import { text } from '../text'
@@ -145,7 +146,11 @@ function runsOf(pipelines: Pipelines, { source }: Writing): RunSource {
 
 /** The source of that name for the repository `cwd`: GitHub, another forge the repository is on, or a tracker. Nobody signed in: `not_connected`. */
 export async function openSource(cwd: string, source: string): Promise<ForgeSource> {
-  if (source === 'github') return github(cwd)
+  if (source === 'github') {
+    // `gh` finds the repository with git, so that comes first of what is missing.
+    if (!which('git')) throw new RunError('not_started', 'could not start git')
+    return github(cwd)
+  }
   if (isTracker(source)) {
     const conn = integrations.connections().find((one) => Connection.slot(one) === source)
     const service = await integrations.open(conn)

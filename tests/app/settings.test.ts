@@ -174,6 +174,8 @@ it('hears the commands of the window while the settings are open', async () => {
   await openSettings(page)
   await page.keyboard.press('Control+Shift+L')
   await expect.poll(() => page.evaluate(() => document.documentElement.dataset.mode)).toBe('light')
+  // Only macOS has a key to quit.
+  if (process.platform !== 'darwin') return
   const closed = t.app.waitForEvent('close', { timeout: 5000 })
   // The window is gone before the key is up.
   await Promise.all([closed, page.keyboard.press(`${MOD}+Q`).catch(() => {})])

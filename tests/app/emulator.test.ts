@@ -62,11 +62,20 @@ const lines = (t: TestApp, file: string): string[] => (fs.existsSync(path.join(t
 const touches = (t: TestApp): string[] => lines(t, 'touches.log').filter((line) => line !== 'picture')
 const pictures = (t: TestApp): number => lines(t, 'touches.log').filter((line) => line === 'picture').length
 const until = <T>(check: () => T | Promise<T>): Promise<T> => vi.waitFor(check, { timeout: 8000, interval: 50 })
-const open = (t: TestApp): Promise<void> => t.app.evaluate(({ Menu }) => {
-  const find = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => items.flatMap((item) => [item, ...(item.submenu?.items ?? [])]).find(({ label }) => /^(Emulators|Emülatörler)/.test(label))
-  find(Menu.getApplicationMenu()!.items)!.click()
-})
 const MAC = process.platform === 'darwin'
+/** From the menu bar; elsewhere than on macOS there is none, and the palette has it. */
+async function open(t: TestApp): Promise<void> {
+  if (MAC) {
+    return t.app.evaluate(({ Menu }) => {
+      const find = (items: Electron.MenuItem[]): Electron.MenuItem | undefined => items.flatMap((item) => [item, ...(item.submenu?.items ?? [])]).find(({ label }) => /^(Emulators|Emülatörler)/.test(label))
+      find(Menu.getApplicationMenu()!.items)!.click()
+    })
+  }
+  await t.page.keyboard.press(`${MOD}+k`)
+  const palette = t.page.getByRole('dialog').getByRole('combobox')
+  await palette.fill(await t.page.evaluate(() => document.documentElement.lang) === 'tr' ? 'Emülatörler' : 'Emulators')
+  await t.page.getByRole('option', { name: /^(Emulators|Emülatörler)/ }).first().click()
+}
 
 it('starts a device, shows its screen and passes on what the hands do', async () => {
   await using t = await launch({ trusted: true, projects: { shop: {} }, programs: { ...TOOLS, claude: claude("heard(async (text) => { say('Fine.'); await endTurn() })") } })

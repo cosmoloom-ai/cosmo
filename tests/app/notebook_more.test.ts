@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
-import { launch } from './harness'
+import { launch, writePython } from './harness'
 import { item, soon } from './menu_kit'
 
 const code = (id: string, source: string) => ({ cell_type: 'code', id, metadata: {}, execution_count: null, outputs: [], source: [source] })
@@ -11,8 +11,7 @@ const NOTEBOOK = {
 }
 
 /** Stands in for a Python with a kernel, which knows its own folder. */
-const PYTHON = `#!${process.execPath}
-let count = 0
+const PYTHON = `let count = 0
 const tell = (event) => console.log(JSON.stringify(event))
 const done = () => tell({ event: 'finished', status: 'ok', execution_count: ++count })
 const say = (text) => tell({ event: 'output', msg_type: 'stream', content: { name: 'stdout', text: text + '\\n' } })
@@ -36,12 +35,8 @@ it('changes the Python of a notebook, lets a cell clear what it wrote, and goes 
   await using t = await launch({
     trusted: true, projects: { shop: { 'orders.ipynb': `${JSON.stringify(NOTEBOOK, null, 1)}\n` } },
     prepare: (home) => {
-      for (const name of ['.venv', 'venv', '.conda']) {
-        const bin = path.join(home, 'shop', name, 'bin')
-        fs.mkdirSync(bin, { recursive: true })
-        fs.writeFileSync(path.join(bin, 'python'), PYTHON, { mode: 0o755 })
-      }
-      fs.writeFileSync(path.join(home, 'shop/.conda/bin/broken'), '')
+      const [, , conda] = ['.venv', 'venv', '.conda'].map((name) => writePython(path.join(home, 'shop', name), PYTHON))
+      fs.writeFileSync(path.join(conda!, 'broken'), '')
     }
   })
   const { page } = t

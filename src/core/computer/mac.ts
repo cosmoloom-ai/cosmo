@@ -1,7 +1,9 @@
 import fsp from 'node:fs/promises'
+import os from 'node:os'
 import { MethodError } from '../control_messages'
 import { run } from '../process'
 import { resourceText } from '../resources_dir'
+import type { AccessPage } from '../../shared/computer'
 import type { Desktop, Permissions, Window } from './desktop'
 import { type Asked, type Bar, type Found, Helper, scrolledTo } from './helper'
 import { codeOf, type KeySpec, type Modifier, typed, unknownKey } from './keys'
@@ -9,7 +11,15 @@ import type { RawNode } from './tree'
 
 /** macOS, through its Accessibility interface: a script for `osascript`, which every Mac has. */
 
-const NOT_ALLOWED = 'macOS does not let Cosmo use other apps yet: the user can allow it in System Settings, Privacy & Security, Accessibility'
+/** What macOS calls the page where the user allows this: since 27.3 another name, and there also for single apps. */
+export function accessPage(release = os.release()): AccessPage {
+  const [major = 0, minor = 0] = release.split('.').map(Number)
+  return major > 27 || (major === 27 && minor >= 3) ? 'override' : 'accessibility'
+}
+const PAGE = { accessibility: 'Accessibility', override: 'System & App Protection Override' }[accessPage()]
+const WHERE = `in System Settings, Privacy & Security, ${PAGE}`
+const NOT_ALLOWED = `macOS does not let Cosmo use other apps yet: the user can allow it ${WHERE}`
+const SOME_APPS = 'macOS lets Cosmo use only the apps the user chose: others are not listed, and it takes no keys and no click on a point; reading windows and acting on their elements works'
 
 /** The words the other systems have for these; what is not here is its own name: `AXToolbar` is a toolbar. */
 const ROLES: Record<string, string> = {
@@ -85,6 +95,7 @@ export function macDesktop(helper: Asked = script): Desktop {
       return await helper.ask<T>(method, ...args)
     } catch (e) {
       if (e instanceof MethodError && e.message === 'not allowed') throw new MethodError('permission_denied', NOT_ALLOWED)
+      if (e instanceof MethodError && e.message === 'no input') throw new MethodError('permission_denied', `${SOME_APPS}. The user can allow the whole Mac ${WHERE}`)
       throw e
     }
   }
@@ -94,9 +105,11 @@ export function macDesktop(helper: Asked = script): Desktop {
   return {
     system: 'macos',
     async permissions(): Promise<Permissions> {
-      const { accessibility, screen } = await ask<{ accessibility: boolean; screen: boolean }>('permissions')
-      const missing = [...(accessibility ? [] : ['accessibility']), ...(screen ? [] : ['screenRecording'])]
-      const message = `the user can allow it in System Settings, Privacy & Security: ${missing.map((one) => (one === 'accessibility' ? 'Accessibility' : 'Screen Recording')).join(' and ')}`
+      const { accessibility, input, screen } = await ask<{ accessibility: boolean; input: boolean; screen: boolean }>('permissions')
+      const some = accessibility && !input
+      const missing = [...(accessibility ? [] : ['accessibility']), ...(some ? ['input'] : []), ...(screen ? [] : ['screenRecording'])]
+      const pages = [...(accessibility && input ? [] : [PAGE]), ...(screen ? [] : ['Screen Recording'])]
+      const message = `${some ? `${SOME_APPS}. T` : 't'}he user can allow it in System Settings, Privacy & Security: ${pages.join(' and ')}`
       return { accessibility: accessibility ? 'granted' : 'missing', screenRecording: screen ? 'granted' : 'missing', missing, ...(missing.length && { message }) }
     },
     windows: () => ask<Window[]>('windows'),
@@ -106,8 +119,12 @@ export function macDesktop(helper: Asked = script): Desktop {
     },
     async act(at, what, text = '') {
       const { can, expanded, role } = elements[at]!
-      /** The arrow of a row in a list has a name of its own. */
-      const open = (on: boolean): Promise<void> => set(at, can.includes('set AXDisclosing') ? 'AXDisclosing' : 'AXExpanded', on)
+      /** The arrow of a row in a list has a name of its own; what opens on a web page is only pressed. */
+      const open = async (on: boolean): Promise<void> => {
+        const name = ['AXDisclosing', 'AXExpanded'].find((one) => can.includes(`set ${one}`))
+        if (name) await set(at, name, on)
+        else if (expanded !== on) await perform(at, 'AXPress')
+      }
       switch (what) {
         case 'invoke':
         case 'toggle': await perform(at, 'AXPress'); break
@@ -118,7 +135,7 @@ export function macDesktop(helper: Asked = script): Desktop {
         case 'show': await perform(at, 'AXScrollToVisible'); break
         case 'write': await set(at, 'AXValue', text); break
         case 'append': await ask('append', at, text); break
-        case 'number': await set(at, 'AXValue', Number(text)); break
+        case 'number': await ask('setNumber', at, Number(text)); break
         case 'default': return false
       }
       return true

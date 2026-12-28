@@ -1,4 +1,6 @@
 import { shell, systemPreferences } from 'electron'
+import { accessPage } from '../core/computer/mac'
+import type { ComputerState } from '../shared/computer'
 import type { MicrophoneAccess } from '../shared/voice'
 
 /** What the system lets an app do only when its user allowed it, and where they do that. */
@@ -15,8 +17,8 @@ export async function microphoneAccess(): Promise<MicrophoneAccess> {
 }
 
 /** What macOS lets Cosmo do with other apps, without asking the user; null on other systems. */
-export const computerAccess = (): { accessibility: boolean; screen: boolean } | null =>
-  process.platform === 'darwin' ? { accessibility: systemPreferences.isTrustedAccessibilityClient(false), screen: systemPreferences.getMediaAccessStatus('screen') === 'granted' } : null
+export const computerAccess = (): ComputerState['access'] =>
+  process.platform === 'darwin' ? { accessibility: systemPreferences.isTrustedAccessibilityClient(false), screen: systemPreferences.getMediaAccessStatus('screen') === 'granted', page: accessPage() } : null
 
 /** Opens the page of the system's settings where this is allowed. */
 export async function openAccessSettings(what: SystemAccess): Promise<void> {

@@ -3,8 +3,10 @@ import { expect, it } from 'vitest'
 import type { Pane } from '../../src/core/panes'
 import { claude } from './agents'
 import { call, git, repository } from './git_tools'
-import { launch, type TestApp } from './harness'
+import { launch as launchApp, type TestApp } from './harness'
 import { item, soon } from './menu_kit'
+
+const launch = (options: Parameters<typeof launchApp>[0]): Promise<TestApp> => launchApp({ unixShell: true, ...options })
 
 // What is left of the terminals: a new one in a worktree, an agent's own from the menu, lines that are pulled, the keys of a long text, and what a session said long ago.
 

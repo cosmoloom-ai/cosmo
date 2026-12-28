@@ -1,11 +1,10 @@
 import fs from 'node:fs'
-import http from 'node:http'
-import type { AddressInfo } from 'node:net'
 import path from 'node:path'
-import { expect, it, onTestFinished } from 'vitest'
-import { launch, MOD, type TestApp } from './harness'
+import { expect, it } from 'vitest'
+import { launch, MOD, shownFolder, type TestApp } from './harness'
 import { choose, item, soon } from './menu_kit'
 import { writeUsage } from './records'
+import { serveRelease, TAKES_RELEASES } from './releases'
 import { CLAUDE, CODEX } from './stand_ins'
 
 // What the settings do beside the usual: each button once, as a person reaches it.
@@ -184,7 +183,8 @@ it('takes a project’s variables from a file, changes a secret, and keeps comma
   await t.shot('settings-project-commands')
   // In the project's own files, for everyone who works on it.
   const saved = () => fs.readdirSync(path.join(home, 'shop'), { recursive: true }).map((name) => path.join(home, 'shop', String(name)))
-    .filter((name) => fs.statSync(name).isFile() && fs.readFileSync(name, 'utf8').includes('npm test'))
+    // Nobody else may read a lock on Windows.
+    .filter((name) => !name.endsWith('.lock') && fs.statSync(name).isFile() && fs.readFileSync(name, 'utf8').includes('npm test'))
   await soon(() => saved().length).toBe(1)
   await kept.getByRole('button', { name: 'Edit command' }).click()
   await form.getByLabel('Name').fill('All tests')
@@ -213,10 +213,10 @@ it('keeps a folder for worktrees and a sound, copies its version, and shows its 
   await openSettings(t, 'general')
   const folder = row(t, 'settings.worktree_folder')
   await folder.getByRole('button', { name: /^Choose/ }).click()
-  await folder.getByText('~/trees').waitFor()
+  await folder.getByText(shownFolder(t, 'trees')).waitFor()
   await soon(() => file(t, 'config/config.json').worktree_dir).toBe(path.join(home, 'trees'))
   await folder.getByRole('button').first().click()
-  await folder.getByText('~/trees').waitFor({ state: 'detached' })
+  await folder.getByText(shownFolder(t, 'trees')).waitFor({ state: 'detached' })
 
   await picks(t, path.join(home, 'ding.wav'))
   await page.getByTestId('settings-notifications').click()
@@ -288,18 +288,9 @@ it('reads the use of a day with the keys, and brings the colours of another term
   expect(t.errors).toEqual([])
 })
 
-it('waits with a version that is very new, and says why one could not be read', async () => {
+it.runIf(TAKES_RELEASES)('waits with a version that is very new, and says why one could not be read', async () => {
   let answer = (): [number, string] => [200, JSON.stringify({ schema: 3, version: '99.1.0', notes: 'New.', published: new Date().toISOString(), downloads: [] })]
-  const server = http.createServer((request, reply) => {
-    const [status, text] = request.url === '/latest/download/latest.json' ? answer() : [404, '']
-    reply.writeHead(status).end(text)
-  })
-  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done))
-  process.env.COSMO_RELEASES_URL = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-  onTestFinished(() => {
-    delete process.env.COSMO_RELEASES_URL
-    server.close()
-  })
+  await serveRelease(() => answer())
   await using t = await launch({ projects: { shop: {} }, trusted: true, prefs: { updates: { mode: 'check', channel: 'stable', delay_days: 7 } } })
   await openSettings(t, 'general')
   const update = row(t, 'update.title')

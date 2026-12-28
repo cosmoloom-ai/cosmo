@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { type Asked, type Found, Helper, scrolledTo } from '../../../src/core/computer/helper'
 import { parseKey } from '../../../src/core/computer/keys'
 import { linuxDesktop, linuxNode, linuxPress, linuxType } from '../../../src/core/computer/linux'
-import { macDesktop, macNode, macPress, macType, pictureSize } from '../../../src/core/computer/mac'
+import { accessPage, macDesktop, macNode, macPress, macType, pictureSize } from '../../../src/core/computer/mac'
 import { MethodError } from '../../../src/core/control_messages'
 import { resourceText } from '../../../src/core/resources_dir'
 
@@ -74,15 +74,15 @@ describe('macOS', () => {
   })
 
   it('does each thing in its own way', async () => {
-    const elements = [found('AXWindow'), found('AXRow', 'src', { can: ['set AXSelected', 'set AXDisclosing'], expanded: true }), found('AXTextField', 'Name'), found('AXGroup', '', { expanded: false })]
+    const elements = [found('AXWindow'), found('AXRow', 'src', { can: ['set AXSelected', 'set AXDisclosing'], expanded: true }), found('AXTextField', 'Name'), found('AXGroup', '', { can: ['set AXExpanded'], expanded: false }), found('AXButton', 'More', { can: ['AXPress'], expanded: false })]
     const helper = new Fake({ read: elements, bar: { value: 0, min: 0, max: 1, page: 0.25 } })
     const mac = macDesktop(helper)
     await mac.read(7, 100)
-    expect([await mac.act(1, 'select'), await mac.act(1, 'open'), await mac.act(3, 'expand'), await mac.act(2, 'write', 'Ada'), await mac.act(2, 'append', '!'), await mac.act(2, 'number', '5'), await mac.act(0, 'default')]).toEqual([true, true, true, true, true, true, false])
+    expect([await mac.act(1, 'select'), await mac.act(1, 'open'), await mac.act(3, 'expand'), await mac.act(4, 'collapse'), await mac.act(4, 'expand'), await mac.act(2, 'write', 'Ada'), await mac.act(2, 'append', '!'), await mac.act(2, 'number', '5'), await mac.act(0, 'default')]).toEqual([true, true, true, true, true, true, true, true, false])
     await mac.scroll(0, 0, 1, 2)
     await mac.scroll(0, 0, -1, 2)
     expect(helper.did).toEqual([
-      ['set', 1, 'AXSelected', true], ['set', 1, 'AXDisclosing', false], ['set', 3, 'AXExpanded', true], ['set', 2, 'AXValue', 'Ada'], ['append', 2, '!'], ['set', 2, 'AXValue', 5],
+      ['set', 1, 'AXSelected', true], ['set', 1, 'AXDisclosing', false], ['set', 3, 'AXExpanded', true], ['perform', 4, 'AXPress'], ['set', 2, 'AXValue', 'Ada'], ['append', 2, '!'], ['setNumber', 2, 5],
       ['bar', 0, false], ['scrollTo', 0, false, 0.5], ['bar', 0, false]
     ])
   })
@@ -95,9 +95,14 @@ describe('macOS', () => {
   })
 
   it('says what the user has to allow', async () => {
-    await expect(macDesktop(new Fake({ windows: new MethodError('accessibility_error', 'not allowed') })).windows()).rejects.toMatchObject({ code: 'permission_denied', message: expect.stringContaining('Accessibility') })
-    expect(await macDesktop(new Fake({ permissions: { accessibility: false, screen: true } })).permissions()).toMatchObject({ accessibility: 'missing', screenRecording: 'granted', missing: ['accessibility'] })
-    expect(await macDesktop(new Fake({ permissions: { accessibility: true, screen: true } })).permissions()).toEqual({ accessibility: 'granted', screenRecording: 'granted', missing: [] })
+    await expect(macDesktop(new Fake({ windows: new MethodError('accessibility_error', 'not allowed') })).windows()).rejects.toMatchObject({ code: 'permission_denied', message: expect.stringMatching(/Accessibility|System & App Protection Override/) })
+    expect([accessPage('27.2.0'), accessPage('27.3.0'), accessPage('28.0.0')]).toEqual(['accessibility', 'override', 'override'])
+    expect(await macDesktop(new Fake({ permissions: { accessibility: false, input: false, screen: true } })).permissions()).toMatchObject({ accessibility: 'missing', screenRecording: 'granted', missing: ['accessibility'] })
+    expect(await macDesktop(new Fake({ permissions: { accessibility: true, input: true, screen: true } })).permissions()).toEqual({ accessibility: 'granted', screenRecording: 'granted', missing: [] })
+    // Only some apps: it takes no keys, which nobody would hear of otherwise.
+    const some = macDesktop(new Fake({ permissions: { accessibility: true, input: false, screen: true }, keys: new MethodError('accessibility_error', 'no input') }))
+    expect(await some.permissions()).toMatchObject({ missing: ['input'], message: expect.stringContaining('only the apps the user chose') })
+    await expect(some.type('a')).rejects.toMatchObject({ code: 'permission_denied', message: expect.stringContaining('takes no keys') })
   })
 
   it('reads the size of a picture from its beginning', async () => {
@@ -110,7 +115,7 @@ describe('macOS', () => {
   it.runIf(process.platform === 'darwin')('its script starts, answers, and ends with its input', () => {
     const { stdout, status } = spawnSync('/usr/bin/osascript', ['-l', 'JavaScript', '-e', resourceText('computer/mac.js')], { input: '{"id":1,"method":"permissions","args":[]}\n{"id":2,"method":"perform","args":[]}\n', encoding: 'utf8', timeout: 20_000 })
     const [first, second] = stdout.trim().split('\n').map((line) => JSON.parse(line))
-    expect([first, status]).toEqual([{ id: 1, result: { accessibility: expect.any(Boolean), screen: expect.any(Boolean) } }, 0])
+    expect([first, status]).toEqual([{ id: 1, result: { accessibility: expect.any(Boolean), input: expect.any(Boolean), screen: expect.any(Boolean) } }, 0])
     expect(second.error).toBeTruthy()
   })
 })
@@ -137,10 +142,10 @@ describe('Linux', () => {
 
   /** The real script, which is for Linux, with a made-up desktop behind it. */
   describe.runIf(process.platform !== 'win32' && spawnSync('python3', ['--version']).status === 0)('its script', () => {
-    const { DISPLAY, XDG_SESSION_TYPE } = process.env
+    const { DISPLAY, WAYLAND_DISPLAY, XDG_SESSION_TYPE } = process.env
     const helpers: Helper[] = []
-    const start = (session: string): ReturnType<typeof linuxDesktop> & Record<'did' | 'endless', () => Promise<unknown>> => {
-      Object.assign(process.env, { DISPLAY: ':0', XDG_SESSION_TYPE: session })
+    const start = (session: string, wayland = ''): ReturnType<typeof linuxDesktop> & Record<'did' | 'endless', () => Promise<unknown>> => {
+      Object.assign(process.env, { DISPLAY: ':0', WAYLAND_DISPLAY: wayland, XDG_SESSION_TYPE: session })
       const source = fs.readFileSync(path.join(import.meta.dirname, 'fake_gi.py'), 'utf8') + resourceText('computer/linux.py').replace('METHODS = {', 'METHODS = {"did": lambda: did, "endless": lambda: setattr(Value, "get_maximum_value", lambda _: float("inf")),')
       const helper = new Helper('python3', () => ['-I', '-c', source])
       helpers.push(helper)
@@ -148,7 +153,7 @@ describe('Linux', () => {
     }
     afterEach(() => {
       helpers.splice(0).forEach((helper) => helper.stop())
-      for (const [name, value] of Object.entries({ DISPLAY, XDG_SESSION_TYPE })) if (value === undefined) delete process.env[name]
+      for (const [name, value] of Object.entries({ DISPLAY, WAYLAND_DISPLAY, XDG_SESSION_TYPE })) if (value === undefined) delete process.env[name]
       else process.env[name] = value
     })
 
@@ -160,17 +165,18 @@ describe('Linux', () => {
       expect(await linux.foreground()).toBe(front!.id)
       const nodes = await linux.read(front!.id, 100)
       expect(nodes.map(({ depth, role, name, value }) => [depth, role, name, value])).toEqual([
-        [0, 'window', 'Letter', ''], [1, 'pane', '', ''], [2, 'edit', 'Body', 'Dear é'], [2, 'scroll bar', '', '0.0'], [1, 'button', 'Save', ''], [1, 'check box', 'Wrap', 'off'], [1, 'list', 'Files', ''], [2, 'list item', 'a.txt', '']
+        [0, 'window', 'Letter', ''], [1, 'pane', '', ''], [2, 'edit', 'Body', 'Dear é'], [2, 'scroll bar', '', '0.0'], [1, 'button', 'Save', ''], [1, 'check box', 'Wrap', 'off'], [1, 'button', 'Bold', 'on'], [1, 'list', 'Files', ''], [2, 'list item', 'a.txt', '']
       ])
       expect(nodes[1]).toMatchObject({ children: 2, takes: ['scroll'] })
-      for (const [at, what, text] of [[2, 'append', ' ığ'], [4, 'invoke'], [5, 'toggle'], [7, 'select'], [2, 'show']] as const) expect(await linux.act(at, what, text)).toBe(true)
+      for (const [at, what, text] of [[2, 'append', ' ığ'], [4, 'invoke'], [5, 'toggle'], [8, 'select'], [2, 'show']] as const) expect(await linux.act(at, what, text)).toBe(true)
       await linux.scroll(1, 0, 1, 2)
       const after = await linux.read(front!.id, 100)
       expect([after[2]!.value, after[3]!.value]).toEqual(['Dear é ığ', '400'])
       await linux.raise(front!.id)
-      expect([await linux.press(parseKey('Ctrl+S', 'linux')), await linux.type('hi'), await linux.click(front!.id, 50, 60), await linux.click(front!.id, 5, 5)]).toEqual([true, true, 'ok', 'elsewhere'])
+      expect([await linux.press(parseKey('Ctrl+S', 'linux')), await linux.type('hğ'), await linux.click(front!.id, 50, 60), await linux.click(front!.id, 5, 5)]).toEqual([true, true, 'ok', 'elsewhere'])
       expect(await linux.did()).toEqual([
-        ['click', 'Save'], ['click', 'Wrap'], ['select', 'a.txt'], ['show', 'Body'], ['focus', 'Letter'], ['key', 'press', 37], ['key', 'symbol', 0x73], ['key', 'release', 37], ['key', 'text', 'hi'], ['mouse', 50, 60, 'b1c']
+        // Browsers tell what is in them only with this on.
+        ['switch', true], ['click', 'Save'], ['click', 'Wrap'], ['select', 'a.txt'], ['show', 'Body'], ['front', 8, '_NET_ACTIVE_WINDOW'], ['key', 'press', 37], ['key', 'symbol', 0x73], ['key', 'release', 37], ['key', 'text', 'h'], ['key', 'text', 'ğ'], ['mouse', 50, 60, 'b1c']
       ])
       await expect(linux.read(1, 10)).rejects.toThrow('the window is gone')
     })
@@ -199,8 +205,8 @@ describe('Linux', () => {
       vi.unstubAllEnvs()
     })
 
-    it('on Wayland reads and acts, and says that it can press no keys', async () => {
-      const linux = start('wayland')
+    it.each([['wayland', ''], ['', 'wayland-0']])('on Wayland reads and acts, and says that it can press no keys (session %o, display %o)', async (session, display) => {
+      const linux = start(session, display)
       const [front] = await linux.windows()
       expect(await linux.read(front!.id, 2)).toHaveLength(2)
       await expect(linux.type('x')).rejects.toThrow('Wayland lets no program press keys')

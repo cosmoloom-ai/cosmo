@@ -34,6 +34,9 @@ export function canonical(p: string): string {
   }
 }
 
+/** A path of Windows as the shells of Unix write it; the system takes both. */
+export const slashes = (p: string): string => p.replaceAll('\\', '/')
+
 /** Whether `p` is the folder `dir` or in it, comparing real paths where they exist. */
 export function inside(p: string, dir: string): boolean {
   const [inner, outer] = [comparable(canonical(p)), comparable(canonical(dir))]

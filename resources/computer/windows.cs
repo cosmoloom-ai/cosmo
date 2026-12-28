@@ -155,7 +155,7 @@ public static class CosmoDesktop
     {
         AutomationElement.NameProperty, AutomationElement.AutomationIdProperty, AutomationElement.ControlTypeProperty,
         AutomationElement.LocalizedControlTypeProperty, AutomationElement.IsEnabledProperty, AutomationElement.BoundingRectangleProperty,
-        ValuePattern.ValueProperty
+        ValuePattern.ValueProperty, TogglePattern.ToggleStateProperty, SelectionItemPattern.IsSelectedProperty
     };
 
     /// What an element can do, a letter each.
@@ -212,8 +212,20 @@ public static class CosmoDesktop
         if (r.IsEmpty) r = new System.Windows.Rect(0, 0, 0, 0);
         bool disabled = false.Equals(element.GetCachedPropertyValue(AutomationElement.IsEnabledProperty));
 
-        Row(lines, depth, children.Count, kind, own, disabled ? 1 : 0, abilities, (int)r.Left, (int)r.Top, (int)r.Right, (int)r.Bottom, name, Text(element, ValuePattern.ValueProperty));
+        Row(lines, depth, children.Count, kind, own, disabled ? 1 : 0, abilities, (int)r.Left, (int)r.Top, (int)r.Right, (int)r.Bottom, name, ValueOf(element, type));
         foreach (AutomationElement child in children) Visit(child, depth + 1, max, lines);
+    }
+
+    /// What it holds; of a check box or a radio button whether it is on, in the words of the other systems.
+    static string ValueOf(AutomationElement element, ControlType type)
+    {
+        if (true.Equals(element.GetCachedPropertyValue(AutomationElement.IsTogglePatternAvailableProperty)))
+        {
+            object state = element.GetCachedPropertyValue(TogglePattern.ToggleStateProperty);
+            return ToggleState.On.Equals(state) ? "on" : ToggleState.Off.Equals(state) ? "off" : "mixed";
+        }
+        if (type == ControlType.RadioButton) return true.Equals(element.GetCachedPropertyValue(SelectionItemPattern.IsSelectedProperty)) ? "on" : "off";
+        return Text(element, ValuePattern.ValueProperty);
     }
 
     static List<AutomationElement> Children(AutomationElement element)

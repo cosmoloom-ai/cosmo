@@ -82,7 +82,7 @@ export const terminalsFeature = (app: App) => {
       paste,
       /** Dropped or copied files, as the shell reads their names. */
       pasteFiles(key: TerminalKey, files: string[]): void {
-        const quoted = quotePaths(files, process.platform === 'win32')
+        const quoted = quotePaths(files, paneSession(key.id) === null ? (of(key.root).get(key.id)?.program ?? null) : null)
         if (quoted === null) throw new Error(text('term.bad_path'))
         paste(key, quoted)
       },

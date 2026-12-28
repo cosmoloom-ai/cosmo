@@ -22,7 +22,11 @@ else if (args[0] === 'pr' && args[1] === 'view') { console.error('no pull reques
 else if (args[0] === 'pr') console.log('[]')
 else if (args[0] === 'run') console.log('[]')`
 
-const open = (t: TestApp, more: Record<string, string> = {}): Promise<void> => t.page.getByTestId('new-task').click(more)
+/** Opens the window; what is typed then goes into it. */
+const open = async ({ page }: TestApp): Promise<void> => {
+  await page.getByTestId('new-task').click()
+  await expect.poll(() => page.getByTestId('brief').evaluate((box) => box === document.activeElement)).toBe(true)
+}
 const heard = (t: TestApp): string => (fs.existsSync(path.join(t.home, 'heard.txt')) ? fs.readFileSync(path.join(t.home, 'heard.txt'), 'utf8') : '')
 
 it('starts a task in a worktree of its own, with what was written and chosen', async () => {

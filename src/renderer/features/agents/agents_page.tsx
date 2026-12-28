@@ -24,8 +24,10 @@ export function AgentsPage({ onOpen, onAdd }: { onOpen: (agent: AgentKind) => vo
   const list = useAgents()
   const [checking, setChecking] = useState(false)
   if (!list) return null
-  const here = list.agents.filter(({ installed }) => installed)
-  const others = list.agents.filter(({ installed }) => installed === false)
+  const found = list.agents.some(({ installed }) => installed)
+  // One whose command was changed to something that is not there stays: its settings are the way back.
+  const here = list.agents.filter(({ installed, lost_command }) => installed || lost_command !== null)
+  const others = list.agents.filter((agent) => agent.installed === false && !here.includes(agent))
   const check = async (): Promise<void> => {
     setChecking(true)
     await attempt(() => api.agents.checkAgain())
@@ -33,11 +35,11 @@ export function AgentsPage({ onOpen, onAdd }: { onOpen: (agent: AgentKind) => vo
   }
   return (
     <>
-      {here.length > 0 && <NewWork list={list} />}
+      {found && <NewWork list={list} />}
       <SettingGroup title={t('agents.here')} action={<><Button small kind="ghost" icon="refresh-cw" disabled={checking} onClick={check}>{t(checking ? 'login.checking' : 'agents.check_again')}</Button><Button small icon="plus" onClick={onAdd}>{t('agents.add')}…</Button></>}>
         {here.map((agent) => <Here key={agent.id} agent={agent} isDefault={agent.id === list.default_agent} onOpen={() => onOpen(agent.id)} />)}
       </SettingGroup>
-      {here.length === 0 && others.length > 0 && <Note>{t('agents.none_here')}</Note>}
+      {!found && others.length > 0 && <Note>{t('agents.none_here')}</Note>}
       {others.length > 0 && <Others agents={others} onOpen={onOpen} />}
     </>
   )
@@ -68,10 +70,12 @@ function NewWork({ list }: { list: AgentList }) {
 
 function Here({ agent, isDefault, onOpen }: { agent: AgentInfo; isDefault: boolean; onOpen: () => void }) {
   const account = agent.accounts.find(({ active }) => active)
-  const signedOut = account?.status?.state === 'signed_out'
-  const hint = [signInText(account, agent.name), ...(account?.limit_until ? [t('accounts.on_limit', { time: account.limit_until })] : []), choiceText(agent, agent.defaults)].join(' · ')
+  const lost = agent.lost_command
+  const signedOut = lost === null && account?.status?.state === 'signed_out'
+  const hint = lost !== null ? t('agents.lost_hint') : [signInText(account, agent.name), ...(account?.limit_until ? [t('accounts.on_limit', { time: account.limit_until })] : []), choiceText(agent, agent.defaults)].join(' · ')
   return (
     <Setting name={`agent.${agent.id}`} label={agent.name} lead={<AgentGlyph agent={agent.id} name={agent.name} size={20} />} hint={signedOut ? undefined : hint} onOpen={onOpen}>
+      {lost !== null && <Tag tone="err">{t('agents.lost', { command: lost })}</Tag>}
       {signedOut && <Tag tone="err">{t('login.signed_out')}</Tag>}
       {agent.off && <Tag>{t('agents.off')}</Tag>}
       {isDefault && <Tag>{t('picker.default')}</Tag>}

@@ -19,6 +19,7 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **F9** What belongs to a run (bus, cursors, decisions, MCP files, answers nobody waits for) goes when the run is deleted. (24bc057, ff55bb1, 023cb67)
 - **F10** Everything kept in memory by a key has a bound or is dropped with its owner. (038e538, a675e83, da2ab99, d1951fd)
 - **F11** What two of Cosmo may write at once (an index, a database) is looked up again inside the transaction, never taken from what was read before it.
+- **F12** A path that is copied is written as the system writes it, and a link to a file of the project opens that file, not a second tab of it, also with `\` and another drive letter's case. (lib/paths)
 
 ## G · Git, worktrees, trust
 
@@ -39,6 +40,8 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **G15** Searching refs starts no git per key; cancelling a search stops ripgrep. (13070d2)
 - **G16** Conflict radar: compare hunks against one merge-base as git would, in the background; say a new conflict once. (8f3759d)
 - **G17** Only the very same request is one with the one that runs: its commit, branch or stash belongs to the key. Others wait for their turn. Before, the second of two quick cherry-picks was told as done, and was not. (git_quick)
+- **G18** Windows links files only for administrators and developers. Where a file cannot be linked into a task folder, it gets a second name, and on another drive a copy; before, `AGENTS.md` was simply not there. Such a file is no work of the folder as long as it says the same as the project's. (task_folders: "has the files of the project as another name…")
+- **G19** Windows comes without git. The pages of a repository say that it is missing and how to get it; what fails before a page knows its repository is an answer, too, and no reason to wait. Issues of Linear and Jira need no git. (git_facts: "says on every page that git is missing…")
 
 ## T · Terminals and the background core
 
@@ -61,6 +64,9 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **T17** On Windows the core runs from its own copy, so updates and installers do not touch it. (5a95c67)
 - **T18** A hidden floating terminal says so in the status bar and opens from there. (ed525e8)
 - **T19** Commands bound to keys can be run in a terminal again and again. (b7ef785)
+- **T20** What the Microsoft Store installs (PowerShell 7) is on PATH as a link that can be started, but not followed: `stat` fails on it. Taken for no program, it closed every terminal at once. (terminals: "runs PowerShell, also the one of the Microsoft Store")
+- **T21** On Windows programs in terminals are stopped one after the other, never at once: node-pty 1.1 changes its list of terminals in a thread per program and without a lock, and two ends at once took the background core down with everything in it (8 of 8 trials; none in turn). (term: "of many at once, as they start and at rest, takes nothing else down")
+- **T22** A path that is dropped on a terminal is written for the shell that runs there: PowerShell, `cmd`, bash and WSL have quotes of their own, and WSL other names for the files. (term_signals: "are quoted for the shell that gets them")
 
 ## A · Agents, sessions, chat
 
@@ -90,6 +96,8 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **A24** Levels that differ by account or model come from the agent, never from a list of Cosmo's: Grok refused all four that were offered for it. (main/agents: the same)
 - **A25** A sign-in file with nothing in it is no sign-in: Grok empties its file when it signs out, and the button to sign in again never came. (agent_auth: "counts login files and variables where no command tells")
 - **A26** The window may load itself again, and nothing else. While that was forbidden, too, the dev server could not renew it after a change of code: half of it was old, and texts showed their keys. (window_rules: "loads itself again, and goes nowhere else")
+- **A27** An agent whose command was changed to something that is not there stays in the list, with the name of that command and the way back to the usual one. It went to those that can be installed, and its settings with it: nobody found them again. (agents: "an agent whose command is not there stays in the list…")
+- **A28** On Windows the `cosmo` command is two files: `cosmo.cmd` for PowerShell and `cmd`, and `cosmo` for Git Bash, in which Claude Code runs its commands and which finds no `.cmd` by its bare name. With the first alone an agent in its terminal could not ask, report or hand work on. (install_cli)
 
 ## R · Driving agents
 
@@ -131,6 +139,8 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **P17** In `replMode` the engine gives a promise back instead of waiting for it. (agent_tools: "gives an agent the browser with its tabs…")
 - **P18** What an agent does in the browser costs a request of the model for every call, with the whole talk in it: several steps go into one call, the answer says once what came of them, and a picture is in the answer and need not be read from a file. (mcp_browser: "does several steps in one call…", "brings a picture with the answer…")
 - **P19** The answer names the request that failed, not only that there was an error; and `wait` ends early once a request that was to change something was refused, nothing is under way any more and nothing moves on the page. Who waits again is taken at their word and waits to the end. (browser_commands: "says which request was refused…")
+- **P20** Computer use says "done" only of what the system let through. macOS 27.3 lets the user allow single apps and drops keys and clicks without a word, Wayland gives an empty picture: both are asked before, and refused with the reason. A page made with web technology tells what is in it some seconds after it was asked, once. (desktops)
+- **P21** Windows does not tell in which folder a program runs, and `node server.js` names none. What listens under a terminal or an agent of Cosmo belongs to the folder of that one; before, the browser waited for ever for the server it had started itself. (programs)
 
 ## U · Updates, start, quit, packages
 
@@ -157,6 +167,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **E8** Quick Open fills when the files arrive, also when it was opened first. (5ae8a5e)
 - **E9** The diff draws only visible lines, colours the whole width, and marks notes only when they change; a card in the chat shows 60 lines and then "more". (386de20, 96f2c19)
 - **E10** Restarting a notebook's kernel does not add a polling loop. (13070d2)
+- **E11** `Ctrl+Shift+Z` redoes in every text of Cosmo on Windows, too; the editor's own keys have only `Ctrl+Y` there. (editor)
 
 ## D · Diagrams, screens, contracts
 
@@ -187,6 +198,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **K10** Going from task to task keeps the order it began with, though a task that was looked at moves to another group. (window_menus: "walks through finished tasks and back…")
 - **K11** After Escape ends a drag, the click still comes when the button is let go: it opens nothing. (board: "shows the worktrees…")
 - **K12** After a change of tabs the keyboard is somewhere: in the page, or in the address of an empty tab. Which tab is next is worked out where the tabs are, not in the window, which hears of them later. (browser_tabs: "opens several pages in tabs…")
+- **K13** A key means one thing in one place. Terminals lie in tabs, and the tabs hear first: off macOS `Ctrl+Alt+]` was theirs, too, and never came to the panes. `Ctrl+Shift+F` in a terminal there finds in the terminal. (chord: "gives a key of terminals and tabs to one command each…")
 
 ## L · Layout and looks
 

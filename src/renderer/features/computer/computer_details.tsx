@@ -31,9 +31,9 @@ export function ComputerDetails({ session }: { session: string }) {
       {supported && access && (
         <div className={styles.access}>
           <small>{t('computer.access')}</small>
-          {ACCESS.map((what) => (
+          {ACCESS.map((what) => ({ what, name: `computer.access_${what === 'accessibility' ? access.page : what}` })).map(({ what, name }) => (
             <div key={what}>
-              <span><b>{t(`computer.access_${what}`)}</b><small>{t(`computer.access_${what}_hint`)}</small></span>
+              <span><b>{t(name)}</b><small>{t(`${name}_hint`)}</small></span>
               {access[what] ? <span className={styles.given}><Icon name="check" />{t('computer.given')}</span> : <Button small onClick={() => void attempt(() => api.computer.openAccessSettings(what))}>{t('computer.open_settings')}</Button>}
             </div>
           ))}

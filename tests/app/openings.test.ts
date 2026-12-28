@@ -62,7 +62,7 @@ it('gives chosen files to a message, by their short names where they are the pro
 })
 
 it('hears a program in a terminal nobody looks at, and lets it copy only while that is allowed', async () => {
-  await using t = await launch({ trusted: true, projects: { shop: { 'a.txt': 'a\n' } } })
+  await using t = await launch({ trusted: true, unixShell: true, projects: { shop: { 'a.txt': 'a\n' } } })
   const { page } = t
   await page.getByTestId('place-terminals').click()
   await page.getByTestId('terminals').getByRole('button', { name: 'New terminal' }).first().click()
@@ -103,8 +103,9 @@ it('takes the look of Ghostty and Warp over, and says when there is none', async
     fs.mkdirSync(path.dirname(path.join(home, file)), { recursive: true })
     fs.writeFileSync(path.join(home, file), text)
   }
-  put('.config/ghostty/config', '# mine\ntheme = light:Day,dark:Deep Sea\nfont-family = "Menlo"\nfont-size = 15\ncursor-style = bar\npalette = 2=#33cc99\n')
-  put('.config/ghostty/themes/Deep Sea', 'background = #001122\nforeground = #ddeeff\npalette = 1=#ff0044\npalette = 2=#00ff00\n')
+  const ghostty = process.platform === 'win32' ? 'AppData/Local/ghostty' : '.config/ghostty'
+  put(`${ghostty}/config`, '# mine\ntheme = light:Day,dark:Deep Sea\nfont-family = "Menlo"\nfont-size = 15\ncursor-style = bar\npalette = 2=#33cc99\n')
+  put(`${ghostty}/themes/Deep Sea`, 'background = #001122\nforeground = #ddeeff\npalette = 1=#ff0044\npalette = 2=#00ff00\n')
   const colors = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white'].map((name, i) => `    ${name}: "#${String(i + 1).repeat(6)}"`).join('\n')
   for (const name of ['forest_night', 'desert']) put(`.warp/themes/mine/${name}.yaml`, `background: "#101820"\nforeground: "#f0f0f0"\naccent: "#00c2ff"\nterminal_colors:\n  normal:\n${colors}\n  bright:\n${colors}\n`)
   await bring('Ghostty')

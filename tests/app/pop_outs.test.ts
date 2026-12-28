@@ -101,7 +101,8 @@ it('comes back at the next start where it was; what the user closed does not', a
   await expect.poll(async () => (await windows(t)).length, { timeout: 10_000 }).toBe(2)
   await expect.poll(async () => (await windows(t)).map(({ title }) => title).sort()).toEqual(expect.arrayContaining(['cart.ts']))
   const again = (await windows(t)).find(({ title }) => title === 'cart.ts')!
-  expect(again).toMatchObject({ onTop: true, bounds: { width: 700, height: 500 } })
+  // The windows of a Linux inside Windows are Windows' own: none stays above the others.
+  expect(again).toMatchObject({ ...(!process.env.WSL_DISTRO_NAME && { onTop: true }), bounds: { width: 700, height: 500 } })
 
   // It leads to the main window, and its file has a tab there once it is closed.
   await t.page.getByRole('navigation').getByRole('button', { name: 'Code', exact: true }).click()

@@ -120,8 +120,12 @@ export function chordsOf(id: CommandId): readonly Chord[] {
 const REPEATS = new Set(['agent.next', 'agent.previous', 'tab.next', 'tab.previous', 'browser.nextTab', 'browser.previousTab', 'tab.nextAllTypes', 'tab.previousAllTypes', 'tab.nextSameType', 'tab.previousSameType',
   'pane.next', 'pane.previous', 'pane.focusLeft', 'pane.focusRight', 'pane.focusUp', 'pane.focusDown', 'pane.resizeLeft', 'pane.resizeRight', 'pane.resizeUp', 'pane.resizeDown'])
 
-/** Off macOS a plain Ctrl+letter belongs to the program in a terminal (Ctrl+K kills a line, Ctrl+W deletes a word). */
-const belongsToTerminal = (event: KeyboardEvent): boolean => !MAC && event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && /^(Key[A-Z]|Backslash)$/.test(event.code)
+/**
+ * Off macOS a plain Ctrl+letter belongs to the program in a terminal (Ctrl+K kills a line, Ctrl+W deletes a word), and Ctrl+Shift+F
+ * finds in the terminal itself, not in the files of the project.
+ */
+const belongsToTerminal = (event: KeyboardEvent): boolean =>
+  !MAC && event.ctrlKey && !event.altKey && !event.metaKey && (event.shiftKey ? event.code === 'KeyF' : /^(Key[A-Z]|Backslash)$/.test(event.code))
 
 /** The contexts around an element, nearest first (`data-context="tabs"`); outside of all, that of a page with nothing else in it (`data-context-alone`). */
 function contextsOf(element: Element | null): string[] {

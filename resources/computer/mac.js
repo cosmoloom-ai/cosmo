@@ -5,6 +5,7 @@ ObjC.import('ApplicationServices')
 ObjC.import('AppKit')
 // Mind that the bridge gives the whole numbers of Cocoa as text: `Number()` before a comparison.
 ObjC.bindFunction('CGPreflightScreenCaptureAccess', ['bool', []])
+ObjC.bindFunction('CGPreflightPostEventAccess', ['bool', []])
 ObjC.bindFunction('AXValueGetValue', ['bool', ['id', 'unsigned int', 'void *']])
 ObjC.bindFunction('CGEventKeyboardSetUnicodeString', ['void', ['void *', 'unsigned long', 'void *']])
 // The number that the window server has for a window; `screencapture` takes no other.
@@ -131,10 +132,27 @@ let elements = []
 const WRITABLE = new Set(['AXTextField', 'AXTextArea', 'AXComboBox', 'AXSlider', 'AXIncrementor', 'AXScrollBar', 'AXSplitter'])
 const SELECTABLE = new Set(['AXRow', 'AXCell', 'AXRadioButton'])
 
+/** The apps that were asked for their pages. Asked again before they are ready, they begin anew: read often, they would never be. */
+const askedForPages = new Set()
+const PAGES_WITHIN_S = 5, LOOK_AGAIN_S = 0.2
+
+/** Apps made with web technology tell what is in their pages only when somebody asks for it, some seconds later. */
+function askForPages(window, pid) {
+  if (askedForPages.has(pid)) return
+  askedForPages.add(pid)
+  // The others do not know the word.
+  if ($.AXUIElementSetAttributeValue($.AXUIElementCreateApplication(pid), $('AXManualAccessibility'), $(true)) !== 0) return
+  for (let waited = 0; waited < PAGES_WITHIN_S && !hasPage(window, 0); waited += LOOK_AGAIN_S) delay(LOOK_AGAIN_S)
+}
+
+function hasPage(element, depth) {
+  const inside = depth > DEEPEST ? [] : list(attribute(element, 'AXChildren'))
+  return (inside.length > 0 && plain(attribute(element, 'AXRole')) === 'AXWebArea') || inside.some((one) => hasPage(one, depth + 1))
+}
+
 function read(id, max) {
   const { element, pid } = windowOf(id)
-  // Apps made with web technology tell their elements only when somebody asks for them.
-  $.AXUIElementSetAttributeValue($.AXUIElementCreateApplication(pid), $('AXManualAccessibility'), $(true))
+  askForPages(element, pid)
   elements = []
   const found = []
   const visit = (at, depth) => {
@@ -152,6 +170,11 @@ function read(id, max) {
   return found
 }
 
+function attributeNames(element) {
+  const held = Ref()
+  return $.AXUIElementCopyAttributeNames(element, held) === 0 ? ObjC.deepUnwrap(ObjC.castRefToObject(held[0])) : []
+}
+
 function elementOf(at, said) {
   const names = Ref()
   const actions = said.AXRole === 'AXStaticText' || $.AXUIElementCopyActionNames(at, names) !== 0 ? [] : ObjC.deepUnwrap(ObjC.castRefToObject(names[0]))
@@ -159,19 +182,22 @@ function elementOf(at, said) {
     const may = Ref('bool')
     return $.AXUIElementIsAttributeSettable(at, $(name), may) === 0 && Boolean(may[0])
   }
-  const expanded = said.AXDisclosing ?? said.AXExpanded
+  // Every element of a web page says that it is not open; only one that can be opened has the word among its attributes.
+  const known = said.AXDisclosing === null && said.AXExpanded === null ? [] : attributeNames(at)
+  const [disclosing, expanded] = ['AXDisclosing', 'AXExpanded'].map((name) => (known.includes(name) ? said[name] : null))
   const can = [
     ...actions,
     ...(WRITABLE.has(said.AXRole) && settable('AXValue') ? ['set AXValue'] : []),
     ...(SELECTABLE.has(said.AXRole) && settable('AXSelected') ? ['set AXSelected'] : []),
-    ...(said.AXDisclosing === null ? [] : ['set AXDisclosing']),
+    ...(disclosing === null ? [] : ['set AXDisclosing']),
+    ...(expanded !== null && settable('AXExpanded') ? ['set AXExpanded'] : []),
     ...(said.AXRole === 'AXScrollArea' && [true, false].some((across) => attribute(at, barName(across)) !== null) ? ['scroll'] : [])
   ]
   return {
     role: text(said.AXRole), subrole: text(said.AXSubrole), can, disabled: said.AXEnabled === false || said.AXEnabled === 0,
     name: [said.AXTitle, said.AXDescription, said.AXPlaceholderValue, said.AXHelp].map(text).find((one) => one.trim()) ?? '',
     value: typeof said.AXValue === 'boolean' ? String(Number(said.AXValue)) : text(said.AXValue),
-    expanded: expanded === null ? null : Boolean(expanded)
+    expanded: (disclosing ?? expanded) === null ? null : Boolean(disclosing ?? expanded)
   }
 }
 
@@ -182,6 +208,25 @@ function perform(at, action) {
 }
 
 const set = (at, name, value) => check($.AXUIElementSetAttributeValue(elements[at], $(name), $(value)))
+
+const MOST_STEPS = 200
+
+/** Sliders of web pages take no number, only steps. */
+function setNumber(at, wanted) {
+  set(at, 'AXValue', wanted)
+  const now = () => Number(plain(attribute(elements[at], 'AXValue')))
+  let value = now()
+  for (let step = 0; step < MOST_STEPS && value !== wanted; step++) {
+    const isLess = value < wanted
+    if ($.AXUIElementPerformAction(elements[at], $(isLess ? 'AXIncrement' : 'AXDecrement')) !== 0) return
+    // The app has to do it first.
+    delay(0.05)
+    const next = now()
+    // At its end, or past what was wanted: between two steps there is nothing.
+    if (next === value || next < wanted !== isLess) return
+    value = next
+  }
+}
 
 /** There is no caret here: the text goes at the end. */
 const append = (at, more) => set(at, 'AXValue', text(plain(attribute(elements[at], 'AXValue'))) + more)
@@ -201,6 +246,11 @@ function bar(at, across) {
 const scrollTo = (at, across, value) => check($.AXUIElementSetAttributeValue(attribute(elements[at], barName(across)), $('AXValue'), $(value)))
 
 // ---- the real keyboard and pointer
+
+/** Where the user allowed only some apps, macOS drops what is pressed without a word. */
+function needsInput() {
+  if (!$.CGPreflightPostEventAccess()) throw new Error('no input')
+}
 
 function foreground() {
   const app = attribute(everything, 'AXFocusedApplication')
@@ -242,6 +292,7 @@ function eventsOf({ code, character, text: typed, flags }) {
 }
 
 function keys(strokes) {
+  needsInput()
   const events = strokes.map(eventsOf)
   for (const pair of events) {
     for (const event of pair) $.CGEventPost(PRESSED, event)
@@ -252,6 +303,7 @@ function keys(strokes) {
 
 /** Click a point, then put the pointer back. */
 function click(id, x, y) {
+  needsInput()
   const there = Ref()
   if ($.AXUIElementCopyElementAtPosition(everything, x, y, there) !== 0) return 'elsewhere'
   const pid = Ref('int')
@@ -265,11 +317,11 @@ function click(id, x, y) {
   return 'ok'
 }
 
-const permissions = () => ({ accessibility: Boolean($.AXIsProcessTrusted()), screen: Boolean($.CGPreflightScreenCaptureAccess()) })
+const permissions = () => ({ accessibility: Boolean($.AXIsProcessTrusted()), input: Boolean($.CGPreflightPostEventAccess()), screen: Boolean($.CGPreflightScreenCaptureAccess()) })
 
 // ---- questions and answers
 
-const METHODS = { permissions, windows, read, perform, set, append, bar, scrollTo, foreground, raise, keys, click }
+const METHODS = { permissions, windows, read, perform, set, setNumber, append, bar, scrollTo, foreground, raise, keys, click }
 
 function answer(line) {
   const { id, method, args } = JSON.parse(line)

@@ -9,6 +9,7 @@ import { probe } from '../../src/core/foreground'
 import { processTable } from '../../src/core/process_table'
 import { killAll, liveCount, setTheme, startSize, TermSession } from '../../src/core/term'
 import { allToldOf } from '../../src/core/term/pty'
+import { sleep } from '../../src/core/util/async'
 import { processAlive } from '../../src/core/util/process_alive'
 import { Theme } from '../../src/core/vt'
 
@@ -146,6 +147,16 @@ describe('ending', () => {
     await killAll()
     await Promise.all(sessions.map(ended))
     expect(liveCount()).toBe(0)
+  })
+
+  it('of many at once, as they start and at rest, takes nothing else down (T21)', { timeout: 30_000 }, async () => {
+    const [shell, args]: [string, string[]] = WINDOWS ? ['cmd.exe', []] : ['/bin/sh', []]
+    for (const age of [0, 150, 600]) {
+      const all = Array.from({ length: 15 }, () => endLater(TermSession.spawn(shell, args, root, [], 80, 24)))
+      await sleep(age)
+      await Promise.all(all.map((session) => session.kill()))
+      expect(all.map((session) => session.tryWait())).not.toContain(null)
+    }
   })
 
   it('that was closed a moment ago and does not want to go is waited for, too', async () => {

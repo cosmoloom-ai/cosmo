@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { claude } from './agents'
-import { launch, MOD, type TestApp } from './harness'
+import { isWide, launch, MOD, type TestApp } from './harness'
 
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' })
 function project(home: string, trees: readonly string[]): void {
@@ -24,7 +24,7 @@ const FILES = { 'a.txt': 'one\ntwo\nthree\n', '.gitignore': '.cosmo/\n' }
 
 it('sets the status of several worktrees, silences and deletes them with one question', async () => {
   await using t = await launch({
-    trusted: true, projects: { shop: { ...FILES, '.cosmo/worktree.json': JSON.stringify({ archive: ['echo gone >> "$COSMO_ROOT_PATH/../archived.txt"'] }) } },
+    trusted: true, projects: { shop: { ...FILES, '.cosmo/worktree.json': JSON.stringify({ archive: [process.platform === 'win32' ? 'echo gone>>"%COSMO_ROOT_PATH%\\..\\archived.txt"' : 'echo gone >> "$COSMO_ROOT_PATH/../archived.txt"'] }) } },
     prepare(home) {
       project(home, ['cart', 'lanes', 'login', 'search'])
       fs.writeFileSync(path.join(home, 'trees/cart/new.txt'), 'only here')
@@ -73,7 +73,7 @@ it('sets the status of several worktrees, silences and deletes them with one que
   await page.getByText('2 worktrees deleted').waitFor({ timeout: 10_000 })
   await expect.poll(() => window.getByTestId('tree').count()).toBe(3)
   expect(fs.existsSync(path.join(home, 'trees/cart'))).toBe(false)
-  expect(fs.readFileSync(path.join(home, 'archived.txt'), 'utf8')).toBe('gone\ngone\n')
+  expect(fs.readFileSync(path.join(home, 'archived.txt'), 'utf8').split(/\r?\n/)).toEqual(['gone', 'gone', ''])
   expect(t.errors).toEqual([])
 })
 
@@ -119,7 +119,7 @@ it('puts worktrees into each other, folds them, and lets none be a part of its o
 
   // In a small window there is room neither under nor over a button in the middle for a long menu: it opens beside it, whole.
   await t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(1000, 680))
-  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1000)
+  await isWide(page, 1000)
   const { row: small } = await open(t)
   const more = small('rounding').getByRole('button', { name: 'More' })
   await more.click()

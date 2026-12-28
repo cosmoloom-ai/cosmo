@@ -27,9 +27,18 @@ if (args.includes('-L')) {
 } else {
   const at = path.join(all, host)
   const command = args.indexOf('--') + 2 < args.length ? args.at(-1) : 'exec /bin/sh'
-  const { status } = require('child_process').spawnSync('/bin/sh', ['-c', command], { stdio: 'inherit', cwd: path.join(at, 'home'), env: { HOME: path.join(at, 'home'), SHELL: path.join(at, 'bin/shell'), PATH: path.join(at, 'bin') + ':/bin' } })
+  const { status } = require('child_process').spawnSync('/bin/sh', ['-c', command], { stdio: 'inherit', cwd: path.join(at, 'home'), env: { HOME: path.join(at, 'home'), SHELL: path.join(at, 'bin/shell'), PATH: path.join(at, 'bin') + ':' + (fs.existsSync(path.join(all, 'system')) ? path.join(all, 'system') : '/bin') } })
   process.exit(status)
 }`
+
+/** What macOS has in `/bin`. On Linux that folder has everything that is installed, git and agents too: the machines get these alone. */
+const SYSTEM = ['bash', 'cat', 'chmod', 'cp', 'date', 'df', 'echo', 'expr', 'hostname', 'kill', 'ln', 'ls', 'mkdir', 'mv', 'ps', 'pwd', 'realpath', 'rm', 'rmdir', 'sh', 'sleep', 'stty', 'test']
+function systemPrograms(home: string): void {
+  if (process.platform !== 'linux') return
+  const at = path.join(home, 'machines/system')
+  fs.mkdirSync(at, { recursive: true })
+  for (const name of SYSTEM) if (fs.existsSync(`/bin/${name}`)) fs.symlinkSync(`/bin/${name}`, path.join(at, name))
+}
 
 /** A machine with these programs, and with these folders in its home; `listens` on these ports. */
 function machine(home: string, name: string, { programs = {}, folders = [], listens = [] }: { programs?: Record<string, string>; folders?: string[]; listens?: number[] }): void {
@@ -82,6 +91,7 @@ ${Array.from({ length: 9 }, (_, i) => `Host worker-${i + 1}\n  HostName 10.0.7.$
 `)
       machine(home, 'build-box', { programs: { git: 'git version 2.43.0', claude: '2.9.0', codex: '1' }, folders: ['shop/.git', 'shop/src', 'payments/.git', 'notes'], listens: [22, 5432, remote] })
       machine(home, 'bare', {})
+      systemPrograms(home)
     }
   })
   try {

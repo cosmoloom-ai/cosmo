@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { repository } from './git_tools'
-import { launch } from './harness'
+import { launch, pictureIn } from './harness'
 import { soon } from './menu_kit'
 import { AGENT, useTools } from './tool_kit'
 
@@ -79,7 +79,7 @@ it('gives an agent the browser with its tabs, and screens', async () => {
   expect(await browser('scroll', { to: 'bottom' })).toContain('page: ')
   expect(await browser('evaluate', { code: 'scrollY > 100 && document.title' })).toContain('Cart')
   expect(await browser('console')).toContain('no price')
-  const picture = /(\/\S+\.(?:png|jpg))/.exec(await browser('screenshot'))![1]!
+  const picture = pictureIn(await browser('screenshot'))
   expect(fs.statSync(picture).size).toBeGreaterThan(2000)
 
   // Several steps in one call, by what the page shows; what came of them is told once, and the picture is in the answer.

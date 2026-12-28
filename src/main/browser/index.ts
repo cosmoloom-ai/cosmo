@@ -3,7 +3,6 @@ import path from 'node:path'
 import type { BrowserWindow, WebContents } from 'electron'
 import { serversAt } from '../../core/browser/servers'
 import { pageFile, startCommands } from '../../core/browser/start'
-import { attribute, listeners } from '../../core/ports'
 import { logWarn, readJson, writeJson } from '../../core/store'
 import * as termSettings from '../../core/term_settings'
 import { fields } from '../../core/util/fields'
@@ -13,6 +12,7 @@ import type { Workspace } from '../../core/workspace'
 import { list } from '../../core/worktrees'
 import type { BrowserKey, Rect, Starts } from '../../shared/browser'
 import type { App } from '../app'
+import { portsOf } from '../programs'
 import { sendCommand } from '../ipc/server'
 import { openOutside } from '../windows'
 import type { Resident } from '../workspaces'
@@ -207,10 +207,9 @@ export class Browsers implements Resident {
   /** What the programs of a worktree serve now, and how one is started. Asked only while somebody looks at an empty browser. */
   async starts({ root, cwd }: BrowserKey): Promise<Starts> {
     const { ws } = this.app.workspaces.get(root)
-    const [all, trees] = await Promise.all([listeners(), list(root).catch(() => [])])
+    const trees = await list(root).catch(() => [])
     const folders = new Set([root, cwd, ...trees.filter(({ prunable }) => !prunable).map(({ path: tree }) => tree)])
-    // Cosmo itself may have been started with the folder.
-    const mine = attribute(all.filter(({ pid }) => pid !== process.pid), [...folders]).filter(({ owner }) => owner === cwd)
+    const mine = (await portsOf(this.app, [...folders])).filter(({ owner }) => owner === cwd)
     const own = [...termSettings.projectCommands(ws.store.root()), ...termSettings.get().quick_commands].map(({ command }) => command)
     return { servers: await serversAt(mine), commands: startCommands(cwd, own), file: pageFile(cwd) }
   }

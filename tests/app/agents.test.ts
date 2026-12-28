@@ -121,6 +121,29 @@ test('an agent installed while Cosmo is open is there with its models when one c
   expect(t.errors).toEqual([])
 })
 
+test('an agent whose command is not there stays in the list, and goes back to the usual one', async () => {
+  await using t = await launch({ projects: { shop: {} }, config: { trust_workspaces: false }, programs })
+  const { page } = t
+  await openAgents(t)
+  const row = page.locator('[data-setting="agent.claude_code"]')
+  await row.click()
+  // As somebody who has a function of their shell with this name.
+  const command = page.getByRole('textbox', { name: 'Command', exact: true })
+  await command.fill('claude-work')
+  await command.press('Enter')
+  await page.getByText('Claude Code was not found').waitFor()
+  await page.getByRole('alert').getByText('“claude-work” not found').waitFor()
+  await t.shotOther('agent-lost')
+  await page.getByRole('dialog').getByRole('button', { name: 'Back' }).click()
+  await row.getByText('“claude-work” not found').waitFor()
+  await t.shot('agents-lost')
+  await row.click()
+  await page.getByRole('button', { name: 'Use “claude” again' }).click()
+  await page.getByText('Claude Code was not found').waitFor({ state: 'detached' })
+  expect(saved(t, 'claude_code').command).toBe('claude')
+  expect(t.errors).toEqual([])
+})
+
 test('without any agent the page says how to get one', async () => {
   await using t = await launch({ projects: { shop: {} }, config: { trust_workspaces: false } })
   const { page } = t

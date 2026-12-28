@@ -36,6 +36,8 @@ export class Shell {
   /** `waiting`: its workspace is in the background, and its shell starts when somebody needs it. `failed`: `error` says why. */
   status: 'waiting' | 'starting' | 'running' | 'failed' = 'starting'
   session: TermSession | null = null
+  /** The shell it runs, or the program instead of one; null: not known. */
+  program: string | null = null
   error: string | null = null
   /** Somebody needs its shell, so it must not wait. */
   wanted = false

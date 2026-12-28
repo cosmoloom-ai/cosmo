@@ -3,7 +3,7 @@
  * terminal of the app. It has
  * `say(text)`, `used(name, input, output)`: lines of its transcript, as Claude writes them;
  * `await permission(command)`: asks for a command as Claude's hook does; whether it was allowed;
- * `cosmo(args)`: the `cosmo` command, as an agent calls it;
+ * `cosmo(args)`: the `cosmo` command, as an agent calls it; `ran(args)`: the same, for its `code`, `out` and `err`;
  * `endTurn()`: the turn is over; `heard(async text => …)`: every message typed into its terminal, the first one too; for a task the whole brief.
  * With `heard(…, text => true)` a message is lost on the way: the agent shows nothing of it.
  */
@@ -16,13 +16,26 @@ const file = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(process.env.CO
 fs.mkdirSync(path.dirname(file), { recursive: true })
 let parentUuid = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8').trim().split('\\n').at(-1)).uuid : null
 const record = (type, content, more = {}) => fs.appendFileSync(file, JSON.stringify({ type, parentUuid, uuid: (parentUuid = randomUUID()), sessionId: session, timestamp: new Date().toISOString(), cwd: process.cwd(), message: { role: type, content, ...more } }) + '\\n')
-const run = (argv, input = '') => new Promise((done) => {
-  const child = spawn('cosmo', argv, { stdio: ['pipe', 'pipe', 'inherit'], shell: process.platform === 'win32' })
-  let out = ''
+// On Windows what the script says that Git Bash runs: Node starts no script there but through cmd.exe, which changes the words.
+const cosmoCommand = () => {
+  if (process.platform !== 'win32') return ['cosmo']
+  const file = process.env.PATH.split(';').map((dir) => path.join(dir, 'cosmo')).find((one) => fs.existsSync(one))
+  return /exec '(.+)' '(.+)' /.exec(fs.readFileSync(file, 'utf8')).slice(1)
+}
+const ran = (argv, input = '') => new Promise((done) => {
+  const [program, ...first] = cosmoCommand()
+  const child = spawn(program, [...first, ...argv], { env: { ...process.env, ...(process.platform === 'win32' && { ELECTRON_RUN_AS_NODE: '1' }) } })
+  let out = '', err = ''
   child.stdout.on('data', (data) => (out += data))
-  child.on('close', () => done(out))
+  child.stderr.on('data', (data) => (err += data))
+  child.on('close', (code) => done({ code, out, err }))
   child.stdin.end(input)
 })
+const run = async (argv, input) => {
+  const { out, err } = await ran(argv, input)
+  process.stderr.write(err)
+  return out
+}
 const hook = (event) => run(['hook', 'claude'], JSON.stringify({ session_id: session, transcript_path: file, cwd: process.cwd(), ...event }))
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
 const cosmo = (argv) => run(argv)
@@ -35,6 +48,8 @@ const used = (name, input, output) => {
 const permission = async (command) => (await hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command } })).includes('"allow"')
 const endTurn = () => hook({ hook_event_name: 'Stop' })
 const heard = async (act, isLost = () => false) => {
+  // Asked whether it is signed in, it does not say, unless the script did: the word after that is no task.
+  if (args[0] === 'auth') process.exit(1)
   await hook({ hook_event_name: 'SessionStart', source: 'startup' })
   const turn = async (text) => {
     record('user', text)

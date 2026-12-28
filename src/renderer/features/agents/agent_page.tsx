@@ -25,7 +25,13 @@ export function AgentSettings({ id }: { id: AgentKind }) {
   const change = (patch: AgentPatch): Promise<void | undefined> => attempt(() => api.agents.change(id, patch))
   return (
     <>
-      {!agent.installed && <SettingGroup><Setting label={t(agent.installed === null ? 'login.checking' : 'agents.not_here', { agent: agent.name })} hint={t('agents.not_here_hint', { command: page.command })}><InstallButton agent={agent} /></Setting></SettingGroup>}
+      {!agent.installed && (
+        <SettingGroup>
+          <Setting label={t(agent.installed === null ? 'login.checking' : 'agents.not_here', { agent: agent.name })} hint={t(agent.lost_command === null ? 'agents.not_here_hint' : 'agents.lost_what', { command: page.command })}>
+            {agent.lost_command === null ? <InstallButton agent={agent} /> : <Button small onClick={() => change({ command: '' })}>{t('agents.use_usual', { command: page.usual_command })}</Button>}
+          </Setting>
+        </SettingGroup>
+      )}
       {agent.installed && <AccountRows agent={agent} page={page} />}
       {page.key_env && <ApiKey agent={agent} page={page} />}
       {agent.installed && <NewSessions agent={agent} page={page} isDefault={list.default_agent === id} change={change} />}
@@ -114,7 +120,7 @@ function Launch({ agent, page, change }: PartProps) {
     <SettingGroup title={t('agents.launch')}>
       {page.connects && <SwitchSetting label={t('agents.connect')} hint={t(page.in_terminal ? 'agents.connect_off' : 'agents.connect_on', { agent: agent.name })} on={!page.in_terminal} onChange={(on) => change({ in_terminal: !on })} />}
       {port !== null && <Setting label={t('settings.ollama_port')} hint={bad ? <span role="alert" className={styles.bad}>{t('settings.ollama_bad_port')}</span> : t('agents.ollama_hint')}><div className={styles.port}><SavedField aria-label={t('settings.ollama_port')} inputMode="numeric" invalid={bad} value={String(port)} onSave={setPort} /></div></Setting>}
-      {port === null && <Setting label={t('settings.command')} hint={t('agents.command_hint', { command: page.usual_command })}><div className={styles.wide}><SavedField className="mono" aria-label={t('settings.command')} value={page.command} onSave={(command) => change({ command })} /></div></Setting>}
+      {port === null && <Setting label={t('settings.command')} hint={agent.lost_command !== null ? <span role="alert" className={styles.bad}>{t('agents.lost', { command: agent.lost_command })}</span> : t('agents.command_hint', { command: page.usual_command })}><div className={styles.wide}><SavedField className="mono" aria-label={t('settings.command')} value={page.command} onSave={(command) => change({ command })} /></div></Setting>}
       <Setting label={t('agents.args')} hint={t('agents.args_hint')}><div className={styles.wide}><SavedField className="mono" aria-label={t('agents.args')} placeholder="--flag value" value={page.extra_args} onSave={(extra_args) => change({ extra_args })} /></div></Setting>
       {agent.takes_model && <Setting label={t('settings.extra_models')} hint={t('agents.extra_models_hint')}><div className={styles.wide}><SavedField className="mono" aria-label={t('settings.extra_models')} value={page.extra_models.replaceAll('\n', ', ')} onSave={(extra_models) => change({ extra_models })} /></div></Setting>}
       <Setting label={t('agents.env')} hint={t('agents.env_hint')} below={<Variables key={page.env} saved={page.env} onSave={(env) => change({ env })} />} />

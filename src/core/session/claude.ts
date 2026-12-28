@@ -3,6 +3,7 @@ import path from 'node:path'
 import { t } from '../i18n'
 import { now } from '../model'
 import { LineReader } from '../util/line_reader'
+import { slashes } from '../util/paths'
 import type { Emit } from './emit'
 import { filled, items, number, text } from './json'
 import type { Json } from './json'
@@ -39,7 +40,6 @@ const TOOL_EVENTS = ['PostToolUse', 'PostToolUseFailure', 'PermissionRequest']
 /** Each of them starts a program every time: only what the transcript does not say, or says too late. */
 const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', ...TOOL_EVENTS, 'Stop', 'StopFailure']
 
-const slashes = (p: string): string => p.replaceAll('\\', '/')
 
 /** What Claude may do in every run without asking, and the folders besides its own. The user's own settings and hooks still apply. */
 export const permissions = (extraDirs: readonly string[]): object => ({ permissions: { allow: ['Bash(cosmo:*)', 'mcp__cosmo'], additionalDirectories: extraDirs.map(slashes) } })

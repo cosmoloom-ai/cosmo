@@ -41,6 +41,8 @@ export interface AgentInfo {
   name: string
   /** null: nobody looked for it yet. */
   installed: boolean | null
+  /** The command the user set for it, when there is no such program; null: it is there, or they set none. */
+  lost_command: string | null
   /** The user took it out of the menus. */
   off: boolean
   /** Where the agent's own documentation is. */

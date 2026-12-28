@@ -6,11 +6,12 @@ import { RunState } from '../../../core/orchestrator'
 import { status } from '../../../core/pane_api'
 import { invalid } from '../../../core/pane_api/errors'
 import { Pane } from '../../../core/panes'
-import { attribute, listeners } from '../../../core/ports'
+import { listeners } from '../../../core/ports'
 import { inside } from '../../../core/util/paths'
 import { VERSION } from '../../../core/version'
 import { list as worktrees } from '../../../core/worktrees'
 import type { Page } from '../../../shared/page'
+import { portsOf } from '../../programs'
 import type { Desk, Methods } from '../method'
 import { missing } from '../rooms'
 
@@ -125,8 +126,7 @@ export function appMethods({ app, rooms, records }: Desk): Methods {
     async 'ports.list'(params, { workspace }) {
       if (params.is('all')) return listeners()
       const root = rooms.workspace(null, workspace)
-      const [all, trees] = await Promise.all([listeners(), worktrees(root).catch(() => [])])
-      return attribute(all, [root, ...trees.map((tree) => tree.path)])
+      return portsOf(app, [root, ...(await worktrees(root).catch(() => [])).map((tree) => tree.path)])
     },
     'detect.rules'(params) {
       const rules = params.is('reload') ? detect.reload() : detect.list()

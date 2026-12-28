@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import type { Page } from 'playwright'
 import { expect, it } from 'vitest'
-import { launch, MOD, type TestApp } from './harness'
+import { launch, MOD, shownFolder, type TestApp } from './harness'
 
 const file = ({ home }: TestApp, name: string) => JSON.parse(fs.readFileSync(path.join(home, name), 'utf8'))
 const row = (page: Page, name: string) => page.locator(`[data-setting="${name}"]`)
@@ -92,7 +92,7 @@ it('keeps what a project is given', async () => {
   const { page } = t
   const root = path.join(t.home, 'shop')
   await openSettings(page, 'project')
-  await page.getByText('~/shop', { exact: true }).first().waitFor()
+  await page.getByText(shownFolder(t, 'shop'), { exact: true }).first().waitFor()
   await row(page, 'pset.name').getByRole('textbox').fill('Web shop')
   await page.keyboard.press('Enter')
   await page.getByRole('heading', { name: 'Web shop' }).waitFor()
@@ -244,10 +244,10 @@ it('lists every project that is trusted, and takes the trust back also where it 
   const trusted = () => (file(t, 'config/workspace-trust.json').trusted as string[]).map((folder) => path.basename(folder))
   await openSettings(page, 'project')
   const list = row(page, 'pset.trusted')
-  await list.getByText('~/other', { exact: true }).waitFor()
+  await list.getByText(shownFolder(t, 'other'), { exact: true }).waitFor()
   await list.getByRole('button', { name: 'Stop trusting: other' }).click()
   await page.getByText('other is no longer trusted').waitFor()
-  await list.getByText('~/other', { exact: true }).waitFor({ state: 'detached' })
+  await list.getByText(shownFolder(t, 'other'), { exact: true }).waitFor({ state: 'detached' })
   expect(trusted()).toEqual(['shop'])
   await list.scrollIntoViewIfNeeded()
   await t.shot('settings-project-trusted')

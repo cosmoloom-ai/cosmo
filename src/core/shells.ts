@@ -419,7 +419,10 @@ export class Shells extends Emitter<ShellsEvents> {
     const startOne = async (shell: Shell): Promise<void> => {
       const kept = running.get(shell.id)
       const session = kept ? term.attachKeptListed(kept) : null
-      if (session) return this.came(shell, session, false)
+      if (session) {
+        shell.program = kept!.program
+        return this.came(shell, session, false)
+      }
       if (this.gone(shell)) return
       if (how.wait && this.background && !shell.wanted) {
         shell.status = 'waiting'
@@ -537,6 +540,7 @@ async function spawn(shell: Shell, program: Program | null, env: Env, screen: Bu
   const { id, cwd } = shell.entry
   // In a folder of another machine the shell opens there.
   const [file, args] = program?.command ?? remote.shellCommand(cwd) ?? defaultShell()
+  shell.program = file
   const [cols, rows] = term.startSize()
   const own: Env = [...env.map(([name, value]): Env[number] => [name, name === 'COSMO_PANE_ID' ? id : value]), ...(program?.env ?? [])]
   if (shell.temp) return term.TermSession.spawn(file, args, cwd, own, cols, rows)

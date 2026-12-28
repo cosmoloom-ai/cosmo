@@ -28,6 +28,7 @@ function agentInfo(settings: ProviderSettings): AgentInfo {
     id: kind,
     name,
     installed: detect.installed(kind),
+    lost_command: detect.installed(kind) === false && settings.command !== spec.command ? settings.command : null,
     off: settings.disabled,
     homepage,
     install: AgentSpec.installHint(spec),

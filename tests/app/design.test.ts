@@ -143,7 +143,7 @@ it('shows screens live, asks an agent to change one in a chat, and compares anot
   await page.getByRole('textbox', { name: 'What to design' }).fill('Make it darker')
   await page.keyboard.press('Enter')
   await expect.poll(() => read(t, '.cosmo/ui/free-times.html')).toContain('#0d2226')
-  expect(heard(t.home)).toMatch(/^Change the screen "Free times" \(web, 1440×900\) in `.*\.cosmo\/ui\/free-times\.html`: Make it darker\n\nNotes of the user on this screen:\n1\. At [^\n]*: More air here/)
+  expect(heard(t.home)).toMatch(/^Change the screen "Free times" \(web, 1440×900\) in `.*\.cosmo[\\/]ui[\\/]free-times\.html`: Make it darker\n\nNotes of the user on this screen:\n1\. At [^\n]*: More air here/)
   await page.getByText('Sent to Make it darker').waitFor()
   await page.waitForTimeout(500)
   await t.shot('design-screen-changed')

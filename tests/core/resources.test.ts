@@ -37,7 +37,8 @@ it('vm_stat counts what programs hold', () => {
 it('askers at the same moment share one listing', async () => {
   const [a, b] = await Promise.all([processTable(0), processTable(0)])
   expect(a).toBe(b)
-  expect(await processTable()).toBe(a)
+  // A listing can take longer than the second it is good for by itself.
+  expect(await processTable(60_000)).toBe(a)
   expect(await processTable(0)).not.toBe(a)
 })
 

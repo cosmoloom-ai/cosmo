@@ -34,6 +34,14 @@ export interface PtyEvents {
 const running = new Set<Pty>()
 
 /**
+ * Windows: the end of the last program that was to be stopped. They are stopped one after the other: on every end node-pty 1.1 changes its
+ * list of terminals in a thread of its own and without a lock, and two ends at once crash this process with all that runs in it.
+ */
+let lastEnd = Promise.resolve()
+/** One that does not end keeps the next ones waiting no longer than this. */
+const TURN_MS = 3_000
+
+/**
  * Resolves when node-pty has nothing left to tell, or after `within` milliseconds; whether it has nothing. A program that ends while this
  * process is being taken apart makes node-pty call into what is no longer there, and that is a crash.
  */
@@ -146,11 +154,19 @@ export class Pty {
       signal(this.pid, 'SIGHUP')
       if (group && group !== this.pid) signal(-group, 'SIGHUP')
     }
-    await endProgram({ pid: this.pid, tree: this.tree, ask, hasEnded: () => this.ended })
-    if (!WINDOWS) return
+    if (!WINDOWS) return endProgram({ pid: this.pid, tree: this.tree, ask, hasEnded: () => this.ended })
+    await this.endInTurn()
     // Nobody waits for more output of what was killed.
     this.over(false)
     await this.closeConsole()
+  }
+
+  /** Windows: ends the program when it is its turn (`lastEnd`). What it started goes right after it, with `tree`. */
+  private async endInTurn(): Promise<void> {
+    await (lastEnd = lastEnd.then(async () => {
+      if (!this.isTold()) signal(this.pid, 'SIGKILL')
+      for (let waited = 0; !this.isTold() && waited < TURN_MS; waited += TOLD_CHECK_MS) await sleep(TOLD_CHECK_MS)
+    }))
   }
 
   /** Windows: what the program left in its terminal ends with that, as when a console window is closed. */

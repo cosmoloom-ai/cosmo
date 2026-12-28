@@ -26,9 +26,8 @@ process.on('SIGTERM', () => process.exit())`
 const AGENT = claude(`heard(async (text) => {
   const [, command] = /^order: (.+)$/m.exec(text) ?? []
   if (command) {
-    const { execFile } = require('child_process')
-    const said = await new Promise((done) => execFile('cosmo', command.split(' '), (error, out, complaint) => done(error ? 'Refused: ' + complaint : 'Done: ' + out)))
-    say(said.trim())
+    const { code, out, err } = await ran(command.split(' '))
+    say((code ? 'Refused: ' + err : 'Done: ' + out).trim())
   } else say('Ready.')
   await endTurn()
 })`)

@@ -8,6 +8,7 @@ import { api, live, type RemoteError, useLive } from '../../lib/ipc'
 import { openOverlay } from '../../lib/nav'
 import { SignInTo } from '../integrations/sign_in'
 import { askTrust } from '../workspaces/trust'
+import { NoGit } from './no_git'
 
 /** The service something was asked of. */
 export interface Asked {
@@ -25,6 +26,7 @@ const SIGNED_OUT = new Set(['not_logged_in', 'not_connected', 'unauthorized'])
 export function ForgeProblem({ root, error, at, onAgain }: { root: string; error: RemoteError; at: Asked; onAgain?: () => void }) {
   const { kind, message } = error
   if (kind === 'not_trusted') return <Empty icon="shield" title={t('review.not_trusted')} hint={message}><Button onClick={() => void askTrust(root)}>{t('git.trust_action')}</Button></Empty>
+  if (kind === 'not_started') return <NoGit />
   const isUnknown = at.service === 'github' && at.host !== '' && at.host !== 'github.com'
   if (kind && isUnknown && NOT_HERE.has(kind)) return <Empty icon="cloud" title={t('forge.unknown_host', { host: at.host })} hint={t('forge.unknown_host_hint')}><Button onClick={() => openOverlay('settings', { section: 'integrations' })}>{t('int.open_integrations')}</Button></Empty>
   if (kind && SIGNED_OUT.has(kind)) return <Empty icon="cloud" title={t(kind === 'unauthorized' ? 'forge.sign_in_expired' : 'forge.signed_out', { service: at.name })}><SignInButton at={at} /></Empty>

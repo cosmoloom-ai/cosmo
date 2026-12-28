@@ -1,9 +1,9 @@
 import { autocompletion, closeBrackets, closeBracketsKeymap, completionKeymap } from '@codemirror/autocomplete'
-import { defaultKeymap, history, historyField, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, historyField, historyKeymap, indentWithTab, redo } from '@codemirror/commands'
 import { bracketMatching, foldGutter, foldKeymap, indentOnInput, indentUnit } from '@codemirror/language'
 import { closeSearchPanel, findNext, findPrevious, highlightSelectionMatches, search, selectNextOccurrence, selectSelectionMatches } from '@codemirror/search'
 import { Compartment, EditorState, type Extension, type StateEffect } from '@codemirror/state'
-import { crosshairCursor, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, keymap, lineNumbers, rectangularSelection } from '@codemirror/view'
+import { crosshairCursor, drawSelection, dropCursor, EditorView, highlightActiveLine, highlightActiveLineGutter, highlightSpecialChars, type KeyBinding, keymap, lineNumbers, rectangularSelection } from '@codemirror/view'
 import type { Doc } from '../doc'
 import { conflicts } from './conflicts'
 import { gitMarks } from './git_marks'
@@ -18,6 +18,8 @@ export const languageOf = new Compartment()
 export const wrapping = new Compartment()
 
 const undoSteps = new Compartment()
+/** On Windows `Ctrl+Shift+Z` redoes, too, as on the other systems and in the rest of Cosmo. */
+export const undoKeys: readonly KeyBinding[] = [...historyKeymap, { win: 'Ctrl-Shift-z', run: redo, preventDefault: true }]
 /** Takes the undo steps out of an editor: another one of the same text has them. */
 export const withoutSteps = (): StateEffect<unknown> => undoSteps.reconfigure([])
 /** Gives an editor the undo steps another one of the same text had. */
@@ -65,7 +67,7 @@ export function editorExtensions(doc: Doc, readOnly: boolean): Extension {
       { key: 'Mod-Shift-l', run: selectSelectionMatches },
       { key: 'Mod-d', run: selectNextOccurrence, preventDefault: true },
       { key: 'Ctrl-g', run: goToLine(doc), preventDefault: true },
-      ...defaultKeymap, ...historyKeymap, ...foldKeymap, ...completionKeymap, indentWithTab
+      ...defaultKeymap, ...undoKeys, ...foldKeymap, ...completionKeymap, indentWithTab
     ]),
     languageOf.of([]), wrapping.of([])
   ]

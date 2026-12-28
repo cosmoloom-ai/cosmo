@@ -203,4 +203,5 @@ it('stays quick with two hundred worktrees', async () => {
   expect(Math.max(...took.keys)).toBeLessThan(250)
   expect(took.scroll).toBeLessThan(60)
   expect(t.errors).toEqual([])
-})
+// Windows takes minutes to make so many.
+}, 240_000)

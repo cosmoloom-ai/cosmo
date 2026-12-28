@@ -2,12 +2,13 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { openShop, pageView, shop } from './browser_kit'
-import { launch, MOD, type TestApp } from './harness'
+import { launch, type TestApp } from './harness'
 import { item, outside, soon } from './menu_kit'
 
 // What the browser offers beside going to a page: each thing once, as a person reaches it.
 
-const KEY = process.platform === 'darwin' ? 'meta' : 'control'
+const MAC = process.platform === 'darwin'
+const KEY = MAC ? 'meta' : 'control'
 const panelOf = ({ page }: TestApp) => page.getByRole('region', { name: 'Browser' })
 const more = async (t: TestApp, name: string): Promise<void> => {
   await panelOf(t).getByRole('button', { name: 'More', exact: true }).click()
@@ -45,10 +46,10 @@ it('goes back and forward, has tabs up to a limit, zooms, finds, and copies its 
   await panel.getByRole('button', { name: /^Forward/ }).click()
   await soon(heading).toBe('About us')
   // The keys, from the page and from the panel around it.
-  await view.key('[', [KEY])
+  await (MAC ? view.key('[', ['meta']) : view.key('Left', ['alt']))
   await soon(heading).toBe('Your cart')
   await panel.getByRole('textbox', { name: 'Address' }).click()
-  await page.keyboard.press(`${MOD}+BracketRight`)
+  await page.keyboard.press(MAC ? 'Meta+BracketRight' : 'Alt+ArrowRight')
   await soon(heading).toBe('About us')
 
   await more(t, 'Copy address')

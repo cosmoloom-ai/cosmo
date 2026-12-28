@@ -4,6 +4,9 @@ import { expect, it } from 'vitest'
 import { git, repository } from './git_tools'
 import { launch, MOD, type TestApp } from './harness'
 
+/** One picture of a screen that shows 60 a second. */
+const FRAME_MS = 1000 / 60 + 0.1
+
 /** Times here are those of the machine the tests run on; the limits leave room for a busy one, the numbers are printed. */
 const said: string[] = []
 const tell = (what: string, ms: number): number => {
@@ -105,8 +108,8 @@ it('opens a file of 5 MB at once and types in it without a stop (S1, S5)', async
   const huge = tell('a file of 20 MB, its first 2 MB to read', await from(t, '[data-path="huge.ts"]', '.cm-content', '/*     0*/'))
   expect(huge).toBeLessThan(300)
   expect(opened).toBeLessThan(300)
-  expect(near.usual).toBeLessThan(16)
-  expect(end.usual).toBeLessThan(16)
+  expect(near.usual).toBeLessThan(FRAME_MS)
+  expect(end.usual).toBeLessThan(FRAME_MS)
   expect(t.errors).toEqual([])
 })
 
@@ -144,6 +147,7 @@ it('has 50,000 files in the tree at once, and finds one by its name while typing
   tell('Quick Open: 18 letters until the file is there', performance.now() - started)
   expect(tree).toBeLessThan(300)
   expect(folder).toBeLessThan(300)
-  expect(step.usual).toBeLessThan(16)
+  expect(step.usual).toBeLessThan(FRAME_MS)
   expect(t.errors).toEqual([])
-})
+// Windows takes minutes to make so many.
+}, 240_000)

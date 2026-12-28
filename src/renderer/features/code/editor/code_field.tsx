@@ -1,5 +1,5 @@
 import { closeBrackets, closeBracketsKeymap } from '@codemirror/autocomplete'
-import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands'
+import { defaultKeymap, history, indentWithTab } from '@codemirror/commands'
 import { bracketMatching, indentOnInput } from '@codemirror/language'
 import { Annotation, Compartment, EditorState, type Extension, Prec, RangeSetBuilder, StateEffect, StateField } from '@codemirror/state'
 import { Decoration, type DecorationSet, drawSelection, EditorView, highlightSpecialChars, keymap, lineNumbers as numbers, placeholder as hint } from '@codemirror/view'
@@ -7,7 +7,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react'
 import { cx } from '../../../kit/cx'
 import { languageNamed, languageOfFile } from '../../../lib/highlight'
 import styles from './code_field.module.css'
-import { indentation, plainLines } from './extensions'
+import { indentation, plainLines, undoKeys } from './extensions'
 import { inAKeyPress, quickly } from './quick_parser'
 import { changesTo } from './text_change'
 import { appearance } from './theme'
@@ -92,7 +92,7 @@ export function CodeField({ value, onChange, language = null, lineNumbers = fals
         extensions: [
           plainLines, appearance, EditorState.tabSize.of(4), highlightSpecialChars(), history(), drawSelection(), indentOnInput(), bracketMatching(), closeBrackets(), marked,
           Prec.highest(keymap.of(Object.keys(keys ?? {}).map((key) => ({ key, run: (own) => latest.current.keys?.[key]?.(own) ?? false })))),
-          keymap.of([{ key: 'Mod-s', run: save, preventDefault: true }, ...closeBracketsKeymap, ...defaultKeymap, ...historyKeymap, ...(readOnly ? [] : [indentWithTab])]),
+          keymap.of([{ key: 'Mod-s', run: save, preventDefault: true }, ...closeBracketsKeymap, ...defaultKeymap, ...undoKeys, ...(readOnly ? [] : [indentWithTab])]),
           coloured.current.of([]), options.current.of(chosen),
           EditorView.updateListener.of(({ state, docChanged, selectionSet, transactions }) => {
             if (docChanged && !transactions.some((transaction) => transaction.annotation(fromOutside))) latest.current.onChange?.((agreed.current = state.doc.toString()))

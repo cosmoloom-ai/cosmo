@@ -1,6 +1,7 @@
 import fs from 'node:fs'
+import fsp from 'node:fs/promises'
 import path from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { commit, git, read, tempDir, write } from './util/repo'
 import { workspace_trust } from '../../src/core/config'
 import * as cosmoGit from '../../src/core/git'
@@ -69,6 +70,26 @@ describe('a task folder', () => {
     const second = await taskFolders.create(request(project))
     expect([second.branch_name, path.basename(second.task_root)]).toEqual(['checkout-flow-2', 'checkout-flow-2'])
     expect(folderSegment('Feat/Checkout  Flow!')).toBe('feat-checkout-flow')
+  })
+
+  // G18
+  it.each([['another name', false], ['a copy', true]])('has the files of the project as %s where they cannot be linked', async (_, otherDrive) => {
+    const project = makeProject()
+    const link = fsp.symlink
+    const refuse = (code: string) => async (): Promise<never> => Promise.reject(Object.assign(new Error(code), { code }))
+    vi.spyOn(fsp, 'symlink').mockImplementation(async (from, to, type) => (type === 'file' ? refuse('EPERM')() : link(from, to, type)))
+    if (otherDrive) vi.spyOn(fsp, 'link').mockImplementation(refuse('EXDEV'))
+    const tf = await taskFolders.create(request(project)).finally(() => vi.restoreAllMocks())
+    workspace_trust.setTrusted(project, true)
+    expect([tf.linked_root_entries, read(tf.task_root, 'AGENTS.md')]).toEqual([['AGENTS.md', 'docs', 'node_modules'], 'shared\n'])
+    expect((await taskFolders.inspectRemoval(tf)).dirty).toEqual([])
+    // Another file in its place is work that only this folder has.
+    fs.rmSync(path.join(tf.task_root, 'AGENTS.md'))
+    write(tf.task_root, { 'AGENTS.md': 'mine!!\n' })
+    expect((await taskFolders.inspectRemoval(tf)).dirty).toEqual(['AGENTS.md'])
+    write(tf.task_root, { 'AGENTS.md': 'shared\n' })
+    await taskFolders.remove(tf.task_root, false)
+    expect([fs.existsSync(tf.task_root), read(project, 'AGENTS.md')]).toEqual([false, 'shared\n'])
   })
 
   // G6

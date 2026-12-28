@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
-import { launch } from './harness'
+import { isWide, launch, writePython } from './harness'
 
 const NOTEBOOK = {
   cells: [
@@ -13,8 +13,7 @@ const NOTEBOOK = {
 }
 
 /** Stands in for a Python with a kernel: it knows what the cells of this test say. Without `ipykernel` as long as `no-kernel` is there. */
-const PYTHON = `#!${process.execPath}
-const fs = require('node:fs')
+const PYTHON = `const fs = require('node:fs')
 const missing = __dirname + '/no-kernel'
 const tell = (event) => console.log(JSON.stringify(event))
 if (process.argv.includes('pip')) fs.rmSync(missing)
@@ -38,10 +37,7 @@ it('shows, changes and runs the cells of a notebook', async () => {
   await using t = await launch({
     trusted: true, projects: { shop: { 'orders.ipynb': `${JSON.stringify(NOTEBOOK, null, 1)}\n` } },
     prepare: (home) => {
-      const bin = path.join(home, 'shop/.venv/bin')
-      fs.mkdirSync(bin, { recursive: true })
-      fs.writeFileSync(path.join(bin, 'python'), PYTHON, { mode: 0o755 })
-      fs.writeFileSync(path.join(bin, 'no-kernel'), '')
+      fs.writeFileSync(path.join(writePython(path.join(home, 'shop/.venv'), PYTHON), 'no-kernel'), '')
     }
   })
   const { page, home } = t
@@ -81,7 +77,7 @@ it('shows, changes and runs the cells of a notebook', async () => {
   // In a small window nothing of the bar lies over another part.
   const resize = (width: number) => t.app.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0]!.setContentSize(width, 900), width)
   await resize(1000)
-  await expect.poll(() => page.evaluate(() => innerWidth)).toBe(1000)
+  await isWide(page, 1000)
   const [state, python] = await Promise.all([page.getByTestId('kernel-state').boundingBox(), page.getByRole('button', { name: 'Python for this notebook' }).boundingBox()])
   expect(state!.x + state!.width).toBeLessThanOrEqual(python!.x)
   await resize(1440)

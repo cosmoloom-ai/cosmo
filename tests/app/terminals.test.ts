@@ -4,7 +4,9 @@ import type { Page } from 'playwright'
 import { expect, it } from 'vitest'
 import type { Pane } from '../../src/core/panes'
 import { claude } from './agents'
-import { launch, MOD, type TestApp } from './harness'
+import { IN_TERMINAL, launch as launchApp, MOD, PWD, shellPath, type TestApp } from './harness'
+
+const launch = (options: Parameters<typeof launchApp>[0]): Promise<TestApp> => launchApp({ unixShell: true, ...options })
 
 /** Patient: many tests and other programs can run beside this one. */
 const poll: typeof expect.poll = (read, options) => expect.poll(read, { timeout: 8000, ...options })
@@ -39,7 +41,8 @@ const copied = (page: Page): Promise<string | null> => page.evaluate(() => (wind
 async function shownText(page: Page): Promise<string> {
   await page.keyboard.press(MAC ? 'Meta+a' : 'Control+Shift+A')
   await page.keyboard.press(MAC ? 'Meta+c' : 'Control+Shift+C')
-  return (await copied(page)) ?? ''
+  // What is copied on Windows has its line ends.
+  return ((await copied(page)) ?? '').replaceAll('\r\n', '\n')
 }
 const paste = (page: Page, text: string): Promise<void> => page.evaluate((text) => {
   const data = new DataTransfer()
@@ -79,8 +82,7 @@ it('opens terminals in tabs and splits, and closes them with a way back', async 
   await poll(() => panes.count()).toBe(2)
 
   // The new-terminal key inside the tabs makes a tab (K7).
-  await page.keyboard.press(`${MOD}+t`)
-  if (!MAC) await page.keyboard.press('Control+Shift+`')
+  await page.keyboard.press(IN_TERMINAL.newTab)
   await poll(() => tabs.count()).toBe(2)
   await poll(() => panes.count()).toBe(1)
 
@@ -125,6 +127,23 @@ it('opens terminals in tabs and splits, and closes them with a way back', async 
   expect(t.errors).toEqual([])
 })
 
+// T20: what the Store installs is no ordinary file, and `which` once took it for none.
+it.runIf(process.platform === 'win32')('runs PowerShell, also the one of the Microsoft Store', async () => {
+  await using t = await launch({ projects: PROJECT, trusted: true, unixShell: false })
+  const { page } = t
+  const root = await open(t)
+  await page.keyboard.type('"sum $(40 + 2) in $($PSVersionTable.PSVersion.Major)"\n')
+  await says(page, root, 'sum 42 in 5')
+  const store = path.join(process.env.LOCALAPPDATA!, 'Microsoft/WindowsApps')
+  if (!fs.lstatSync(path.join(store, 'pwsh.exe'), { throwIfNoEntry: false })) return
+  await t.app.evaluate((_, folder) => void (process.env.PATH += `;${folder}`), store)
+  await page.keyboard.press(IN_TERMINAL.newTab)
+  await poll(() => page.getByTestId('terminal-tab').count()).toBe(2)
+  await page.waitForSelector('[data-testid=terminal][data-ready]')
+  await page.keyboard.type('"sum $(50 + 2) in $($PSVersionTable.PSVersion.Major)"\n')
+  await says(page, root, 'sum 52 in 7')
+}, 30_000)
+
 it('names, colours, pins and moves tabs, and has them again after a restart', async () => {
   await using t = await launch({ projects: PROJECT, trusted: true })
   const { page } = t
@@ -138,14 +157,14 @@ it('names, colours, pins and moves tabs, and has them again after a restart', as
   await page.keyboard.type('echo "named $((5 + 5))"\n')
   await says(page, root, 'named 10')
 
-  await page.keyboard.press(`${MOD}+t`)
+  await page.keyboard.press(IN_TERMINAL.newTab)
   await poll(() => tabs.count()).toBe(2)
   await tabs.nth(1).click({ button: 'right' })
   await page.getByRole('menuitemradio', { name: 'Green' }).click()
   await tabs.nth(1).click({ button: 'right' })
   await page.getByRole('menuitem', { name: 'Pin', exact: true }).click()
   await poll(async () => (await list(page, root)).tabs[0]).toMatchObject({ color: 'green', pinned: true })
-  await page.keyboard.press(`${MOD}+t`)
+  await page.keyboard.press(IN_TERMINAL.newTab)
   await poll(() => tabs.count()).toBe(3)
 
   // Dragged to the front, but never before a pinned one.
@@ -175,7 +194,7 @@ it('copies, asks before several lines run, finds text and follows links', async 
   const { page } = t
   const root = await open(t)
   await page.keyboard.type('for i in $(seq 1 300); do echo "row $i"; done; echo "see src/cart.ts:2"\n')
-  await says(page, root, 'see src/cart.ts:2')
+  await says(page, root, '\nsee src/cart.ts:2')
   await page.waitForTimeout(200)
   const text = await shownText(page)
   expect(text).toContain('row 1\n')
@@ -191,7 +210,7 @@ it('copies, asks before several lines run, finds text and follows links', async 
   await page.keyboard.press('Control+c')
 
   // Find: the newest first, Enter goes to older ones, and the count follows.
-  await page.keyboard.press(MAC ? 'Meta+f' : 'Control+Shift+F')
+  await page.keyboard.press(IN_TERMINAL.find)
   await page.keyboard.type('row 29')
   const count = page.getByRole('search').getByRole('status')
   await poll(() => count.textContent()).toBe('1 of 11')
@@ -249,9 +268,9 @@ it('has a terminal that floats over every page', async () => {
   await page.keyboard.press(`${MOD}+Alt+a`)
   const floating = page.getByTestId('floating')
   await floating.locator('[data-testid=terminal][data-ready]').waitFor()
-  await page.keyboard.type('echo "float $((7 + 1))"; pwd\n')
+  await page.keyboard.type(`echo "float $((7 + 1))"; ${PWD}\n`)
   await says(page, '', 'float 8')
-  await says(page, '', home)
+  await says(page, '', shellPath(home))
   await t.shot('terminal-floating')
   // Hidden it goes on, and says so (T18).
   await page.keyboard.press(`${MOD}+Alt+a`)
@@ -317,7 +336,7 @@ it('takes dropped files and pictures, keeps the place it was scrolled to, and dr
     data.items.add(new File([Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='), (c) => c.charCodeAt(0))], 'shot.png', { type: 'image/png' }))
     box.dispatchEvent(new DragEvent('drop', { dataTransfer: data, bubbles: true, cancelable: true }))
   })
-  await poll(async () => (await screens(page, root)).join('\n').replaceAll('\n', '')).toMatch(/pasted\/picture-[\da-f]{8}\.png/)
+  await poll(async () => (await screens(page, root)).join('\n').replaceAll('\n', '')).toMatch(/pasted[\\/]picture-[\da-f]{8}\.png/)
   await page.keyboard.type('\x15clear; seq 1 500\n')
   await says(page, root, '\n500')
 
@@ -468,7 +487,7 @@ it('is rearranged with the mouse and with keys', async () => {
   // Find fits a narrow pane.
   await page.keyboard.type('clear; seq 1 40\n')
   await page.waitForTimeout(400)
-  await page.keyboard.press(MAC ? 'Meta+f' : 'Control+Shift+F')
+  await page.keyboard.press(IN_TERMINAL.find)
   await page.keyboard.type('4')
   await page.waitForTimeout(300)
   await t.shot('terminals-narrow')
@@ -510,7 +529,7 @@ it('runs saved commands and commands bound to keys, and says when a shell cannot
   // A shell that is not there: the pane says so, and can be tried again.
   const useShell = (change: object): Promise<unknown> => page.evaluate((change) => window.cosmo.call('terminalSettings.set', [change]), change)
   await useShell({ shell: 'custom', custom_shell: path.join(root, 'no-shell') })
-  await page.keyboard.press(`${MOD}+t`)
+  await page.keyboard.press(IN_TERMINAL.newTab)
   const again = page.getByRole('button', { name: 'Try again' })
   await again.waitFor()
   await t.shot('terminal-failed')

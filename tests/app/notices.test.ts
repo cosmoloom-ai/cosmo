@@ -88,7 +88,8 @@ it('tells the system when Cosmo is not in front, and shows how many wait on its 
   })
   await start(t, 'shop', 'Discount codes at checkout', 'Add coupon codes')
   const told = (): Promise<string[]> => t.app.evaluate(() => (globalThis as unknown as { cosmoNotices: string[] }).cosmoNotices)
-  await expect.poll(told, { timeout: 20_000 }).toEqual(['Discount codes at checkout'])
+  // Only macOS has a line under the title: elsewhere what happened is the title.
+  await expect.poll(told, { timeout: 20_000 }).toEqual([process.platform === 'darwin' ? 'Discount codes at checkout' : 'Claude Code needs you'])
   if (process.platform === 'darwin') await expect.poll(() => t.app.evaluate(({ app }) => app.dock!.getBadge())).toBe('1')
   // Answered: nobody waits any more.
   await t.page.getByTestId('bell').click()

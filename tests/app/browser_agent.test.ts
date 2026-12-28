@@ -3,7 +3,7 @@ import path from 'node:path'
 import { expect, it } from 'vitest'
 import { DRIVEN, driven, goTo, openShop, pageView, shop, shotBoth, start } from './browser_kit'
 import { repository } from './git_tools'
-import { launch } from './harness'
+import { launch, pictureIn } from './harness'
 
 it('lets an agent check its work in the browser the user sees, until the user takes it over', async () => {
   await using t = await launch(shop(DRIVEN))
@@ -69,9 +69,9 @@ it('lets an agent check its work in the browser the user sees, until the user ta
   expect(log).toMatch(/\/api\/missing/)
   expect(await agent('console', '--requests')).toMatch(/GET http\S+\/api\/missing \d{3}/)
   expect(await agent('snapshot', '--controls')).not.toContain('The end of the page')
-  const picture = /(\/\S+\.(?:png|jpg))/.exec(await agent('screenshot'))![1]!
+  const picture = pictureIn(await agent('screenshot'))
   expect(fs.statSync(picture).size).toBeGreaterThan(3000)
-  expect(picture).toContain('/.cosmo/runs/')
+  expect(picture).toContain(path.join('/.cosmo/runs/'))
   if (process.env.COSMO_SHOTS) fs.copyFileSync(picture, path.join(process.env.COSMO_SHOTS, 'browser-agent-picture.png'))
   expect(await agent('open', '/about', '--device', 'phone')).toContain(`page: ${site}/about "About us"`)
   expect(await agent('back')).toContain('"Your cart"')

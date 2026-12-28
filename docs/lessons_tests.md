@@ -14,6 +14,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **F9** `core/orchestrator/lifecycle` 'takes its helpers, their files and what is under their names on the bus along'; `core/bus` 'keeps nothing of a run that was deleted'; `app/window_rules` 'sends one message for Ctrl+Enter with text, and stays on the page that starts a task when it asks for that (A6, A19, F10)'
 - **F10** `app/window_rules` 'sends one message for Ctrl+Enter with text, and stays on the page that starts a task when it asks for that (A6, A19, F10)'; `renderer/drafts` 'leave nothing behind when they are taken (F10)'; `core/util` 'keeps no more files in memory than it is told'; `app/leaks` 'holds no more after a thousand dialogs', 'holds no more after a thousand pages and menus'
 - **F11** `core/knowledge/knowledge` 'stays whole when two of Cosmo look at a folder at once'; `core/orchestrator/records` 'that another Cosmo wrote meanwhile is not mixed with it'
+- **F12** `renderer/paths` 'a path is copied as the system writes it (F12)', 'a file of the project is one file, however a link writes its path (F12)'
 - **G1** `core/git` 'runs git by itself only in trusted workspaces, and elsewhere only when asked'
 - **G2** `core/trust` 'is not borrowed with a made-up .git file'; `core/worktree_create` 'drops the commands of a repository the user does not trust'
 - **G3** `core/git` 'never start a program the repository names'
@@ -30,6 +31,9 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **G14** `core/worktree_create` 'of a fork is brought to its present head, but not over work of the user's'
 - **G15** `core/worktree_create` 'are searched without starting git for every key'; `core/search` 'stops ripgrep when it is told to, and when it has enough'
 - **G16** `core/conflict_radar` 'from different points of the base compare the files that did not move between them'
+- **G17** `app/git_quick` 'does every one of several quick requests, and one that was clicked twice once'
+- **G18** `core/task_folders` 'has the files of the project as %s where they cannot be linked'
+- **G19** `app/git_facts` 'says on every page that git is missing, instead of waiting for it'; `main/forge_sources` 'are there without the program git, so that a page can say what is missing and the trackers still work'
 - **T1** `core/shells` 'shows a terminal at once and types into it, in order, when its shell is there'; `app/terminals` 'opens terminals in tabs and splits, and closes them with a way back'
 - **T2** `core/ptyd` 'comes back, and nothing is lost'
 - **T3** `core/term` 'lets a shell say goodbye first', 'takes everything along that the program started'
@@ -49,6 +53,9 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **T17** `core/term_background` 'runs from a copy of the app'
 - **T18** `app/terminals` 'has a terminal that floats over every page'
 - **T19** `app/terminals` 'runs saved commands and commands bound to keys, and says when a shell cannot start'
+- **T20** `app/terminals` 'runs PowerShell, also the one of the Microsoft Store', only on Windows, and its second half only where that PowerShell is
+- **T21** `core/term` 'of many at once, as they start and at rest, takes nothing else down (T21)'
+- **T22** `core/term_signals` 'are quoted for the shell that gets them'; `app/terminals` 'takes dropped files and pictures, keeps the place it was scrolled to, and draws images'
 - **A1** `core/session_codex` 'finds a new rollout under a year folder that is a month old'; `core/session_history` 'finds files in folders of any age'; `core/session_usage` 'take the newest record of all rollouts, and a window that has reset is empty'
 - **A2** `core/orchestrator/states` 'is ready as soon as its prompt is on the screen, and not a fixed time later'
 - **A3** `core/session_reader` 'goes on after a record that is too long, and says where it is'; `core/session_codex` 'adds nothing when a rollout is read again from an older place'; `core/orchestrator/records` 'saves where the reader stopped with the chat it made, and writes nothing that is saved already'
@@ -74,6 +81,8 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **A24** `main/agents` 'an agent installed meanwhile is found when the window is in front again, and asked for its models at once'; `core/providers` 'is the plain command, with only what the user picked'
 - **A25** `core/agent_auth` 'counts login files and variables where no command tells'
 - **A26** `app/window_rules` 'loads itself again, and goes nowhere else (A26)'
+- **A27** `app/agents` 'an agent whose command is not there stays in the list, and goes back to the usual one'; `main/agents` 'one whose command was changed to something that is not there says which, until it is right again'
+- **A28** `core/install_cli` 'the command is found by its bare name in a Unix shell, also in the one agents use on Windows, and gets its words as they are (A28)'
 - **R1** `core/orchestrator/delivery` 'that the agent never shows is not confirmed, and goes again only when the user says so', 'that Cosmo’s end cut off is not confirmed in the next one'
 - **R2** `core/orchestrator/permissions` 'gets the answer given %s that at the prompt in the terminal', 'says so when that prompt is gone, too, and types nothing', 'answered while the prompt of another one is up waits for its own', 'that another tool’s end does not concern stays open'
 - **R3** `core/orchestrator/background` 'says what still runs, and does not sleep before that is over', 'is looked at once more right before it sleeps'; `core/orchestrator/connected` 'are waited for, with what they find, before the session rests; messages go through meanwhile', 'end when the user stops the session, and it goes on after that', 'that die unheard are not waited for longer than a moment', 'use the tokens of the session: a limit ends them, too'; `core/orchestrator/connected_kept` 'still waits for a helper of its own, and hears of its end while the window is closed'; `core/link/link` 'says what its own helpers do, and that it goes on when one is done', 'says what its own helpers do; it is told when the last is done, and not when the user stopped them', 'tells the commands it left running, and how each ended', 'goes on after a turn in which a helper was done, but not while a tool runs'; `core/orchestrator/left_running` 'waits until that is done and the agent said what came of it', 'does not wait for a server, and says that it runs', 'does not wait for what nobody can see, nor after the user stopped it', 'is told, and gives its answer after that'
@@ -105,6 +114,8 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **P17** `app/agent_tools` 'gives an agent the browser with its tabs, and screens'
 - **P18** `core/mcp_browser` 'does several steps in one call, all of them read before the first is done', 'says which step did not go, and what was not tried', 'brings a picture with the answer, but not one that is too tall to be read'
 - **P19** `app/browser_commands` 'says which request was refused, and does not wait for what cannot come any more'; `main/browser` 'knows which change was refused, until one goes through or another page comes'
+- **P20** `core/computer/desktops` 'says what the user has to allow' and the tests of Linux there; `app/computer_real` with `COSMO_REAL_DESKTOP=1`, on a desktop nobody works at
+- **P21** `main/programs` 'a server whose folder the system does not tell belongs to that of the terminal it was started in (P21)'
 - **U1** `core/update/apply` 'puts the new version in place and keeps the old one aside', 'brings the old version back when the new one cannot go in', 'the old one opens again when it failed, and the next start says why, once'
 - **U2** `core/update/apply` 'waits until the version before has ended (%s)'; `core/update/updater` 'a download is broken off, and nothing goes in: not even what was staged before'
 - **U3** `core/update/signature` 'by any of the keys will do, also while a key is being replaced'; `core/update/release_script` 'is not made without the key the app asks for'; `core/update/stage` 'names the team that signed it', 'must be intact'. That another team is refused needs two real certificates: read in `src/core/update/stage.ts`
@@ -124,6 +135,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **E8** `main/files` 'come while they are listed, also for the first question, ignored ones last (E8)'; `app/code` 'opens files by name and finds and replaces text in all of them (E8)'
 - **E9** `app/chat_more` 'answers by number, shows long changes in part, and hands on what an agent said'; `app/git_speed` 'opens long diffs at once and stays quick with many changed files'
 - **E10** `app/viewers` 'runs the cells of a notebook once the user agreed, and keeps them in the file (E10)'
+- **E11** `app/code_beside` 'keeps one text for a file that is on both sides: one undo, one save, and nothing is lost when a side closes' (on Windows)
 - **D1** `core/diagram_model` 'turns fields of another shape into the right one, or leaves only them out'
 - **D2** `core/diagram_model` 'new ids are plain letters and collide with none'; `core/diagram_scene` 'is a whole SVG file whatever the texts hold'
 - **D3** `core/diagram_route` 'has its label where no box is', 'meet the outline that is drawn'; `core/diagram_scene` 'labels of edges are large enough to read'
@@ -144,6 +156,8 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **K6** `app/settings_pages` 'records shortcuts without running them'
 - **K7** `app/terminals` 'opens terminals in tabs and splits, and closes them with a way back'
 - **K8** `renderer/palette_rank` 'puts the name before its start, its words, a part of it, its short form and what is said about it'
+- **K12** `app/browser_tabs` 'opens several pages in tabs, by button and by key, and goes from one to the other'
+- **K13** `shared/chord` 'gives a key of terminals and tabs to one command each: the tabs, which hear first, would keep the panes from theirs'; off macOS also `app/terminal_menus` 'moves panes and tabs with the keys and their menus' and `app/terminals` 'copies, asks before several lines run, finds text and follows links'
 - **L1** `app/small_window` 'shows every page and every dialog whole in the smallest window, in Turkish and in the light (L1, L5, L9)'; `app/code_small` 'fits the smallest window, in Turkish and in the light, whatever the file is (L1)'; `app/settings` 'has the rows its search promises on every page: %s, %s, %i × %i'
 - **L2** `app/window_rules` 'hides its sidebar without making it anew, and cuts a path in its folders first (L2, L7)'. That a cut text shows whole under the pointer (`data-tip-when="cut"`) is only read
 - **L3** `app/window_rules` 'scrolls to the row the keyboard goes to, and takes no press on a message that has just come (L3, L5)'. One list (Quick Open); the others use the same list or `scrollIntoView`, which is read

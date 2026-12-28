@@ -1,13 +1,13 @@
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { folder } from '../core/util/sandbox'
 import { FakeService } from '../core/integrations/server'
 import { setTrusted } from '../../src/core/config/workspace_trust'
 import { connect, Connection, connections, disconnect, setSource } from '../../src/core/integrations'
 import { userAsked } from '../../src/core/git'
 import { Forges, splitId } from '../../src/main/git/forge'
-import { placesOf } from '../../src/main/git/places'
+import { placesOf, repositoryOf } from '../../src/main/git/places'
 import { openSource } from '../../src/main/git/services'
 
 const git = (dir: string, ...args: string[]): void => void execFileSync('git', args, { cwd: dir, stdio: 'ignore' })
@@ -26,6 +26,7 @@ beforeEach(async () => {
   service = await FakeService.start()
 })
 afterEach(async () => {
+  vi.unstubAllEnvs()
   for (const conn of connections()) await disconnect(Connection.slot(conn))
   service.stop()
 })
@@ -50,6 +51,8 @@ describe('the places of a project', () => {
     expect(repositories.map(({ repository, service, path, has }) => [repository, service, path, has.length])).toEqual([['api', 'github', 'acme/api', 3], ['web', 'bitbucket', 'acme/web', 1]])
     expect(issues.map(({ id }) => id)).toEqual(['api/github', 'api/projects', 'linear', 'jira'])
     expect(issuesFrom).toBe('api/github')
+    // Also of a checkout elsewhere, as a task has it.
+    for (const cwd of [path.join(root, 'web'), path.join(folder('task'), 'web')]) expect(await repositoryOf(root, cwd)).toBe('web')
     setSource(root, 'api/projects')
     expect((await placesOf(root)).issuesFrom).toBe('api/projects')
   })
@@ -71,6 +74,14 @@ describe('the places of a project', () => {
   it('says which host nobody knows', async () => {
     expect((await placesOf(repo('git@code.acme.io:acme/shop.git'))).repositories).toMatchObject([{ service: 'github', host: 'code.acme.io', path: '' }])
     expect((await placesOf(repo(null))).repositories).toMatchObject([{ service: 'github', host: '', path: '' }])
+  })
+
+  it('are there without the program git, so that a page can say what is missing and the trackers still work', async () => {
+    const root = repo(null)
+    vi.stubEnv('PATH', folder('empty'))
+    const { repositories, issues } = await placesOf(root)
+    expect([repositories.length, issues.map(({ id }) => id)]).toEqual([1, ['github', 'linear', 'jira']])
+    expect(await kindOf(openSource(root, 'github'))).toBe('not_started')
   })
 })
 

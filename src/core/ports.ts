@@ -23,7 +23,7 @@ export interface Listener {
 export interface WorkspacePort extends Listener {
   /** The folder it belongs to: the workspace or one of its worktrees. */
   owner: string
-  matched: 'cwd' | 'command'
+  matched: 'cwd' | 'command' | 'started'
 }
 
 /** A listening socket as the system lists it. */
@@ -146,20 +146,29 @@ async function workingFolders(pids: readonly number[]): Promise<Map<number, stri
   return new Map(parseLsof(await lsof(['-a', '-p', pids.join(','), '-d', 'cwd', '-Fpn'])).map(({ pid, name }) => [pid, name]))
 }
 
-/** The listeners that belong to `folders`: by where they run, else by what their command names; the deepest folder wins. */
-export function attribute(list: readonly Listener[], folders: readonly string[]): WorkspacePort[] {
+/**
+ * The listeners that belong to `folders`: by where they run, else by what their command names, else by the folder they were started in
+ * as far as `started` knows it (by process); the deepest folder wins.
+ */
+export function attribute(list: readonly Listener[], folders: readonly string[], started: ReadonlyMap<number, string> = new Map()): WorkspacePort[] {
   // The system tells real paths; a command may also name the folder as the user spells it.
   const keyed = folders
     .map((folder) => ({ folder, real: comparable(canonical(folder)), spelled: comparable(folder) }))
     .filter(({ real }) => real)
     .sort((a, b) => b.real.length - a.real.length)
+  const holding = (folder: string | null | undefined): (typeof keyed)[number] | undefined => {
+    const at = folder && comparable(folder)
+    return at ? keyed.find(({ real }) => at === real || at.startsWith(`${real}/`)) : undefined
+  }
   return list.flatMap((l): WorkspacePort[] => {
-    const cwd = l.cwd && comparable(l.cwd)
-    const byCwd = cwd && keyed.find(({ real }) => cwd === real || cwd.startsWith(`${real}/`))
+    const byCwd = holding(l.cwd)
     if (byCwd) return [{ ...l, owner: byCwd.folder, matched: 'cwd' }]
     const command = process.platform === 'win32' ? l.command.replaceAll('\\', '/').toLowerCase() : l.command
     const named = keyed.find(({ real, spelled }) => namesFolder(command, spelled) || namesFolder(command, real))
-    return named ? [{ ...l, owner: named.folder, matched: 'command' }] : []
+    if (named) return [{ ...l, owner: named.folder, matched: 'command' }]
+    const from = l.pid !== null && started.get(l.pid)
+    const place = from ? holding(canonical(from)) : undefined
+    return place ? [{ ...l, owner: place.folder, matched: 'started' }] : []
   })
 }
 

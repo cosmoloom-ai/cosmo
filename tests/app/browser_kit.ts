@@ -118,7 +118,8 @@ const serve = (port = 0) => new Promise((done) => {
 
 /** The options of a test with that shop as its project; `script` is what the agent does with any other message. */
 export const shop = (script = '', more: object = {}) => ({
-  trusted: true, projects: { shop: { 'src/cart.tsx': 'export const total = 0\n' } },
+  // A computer without a microphone would say no by itself, and one with it is none of a test's business.
+  trusted: true, args: ['--use-fake-device-for-media-stream'], projects: { shop: { 'src/cart.tsx': 'export const total = 0\n' } },
   programs: { claude: claude(`${SHOP}\nheard(async (text) => { if (text.includes('Serve it')) { await serve(); say('The shop is served.') } else { ${script || "say('Heard: ' + text)"} } await endTurn() })`) }, ...more
 })
 
@@ -152,8 +153,8 @@ export const DRIVEN = `const from = /Steps are in (\\S+)/.exec(text)
     while (!fs.existsSync(file)) await wait(25)
     const argv = JSON.parse(fs.readFileSync(file, 'utf8'))
     if (argv.length === 0) break
-    const out = await new Promise((done) => require('child_process').execFile('cosmo', ['browser', ...argv], (_, out, err) => done(out + err)))
-    fs.writeFileSync(file + '.new', out)
+    const { out, err } = await ran(['browser', ...argv])
+    fs.writeFileSync(file + '.new', out + err)
     fs.renameSync(file + '.new', file + '.out')
   }
   clearInterval(busy)

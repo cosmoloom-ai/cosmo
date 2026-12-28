@@ -12,6 +12,21 @@ const view = async ({ page }: TestApp, name: string): Promise<void> => {
 }
 const soon = <T>(ask: () => T | Promise<T>) => expect.poll(ask, { timeout: 15_000 })
 
+// Windows comes without git.
+it('says on every page that git is missing, instead of waiting for it', async () => {
+  await using t = await launch({ trusted: true, projects: { shop: { 'a.txt': 'a\n' } }, prepare: (home) => repository(path.join(home, 'shop')) })
+  await t.app.evaluate((_, only) => void (process.env.PATH = only), path.join(t.home, 'bin'))
+  for (const name of ['Pull requests', 'CI', 'History', 'Changes']) {
+    await view(t, name)
+    await t.page.getByText('Git could not be started').waitFor()
+  }
+  await t.shotOther('git-not-started')
+  await view(t, 'Issues')
+  await t.page.getByText('Git could not be started').waitFor()
+  // Trackers need no git.
+  await t.page.getByRole('button', { name: /^Where the issues come from/ }).waitFor()
+})
+
 it('says beside a branch what the agent on it does, and a press opens its task', async () => {
   await using t = await launch({
     trusted: true, projects: { shop: { 'a.txt': 'a\n' } }, size: [1440, 900],
