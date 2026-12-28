@@ -35,5 +35,14 @@ mac:
   extendInfo: { NSMicrophoneUsageDescription: 'Cosmo turns what you say into text, on this computer.' }
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.plist
+# The background (scripts/dmg-background.mjs) is drawn around these places.
+dmg:
+  title: ${productName}
+  background: build/background.png
+  iconSize: 128
+  iconTextSize: 13
+  contents:
+    - { x: 190, y: 198 }
+    - { x: 500, y: 198, type: link, path: /Applications }
 linux: { target: [AppImage, deb, tar.gz], category: Development, icon: build/icon.png, maintainer: Cosmo }
 win: { target: [nsis, tar.gz], icon: build/icon.png }
