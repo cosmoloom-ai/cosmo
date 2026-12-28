@@ -1,4 +1,4 @@
-appId: dev.cosmo.electron
+appId: ai.cosmoloom.cosmo
 productName: Cosmo
 # The languages Cosmo speaks: Chromium brings 50 more.
 electronLanguages: [en, tr]
