@@ -32,7 +32,7 @@ export function Start({ at }: { at: BrowserKey }) {
     started.delete(id)
     void attempt(() => api.browser.open(at, first))
   }, [first, id, at])
-  if (!starts) return <div className={styles.empty} />
+  if (!starts) return <div className={styles.empty}><Busy>{t('browser.looking')}</Busy></div>
   const { servers, commands, file } = starts
   const run = async (command: string): Promise<void> => {
     const terminal = await attempt(() => api.browser.start(at, command))

@@ -6,7 +6,7 @@ Cosmo is alpha software: it works, parts of it still change, and some of it was 
 
 [`known_gaps.md`](docs/known_gaps.md) lists what is missing and [what was never tried](docs/known_gaps.md#never-tried). You need no code for these:
 
-- **Use it on a real Windows or Linux desktop.** GitHub tests the code on both, but nobody has opened the window on Windows yet, and on Linux it ran only in a virtual machine without a desktop.
+- **Use it on a real Windows or Linux desktop.** GitHub tests the code on both, and the window's tests ran on one Windows 11 PC and on Linux without a desktop of its own. Nobody works with it there every day yet.
 - **Use an agent that nobody tried.** Claude Code, Codex, Antigravity and OpenCode were tried. Copilot, Cursor, Kimi, Qwen, Kiro, Goose and others are connected as their documentation says, and no more is known.
 - **Connect a real service**: GitLab, Azure, Linear, Jira, a machine over SSH. The tests only have stand-ins for them.
 
@@ -104,6 +104,8 @@ npm run test:screen -- chat.test.ts         # the window: one file of tests/app
 `npm run test:screen` builds the app and uses it in real Electron windows. All of it takes several minutes, and GitHub does not run it. So run the files that belong to your change, and say in the pull request which ones.
 
 No test starts a real agent or touches your home folder, settings or keychain. Keep it so: `tests/core/util/sandbox.ts` and `tests/app/harness.ts` give a test folders of its own, and `tests/app/agents.ts` has a stand-in for agents. [More about tests](docs/code.md#tests).
+
+On Windows some tests make symbolic links. They fail with `EPERM` unless Developer Mode is switched on in the settings of Windows.
 
 **A bug fix comes with a test that fails without it.** Take the fix out once and see it fail.
 

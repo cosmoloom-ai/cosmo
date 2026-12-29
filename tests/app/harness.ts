@@ -146,6 +146,9 @@ export const isWide = (page: Page, width: number): Promise<void> => expect.poll(
 /** A folder in the home of the app as Cosmo writes it; there is no `~` on Windows. */
 export const shownFolder = ({ home }: { home: string }, folder: string): string => (WINDOWS ? path.join(home, folder) : `~/${folder}`)
 
+/** Types a command into the terminal that has the keyboard. Git Bash loses the first letter after its size changed: that is a space, which changes nothing. */
+export const typeLine = (page: Page, command: string): Promise<void> => page.keyboard.type(` ${command}\n`)
+
 /** In a terminal with `unixShell`: says its folder, the way `shellPath` writes it. */
 export const PWD = WINDOWS ? 'pwd -W' : 'pwd'
 export const shellPath = (p: string): string => (WINDOWS ? p.replaceAll('\\', '/') : p)

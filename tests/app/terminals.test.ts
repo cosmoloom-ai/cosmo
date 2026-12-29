@@ -4,7 +4,7 @@ import type { Page } from 'playwright'
 import { expect, it } from 'vitest'
 import type { Pane } from '../../src/core/panes'
 import { claude } from './agents'
-import { IN_TERMINAL, launch as launchApp, MOD, PWD, shellPath, type TestApp } from './harness'
+import { IN_TERMINAL, launch as launchApp, MOD, PWD, shellPath, type TestApp, typeLine } from './harness'
 
 const launch = (options: Parameters<typeof launchApp>[0]): Promise<TestApp> => launchApp({ unixShell: true, ...options })
 
@@ -32,6 +32,9 @@ async function screens(page: Page, root: string): Promise<string[]> {
 const hasKeyboard = (page: Page): Promise<boolean> => page.evaluate(() => document.activeElement?.closest('[data-testid=terminal]') != null)
 const says = async (page: Page, root: string, words: string): Promise<void> => void (await poll(async () => (await screens(page, root)).join('\n'), { timeout: 8000 }).toContain(words))
 
+/** Git Bash loses letters, or changes their places, when they are typed before it shows its first line; it does that without Cosmo too. */
+const prompted = (page: Page, root: string): Promise<void> => poll(async () => (await screens(page, root)).every((text) => text.trim() !== ''), { timeout: 8000 }).toBe(true)
+
 /** Forgets what was copied before. */
 const keepCopies = (page: Page): Promise<void> => page.evaluate(() => {
   (window as unknown as { copied: string | null }).copied = null
@@ -55,7 +58,9 @@ async function open(t: TestApp): Promise<string> {
   await t.page.getByTestId('terminals').getByRole('button', { name: 'New terminal' }).first().click()
   await t.page.waitForSelector('[data-testid=terminal][data-ready]')
   await keepCopies(t.page)
-  return path.join(t.home, 'shop')
+  const root = path.join(t.home, 'shop')
+  await prompted(t.page, root)
+  return root
 }
 
 it('opens terminals in tabs and splits, and closes them with a way back', async () => {
@@ -63,16 +68,17 @@ it('opens terminals in tabs and splits, and closes them with a way back', async 
   const { page } = t
   const root = await open(t)
   const [tabs, panes] = [page.getByTestId('terminal-tab'), page.getByTestId('terminal')]
-  await page.keyboard.type('echo "sum $((40 + 2))"\n')
+  await typeLine(page, 'echo "sum $((40 + 2))"')
   await says(page, root, 'sum 42')
 
   await page.keyboard.press(MAC ? 'Meta+d' : 'Control+Shift+O')
   await poll(() => panes.count()).toBe(2)
   // It has the keyboard at once, and what is typed while its shell starts arrives (T1).
-  await page.keyboard.type('echo "second $((1 + 1))"\n')
+  if (process.platform === 'win32') await prompted(page, root)
+  await typeLine(page, 'echo "second $((1 + 1))"')
   await says(page, root, 'second 2')
   await page.keyboard.press(MAC ? 'Meta+Alt+ArrowLeft' : 'Alt+h')
-  await page.keyboard.type('echo "first $((2 + 1))"\n')
+  await typeLine(page, 'echo "first $((2 + 1))"')
   await says(page, root, 'first 3')
 
   // One pane fills the tab, and goes back.
@@ -100,7 +106,7 @@ it('opens terminals in tabs and splits, and closes them with a way back', async 
   await page.evaluate(() => document.querySelector<HTMLElement>('[data-testid=terminal] textarea')!.focus())
   await page.keyboard.press('Escape')
   await poll(() => item.count()).toBe(0)
-  await page.keyboard.type('echo "third $((9 + 9))"\n')
+  await typeLine(page, 'echo "third $((9 + 9))"')
   await says(page, root, 'third 18')
 
   // The last used tab, with Ctrl held.
@@ -118,11 +124,12 @@ it('opens terminals in tabs and splits, and closes them with a way back', async 
   await page.getByRole('button', { name: 'Undo' }).click()
   await poll(() => panes.count()).toBe(2)
   expect((await screens(page, root)).join('\n')).toContain('second 2')
+  await poll(() => hasKeyboard(page)).toBe(true)
 
   // A shell that ends takes its pane along; the keyboard goes to the one beside it.
   await page.keyboard.type('exit\n')
   await poll(() => panes.count()).toBe(1)
-  await page.keyboard.type('echo "still $((3 + 3))"\n')
+  await typeLine(page, 'echo "still $((3 + 3))"')
   await says(page, root, 'still 6')
   expect(t.errors).toEqual([])
 })
@@ -154,7 +161,7 @@ it('names, colours, pins and moves tabs, and has them again after a restart', as
   await page.keyboard.press('Enter')
   await poll(async () => (await list(page, root)).terminals[0]!.name).toBe('Server')
   // The keyboard is in the terminal again (K2).
-  await page.keyboard.type('echo "named $((5 + 5))"\n')
+  await typeLine(page, 'echo "named $((5 + 5))"')
   await says(page, root, 'named 10')
 
   await page.keyboard.press(IN_TERMINAL.newTab)
@@ -222,7 +229,7 @@ it('copies, asks before several lines run, finds text and follows links', async 
   await page.getByRole('search').getByRole('textbox').fill('row 300')
   await poll(() => count.textContent()).toBe('1 match')
   await page.keyboard.press('Escape')
-  await page.keyboard.type('echo "after $((4 + 4))"\n')
+  await typeLine(page, 'echo "after $((4 + 4))"')
   await says(page, root, 'after 8')
 
   // A file with a line opens in Code.
@@ -268,7 +275,8 @@ it('has a terminal that floats over every page', async () => {
   await page.keyboard.press(`${MOD}+Alt+a`)
   const floating = page.getByTestId('floating')
   await floating.locator('[data-testid=terminal][data-ready]').waitFor()
-  await page.keyboard.type(`echo "float $((7 + 1))"; ${PWD}\n`)
+  await prompted(page, '')
+  await typeLine(page, `echo "float $((7 + 1))"; ${PWD}`)
   await says(page, '', 'float 8')
   await says(page, '', shellPath(home))
   await t.shot('terminal-floating')
@@ -289,7 +297,7 @@ it('has a terminal that floats over every page', async () => {
   await page.keyboard.press(`${MOD}+Alt+a`)
   await poll(() => floating.count()).toBe(0)
   await poll(() => hasKeyboard(page)).toBe(true)
-  await page.keyboard.type('echo "under $((7 + 6))"\n')
+  await typeLine(page, 'echo "under $((7 + 6))"')
   await says(page, root, 'under 13')
   expect(t.errors).toEqual([])
 })
@@ -298,18 +306,19 @@ it('shows the terminals in a window of their own and takes them back', async () 
   await using t = await launch({ projects: PROJECT, trusted: true })
   const { page, app } = t
   const root = await open(t)
-  await page.keyboard.type('echo "kept $((8 + 1))"\n')
+  await typeLine(page, 'echo "kept $((8 + 1))"')
   await says(page, root, 'kept 9')
   await page.getByRole('button', { name: 'Terminal actions' }).click()
   const [window] = await Promise.all([app.waitForEvent('window'), page.getByRole('menuitem', { name: 'Open in its own window' }).click()])
   await window.waitForSelector('[data-testid=terminal][data-ready]')
-  await window.keyboard.type('echo "there $((9 + 1))"\n')
+  await poll(() => hasKeyboard(window)).toBe(true)
+  await typeLine(window, 'echo "there $((9 + 1))"')
   await says(page, root, 'there 10')
   if (process.env.COSMO_SHOTS) await window.screenshot({ path: path.join(process.env.COSMO_SHOTS, 'terminal-window.png') })
   await t.shot('terminal-popped')
   await page.getByRole('button', { name: 'Bring it back' }).click()
   await page.waitForSelector('[data-testid=terminal][data-ready]')
-  await page.keyboard.type('echo "back $((1 + 10))"\n')
+  await typeLine(page, 'echo "back $((1 + 10))"')
   await says(page, root, 'back 11')
   expect(t.errors).toEqual([])
 })
@@ -536,7 +545,7 @@ it('runs saved commands and commands bound to keys, and says when a shell cannot
   await useShell({ shell: 'system' })
   await again.click()
   await page.waitForSelector('[data-testid=terminal][data-ready]')
-  await page.keyboard.type('echo "works $((5 + 4))"\n')
+  await typeLine(page, 'echo "works $((5 + 4))"')
   await says(page, root, 'works 9')
   // A folder that is gone.
   await page.evaluate((root) => window.cosmo.call('terminals.open', [root, { folder: `${root}/not-here` }]), root)
@@ -556,7 +565,7 @@ it('goes on in the background core while Cosmo is closed', async () => {
   await using again = await launch({ projects: PROJECT, home: t.home, config: kept })
   await again.page.getByTestId('place-terminals').click()
   await again.page.waitForSelector('[data-testid=terminal][data-ready]')
-  await again.page.keyboard.type('echo "still $WORD"\n')
+  await typeLine(again.page, 'echo "still $WORD"')
   await says(again.page, root, 'still kept')
   await says(again.page, root, 'kept 12')
   expect(again.errors).toEqual([])

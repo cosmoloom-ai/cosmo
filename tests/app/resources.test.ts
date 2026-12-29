@@ -30,7 +30,8 @@ test('shows what each agent and terminal takes, and ends what is not needed', as
   const { page } = t
   await page.getByTestId('project').waitFor()
   await openResources(t)
-  await page.getByText('Nothing runs').waitFor()
+  // The first look at the programs of Windows takes a while: the window says that it looks.
+  await page.getByText('Nothing runs').waitFor({ timeout: 20_000 })
   await t.shot('resources-empty')
   await page.keyboard.press('Escape')
 

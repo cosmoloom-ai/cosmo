@@ -132,8 +132,12 @@ it('answers a pull request in every way, and gives its checks and comments to an
 
   // The branch is here now: the agent gets the failed checks, and then what was said.
   const tree = path.join(home, 'shop-total')
-  git(path.join(home, 'shop'), 'worktree', 'add', '-q', tree, 'cart-total')
   await list.getByText('Count what is in the cart').click()
+  await page.getByRole('button', { name: 'More' }).last().click()
+  await item(t, 'Make a worktree').waitFor()
+  git(path.join(home, 'shop'), 'worktree', 'add', '-q', tree, 'cart-total')
+  await item(t, 'Show its changes').waitFor()
+  await page.keyboard.press('Escape')
   await more(t, 'Fix broken checks')
   await soon(() => fs.existsSync(path.join(home, 'told.txt')) && fs.readFileSync(path.join(home, 'told.txt'), 'utf8')).toContain('Expected 12, got 0')
   await more(t, 'Let an agent address the comments')

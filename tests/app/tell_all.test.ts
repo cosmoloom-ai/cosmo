@@ -48,6 +48,8 @@ it('sends one message to every agent that runs, or to those of one project', asy
   await page.getByText('You said: Only you: wait for the bank.', { exact: true }).waitFor({ timeout: 10_000 })
   await page.getByText('You said: We ship on Friday.', { exact: true }).waitFor()
   await open('New cart')
+  // The page before says the same: this one has to be there.
+  await page.getByRole('main').getByRole('heading', { name: 'New cart' }).waitFor()
   await page.getByText('You said: We ship on Friday.', { exact: true }).waitFor()
   expect(await page.getByText('Only you').count()).toBe(0)
 

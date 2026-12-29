@@ -4,7 +4,7 @@ import type { Page as Window } from 'playwright'
 import { expect, it } from 'vitest'
 import type { Page } from '../../src/shared/page'
 import { claude } from './agents'
-import { launch, MOD, type TestApp } from './harness'
+import { launch, MOD, type TestApp, typeLine } from './harness'
 
 const DIAGRAM = JSON.stringify({ version: 1, kind: 'freeform', title: 'Ideas', nodes: [{ id: 'a', type: 'box', label: 'Cart', position: { x: 0, y: 0 } }, { id: 'b', type: 'box', label: 'Orders', position: { x: 300, y: 0 } }], edges: [{ id: 'e', source: 'a', target: 'b', type: 'arrow' }] })
 const PROJECTS = { shop: { 'src/cart.ts': 'export const total = 0\n', '.cosmo/diagrams/ideas.json': DIAGRAM } }
@@ -132,7 +132,7 @@ it('has one terminal in a window, which goes with it', async () => {
   await window.waitForSelector('[data-testid=terminal][data-ready]')
   await page.getByText('This terminal is in its own window').waitFor()
   await window.locator('[data-testid=terminal]').click()
-  await window.keyboard.type('echo hello\n')
+  await typeLine(window, 'echo hello')
   await window.waitForTimeout(500)
   await picture(window, 'pop-terminal')
   await t.shot('pop-terminal-main')

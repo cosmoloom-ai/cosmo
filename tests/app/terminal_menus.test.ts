@@ -222,6 +222,7 @@ it('takes a terminal to another project, starts one in a chosen folder, and find
   await app.evaluate(({ dialog }, folder) => void (dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [folder] })), path.join(home, 'tags'))
   await page.getByTestId('place-terminals').click()
   // "/" finds a file without a terminal.
+  await page.getByPlaceholder('Search sessions and files').waitFor()
   await page.keyboard.press('/')
   await page.keyboard.type('cart')
   await page.getByRole('button', { name: /cart\.ts/ }).waitFor()

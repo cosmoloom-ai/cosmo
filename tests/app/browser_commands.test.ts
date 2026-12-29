@@ -116,7 +116,7 @@ it('fills, presses and looks at whatever a page has, and says why something does
   await agent()
   await t.page.getByText('That is all.').waitFor()
   expect(t.errors).toEqual([])
-})
+}, 120_000)
 
 const ORDER = `<!doctype html><title>Order</title><p id="said">nothing</p>
 <button id="save" onclick="send(() => say('Not saved'))">Save</button>

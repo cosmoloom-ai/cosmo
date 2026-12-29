@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { call } from './git_tools'
-import { IN_TERMINAL, launch as launchApp, MOD, type TestApp } from './harness'
+import { IN_TERMINAL, launch as launchApp, MOD, type TestApp, typeLine } from './harness'
 import { item, soon } from './menu_kit'
 
 const launch = (options: Parameters<typeof launchApp>[0]): Promise<TestApp> => launchApp({ unixShell: true, ...options })
@@ -106,7 +106,7 @@ it('runs a saved command where its menu was opened, and one of the floating term
   await page.keyboard.press('Enter')
   await floating.getByRole('tab', { name: /Notes/ }).waitFor()
   // The keyboard is in the terminal again.
-  await page.keyboard.type('echo "typed $((3 + 4))"\n')
+  await typeLine(page, 'echo "typed $((3 + 4))"')
   await soon(() => screens(t, '')).toContain('typed 7')
   expect(t.errors).toEqual([])
 })

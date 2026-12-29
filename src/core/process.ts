@@ -64,16 +64,22 @@ export function which(program: string): string | null {
 
 function isProgram(file: string): boolean {
   if (WINDOWS) return isWindowsProgram(file)
-  const stat = fs.statSync(file, { throwIfNoEntry: false })
+  const stat = look('statSync', file)
   return !!stat?.isFile() && (stat.mode & 0o111) !== 0
 }
 
 /** What comes from the Microsoft Store, as PowerShell 7 often does, is on PATH as a link that can be started but not followed. */
 function isWindowsProgram(file: string): boolean {
+  const stat = look('statSync', file)
+  return stat === null ? !!look('lstatSync', file)?.isSymbolicLink() : !!stat?.isFile()
+}
+
+/** Undefined: there is none. Null: the system does not say, as in a folder that lets nobody in; one of those on PATH must not hide the programs of the others. */
+function look(how: 'statSync' | 'lstatSync', file: string): fs.Stats | null | undefined {
   try {
-    return !!fs.statSync(file, { throwIfNoEntry: false })?.isFile()
+    return fs[how](file, { throwIfNoEntry: false })
   } catch {
-    return !!fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink()
+    return null
   }
 }
 

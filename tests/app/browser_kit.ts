@@ -140,7 +140,7 @@ export async function openShop(t: TestApp, permission?: string): Promise<ReturnT
   await t.page.getByText('The shop is served.').waitFor({ timeout: 20_000 })
   await t.page.getByRole('main').getByRole('button', { name: 'Browser', exact: true }).click()
   const view = pageView(t)
-  await expect.poll(() => view.evaluate('document.querySelector("h1")?.textContent').catch(() => null), { timeout: 10_000 }).toBe('Your cart')
+  await expect.poll(() => view.evaluate('document.querySelector("h1")?.textContent').catch(() => null), { timeout: 20_000 }).toBe('Your cart')
   return view
 }
 

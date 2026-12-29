@@ -71,19 +71,31 @@ export const forgeFeature = (app: App) => {
     return tellAgent(repo, { root: key.root, cwd, run: null, title, action, prompt: prompt(cwd) })
   }
   const pullOf = ({ root, cwd, id }: ForgeKey): PullKey => ({ root: app.workspaces.get(root).root, cwd, number: Number(splitId(id)[1]) })
-  /** A page or a list that is read again from time to time while it is on screen, sooner while something in it runs. */
-  const page = <K extends { root: string }, T>(read: (key: K) => Promise<T>, outcomes: (value: T) => readonly Outcome[] = () => []) => {
-    const running = new Map<string, boolean>()
+  /**
+   * A page or a list that is read again from time to time while it is on screen, sooner while something in it runs. `isOld`: whether
+   * what it shows changed on this computer, which no service tells.
+   */
+  const page = <K extends { root: string }, T>(read: (key: K) => Promise<T>, outcomes: (value: T) => readonly Outcome[] = () => [], isOld?: (key: K, value: T) => Promise<boolean>) => {
+    const shown = new Map<string, T>()
     return snapshot<K, T>(async (key) => {
       app.workspaces.get(key.root)
       const value = await read(key)
-      running.set(JSON.stringify(key), outcomes(value).includes('running'))
+      shown.set(JSON.stringify(key), value)
       return value
     }, (key, changed) => {
-      const off = forges.watch(key.root, () => running.get(JSON.stringify(key)) ?? false, changed)
-      return () => (running.delete(JSON.stringify(key)), off())
+      const id = JSON.stringify(key)
+      const stops = [
+        forges.watch(key.root, () => shown.has(id) && outcomes(shown.get(id)!).includes('running'), changed),
+        app.workspaces.get(key.root).ws.events.on('change', ({ domain }) => {
+          if (isOld && shown.has(id) && (domain === 'git' || domain === 'worktrees')) void isOld(key, shown.get(id)!).then((old) => old && changed(), () => {})
+        }),
+        () => shown.delete(id)
+      ]
+      return () => stops.forEach((stop) => stop())
     })
   }
+  /** Its branch was checked out somewhere, or is not any more. */
+  const hasMoved = async ({ cwd }: ForgeKey, { branch, checkout }: PullPage | RunPage): Promise<boolean> => (await folderOf(cwd, branch)) !== checkout
 
   return {
     call: {
@@ -170,7 +182,7 @@ export const forgeFeature = (app: App) => {
         const [{ pulls }, own] = await forges.of({ cwd, id })
         const pull = await having(pulls).get(own)
         return { ...pull, can: canOf(pulls!, PULL_ACTS), checkout: await folderOf(cwd, pull.branch) }
-      }, ({ checks }) => checks.map(({ state }) => state)),
+      }, ({ checks }) => checks.map(({ state }) => state), hasMoved),
       follow: snapshot<ForgeKey, FollowState>((key) => app.follows.of(pullOf(key)), ({ root }, changed) => app.follows.on('change', (event) => event.root === root && changed())),
       issue: page<ForgeKey, IssuePage>(async ({ cwd, id }) => {
         const [{ issues }, own] = await forges.of({ cwd, id })
@@ -180,7 +192,7 @@ export const forgeFeature = (app: App) => {
         const [{ runs }, own] = await forges.of({ cwd, id })
         const run = await having(runs).get(own)
         return { ...run, can: canOf(runs!, RUN_ACTS), checkout: await folderOf(cwd, run.branch) }
-      }, ({ state, jobs }) => [state, ...jobs.map((job) => job.state)])
+      }, ({ state, jobs }) => [state, ...jobs.map((job) => job.state)], hasMoved)
     }
   }
 }

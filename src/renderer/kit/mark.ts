@@ -45,7 +45,7 @@ export function restOf(element: HTMLElement): DOMRect {
   return new DOMRect(x - right, y - down, width, height)
 }
 
-/** So long what a page shows at first may take to come: its data is read. */
+/** So long what a page shows at first may take to come: its data is read. It counts from its first picture, which a slow computer draws late. */
 const STILL_MS = 600
 
 /** A page that was chosen in a list at the left is there at once: nothing in it moves until it is all there, or used. `shown` says which one it is. */
@@ -58,9 +58,11 @@ export function useStill(page: RefObject<HTMLElement | null>, shown: string): vo
       delete box.dataset.still
       used.abort()
     }
-    const timer = setTimeout(over, STILL_MS)
+    let timer: ReturnType<typeof setTimeout>
+    const drawn = requestAnimationFrame(() => (timer = setTimeout(over, STILL_MS)))
     for (const use of ['pointerdown', 'keydown']) box.addEventListener(use, over, { capture: true, signal: used.signal })
     return () => {
+      cancelAnimationFrame(drawn)
       clearTimeout(timer)
       used.abort()
     }

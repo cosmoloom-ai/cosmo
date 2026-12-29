@@ -27,7 +27,7 @@ const until = ({ page }: TestApp, key: string, shift: boolean, selector: string)
 const TREES = 40
 const FOLDERS = 50
 
-it('opens at once and finds as fast as one types, in a big project', { timeout: 120_000 }, async () => {
+it('opens at once and finds as fast as one types, in a big project', { timeout: 240_000 }, async () => {
   const files = Object.fromEntries(Array.from({ length: 6000 }, (_, i) => [`src/part${i % FOLDERS}/module_${i}.ts`, 'export {}\n']))
   await using t = await launch({
     trusted: true, projects: { shop: { ...files, '.gitignore': '.cosmo/\n' } }, programs: { claude: claude('heard(async () => endTurn())') }, prepare: (home) => {

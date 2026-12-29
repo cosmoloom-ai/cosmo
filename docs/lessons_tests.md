@@ -36,6 +36,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **G17** `app/git_quick` 'does every one of several quick requests, and one that was clicked twice once'
 - **G18** `core/task_folders` 'has the files of the project as %s where they cannot be linked'
 - **G19** `app/git_facts` 'says on every page that git is missing, instead of waiting for it'; `main/forge_sources` 'are there without the program git, so that a page can say what is missing and the trackers still work'
+- **G20** `app/hub_menus` 'answers a pull request in every way, and gives its checks and comments to an agent'
 - **T1** `core/shells` 'shows a terminal at once and types into it, in order, when its shell is there'; `app/terminals` 'opens terminals in tabs and splits, and closes them with a way back'
 - **T2** `core/ptyd` 'comes back, and nothing is lost'
 - **T3** `core/term` 'lets a shell say goodbye first', 'takes everything along that the program started'
@@ -120,6 +121,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **P20** `core/computer/desktops` 'says what the user has to allow' and the tests of Linux there; `app/computer_real` with `COSMO_REAL_DESKTOP=1`, on a desktop nobody works at
 - **P21** `main/programs` 'a server whose folder the system does not tell belongs to that of the terminal it was started in (P21)'
 - **P22** `main/ports` 'a server is called by what it runs, on Windows too (P22)'
+- **P23** `core/process` 'finds programs behind a folder of PATH that lets nobody in (P23)'; Windows' second answer: seen on a busy PC only
 - **U1** `core/update/apply` 'puts the new version in place and keeps the old one aside', 'brings the old version back when the new one cannot go in', 'the old one opens again when it failed, and the next start says why, once'
 - **U2** `core/update/apply` 'waits until the version before has ended (%s)'; `core/update/updater` 'a download is broken off, and nothing goes in: not even what was staged before'
 - **U3** `core/update/signature` 'by any of the keys will do, also while a key is being replaced'; `core/update/release_script` 'is not made without the key the app asks for'; `core/update/stage` 'names the team that signed it', 'must be intact'. That another team is refused needs two real certificates: read in `src/core/update/stage.ts`
@@ -130,6 +132,8 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **U8** not testable here: signing, notarising and stapling need an Apple account, and nothing in `electron-builder.yml` or CI sets them up yet
 - **U9** not testable here: needs Linux. Read: `src/main/windows.ts` has Electron draw one set (`titleBarOverlay`), the pages draw none
 - **U10** `app/pop_outs` 'comes back at the next start where it was, in the same size; what the user closed does not (U10)' (on Windows with a scaled screen)
+- **U11** `app/motion` 'a page chosen in a list at the left is there at once: neither the list nor the page moves' (seen on a busy PC)
+- **U12** seen on Windows; `app/resources` waits through it
 - **E1** `main/files` 'a file that is gone is not made again by itself; its text is kept as a copy when the editor goes (E1)', 'unsaved text survives the editor, the workspace and Cosmo closing (E1)', 'a copy that was made as Cosmo ended is told at the next start (E1)'; `app/code` 'saves what is written, and never over what somebody else wrote (E1, E2)'
 - **E2** `main/files` 'saves by itself a moment after the last edit, with its line ends and mark (E2)', 'brings a change of someone else together with the user's, and writes over neither (E2)', 'waits for the user when both changed the same lines, and does what they choose (E2)'
 - **E3** `main/files` 'formats when the user saves, as one more edit, and never when it saves by itself (E3)'; `core/editor_settings` 'never empties a file'

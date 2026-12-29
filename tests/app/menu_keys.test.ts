@@ -15,6 +15,8 @@ const AGENT = claude(`
 let turn = 0
 heard(async (text) => {
   const file = 'src/numbers.ts'
+  // No model answers at once: what the files were before is kept in that time.
+  await new Promise((soon) => setTimeout(soon, 1000))
   const change = (from, to) => {
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace(from, to))
     used('Edit', { file_path: path.resolve(file), old_string: 'export const ' + from, new_string: 'export const ' + to }, 'ok')

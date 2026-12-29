@@ -44,6 +44,7 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **G17** Only the very same request is one with the one that runs: its commit, branch or stash belongs to the key. Others wait for their turn. Before, the second of two quick cherry-picks was told as done, and was not. (git_quick)
 - **G18** Windows links files only for administrators and developers. Where a file cannot be linked into a task folder, it gets a second name, and on another drive a copy; before, `AGENTS.md` was simply not there. Such a file is no work of the folder as long as it says the same as the project's. (task_folders: "has the files of the project as another name…")
 - **G19** Windows comes without git. The pages of a repository say that it is missing and how to get it; what fails before a page knows its repository is an answer, too, and no reason to wait. Issues of Linear and Jira need no git. (git_facts: "says on every page that git is missing…")
+- **G20** What a page of a service shows of this computer (the worktree of a pull request's branch) follows this computer, not the next question to the service a minute later. (features/forge)
 
 ## T · Terminals and the background core
 
@@ -145,6 +146,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **P20** Computer use says "done" only of what the system let through. macOS 27.3 lets the user allow single apps and drops keys and clicks without a word, Wayland gives an empty picture: both are asked before, and refused with the reason. A page made with web technology tells what is in it some seconds after it was asked, once. (desktops)
 - **P21** Windows does not tell in which folder a program runs, and `node server.js` names none. What listens under a terminal or an agent of Cosmo belongs to the folder of that one; before, the browser waited for ever for the server it had started itself. (programs)
 - **P22** Windows calls a program `node.exe`. What is asked by its name (whether it runs others, for one) is asked without that ending: every server of a project was called `node.exe` in Ports, not `vite`. (ports)
+- **P23** One folder of PATH that the system does not let Cosmo read hides no program of the others: the search threw there, and with it all that starts a program. Windows' list of programs is asked for a second time when it answers with "a general error". (process.ts, process_table)
 
 ## U · Updates, start, quit, packages
 
@@ -158,6 +160,8 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **U8** A macOS package is signed, notarised and stapled; codesign is tried again when Apple gives no timestamp; never name a variable `SIGN` in the Linux build. (f597352, 3b64eef, 2ca56d0)
 - **U9** On Linux one set of window buttons: the system's or ours. (ddf6630)
 - **U10** A window's place is kept only after the user moved or sized it. On a scaled screen Windows makes a window some points larger than it was asked to; kept as it was opened, a page in a window of its own grew with every start. (pop_outs)
+- **U11** What lasts for a while on the screen counts from its first picture. A page chosen at the left kept still for 600 ms from the click: on a busy Windows PC it was drawn after most of that, and slid in after all. (kit/mark)
+- **U12** A window or a pane that has to look first says that it looks. Windows lists its programs in a second or more, and until then Resources was an empty frame and the browser an empty page. (resources, browser/start)
 
 ## E · Editor, files, notes, notebooks
 

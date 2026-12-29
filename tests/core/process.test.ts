@@ -128,6 +128,19 @@ it('gives children a clean environment', async () => {
   }
 })
 
+it.runIf(unix)('finds programs behind a folder of PATH that lets nobody in (P23)', () => {
+  const shut = path.join(dir, 'shut')
+  fs.mkdirSync(shut, { mode: 0o000 })
+  const PATH = process.env.PATH
+  process.env.PATH = `${shut}${path.delimiter}${PATH}`
+  try {
+    expect(proc.which('sh')).toMatch(/\/sh$/)
+  } finally {
+    process.env.PATH = PATH
+    fs.chmodSync(shut, 0o755)
+  }
+})
+
 it.runIf(unix)('finds only programs that may run', () => {
   fs.writeFileSync(path.join(dir, 'tool'), '#!/bin/sh\n')
   const PATH = process.env.PATH

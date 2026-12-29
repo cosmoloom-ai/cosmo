@@ -68,8 +68,8 @@ it('opens long diffs at once and stays quick with many changed files', async () 
   const list = await scrolling(t, '[role=listbox][aria-label=Changes]', 160)
   tell('scrolling the files, a frame (usual)', list.usual)
   tell('scrolling the files, a frame (slowest twentieth)', list.worst)
-  // The first look at a repository of this size is git's; the window must not wait for it.
-  expect(files).toBeLessThan(2500)
+  // The first look at a repository of this size is git's, which is slower on Windows; the window must not wait for it.
+  expect(files).toBeLessThan(process.platform === 'win32' ? 4000 : 2500)
   expect(diff).toBeLessThan(400)
   expect(lines.usual).toBeLessThan(18)
   expect(lines.worst).toBeLessThan(34)

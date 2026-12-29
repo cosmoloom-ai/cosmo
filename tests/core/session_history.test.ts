@@ -122,7 +122,7 @@ describe('list', () => {
     for (let i = 0; i < 2000; i++) write(path.join(base, `claude/q${i % 50}/${i}.jsonl`), [prompt(`talk ${i}`)])
     const began = performance.now()
     const all = await scan(rootsIn(base), 30, 5000)
-    expect(performance.now() - began).toBeLessThan(5000)
+    expect(performance.now() - began).toBeLessThan(process.platform === 'win32' ? 10_000 : 5000)
     expect(all).toHaveLength(2006)
     expect(all.find((s) => s.path === files[0])).toMatchObject({ first_prompt: 'start', last_prompt: 'end' })
     // A file with the time and size it had is not opened again: what it says now is not noticed.

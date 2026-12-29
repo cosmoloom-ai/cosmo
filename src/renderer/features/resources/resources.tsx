@@ -6,6 +6,7 @@ import { Button, IconButton } from '../../kit/button'
 import { Confirm, Dialog } from '../../kit/dialog'
 import { Menu, MenuItem } from '../../kit/menu'
 import { Cut, Empty } from '../../kit/text'
+import { Busy } from '../../kit/status'
 import { attempt, toast } from '../../kit/toasts'
 import { percent } from '../../lib/format'
 import { t } from '../../lib/i18n'
@@ -59,7 +60,7 @@ export default function Resources({ onClose }: OverlayProps<'resources'>) {
           {programs.length > 0 && <Menu align="end" trigger={<IconButton icon="ellipsis" tip={t('resources.more')} />}><MenuItem danger icon="square-stop" onClick={() => setAsking('all')}>{t('resources.end_all')}…</MenuItem></Menu>}
           <IconButton icon="x" tip={t('common.close')} onClick={onClose} />
         </header>
-        {now && (
+        {now === undefined ? <div className={styles.reading}><Busy>{t('resources.reading')}</Busy></div> : (
           <>
             <div className={styles.trends}>
               <Trend label={t('resources.processor')} values={now.history.map(({ cpu }) => cpu)} now={known ? percent(now.all.cpu) : '–'} top={topOf(Math.max(...now.history.map(({ cpu }) => cpu), 0), SHARES)} format={percent} foot={t('resources.whole_processor', { percent: known ? percent(now.computer.cpu) : '–' })} />

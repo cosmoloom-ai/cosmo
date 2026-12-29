@@ -172,7 +172,8 @@ async function readWindows(): Promise<Process[]> {
     $started = if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }
     "$($_.ProcessId) $($_.ParentProcessId) $started $([long](($_.KernelModeTime + $_.UserModeTime) / 10000)) $($_.WorkingSetSize) $($_.Name)"
   }`
-  return parseCim(await powershell.system.run(script, LIMIT_MS))
+  // On a busy computer Windows sometimes answers with "a general error", and rightly the next time.
+  return parseCim(await powershell.system.run(script, LIMIT_MS).catch(() => powershell.system.run(script, LIMIT_MS)))
 }
 
 export function parseCim(text: string): Process[] {

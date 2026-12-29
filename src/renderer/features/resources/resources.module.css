@@ -40,5 +40,6 @@ button.title:hover { text-decoration: underline; text-underline-offset: 3px }
 .row:hover .act, .row:focus-within .act { opacity: 1 }
 .itself { margin-top: 8px; color: var(--fg2) }
 .none { height: 160px }
+.reading { padding: 0 20px 20px }
 
 @media (width < 720px) { .spark { display: none } }
