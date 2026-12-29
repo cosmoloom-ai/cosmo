@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
-import { expect, it, onTestFinished, vi } from 'vitest'
-import { PowerShellError, system } from '../../src/core/powershell'
-import { askWindows, commandLines, parseCim, parsePs, parseStat, processTable, ProcessTable, usedPages, variables, type Process } from '../../src/core/process_table'
+import path from 'node:path'
+import { expect, it } from 'vitest'
+import { commandLines, parsePs, parseStat, parseWindows, processTable, ProcessTable, usedPages, variables, type Process } from '../../src/core/process_table'
 import { Sampler } from '../../src/core/resources'
 
 const row = (pid: number, ppid: number, started = 0): Process => ({ pid, ppid, pgid: 0, tpgid: 0, name: '', started, cpu: 0, memory: 0 })
@@ -14,7 +14,7 @@ it('a tree is a process with all it started', () => {
   expect(new ProcessTable([row(5, 1, 100), row(6, 5, 50)]).tree(5)).toEqual([5])
 })
 
-it('ps, /proc and CIM tell the same things', () => {
+it('ps, /proc and Windows tell the same things', () => {
   const ps = `    1     0     1    0 Mon Dec 21 09:00:00 2026   1:35.69  22624 /sbin/launchd
   501     1   501  502 Tue Dec 22 10:00:01 2026  50:36.05   2784 /Applications/My App.app/Contents/MacOS/My App
 `
@@ -27,18 +27,7 @@ it('ps, /proc and CIM tell the same things', () => {
   // Node names its first thread there, and is still looked for as `node`.
   for (const thread of ['node-MainThread', 'MainThread']) expect(parseStat(stat.replace('a (b) c', thread), 0, 4096)?.name).toBe('node')
   expect(parseStat('', 0, 4096)).toBeNull()
-  expect(parseCim('4 0 0 1234 5678 System\n100 4 1766000000000 20 4096 My App.exe\n')[1]).toMatchObject({ pid: 100, ppid: 4, started: 1766000000000, cpu: 20, memory: 4096, name: 'My App.exe' })
-})
-
-it('asks Windows again after a general error, and not when PowerShell is missing (P23)', async () => {
-  const run = vi.spyOn(system, 'run')
-  onTestFinished(() => run.mockRestore())
-  const general = new PowerShellError('failed', 'A general error occurred that is not covered by a more specific error code.')
-  run.mockRejectedValueOnce(general).mockRejectedValueOnce(general).mockResolvedValueOnce('4 0 0 0 0 System')
-  expect(await askWindows('')).toBe('4 0 0 0 0 System')
-  run.mockRejectedValue(new PowerShellError('not_started', 'PowerShell ended'))
-  await expect(askWindows('')).rejects.toThrow('PowerShell ended')
-  expect(run).toHaveBeenCalledTimes(4)
+  expect(parseWindows('4 0 0 1234 5678 System\n100 4 1766000000000 20 4096 My App.exe\n')[1]).toMatchObject({ pid: 100, ppid: 4, started: 1766000000000, cpu: 20, memory: 4096, name: 'My App.exe' })
 })
 
 it('vm_stat counts what programs hold', () => {
@@ -62,6 +51,23 @@ it('who asks for the processes now does not get a listing that began before', as
     const now = await processTable(0)
     expect(now).not.toBe(await early)
     expect(now.get(child.pid!)?.ppid).toBe(process.pid)
+  } finally {
+    child.kill()
+  }
+})
+
+it.runIf(process.platform === 'win32')('Windows lists its programs, their parents and commands (P23)', async () => {
+  const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60_000)', 'said  twice', 'ünï'], { stdio: 'ignore' })
+  try {
+    const table = await processTable(0)
+    expect(table.get(4)).toMatchObject({ name: 'System' })
+    const one = table.get(child.pid!)!
+    expect(one).toMatchObject({ ppid: process.pid, name: path.basename(process.execPath) })
+    expect(Math.abs(one.started - Date.now())).toBeLessThan(20_000)
+    expect(one.memory).toBeGreaterThan(1e6)
+    const commands = await commandLines([child.pid!, 4, 999_999_996])
+    expect([...commands.keys()]).toEqual([child.pid])
+    expect(commands.get(child.pid!)).toMatch(/60_000.*said twice" ünï$/)
   } finally {
     child.kill()
   }

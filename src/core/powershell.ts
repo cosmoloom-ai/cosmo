@@ -3,6 +3,7 @@ import { createInterface } from 'node:readline'
 import * as home from './home'
 import { spawn } from './process'
 import { system32 } from './process/system32'
+import { resourceText } from './resources_dir'
 import { limiter } from './util/async'
 
 /** Asked for nothing this long, it ends. */
@@ -47,13 +48,23 @@ export class PowerShell {
     return this.queue(async () => {
       clearTimeout(this.idle)
       try {
-        if (!this.child && this.prelude) await this.ask(this.prelude(), PRELUDE_MS)
+        if (!this.child && this.prelude) await this.load(this.prelude())
         return await this.ask(script, limit)
       } finally {
         this.idle = setTimeout(() => this.stop(), IDLE_MS)
         this.idle.unref()
       }
     })
+  }
+
+  /** One without what its scripts need is of no use: the next script gets another. */
+  private async load(prelude: string): Promise<void> {
+    try {
+      await this.ask(prelude, PRELUDE_MS)
+    } catch (e) {
+      this.stop()
+      throw e
+    }
   }
 
   /** End it; the next script starts another. */
@@ -128,7 +139,7 @@ export const quote = (text: string): string => `'${text.replace(/['\u2018\u2019\
  * What scripts take their commands from, by name. Left to find them itself, PowerShell looks through every module of the computer, which
  * took 24 seconds on a new one; it remembers them only when nobody stopped it meanwhile.
  */
-export const MODULES = 'Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility, CimCmdlets'
+export const MODULES = 'Import-Module Microsoft.PowerShell.Management, Microsoft.PowerShell.Utility'
 
 /** For the short questions about this computer (its processes, ports). */
-export const system = new PowerShell(() => MODULES)
+export const system = new PowerShell(() => `${MODULES}; Add-Type -TypeDefinition ${quote(resourceText('processes.cs'))}`)

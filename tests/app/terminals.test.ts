@@ -127,7 +127,7 @@ it('opens terminals in tabs and splits, and closes them with a way back', async 
   await poll(() => hasKeyboard(page)).toBe(true)
 
   // A shell that ends takes its pane along; the keyboard goes to the one beside it.
-  await page.keyboard.type('exit\n')
+  await typeLine(page, 'exit')
   await poll(() => panes.count()).toBe(1)
   await typeLine(page, 'echo "still $((3 + 3))"')
   await says(page, root, 'still 6')
@@ -285,7 +285,7 @@ it('has a terminal that floats over every page', async () => {
   await poll(() => floating.count()).toBe(0)
   await page.getByTestId('floating-button').click()
   await floating.locator('[data-testid=terminal][data-ready]').waitFor()
-  await page.keyboard.type('exit\n')
+  await typeLine(page, 'exit')
   await poll(() => floating.count()).toBe(0)
   expect(await page.getByTestId('floating-button').count()).toBe(0)
 

@@ -46,6 +46,14 @@ it('each new one loads what its scripts need', async () => {
   own.stop()
 })
 
+it('one that could not load them is replaced, not asked without them', async () => {
+  let loaded = 0
+  const own = new PowerShell(() => (++loaded === 1 ? 'throw no compiler' : 'say prelude'), process.execPath, ['-e', FAKE])
+  await expect(own.run('say a', 5_000)).rejects.toMatchObject({ kind: 'failed', message: 'no compiler' })
+  expect([await own.run('say b', 5_000), loaded]).toEqual(['b', 2])
+  own.stop()
+})
+
 it('a program that is not there says so', async () => {
   await expect(new PowerShell(null, '/no/such/powershell').run('say x', 5_000)).rejects.toMatchObject({ kind: 'not_started' })
 })

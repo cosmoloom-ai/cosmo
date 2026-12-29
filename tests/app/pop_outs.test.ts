@@ -136,7 +136,7 @@ it('has one terminal in a window, which goes with it', async () => {
   await window.waitForTimeout(500)
   await picture(window, 'pop-terminal')
   await t.shot('pop-terminal-main')
-  await window.keyboard.type('exit\n')
+  await typeLine(window, 'exit')
   await expect.poll(async () => (await windows(t)).length).toBe(0)
   expect(t.errors).toEqual([])
 })

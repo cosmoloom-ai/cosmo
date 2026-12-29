@@ -109,7 +109,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **P7** `core/cli_path` 'compares and extends a Path value of Windows', 'reads the Path of an exported registry key with its variables'. The registry itself needs Windows
 - **P8** `core/process` 'keeps PATH within what cmd can read'. A long PATH in a real `cmd` needs Windows
 - **P9** `core/ports` 'a command names a folder only as a whole path'
-- **P10** `core/resources` 'ps, /proc and CIM tell the same things'. Reading a real `/proc` needs Linux
+- **P10** `core/resources` 'ps, /proc and Windows tell the same things'. Reading a real `/proc` needs Linux
 - **P11** `core/awake` 'holds the computer awake while the setting wants it, once'
 - **P12** `cmd/app` 'without the app the answer says so'
 - **P13** `cmd/app` 'may be relative or start with ~, in a flag too', 'one that is no folder is reported, and the app is not asked'; `main/start_end` 'opens the folder a command line names, whichever way it is written'; `app/notices` 'reports a name on the command line that is no folder'
@@ -121,7 +121,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **P20** `core/computer/desktops` 'says what the user has to allow' and the tests of Linux there; `app/computer_real` with `COSMO_REAL_DESKTOP=1`, on a desktop nobody works at
 - **P21** `main/programs` 'a server whose folder the system does not tell belongs to that of the terminal it was started in (P21)'
 - **P22** `main/ports` 'a server is called by what it runs, on Windows too (P22)'
-- **P23** `core/process` 'finds programs behind a folder of PATH that lets nobody in (P23)'; `core/resources` 'asks Windows again after a general error, and not when PowerShell is missing (P23)'
+- **P23** `core/process` 'finds programs behind a folder of PATH that lets nobody in (P23)'; `core/resources` 'Windows lists its programs, their parents and commands (P23)', on Windows
 - **P24** `core/ports` 'is that of the program that opened it, not of one that got the socket from it (P24)', on Linux 'is listed once, as the one that opened it, when what it started holds its socket, too (P24)'
 - **U1** `core/update/apply` 'puts the new version in place and keeps the old one aside', 'brings the old version back when the new one cannot go in', 'the old one opens again when it failed, and the next start says why, once'
 - **U2** `core/update/apply` 'waits until the version before has ended (%s)'; `core/update/updater` 'a download is broken off, and nothing goes in: not even what was staged before'
