@@ -45,5 +45,12 @@ dmg:
     - { x: 190, y: 198 }
     - { x: 500, y: 198, type: link, path: /Applications }
 # A Linux desktop finds the name and the icon of a window by the name of this file, `desktopName` in package.json.
-linux: { target: [AppImage, deb, tar.gz], category: Development, icon: build/icon.png, maintainer: Cosmo, syncDesktopName: true }
+# Its program has a name of its own: the package puts it on PATH, where `cosmo` is the command for agents and scripts.
+linux:
+  target: [AppImage, deb, tar.gz]
+  executableName: cosmo-desktop
+  category: Development
+  icon: build/icon.png
+  maintainer: Cosmo
+  syncDesktopName: true
 win: { target: [nsis, tar.gz], icon: build/icon.png }

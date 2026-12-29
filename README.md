@@ -127,7 +127,9 @@ npm run dist         # the package for this computer, in dist/
 | Linux | x64, Arm64 | `.AppImage`, `.deb` |
 | macOS | Apple silicon | `.dmg` |
 
-There is no release to download yet. [`ci.yml`](.github/workflows/ci.yml) tests and packs every push to `main` and every pull request on these systems, and the packages of a run that passed are at the bottom of its page. They are not signed, so Windows and macOS warn when you open them.
+Download the newest one from the [releases](https://github.com/cosmoloom-ai/cosmo/releases). The macOS app is signed and notarised. The Windows setup is not signed, so Windows warns of an unknown publisher.
+
+[`ci.yml`](.github/workflows/ci.yml) tests and packs every push to `main` and every pull request on these systems. The packages of a run that passed are at the bottom of its page, unsigned.
 
 Agents are not included: Cosmo shows how to install the ones you do not have.
 
