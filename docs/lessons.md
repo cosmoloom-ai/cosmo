@@ -163,6 +163,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **U10** A window's place is kept only after the user moved or sized it. On a scaled screen Windows makes a window some points larger than it was asked to; kept as it was opened, a page in a window of its own grew with every start. (pop_outs)
 - **U11** What lasts for a while on the screen counts from its first picture. A page chosen at the left kept still for 600 ms from the click: on a busy Windows PC it was drawn after most of that, and slid in after all. (kit/mark)
 - **U12** A window or a pane that has to look first says that it looks. Windows lists its programs in a second or more, and until then Resources was an empty frame and the browser an empty page. (resources, browser/start)
+- **U13** On Linux a window is shown when its page is loaded, not when Electron calls it ready: on Wayland a hidden window is not drawn, so it is never ready, and Cosmo ran there without any window. Tests did not see it, Playwright also works in a hidden window: one of them asks whether it is on screen. (windows)
 
 ## E · Editor, files, notes, notebooks
 

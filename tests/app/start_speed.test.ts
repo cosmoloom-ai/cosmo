@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { claude } from './agents'
 import { launch, MOD, type TestApp } from './harness'
 import { repository } from './repository'
@@ -72,10 +72,14 @@ it('opens at once and finds as fast as one types, in a big project', { timeout: 
   await cycle(20)
   const before = await kept()
   await cycle(100)
-  const after = await kept()
+  // The one closed last may still be in memory for a moment; what stays there never goes.
+  const after = await vi.waitFor(async () => {
+    const now = await kept()
+    expect(now.nodes).toBeLessThan(before.nodes + 500)
+    return now
+  }, { timeout: 10_000, interval: 500 })
   said.push(`300 openings: ${before.nodes} → ${after.nodes} nodes, ${before.listeners} → ${after.listeners} listeners, ${before.heap.toFixed(1)} → ${after.heap.toFixed(1)} MB`)
   tell('Palette, after them', await until(t, 'k', false, '[data-testid=palette-search]'))
-  expect(after.nodes).toBeLessThan(before.nodes + 500)
   expect(after.listeners).toBeLessThan(before.listeners + 100)
 
   await page.keyboard.type('mod')

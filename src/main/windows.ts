@@ -70,7 +70,10 @@ export function openWindow({ view, look, blur, root, page, quietly = false, ...o
   forwardKeys(webContents)
   webContents.on('context-menu', (_, params) => showFieldMenu(params))
   if (TESTING) webContents.setAudioMuted(true)
-  window.once('ready-to-show', () => (TESTING || quietly ? window.showInactive() : window.show()))
+  const show = (): void => (TESTING || quietly ? window.showInactive() : window.show())
+  // Wayland draws nothing of a window that is not on screen yet: there it would never be ready.
+  if (process.platform === 'linux') webContents.once('did-finish-load', show)
+  else window.once('ready-to-show', show)
 
   const query = { view, ...(root !== undefined && { root }), ...(page && { page: JSON.stringify(page) }) }
   if (process.env.ELECTRON_RENDERER_URL) void window.loadURL(`${process.env.ELECTRON_RENDERER_URL}/window.html?${new URLSearchParams(query)}`)

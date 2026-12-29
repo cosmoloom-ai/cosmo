@@ -127,3 +127,11 @@ it('has a pet, which can be sent away', async () => {
   await pet.waitFor({ state: 'detached' })
   expect(t.errors).toEqual([])
 })
+
+// Playwright also works in a window that nobody sees.
+const isOnScreen = async (args: string[] = []): Promise<void> => {
+  await using t = await launch({ args })
+  await expect.poll(() => t.app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()))).toEqual([true])
+}
+it('the window is on screen (U13)', () => isOnScreen())
+it.runIf(process.env.WAYLAND_DISPLAY)('the window is on screen on Wayland (U13)', () => isOnScreen(['--ozone-platform=wayland']))

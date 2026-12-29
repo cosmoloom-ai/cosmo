@@ -6,8 +6,8 @@ import { launch, MOD, type TestApp } from './harness'
 
 /** Windows reads folders more slowly. */
 const READ_MS = process.platform === 'win32' ? 500 : 300
-/** One picture of a screen that shows 60 a second; a missed one would be twice as long. Windows is less exact, more so with another test beside this one. */
-const FRAME_MS = process.platform === 'win32' ? 25 : 1000 / 60 + 0.1
+/** One picture of a screen that shows 60 a second; a missed one would be twice as long. Windows and Linux are less exact, more so with another test beside this one. */
+const FRAME_MS = process.platform === 'darwin' ? 1000 / 60 + 0.1 : 25
 
 /** Times here are those of the machine the tests run on; the limits leave room for a busy one, the numbers are printed. */
 const said: string[] = []

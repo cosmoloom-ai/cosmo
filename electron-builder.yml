@@ -44,5 +44,6 @@ dmg:
   contents:
     - { x: 190, y: 198 }
     - { x: 500, y: 198, type: link, path: /Applications }
-linux: { target: [AppImage, deb, tar.gz], category: Development, icon: build/icon.png, maintainer: Cosmo }
+# A Linux desktop finds the name and the icon of a window by the name of this file, `desktopName` in package.json.
+linux: { target: [AppImage, deb, tar.gz], category: Development, icon: build/icon.png, maintainer: Cosmo, syncDesktopName: true }
 win: { target: [nsis, tar.gz], icon: build/icon.png }
