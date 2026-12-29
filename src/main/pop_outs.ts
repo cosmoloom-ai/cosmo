@@ -32,6 +32,8 @@ const SAVE_MS = 400
 
 const file = (): string => path.join(configDir(), 'pop-outs.json')
 
+const isSame = (a: Rect, b: Rect): boolean => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+
 const readRect = (raw: unknown): Rect | null => {
   if (raw === null || raw === undefined) return null
   const o = fields(raw)
@@ -77,8 +79,14 @@ export class PopOuts extends Emitter<{ change: void }> {
     const { id } = window.webContents
     this.windows.set(key, { window, page: { root, page, on_top: known?.on_top ?? false } })
     this.note(key, { bounds: known?.bounds ?? null, open: true })
+    // On a scaled screen Windows makes a window a little larger than it was asked to: if that were kept, it would grow with every start.
+    let placed = window.getNormalBounds()
     const moved = (): void => {
-      if (!window.isDestroyed() && !window.isMinimized() && !window.isFullScreen()) this.note(this.keyOf(window), { bounds: window.getNormalBounds() })
+      if (window.isDestroyed() || window.isMinimized() || window.isFullScreen()) return
+      const bounds = window.getNormalBounds()
+      if (isSame(bounds, placed)) return
+      placed = bounds
+      this.note(this.keyOf(window), { bounds })
     }
     window.on('resize', moved)
     window.on('move', moved)

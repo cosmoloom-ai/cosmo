@@ -14,13 +14,17 @@ export function isLocal(url: string): boolean {
   return (protocol === 'http:' || protocol === 'https:') && isLocalHost(hostname!)
 }
 
+const escaped = (path: string): string => path.split('/').map(encodeURIComponent).join('/')
+
 /** The address behind what somebody typed: an address as it is, a host with its usual scheme, a port of this computer, a path in the worktree; other words are searched for. */
 export function readAddress(typed: string): string | null {
   const text = typed.trim()
   if (!text) return null
   if (/^(https?|file):\/\//i.test(text) || text === 'about:blank') return parse(text)?.href ?? null
   if (/^:?\d{2,5}$/.test(text)) return `http://localhost:${text.replace(':', '')}/`
-  if (text.startsWith('/')) return `file://${text.split('/').map(encodeURIComponent).join('/')}`
+  if (text.startsWith('/')) return `file://${escaped(text)}`
+  // `C:\shop\index.html`: searched for, the folders of this computer would be told to the web.
+  if (/^[a-z]:[\\/]/i.test(text)) return `file:///${text.slice(0, 2)}${escaped(text.slice(2).replaceAll('\\', '/'))}`
   if (!/\s/.test(text)) {
     const url = parse(`http://${text}`)
     // `localhost:3000/a`, `my-app.localhost`, `10.0.0.2`, `example.com/a`; a word alone is a word.

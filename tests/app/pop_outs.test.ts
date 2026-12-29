@@ -72,7 +72,7 @@ it('puts a task in a window of its own, with what was being written, and takes i
   expect(t.errors).toEqual([])
 })
 
-it('comes back at the next start where it was; what the user closed does not', async () => {
+it('comes back at the next start where it was, in the same size; what the user closed does not (U10)', async () => {
   const first = await launch({ trusted: true, projects: PROJECTS })
   const file = await popOut(first, { place: 'code', file: 'src/cart.ts' })
   await file.getByText('export const total').waitFor()
@@ -96,13 +96,20 @@ it('comes back at the next start where it was; what the user closed does not', a
   await file.keyboard.type('export const total = 42')
   await first.quit()
   expect(fs.readFileSync(path.join(root(first), 'src/cart.ts'), 'utf8')).toContain('total = 42')
+  const kept = (): object => (JSON.parse(fs.readFileSync(path.join(first.home, 'config/pop-outs.json'), 'utf8')) as { windows: { page: { file?: string }; bounds: object }[] }).windows.find(({ page }) => page.file === 'src/cart.ts')!.bounds
+  const before = kept()
 
   await using t = await launch({ home: first.home })
   await expect.poll(async () => (await windows(t)).length, { timeout: 10_000 }).toBe(2)
   await expect.poll(async () => (await windows(t)).map(({ title }) => title).sort()).toEqual(expect.arrayContaining(['cart.ts']))
   const again = (await windows(t)).find(({ title }) => title === 'cart.ts')!
   // The windows of a Linux inside Windows are Windows' own: none stays above the others.
-  expect(again).toMatchObject({ ...(!process.env.WSL_DISTRO_NAME && { onTop: true }), bounds: { width: 700, height: 500 } })
+  if (!process.env.WSL_DISTRO_NAME) expect(again.onTop).toBe(true)
+  // Windows makes it some points larger on a scaled screen, but not with every start (U10).
+  if (process.platform === 'win32') expect(Math.max(Math.abs(again.bounds.width - 700), Math.abs(again.bounds.height - 500))).toBeLessThan(20)
+  else expect(again.bounds).toMatchObject({ width: 700, height: 500 })
+  await t.page.waitForTimeout(600)
+  expect(kept()).toEqual(before)
 
   // It leads to the main window, and its file has a tab there once it is closed.
   await t.page.getByRole('navigation').getByRole('button', { name: 'Code', exact: true }).click()

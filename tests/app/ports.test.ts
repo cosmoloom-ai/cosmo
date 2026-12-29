@@ -4,7 +4,10 @@ import path from 'node:path'
 import { expect, test } from 'vitest'
 import { claude } from './agents'
 import { call } from './git_tools'
-import { launch, type TestApp, toFront } from './harness'
+import { launch, programIn, type TestApp, toFront } from './harness'
+
+/** Windows asks no program to end, and tells neither who started one that was put into the background nor the folder of one. */
+const LEAVES = process.platform !== 'win32'
 
 /** A server on any free port, which it writes with its process into `<name>.port`. `stubborn`: asked to end, it does not. */
 const SERVER = `
@@ -15,7 +18,7 @@ if (how === 'stubborn') process.on('SIGTERM', () => {})
 /** Starts servers: one that ends with it, one that does not. */
 const AGENT = claude(`heard(async (text) => {
   say('The shop runs.')
-  spawn('dev-server', ['with-agent'], { stdio: 'ignore' })
+  starts('dev-server', ['with-agent'], { stdio: 'ignore' })
   if (text.includes('leave')) spawn('sh', ['-c', 'dev-server left &'], { stdio: 'ignore', detached: true })
   await endTurn()
 })`)
@@ -38,7 +41,7 @@ const openPorts = async (t: TestApp): Promise<void> => {
   const { page } = t
   await toFront(t)
   await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k')
-  await page.keyboard.type('ports')
+  await page.getByTestId('palette-search').fill('ports')
   await page.getByRole('option', { name: /^Ports/ }).first().click()
   await page.getByTestId('ports').waitFor()
 }
@@ -49,14 +52,17 @@ test('servers are listed with who started them, and stopped; one Cosmo did not s
   const { page } = t
   const root = path.join(t.home, 'shop')
   await page.getByTestId('project').waitFor()
-  const run = await call<string>(t, 'sessions.start', root, { title: 'Discount codes at checkout', prompt: 'Run it and leave one', placement: 'main' })
-  const [mine, left] = [await portOf(t, 'with-agent'), await portOf(t, 'left')]
-  spawn(path.join(t.home, 'bin/dev-server'), ['outside', 'stubborn'], { cwd: root, stdio: 'ignore', env: { ...process.env, COSMO_HOME_DIR: t.home } })
+  const run = await call<string>(t, 'sessions.start', root, { title: 'Discount codes at checkout', prompt: LEAVES ? 'Run it and leave one' : 'Run it', placement: 'main' })
+  const [mine, left] = [await portOf(t, 'with-agent'), LEAVES ? await portOf(t, 'left') : 0]
+  const [program, first] = programIn(t.home, 'dev-server')
+  spawn(program, [...first, 'outside', 'stubborn'], { cwd: root, stdio: 'ignore', env: { ...process.env, COSMO_HOME_DIR: t.home } })
   const other = await portOf(t, 'outside')
 
   await openPorts(t)
   const row = (port: number) => page.getByTestId(`port-${port}`)
   await row(mine).getByRole('button', { name: 'Discount codes at checkout' }).waitFor()
+  // Nothing says there whose it is.
+  if (!LEAVES) await page.getByRole('button', { name: /^Other programs on this computer/ }).click()
   await row(other).waitFor()
   await t.shot('ports-full')
   await row(mine).hover()
@@ -71,13 +77,15 @@ test('servers are listed with who started them, and stopped; one Cosmo did not s
 
   // Its agent ends, and this one goes on: the sidebar says so.
   await call(t, 'sessions.stop', { root, id: run })
-  await row(left).getByRole('button', { name: 'Left running by Discount codes at checkout' }).waitFor()
-  await t.shot('ports-left')
-  await page.keyboard.press('Escape')
-  await page.getByTestId('port-trouble').hover()
-  await page.waitForTimeout(700)
-  await t.shot('ports-trouble')
-  await page.getByTestId('port-trouble').click()
+  if (LEAVES) {
+    await row(left).getByRole('button', { name: 'Left running by Discount codes at checkout' }).waitFor()
+    await t.shot('ports-left')
+    await page.keyboard.press('Escape')
+    await page.getByTestId('port-trouble').hover()
+    await page.waitForTimeout(700)
+    await t.shot('ports-trouble')
+    await page.getByTestId('port-trouble').click()
+  }
 
   await row(other).hover()
   await row(other).getByRole('button', { name: 'Stop' }).click()
@@ -87,17 +95,21 @@ test('servers are listed with who started them, and stopped; one Cosmo did not s
   expect(await answers(other)).toBe(true)
   await row(other).getByRole('button', { name: 'Stop' }).click()
   await page.getByRole('dialog', { name: /^Stop .*\?$/ }).getByRole('button', { name: 'Stop' }).click()
-  // It does not listen to being asked.
-  await page.getByRole('button', { name: 'End it now' }).waitFor({ timeout: 10_000 })
-  await t.shot('ports-still')
-  // A toast takes no click in its first half second.
-  await page.waitForTimeout(600)
-  await page.getByRole('button', { name: 'End it now' }).click()
+  if (LEAVES) {
+    // It does not listen to being asked.
+    await page.getByRole('button', { name: 'End it now' }).waitFor({ timeout: 10_000 })
+    await t.shot('ports-still')
+    // A toast takes no click in its first half second.
+    await page.waitForTimeout(600)
+    await page.getByRole('button', { name: 'End it now' }).click()
+  }
   await expect.poll(() => answers(other), { timeout: 5000 }).toBe(false)
-  expect(await answers(left)).toBe(true)
-  await row(left).hover()
-  await row(left).getByRole('button', { name: 'Stop' }).click()
-  await expect.poll(() => answers(left), { timeout: 5000 }).toBe(false)
+  if (LEAVES) {
+    expect(await answers(left)).toBe(true)
+    await row(left).hover()
+    await row(left).getByRole('button', { name: 'Stop' }).click()
+    await expect.poll(() => answers(left), { timeout: 5000 }).toBe(false)
+  }
   await page.getByText('Nothing of yours listens now').waitFor()
   await t.shot('ports-empty')
   expect(t.errors).toEqual([])

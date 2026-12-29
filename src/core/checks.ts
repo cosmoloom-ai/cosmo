@@ -1,5 +1,6 @@
 import fsp from 'node:fs/promises'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { Check } from './checks/command'
 import { type Outcome, outcomeOf } from './checks/outcome'
 import { capture, type Env, RunError } from './process'
@@ -25,15 +26,17 @@ const KEPT_BYTES = 1 << 20
 /** No program waits for keys or for changes, and none paints. */
 const QUIET: Env = { CI: '1', NO_COLOR: '1', FORCE_COLOR: '0' }
 
+/** Names files as they are in the project: that is shorter, and what an agent calls them. Programs on Windows write its folder with `\` or `/`. */
+const inProject = (printed: string, folder: string): string =>
+  [`${pathToFileURL(folder).href}/`, `${folder}${path.sep}`, `${folder.replaceAll(path.sep, '/')}/`].reduce((text, front) => text.replaceAll(front, ''), printed)
+
 /** Run a check in `folder`. `most`: characters of what went wrong. */
 export async function runCheck(command: string, folder: string, { env, most, signal }: { env: Env; most: number; signal: AbortSignal }): Promise<CheckResult> {
   const [at, began] = [Date.now(), performance.now()]
   const ended = (outcome: Omit<CheckResult, 'command' | 'at' | 'ms'>): CheckResult => ({ command, at, ms: Math.round(performance.now() - began), ...outcome })
   try {
     const { success, stdout, stderr } = await capture(...shellCommand(command), { cwd: folder, env: { ...env, ...QUIET }, limit: LIMIT_MS, tail: KEPT_BYTES, signal })
-    // Paths as they are in the project: that is shorter, and what an agent calls them.
-    const printed = `${stdout}\n${stderr}`.replaceAll(`file://${folder}/`, '').replaceAll(`${folder}/`, '')
-    return ended(outcomeOf(printed, success, most)!)
+    return ended(outcomeOf(inProject(`${stdout}\n${stderr}`, folder), success, most)!)
   } catch (e) {
     const why = e instanceof RunError && e.kind === 'timed_out' ? `stopped after ${LIMIT_MS / 1000} seconds` : reason(e)
     return ended({ ok: 'unknown', counts: '', failures: why })

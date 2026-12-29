@@ -156,7 +156,7 @@ export const worktreesFeature = (app: App) => {
       cleanNow: (root: string) => clean(root, 'run_now')
     },
     live: {
-      list: snapshot<string, TreeList>((root) => trees.list(root), (root, changed) => trees.follow(root, changed))
+      list: snapshot<string, TreeList>((root) => trees.shown(root), (root, changed) => trees.follow(root, changed))
     }
   }
 

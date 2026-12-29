@@ -19,7 +19,8 @@ describe('an address', () => {
     ['127.0.0.1:8000', 'http://127.0.0.1:8000/'], ['[::1]:3000', 'http://[::1]:3000/'], ['10.0.0.2/x', 'http://10.0.0.2/x'], ['example.com/a?b=1', 'https://example.com/a?b=1'],
     ['http://example.com', 'http://example.com/'], ['HTTPS://Example.com/A', 'https://example.com/A'], ['about:blank', 'about:blank'], ['/tmp/a b.html', 'file:///tmp/a%20b.html'],
     ['react hooks', 'https://duckduckgo.com/?q=react%20hooks'], ['cart', 'https://duckduckgo.com/?q=cart'], ['3.5', 'https://duckduckgo.com/?q=3.5'],
-    ['javascript:alert(1)', 'https://duckduckgo.com/?q=javascript%3Aalert(1)'], ['me@example.com', 'https://duckduckgo.com/?q=me%40example.com']
+    ['javascript:alert(1)', 'https://duckduckgo.com/?q=javascript%3Aalert(1)'], ['me@example.com', 'https://duckduckgo.com/?q=me%40example.com'],
+    ['C:\\my shop\\index.html', 'file:///C:/my%20shop/index.html'], ['d:/shop/a.html', 'file:///d:/shop/a.html']
   ])('%j is %s', (typed, url) => expect(readAddress(typed)).toBe(url))
 
   it('is of this computer only when the host is', () => {
@@ -171,7 +172,8 @@ describe('the page of a task', () => {
     write(at('npm', 'package.json'), JSON.stringify({ scripts: { start: 'x', dev: 'x' } }))
     write(at('npm', 'index.html'), '')
     expect(startCommands(at('npm'), [])).toEqual(['npm run dev', 'npm start'])
-    expect(pageFile(at('npm'))).toBe(at('npm', 'index.html'))
+    // The address is made here: only this side knows how the system names its folders (F13).
+    expect(pageFile(at('npm'))).toEqual({ name: 'index.html', url: pathToFileURL(at('npm', 'index.html')).href })
     write(at('broken', 'package.json'), '{')
     expect(startCommands(at('broken'), [])).toEqual([])
   })

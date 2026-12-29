@@ -11,7 +11,7 @@ const AGENT = claude(`heard(async () => { say('Done.'); await endTurn() })`)
 
 it('tells what a setup script said when it fails, renames, pins, and knows a folder that is gone', async () => {
   await using t = await launch({
-    trusted: true, projects: { shop: { 'a.ts': 'export {}\n', '.gitignore': '.cosmo/\n', '.cosmo/worktree.json': JSON.stringify({ setup: ['echo looking for packages', 'echo no such package: left-pad >&2; exit 3'] }) } }, programs: { claude: AGENT },
+    trusted: true, projects: { shop: { 'a.ts': 'export {}\n', '.gitignore': '.cosmo/\n', '.cosmo/worktree.json': JSON.stringify({ setup: ['echo looking for packages', 'echo no such package: left-pad >&2 && exit 3'] }) } }, programs: { claude: AGENT },
     prepare: (home) => {
       const shop = path.join(home, 'shop')
       repository(shop)

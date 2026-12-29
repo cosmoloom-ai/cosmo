@@ -109,7 +109,7 @@ it('looks for a port by words, and reads the settings again on request', async (
   const servers = await Promise.all(Array.from({ length: 10 }, () => new Promise<net.Server>((done) => { const server = net.createServer().listen(0, '127.0.0.1', () => done(server)) })))
   try {
     await page.keyboard.press(`${MOD}+k`)
-    await page.keyboard.type('ports')
+    await page.getByTestId('palette-search').fill('ports')
     await page.getByRole('option', { name: /^Ports/ }).first().click()
     const ports = page.getByTestId('ports')
     await ports.waitFor()
@@ -130,7 +130,7 @@ it('looks for a port by words, and reads the settings again on request', async (
     for (const server of servers) server.close()
   }
   await page.keyboard.press(`${MOD}+k`)
-  await page.keyboard.type('reload settings')
+  await page.getByTestId('palette-search').fill('reload settings')
   await page.getByRole('option', { name: /Reload settings/ }).first().click()
   await page.getByText('Settings reloaded.').waitFor()
   expect(t.errors).toEqual([])

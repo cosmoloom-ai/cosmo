@@ -20,6 +20,8 @@ Also read the history of the files you rewrite, `git -C ../cosmo log --no-merges
 - **F10** Everything kept in memory by a key has a bound or is dropped with its owner. (038e538, a675e83, da2ab99, d1951fd)
 - **F11** What two of Cosmo may write at once (an index, a database) is looked up again inside the transaction, never taken from what was read before it.
 - **F12** A path that is copied is written as the system writes it, and a link to a file of the project opens that file, not a second tab of it, also with `\` and another drive letter's case. (lib/paths)
+- **F13** The address of a file (`file:///C:/…`) is made by `pathToFileURL` where the folder is known, never in the window by cutting a path at `/`: on Windows "Open index.html" in the empty browser did nothing. A path typed into the address (`C:\shop\index.html`) is opened, too: it was searched for on the web. (core/browser)
+- **F14** In what an agent says, a path of Windows keeps its backslashes: Markdown takes the one before a dot away, and `C:\Users\ada\.claude` was shown as another folder. (kit/markdown)
 
 ## G · Git, worktrees, trust
 
@@ -117,6 +119,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **R14** A stop also ends the command that was running, where the agent itself does not. (link: "ends what a turn still runs when the user stops it…")
 - **R15** A signal ends Cosmo in order and asks nobody; after a hard kill or a crash no agent goes on with its turn. (process: "leaves nothing behind that works on by itself…"; main/start_end: "ends in order by %s, and asks nobody")
 - **R16** A warning that cannot be written is not warned about: without its terminal the background core would have done nothing else any more. (process: the same)
+- **R17** What a check printed goes to agents without the folder of the project in front of its files, also on Windows, where programs write it with `\`, with `/` or as `file:///C:/…`: it cost tokens each time, and the same failure looked new in every worktree. (checks)
 
 ## P · Processes, control socket, MCP
 
@@ -141,6 +144,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **P19** The answer names the request that failed, not only that there was an error; and `wait` ends early once a request that was to change something was refused, nothing is under way any more and nothing moves on the page. Who waits again is taken at their word and waits to the end. (browser_commands: "says which request was refused…")
 - **P20** Computer use says "done" only of what the system let through. macOS 27.3 lets the user allow single apps and drops keys and clicks without a word, Wayland gives an empty picture: both are asked before, and refused with the reason. A page made with web technology tells what is in it some seconds after it was asked, once. (desktops)
 - **P21** Windows does not tell in which folder a program runs, and `node server.js` names none. What listens under a terminal or an agent of Cosmo belongs to the folder of that one; before, the browser waited for ever for the server it had started itself. (programs)
+- **P22** Windows calls a program `node.exe`. What is asked by its name (whether it runs others, for one) is asked without that ending: every server of a project was called `node.exe` in Ports, not `vite`. (ports)
 
 ## U · Updates, start, quit, packages
 
@@ -153,6 +157,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **U7** In the background (window not in front) no scans of ports, PRs, resources and counts. An idle window draws nothing. (038e538, 3611267, 9cb34d8)
 - **U8** A macOS package is signed, notarised and stapled; codesign is tried again when Apple gives no timestamp; never name a variable `SIGN` in the Linux build. (f597352, 3b64eef, 2ca56d0)
 - **U9** On Linux one set of window buttons: the system's or ours. (ddf6630)
+- **U10** A window's place is kept only after the user moved or sized it. On a scaled screen Windows makes a window some points larger than it was asked to; kept as it was opened, a page in a window of its own grew with every start. (pop_outs)
 
 ## E · Editor, files, notes, notebooks
 
@@ -222,6 +227,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **S3** What is off screen neither reads nor draws. (386de20, 13070d2)
 - **S4** Opening and closing dialogs a thousand times leaves the memory as it was. (98f08b0, 20f3fe2, da2ab99)
 - **S5** Measured, not guessed: 50 sessions in the sidebar, 2000 chat entries, 10 000 files, 1000 openings. (09c32c6)
+- **S6** What is known at once is shown at once. The worktrees stand in git's own files; their states take one `git status` each, 2.3 seconds for 40 of them on Windows, and all that time the list was empty. (git/trees)
 
 ## V · Voice
 

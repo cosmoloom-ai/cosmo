@@ -65,7 +65,7 @@ export function Start({ at }: { at: BrowserKey }) {
         )}
         {servers.length === 0 && commands[0] && <Button kind="primary" icon="play" onClick={() => void run(commands[0]!)}>{t('browser.run', { command: commands[0] })}</Button>}
         {servers.length === 0 && commands.length > 1 && <span className={styles.others}>{commands.slice(1).map((command) => <Button key={command} kind="ghost" small onClick={() => void run(command)}>{command}</Button>)}</span>}
-        {file && servers.length === 0 && <Button kind={commands.length > 0 ? 'ghost' : 'secondary'} icon="file" onClick={() => open(`file://${file.split('/').map(encodeURIComponent).join('/')}`)}>{t('browser.open_file', { name: file.slice(at.cwd.length + 1) })}</Button>}
+        {file && servers.length === 0 && <Button kind={commands.length > 0 ? 'ghost' : 'secondary'} icon="file" onClick={() => open(file.url)}>{t('browser.open_file', { name: file.name })}</Button>}
       </Empty>
     </div>
   )

@@ -112,6 +112,31 @@ const gitFolder = (): string[] => (process.env.PATH ?? '').split(path.delimiter)
 process.env.GIT_CONFIG_NOSYSTEM = '1'
 process.env.GIT_CONFIG_GLOBAL = path.join(os.tmpdir(), 'cosmo-no-gitconfig')
 
+/** A program of `programs`, to be started by a test itself: the file and its first words. Node starts no `.cmd` on Windows. */
+export const programIn = (home: string, name: string): [program: string, first: string[]] =>
+  WINDOWS ? [process.execPath, [path.join(home, 'bin', `${name}.cjs`)]] : [path.join(home, 'bin', name), []]
+
+/** The `cosmo` command as somebody outside of Cosmo starts it in the project `shop`: for `execFile` and `spawn`. */
+export function cosmoCommand(home: string, args: readonly string[]): [program: string, args: string[], options: { cwd: string; env: NodeJS.ProcessEnv }] {
+  const script = path.join(home, 'config/bin/cosmo')
+  const cwd = path.join(home, 'shop')
+  const env = { HOME: home, COSMO_HOME_DIR: home, COSMO_CONFIG_DIR: path.join(home, 'config'), COSMO_KEYCHAIN: 'memory' }
+  if (!WINDOWS) return [script, [...args], { cwd, env: { ...env, PATH: '/usr/bin:/bin' } }]
+  // What the script for Git Bash starts.
+  const [, program, code] = /exec '(.+)' '(.+)' /.exec(fs.readFileSync(script, 'utf8'))!
+  const { SystemRoot, TEMP } = process.env
+  return [program!, [code!, ...args], { cwd, env: { ...env, SystemRoot, TEMP, PATH: [`${SystemRoot}\\System32`, ...gitFolder()].join(path.delimiter), ELECTRON_RUN_AS_NODE: '1' } }]
+}
+
+/** Nobody can make or change a file in `folder` as long as this is held. */
+export function locked(folder: string): Disposable {
+  // Everyone, by the number that is the same in every language.
+  const rights = (...args: string[]): void => void spawnSync('icacls', [folder, ...args], { stdio: 'ignore', windowsHide: true })
+  if (WINDOWS) rights('/deny', '*S-1-1-0:(OI)(CI)(WD,AD,DC)')
+  else fs.chmodSync(folder, 0o555)
+  return { [Symbol.dispose]: () => (WINDOWS ? rights('/remove:d', '*S-1-1-0') : fs.chmodSync(folder, 0o755)) }
+}
+
 /** The picture a command of Cosmo names in what it said. */
 export const pictureIn = (said: string): string => /(?:[A-Z]:\\|\/)\S+\.(?:png|jpg)/.exec(said)![0]
 
@@ -148,8 +173,8 @@ function environment(home: string, programs: Record<string, string>): Record<str
   if (!WINDOWS) fs.writeFileSync(path.join(bin, 'sh'), `#!/bin/sh\n[ -n "$COSMO_SHELL_ENV_PROBE" ] || exec ${SH} "$@"\n`, { mode: 0o755 })
   // Ubuntu's shell takes several pasted lines without running them, and its `ls` puts quotes around names: macOS does neither.
   fs.writeFileSync(path.join(home, 'inputrc'), 'set enable-bracketed-paste off\n')
-  // Nor the user's git settings: their name, a signing key, a helper that knows their passwords.
-  fs.writeFileSync(path.join(home, 'gitconfig'), '[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n')
+  // Nor the user's git settings: their name, a signing key, a helper that knows their passwords. Git for Windows comes with its cache turned on.
+  fs.writeFileSync(path.join(home, 'gitconfig'), `[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n${WINDOWS ? '[core]\n\tfscache = true\n' : ''}`)
   const kept = Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !AGENT_VARIABLES.test(entry[0]) && !['PATH', 'EDITOR', 'VISUAL'].includes(entry[0].toUpperCase()))
   return {
     ...Object.fromEntries(kept),

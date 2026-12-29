@@ -1,3 +1,4 @@
+import { pathToFileURL } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { checksIn, mostTelling, namedTests, nameOf, outcomeOf, runCheck } from '../../src/core/checks'
 import { useTemp } from './util/temp'
@@ -97,6 +98,16 @@ describe('a check that is run', () => {
     write(at('wrong.mjs'), "console.error('Error: closed')\nprocess.exit(2)")
     expect(await run('node ok.mjs')).toMatchObject({ command: 'node ok.mjs', ok: true, counts: '3 passed', failures: '' })
     expect(await run('node wrong.mjs')).toMatchObject({ ok: false, failures: 'Error: closed' })
+  })
+
+  it('names files as they are in the project, however the program writes its folder (R17)', async () => {
+    const file = at('src/cart.mjs')
+    const ways = [file, file.replaceAll('\\', '/'), pathToFileURL(file).href]
+    write(at('names.mjs'), `for (const way of ${JSON.stringify(ways)}) console.error('Error: closed at ' + way + ':3')\nprocess.exit(1)`)
+    const { failures } = await run('node names.mjs')
+    expect(failures.replaceAll('\\', '/').split('\n')).toEqual(expect.arrayContaining(['Error: closed at src/cart.mjs:3']))
+    expect(failures).not.toContain('file:')
+    expect(failures.replaceAll('\\', '/')).not.toContain(at('.').replaceAll('\\', '/'))
   })
 
   it('has no result when it was given up', async () => {

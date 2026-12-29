@@ -3,6 +3,7 @@ import { createContext, Fragment, memo, type MouseEvent, type ReactNode, use, us
 import emojiTable from '../../../resources/data/emoji_shortcodes.tsv?raw'
 import { highlight, highlighted, languageNamed, type Line } from '../lib/highlight'
 import { t } from '../lib/i18n'
+import { endsInWindowsPath } from '../lib/paths'
 import { IconButton } from './button'
 import { cx } from './cx'
 import { htmlElements, isHtml } from './html'
@@ -59,7 +60,10 @@ function Html({ source }: { source: string }) {
   return useMemo(() => htmlElements(source, host), [source, host])
 }
 
-const inline = (tokens: Token[] | undefined): ReactNode => tokens?.map((token, i) => <Inline key={i} token={token} />)
+const inline = (tokens: Token[] | undefined): ReactNode => tokens?.map((token, i) => (isPartOfPath(token, tokens, i) ? token.raw : <Inline key={i} token={token} />))
+/** Markdown takes the `\` before a sign away: `C:\Users\ada\.claude` would be shown as another folder. */
+const isPartOfPath = ({ type, raw }: Token, all: readonly Token[], at: number): boolean =>
+  type === 'escape' && raw !== '\\\\' && endsInWindowsPath(all.slice(0, at).map((token) => token.raw).join(''))
 
 function Inline({ token }: { token: Token }): ReactNode {
   const host = use(MarkdownHostContext)

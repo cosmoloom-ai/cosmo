@@ -15,6 +15,8 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **F10** `app/window_rules` 'sends one message for Ctrl+Enter with text, and stays on the page that starts a task when it asks for that (A6, A19, F10)'; `renderer/drafts` 'leave nothing behind when they are taken (F10)'; `core/util` 'keeps no more files in memory than it is told'; `app/leaks` 'holds no more after a thousand dialogs', 'holds no more after a thousand pages and menus'
 - **F11** `core/knowledge/knowledge` 'stays whole when two of Cosmo look at a folder at once'; `core/orchestrator/records` 'that another Cosmo wrote meanwhile is not mixed with it'
 - **F12** `renderer/paths` 'a path is copied as the system writes it (F12)', 'a file of the project is one file, however a link writes its path (F12)'
+- **F13** `core/browser` 'is started as the project says', '"C:\\\\my shop\\\\index.html" is file:///C:/my%20shop/index.html', `app/browser_place` (on Windows)
+- **F14** `renderer/markdown` 'a path of Windows keeps its backslashes, other signs are written as Markdown says (F14)'
 - **G1** `core/git` 'runs git by itself only in trusted workspaces, and elsewhere only when asked'
 - **G2** `core/trust` 'is not borrowed with a made-up .git file'; `core/worktree_create` 'drops the commands of a repository the user does not trust'
 - **G3** `core/git` 'never start a program the repository names'
@@ -96,6 +98,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **R12** `core/orchestrator/delegation` 'that went wrong says so, with why', 'takes them along when it is stopped, and hears nothing of them'
 - **R15** `core/process` 'leaves nothing behind that works on by itself, also when it is killed hard'; `main/start_end` 'ends in order by %s, and asks nobody', 'does not wait for a page that the signal ended, too'; `app/quitting` 'ends in order by a signal, asking nobody, and leaves no agent behind when it is killed hard'
 - **R16** `core/process` 'leaves nothing behind that works on by itself, also when it is killed hard'
+- **R17** `core/checks` 'names files as they are in the project, however the program writes its folder (R17)'
 - **P1** `core/source_rules` 'programs start through `process.ts`; what starts one itself opens no window on Windows (P1)', 'whoever waits for a program says how long, or how it is stopped (P1)'; `core/process` 'kills the program and its children on %s', 'keeps whole last lines of a long output, and stops one without end'
 - **P2** `core/control_socket` 'serves 64 connections, and one more when another has left', 'closes a connection that asks nothing for ten seconds, and one that reads no answer', 'refuses a line over 8 MiB and closes', 'does not take up what a client asked before it left'; `cmd/app` 'a wait lasts an hour at most, as in the app, whatever is asked'
 - **P3** `core/remote/ssh` 'reads the same in %s', 'is short enough for a socket', 'for a forward never use a shared connection'
@@ -116,6 +119,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **P19** `app/browser_commands` 'says which request was refused, and does not wait for what cannot come any more'; `main/browser` 'knows which change was refused, until one goes through or another page comes'
 - **P20** `core/computer/desktops` 'says what the user has to allow' and the tests of Linux there; `app/computer_real` with `COSMO_REAL_DESKTOP=1`, on a desktop nobody works at
 - **P21** `main/programs` 'a server whose folder the system does not tell belongs to that of the terminal it was started in (P21)'
+- **P22** `main/ports` 'a server is called by what it runs, on Windows too (P22)'
 - **U1** `core/update/apply` 'puts the new version in place and keeps the old one aside', 'brings the old version back when the new one cannot go in', 'the old one opens again when it failed, and the next start says why, once'
 - **U2** `core/update/apply` 'waits until the version before has ended (%s)'; `core/update/updater` 'a download is broken off, and nothing goes in: not even what was staged before'
 - **U3** `core/update/signature` 'by any of the keys will do, also while a key is being replaced'; `core/update/release_script` 'is not made without the key the app asks for'; `core/update/stage` 'names the team that signed it', 'must be intact'. That another team is refused needs two real certificates: read in `src/core/update/stage.ts`
@@ -125,6 +129,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **U7** `main/background` '%s: read again and again while Cosmo is in front, not behind other windows, and at once or soon when it comes back', 'the worktrees: read every three seconds at most while files change, and by the clock only in front (G10, U7)'; `main/pull_steps` 'says when checks failed, also when nobody looks any more; in the background it does not ask'
 - **U8** not testable here: signing, notarising and stapling need an Apple account, and nothing in `electron-builder.yml` or CI sets them up yet
 - **U9** not testable here: needs Linux. Read: `src/main/windows.ts` has Electron draw one set (`titleBarOverlay`), the pages draw none
+- **U10** `app/pop_outs` 'comes back at the next start where it was, in the same size; what the user closed does not (U10)' (on Windows with a scaled screen)
 - **E1** `main/files` 'a file that is gone is not made again by itself; its text is kept as a copy when the editor goes (E1)', 'unsaved text survives the editor, the workspace and Cosmo closing (E1)', 'a copy that was made as Cosmo ended is told at the next start (E1)'; `app/code` 'saves what is written, and never over what somebody else wrote (E1, E2)'
 - **E2** `main/files` 'saves by itself a moment after the last edit, with its line ends and mark (E2)', 'brings a change of someone else together with the user's, and writes over neither (E2)', 'waits for the user when both changed the same lines, and does what they choose (E2)'
 - **E3** `main/files` 'formats when the user saves, as one more edit, and never when it saves by itself (E3)'; `core/editor_settings` 'never empties a file'
@@ -175,6 +180,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **S3** `main/live` 'sends nothing once closed'; `main/background` '%s: read again and again while Cosmo is in front, not behind other windows, and at once or soon when it comes back'; `core/shell_agents` 'are not looked at while nothing is printed'. That lists draw only the rows in view is read (`kit/list.tsx`)
 - **S4** `app/leaks` 'holds no more after a thousand dialogs', 'holds no more after a thousand pages and menus'
 - **S5** `app/chat_speed` 'stays quick with two thousand entries'; `app/code_speed` 'opens a file of 5 MB at once and types in it without a stop (S1, S5)', 'has 50,000 files in the tree at once, and finds one by its name while typing (S1, S5)'; `app/design_speed` 'stays quick with a large contract, many screens and many diagrams'; `app/git_speed` 'opens long diffs at once and stays quick with many changed files'
+- **S6** `main/trees` 'shows which worktrees there are before git has looked into each, and their states after that (S6)', `app/start_speed` (the worktrees' window)
 - **V1** `core/voice` 'tells a touched key, a quiet room and a microphone that gives nothing apart'; `app/voice` 'says what is missing, what went wrong and what the system does not allow'
 - **V2** `core/voice` 'takes its name once it was checked', 'leaves nothing when it is another file, too short, not there or stopped', 'hands the recording to the program without writing it anywhere'
 - **X1** how the tests run: `tests/setup.ts`, `tests/core/util/sandbox.ts` and `tests/app/harness.ts` give each test a home folder and variables of its own

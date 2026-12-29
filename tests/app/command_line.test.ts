@@ -4,31 +4,30 @@ import path from 'node:path'
 import { expect, it } from 'vitest'
 import { claude } from './agents'
 import { repository } from './git_tools'
-import { launch, type TestApp } from './harness'
+import { cosmoCommand, launch, type TestApp } from './harness'
 import { soon } from './menu_kit'
 
 // The `cosmo` command as a script outside of Cosmo has it, against the open app.
 
 const AGENT = claude(`heard(async (text) => { await wait(200); say('Answer to ' + text); process.stdout.write('Answer to ' + text + '\\r\\n> '); await endTurn() })`)
 const PROJECTS = { shop: { 'src/cart.ts': 'export const a = 1\n' }, other: { 'a.txt': 'a\n' } }
-const env = ({ home }: TestApp) => ({ PATH: '/usr/bin:/bin', HOME: home, COSMO_HOME_DIR: home, COSMO_CONFIG_DIR: path.join(home, 'config') })
-const program = ({ home }: TestApp): string => path.join(home, 'config/bin/cosmo')
 
 /** What a command says: `result` of its JSON answer, its text, or its error. */
 const command = (t: TestApp) => (...args: string[]): Promise<any> => new Promise((done, fail) => {
-  execFile(program(t), args, { cwd: path.join(t.home, 'shop'), env: env(t), timeout: 20_000 }, (error, out, err) => {
+  const [program, words, options] = cosmoCommand(t.home, args)
+  execFile(program, words, { ...options, encoding: 'utf8', timeout: 20_000 }, (error, out, err) => {
     if (error) return fail(new Error(err || error.message))
     done(out.startsWith('{') && out.includes('"result"') ? JSON.parse(out).result : out.trim())
   })
 })
-const open = (more: object = {}): Promise<TestApp> => launch({ trusted: true, projects: PROJECTS, programs: { claude: AGENT }, ...more })
+const open = (more: object = {}): Promise<TestApp> => launch({ trusted: true, unixShell: true, projects: PROJECTS, programs: { claude: AGENT }, ...more })
 
-it.skipIf(process.platform === 'win32')('steers projects, tabs and terminals: made, placed, named, read and closed', async () => {
+it('steers projects, tabs and terminals: made, placed, named, read and closed', async () => {
   await using t = await open()
   const { page } = t
   const cosmo = command(t)
   await page.getByTestId('project').waitFor()
-  const events = spawn(program(t), ['events', 'subscribe', 'terminal.opened', 'tab.renamed', '--count', '3'], { cwd: path.join(t.home, 'shop'), env: env(t) })
+  const events = spawn(...cosmoCommand(t.home, ['events', 'subscribe', 'terminal.opened', 'tab.renamed', '--count', '3']))
   let heard = ''
   events.stdout.on('data', (data) => (heard += data))
   const ended = new Promise((done) => events.on('exit', done))
@@ -85,7 +84,7 @@ it.skipIf(process.platform === 'win32')('steers projects, tabs and terminals: ma
   expect(t.errors).toEqual([])
 }, 90_000)
 
-it.skipIf(process.platform === 'win32')('starts and asks agents, and hears what a program in a terminal says about itself', async () => {
+it('starts and asks agents, and hears what a program in a terminal says about itself', async () => {
   await using t = await open()
   const cosmo = command(t)
   await t.page.getByTestId('project').waitFor()
@@ -121,7 +120,7 @@ it.skipIf(process.platform === 'win32')('starts and asks agents, and hears what 
   expect(t.errors).toEqual([])
 }, 90_000)
 
-it.skipIf(process.platform === 'win32')('does all the rest a script may ask of the open app', async () => {
+it('does all the rest a script may ask of the open app', async () => {
   await using t = await open({ prepare: (home: string) => { repository(path.join(home, 'shop')) } })
   const { page } = t
   const cosmo = command(t)

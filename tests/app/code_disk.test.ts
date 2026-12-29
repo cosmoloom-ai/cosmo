@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { FILES, prepareShop } from './code_project'
-import { launch, MOD, type TestApp } from './harness'
+import { launch, locked, MOD, type TestApp } from './harness'
 import { soon } from './menu_kit'
 
 // What a person can answer when a file cannot simply be saved, and how its lines end.
@@ -83,10 +83,9 @@ it('saves a file again that was deleted, and one that could not be written', asy
   await soon(() => fs.existsSync(at(t)) && disk(t)).toBe(`${PRICE}// one two`)
   await banner(t).waitFor({ state: 'detached' })
 
-  if (process.platform === 'win32') return
-  fs.chmodSync(path.dirname(at(t)), 0o555)
   fs.chmodSync(at(t), 0o444)
-  try {
+  {
+    using _ = locked(path.dirname(at(t)))
     await add(t, ' three')
     await banner(t).getByText(/Could not save/).waitFor()
     await t.shot('code-disk-failed')
@@ -94,10 +93,8 @@ it('saves a file again that was deleted, and one that could not be written', asy
     await banner(t).getByRole('button', { name: 'Try again' }).click()
     await t.page.waitForTimeout(300)
     await banner(t).getByText(/Could not save/).waitFor()
-  } finally {
-    fs.chmodSync(path.dirname(at(t)), 0o755)
-    fs.chmodSync(at(t), 0o644)
   }
+  fs.chmodSync(at(t), 0o644)
   await banner(t).getByRole('button', { name: 'Try again' }).click()
   await soon(() => disk(t)).toBe(`${PRICE}// one two three`)
   await banner(t).waitFor({ state: 'detached' })

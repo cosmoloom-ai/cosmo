@@ -2,11 +2,13 @@ import { type CardPr, cardPrs, type CreateRequest, jobs, onChange } from '../../
 import { ClashKind, RadarCache, Report } from '../../core/conflict_radar'
 import { mayRun, samePath } from '../../core/git'
 import { RunState } from '../../core/orchestrator'
+import { sleep } from '../../core/util/async'
 import { Emitter } from '../../core/util/emitter'
 import { defaultBaseRef, normalizeBaseRef } from '../../core/source_control'
 import * as taskFolders from '../../core/task_folders'
 import * as workItems from '../../core/work_items'
 import { displayName, key, load } from '../../core/worktree_meta'
+import { list as worktrees } from '../../core/worktrees'
 import { StatusReader } from '../../core/worktrees/status'
 import type { Tree, TreeJob, TreeList, TreeMember } from '../../shared/worktrees'
 import type { Sessions } from '../sessions'
@@ -17,6 +19,8 @@ const GAP_MS = 3000
 /** What nothing here notices is seen after this long. */
 const AGAIN_MS = 30_000
 const PULLS_MS = 60_000
+/** So long the first look waits for the states of all checkouts. */
+const STATES_MS = 100
 
 interface Project {
   /** The list was there once. */
@@ -138,19 +142,34 @@ export class Trees extends Emitter<{ conflict: Conflict }> {
     this.projects.get(root)?.listeners.forEach((listener) => listener())
   }
 
-  async list(root: string): Promise<TreeList> {
+  /**
+   * The list for somebody who looks at it. Git starts once for each checkout and goes through its files: where that takes long, the
+   * first look shows which there are, and their states follow.
+   */
+  async shown(root: string): Promise<TreeList> {
+    const isFirst = this.projects.get(root)?.read === false
+    const whole = this.list(root)
+    if (!isFirst) return whole
+    const soon = await Promise.race([whole, sleep(STATES_MS)])
+    if (soon || (await taskFolders.isMultiRepo(root))) return soon ?? whole
+    void whole.then(() => this.changed(root), () => {})
+    return this.list(root, false)
+  }
+
+  /** `states`: with what git says of each checkout. */
+  async list(root: string, states = true): Promise<TreeList> {
     const { ws } = this.workspaces.get(root)
     const project = this.projects.get(root)
     const busy = this.sessions.of(root).runs().filter(({ state }) => RunState.isLive(state)).map(({ cwd }) => cwd || root)
-    const [found, several] = await Promise.all([(project?.reader ?? new StatusReader()).read(root, busy), taskFolders.isMultiRepo(root)])
-    const base = several || found.length === 0 || !mayRun(root) ? null : await defaultBaseRef(root).catch(() => null)
-    if (project && mayRun(root)) this.lookFurther(root, project, found.filter(({ prunable }) => !prunable).map(({ path }) => path), base)
+    const [found, several] = await Promise.all([states ? (project?.reader ?? new StatusReader()).read(root, busy) : worktrees(root), taskFolders.isMultiRepo(root)])
+    const base = !states || several || found.length === 0 || !mayRun(root) ? null : await defaultBaseRef(root).catch(() => null)
+    if (states && project && mayRun(root)) this.lookFurther(root, project, found.filter(({ prunable }) => !prunable).map(({ path }) => path), base)
     const [meta, links] = [load(ws.store), workItems.all(ws.store)]
     const nameOf = (path: string): string => {
       const one = found.find((tree) => samePath(tree.path, path))
       return displayName(meta.get(path), one?.branch ?? null, path)
     }
-    if (project) {
+    if (states && project) {
       project.read = true
       project.names = new Map(found.map(({ path }) => [path, nameOf(path)]))
     }
@@ -158,7 +177,7 @@ export class Trees extends Emitter<{ conflict: Conflict }> {
     const trees = found.map(async (tree): Promise<Tree> => {
       const about = meta.get(tree.path)
       return {
-        path: tree.path, name: nameOf(tree.path), branch: tree.branch, is_main: tree.is_main, locked: tree.locked, gone: tree.prunable, status: tree.status,
+        path: tree.path, name: nameOf(tree.path), branch: tree.branch, is_main: tree.is_main, locked: tree.locked, gone: tree.prunable, status: tree.status, reading: !states && !tree.prunable,
         comment: about.comment, card: about.status, pinned: about.pinned, muted: about.muted, parent: found.find(({ path }) => key(path) === about.parent)?.path ?? null, pull: (tree.branch !== null && project?.pulls.get(tree.branch)) || null,
         clashes: report ? Report.of(report, tree.path).map(([other, files]) => ({ path: other, name: nameOf(other), files })) : [],
         links: links.get(key(tree.path)) ?? [], members: several ? await membersOf(tree.path) : null

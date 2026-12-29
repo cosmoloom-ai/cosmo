@@ -32,6 +32,7 @@ Take a line out when it is no longer true.
 * Grok names reasoning levels for the model a session starts on, if at all: its other models are offered without one. With the sign-in that was tried it names none.
 * OpenCode does not say when a turn that it began by itself is over. Cosmo takes 15 seconds without a word for the end.
 * When Cosmo is killed hard on Windows, the system ends the agents and the programs in terminals, but a command that one of them was running may finish.
+* Windows tells neither the folder of a program nor the variables it was started with. A server that was put into the background there (`start /b`) belongs to no agent and no terminal, and to the project only when its command names a file in it.
 * Windows has no hangup: a program in a terminal that is closed there is ended without being asked first.
 * The browser cannot read frames of other sites, its phone size has neither touch nor the phone's name, and what a site was allowed to do holds until Cosmo is quit.
 * Mermaid: flow and sequence diagrams only.

@@ -10,3 +10,6 @@ export function inProject(root: string, file: string): string {
   const plain = file.replaceAll('\\', '/')
   return plain.toLowerCase().startsWith(`${root.replaceAll('\\', '/').toLowerCase()}/`) ? plain.slice(root.length + 1) : file
 }
+
+/** Whether a text ends within a path of Windows: a `\` that follows there parts two folders. */
+export const endsInWindowsPath = (text: string): boolean => /(?:^|[\s("'])(?:[a-z]:|~|%\w+%|\$env:\w+)(?:\\\S*)?$/i.test(text)

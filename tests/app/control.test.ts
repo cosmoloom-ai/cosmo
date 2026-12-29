@@ -4,7 +4,7 @@ import path from 'node:path'
 import { promisify } from 'node:util'
 import { expect, it } from 'vitest'
 import { claude } from './agents'
-import { launch } from './harness'
+import { cosmoCommand, launch } from './harness'
 
 const run = promisify(execFile)
 const AGENT = claude(`heard(async (text) => {
@@ -15,13 +15,13 @@ const AGENT = claude(`heard(async (text) => {
   await endTurn()
 })`)
 
-it.skipIf(process.platform === 'win32')('answers the cosmo command: what is open, terminals, agents, files, notices and the window', async () => {
-  await using t = await launch({ trusted: true, projects: { shop: { 'src/cart.ts': 'export const a = 1\nexport const b = 2\n' } }, programs: { claude: AGENT } })
+it('answers the cosmo command: what is open, terminals, agents, files, notices and the window', async () => {
+  await using t = await launch({ trusted: true, unixShell: true, projects: { shop: { 'src/cart.ts': 'export const a = 1\nexport const b = 2\n' } }, programs: { claude: AGENT } })
   const { page } = t
   const root = path.join(t.home, 'shop')
   /** The command as a user has it in a terminal; it finds the app by itself. */
   const cosmo = async (...args: string[]): Promise<string> =>
-    (await run(path.join(t.home, 'config/bin/cosmo'), args, { cwd: root, env: { PATH: '/usr/bin:/bin', HOME: t.home, COSMO_HOME_DIR: t.home, COSMO_CONFIG_DIR: path.join(t.home, 'config'), COSMO_KEYCHAIN: 'memory' } })).stdout.trim()
+    (await run(...cosmoCommand(t.home, args))).stdout.trim()
   const ask = async (...args: string[]) => JSON.parse(await cosmo(...args)).result
 
   expect(await ask('app', 'status')).toMatchObject({ place: 'home', workspace: { root }, agents: {} })

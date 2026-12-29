@@ -8,6 +8,7 @@ import { sleep } from '../core/util/async'
 import { Emitter } from '../core/util/emitter'
 import { coalesce } from '../core/util/timing'
 import { samePath } from '../core/util/paths'
+import { processAlive } from '../core/util/process_alive'
 import { list as worktrees } from '../core/worktrees'
 import type { PortList, PortRow } from '../shared/ports'
 import type { Owner } from '../shared/programs'
@@ -181,36 +182,38 @@ export class Ports extends Emitter<{ change: void }> {
    */
   async stop(key: string, force: boolean): Promise<boolean> {
     const target = this.processes.get(key)
-    const isThere = async (): Promise<boolean> => target !== undefined && (await processTable(0)).get(target.pid)?.started === target.started
-    if (!target || !(await isThere())) {
+    if (!target || (await processTable(0)).get(target.pid)?.started !== target.started) {
       await this.look()
       return true
     }
     await stop(target.pid, force)
     const until = performance.now() + ENDS_WITHIN_MS
-    let there = true
-    while (there && performance.now() < until) {
-      await sleep(150)
-      there = await isThere()
-    }
+    while (processAlive(target.pid) && performance.now() < until) await sleep(50)
+    const gone = !processAlive(target.pid)
     // One that was under way began before.
     await this.scanning
-    await this.look()
-    return !there
+    // Whoever waits is told now: on Windows a look takes seconds.
+    if (gone && this.now) {
+      this.now = { ...this.now, rows: this.now.rows.filter(({ pid }) => pid !== target.pid) }
+      this.emit('change')
+    }
+    void this.look()
+    return gone
   }
 }
 
 /** Programs that run others: what they run says more. */
 const RUNTIME = /^(node|bun|deno|python[\d.]*|ruby|php|perl)$/i
 /** `node …/node_modules/.bin/vite --port 5173` is vite, run by node. */
-function programOf({ process, command }: Listener): Pick<PortRow, 'program' | 'runtime'> {
-  const script = RUNTIME.test(process) ? /^(?:"[^"]*"|\S+)(?:\s+(?:run|-m|-\S+))*\s+(?:"([^"]+)"|(\S+))/.exec(command) : null
+export function programOf({ process, command }: Pick<Listener, 'process' | 'command'>): Pick<PortRow, 'program' | 'runtime'> {
+  const runtime = process.replace(/\.exe$/i, '')
+  const script = RUNTIME.test(runtime) ? /^(?:"[^"]*"|\S+)(?:\s+(?:run|-m|-\S+))*\s+(?:"([^"]+)"|(\S+))/.exec(command) : null
   const file = script?.[1] ?? script?.[2]
   // An entry file is called like many others: its folder says whose it is.
   const parts = file?.split(/[\\/]/).filter(Boolean) ?? []
   const name = parts.at(-1)?.replace(/\.(c|m)?[jt]sx?$|\.(py|rb|php|pl)$/, '')
   const said = name && /^(index|main|cli|bin)$/.test(name) ? parts.filter((part) => !/^(dist|bin|lib|src|build)$/.test(part)).at(-2) ?? name : name
-  return said && !said.startsWith('-') ? { program: said, runtime: process } : { program: process, runtime: null }
+  return said && !said.startsWith('-') ? { program: said, runtime } : { program: runtime, runtime: null }
 }
 
 const keyOf = ({ pid, port }: Pick<Listener, 'pid' | 'port'>): string => `${pid ?? ''}:${port}`

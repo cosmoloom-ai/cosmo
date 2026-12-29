@@ -25,7 +25,7 @@ it('a project that is a folder of a larger repository has its git, and tasks wor
   await launcher.getByTestId('start').click()
   await page.getByRole('log').getByText(/^In /).waitFor({ timeout: 20_000 })
   const cwd = (await page.getByRole('log').getByText(/^In /).innerText()).slice('In '.length)
-  expect(path.relative(path.join(home, '.cosmo/worktrees'), cwd)).toMatch(/^[^/]+\/[^/]+\/packages\/web$/)
+  expect(path.relative(path.join(home, '.cosmo/worktrees'), cwd)).toMatch(/^[^\\/]+[\\/][^\\/]+[\\/]packages[\\/]web$/)
   expect(fs.existsSync(path.join(mono, 'packages/web/banner.ts'))).toBe(false)
 
   // Its change is the only one: nothing that Cosmo keeps in the project is.

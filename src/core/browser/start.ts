@@ -1,5 +1,6 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { ancestors } from '../util/paths'
 
 /** How a project's page is started when nothing serves it yet. */
@@ -34,6 +35,7 @@ function scripts(folder: string): string[] {
 }
 
 /** A page that needs no server. */
-export function pageFile(folder: string): string | null {
-  return ['index.html', 'public/index.html'].map((name) => path.join(folder, name)).find((file) => fs.existsSync(file)) ?? null
+export function pageFile(folder: string): { name: string; url: string } | null {
+  const name = ['index.html', 'public/index.html'].find((name) => fs.existsSync(path.join(folder, name)))
+  return name === undefined ? null : { name, url: pathToFileURL(path.join(folder, name)).href }
 }

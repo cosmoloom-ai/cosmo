@@ -6,10 +6,18 @@ import { repository } from './repository'
 
 it('a new worktree shows its setup at work, then opens its terminals, each once', async () => {
   await using t = await launch({
-    trusted: true, projects: {
+    trusted: true, unixShell: true, projects: {
       shop: {
         '.gitignore': '.cosmo/\n',
-        'cosmo.yaml': "scripts:\n  setup: |\n    echo Fetching packages\n    while [ ! -e go ]; do sleep 0.3; echo Still fetching; done\n    echo ready > setup.txt\ndefaultTabs:\n  - title: Server\n    command: cat setup.txt > served.txt\n    color: '#3b82f6'\n  - title: Notes\n"
+        // In the words of every system's shell: on Windows each line is run on its own.
+        'cosmo.yaml': "scripts:\n  setup: |\n    echo Fetching packages\n    node setup.cjs\ndefaultTabs:\n  - title: Server\n    command: cat setup.txt > served.txt\n    color: '#3b82f6'\n  - title: Notes\n",
+        'setup.cjs': `
+const fs = require('fs')
+const wait = setInterval(() => {
+  if (!fs.existsSync('go')) return console.log('Still fetching')
+  clearInterval(wait)
+  fs.writeFileSync('setup.txt', 'ready\\n')
+}, 300)`
       }
     },
     prepare: (home) => repository(path.join(home, 'shop'))

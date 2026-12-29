@@ -146,7 +146,7 @@ export interface Starts {
   /** Commands of the project that start one. */
   commands: string[]
   /** A page in the worktree that needs no server. */
-  file: string | null
+  file: { name: string; url: string } | null
 }
 export interface FoundServer {
   url: string

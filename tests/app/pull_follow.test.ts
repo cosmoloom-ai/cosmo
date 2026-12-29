@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest'
 import { claude } from './agents'
 import { asked, GH, hub, readHub } from './gh'
 import { call, git, repository, write } from './git_tools'
-import { launch } from './harness'
+import { cosmoCommand, launch } from './harness'
 
 // A pull request that an agent keeps in order: turned on over it, and what the user sees of it until it can be merged.
 
@@ -74,16 +74,14 @@ it('goes from a failed check and a comment to a pull request the user can merge'
   await t.shot('follow-tr')
   // Nothing was asked of GitHub but to look: it is merged by the user.
   expect(asked(home)).toEqual([])
-  if (process.platform !== 'win32') {
-    const cosmo = (...args: string[]): Promise<string> => new Promise((done) => {
-      const env = { PATH: process.env.PATH, HOME: home, COSMO_HOME_DIR: home, COSMO_CONFIG_DIR: path.join(home, 'config') }
-      execFile(path.join(home, 'config/bin/cosmo'), args, { cwd: path.join(home, 'shop'), env, timeout: 20_000 }, (_error, out, err) => done((out || err).trim()))
-    })
-    expect(await cosmo('follow')).toBe('#12  on  1/3 tries  quiet')
-    expect(await cosmo('follow', '12', 'off')).toBe('No pull request is followed.')
-    expect(await cosmo('follow', '#12', 'on')).toMatch(/^#12 {2}on {2}0\/3 tries/)
-    await page.getByText('0/3 deneme').or(page.getByText('Düzeltilecek bir şey yok')).first().waitFor()
-  }
+  const cosmo = (...args: string[]): Promise<string> => new Promise((done) => {
+    const [program, words, options] = cosmoCommand(home, args)
+    execFile(program, words, { ...options, encoding: 'utf8', timeout: 20_000 }, (_error, out, err) => done((out || err).trim()))
+  })
+  expect(await cosmo('follow')).toBe('#12  on  1/3 tries  quiet')
+  expect(await cosmo('follow', '12', 'off')).toBe('No pull request is followed.')
+  expect(await cosmo('follow', '#12', 'on')).toMatch(/^#12 {2}on {2}0\/3 tries/)
+  await page.getByText('0/3 deneme').or(page.getByText('Düzeltilecek bir şey yok')).first().waitFor()
   await page.getByRole('switch', { name: 'Ajan otomatik düzeltsin' }).click()
   await page.getByText('Birleştirme sende kalır.').waitFor()
   expect(JSON.parse(fs.readFileSync(path.join(home, 'config/pull-follows.json'), 'utf8'))).toEqual({ projects: {} })

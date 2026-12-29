@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { claude } from './agents'
-import { launch, MOD } from './harness'
+import { launch, MOD, shownFolder } from './harness'
 import { CODEX } from './stand_ins'
 
 const STATUS = (signedIn: boolean): string => claude(`
@@ -39,7 +39,7 @@ it('welcomes at the first start: the agents, what they may do, the first project
   await page.keyboard.press('Tab')
   await tour.getByRole('button', { name: 'Continue' }).click()
   await tour.getByTestId('onboarding-folder').waitFor()
-  await tour.getByRole('button', { name: /api.*~\/code\/api/ }).waitFor()
+  await tour.getByRole('button', { name: shownFolder(t, 'code/api') }).waitFor()
   await t.shot('onboarding-project')
   await t.shotOther('onboarding-project')
 

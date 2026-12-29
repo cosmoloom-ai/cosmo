@@ -8,9 +8,9 @@ export const treeName = ({ is_main, name, branch }: Pick<Tree, 'is_main' | 'name
 export const linkName = (url: string, key: string): string => key.replace(/^.*(?=[#!]\d+$)/, '') || new URL(url).host
 
 /** What git says of a checkout, in short. When git could not tell, that is what is said: never "no changes". */
-export const factsOf = ({ status, gone, locked, members }: Tree): string => (gone ? t('worktrees.gone') : [
+export const factsOf = ({ status, reading, gone, locked, members }: Tree): string => (gone ? t('worktrees.gone') : [
   members && t('worktrees.repositories', { n: members.length }),
-  status === null && !members && t('worktrees.unknown'),
+  status === null && !members && (reading ? '…' : t('worktrees.unknown')),
   status && status.dirty > 0 && t(status.dirty === 1 ? 'worktrees.changed_one' : 'worktrees.changed', { n: status.dirty }),
   status && status.ahead > 0 && t('worktrees.ahead', { n: status.ahead }),
   status && status.behind > 0 && t('worktrees.behind_of', { n: status.behind, base: status.base }),

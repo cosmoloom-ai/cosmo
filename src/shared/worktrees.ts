@@ -27,6 +27,8 @@ export interface Tree {
   gone: boolean
   /** Null: git could not tell, which is not the same as "no changes". */
   status: Status | null
+  /** Its state is on the way: this is the first look. */
+  reading: boolean
   /** What an agent last said about where it is, and the state it gave it: one of `STATUSES`, or a word of its own. */
   comment: string
   card: string | null

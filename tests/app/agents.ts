@@ -4,6 +4,7 @@
  * `say(text)`, `used(name, input, output)`: lines of its transcript, as Claude writes them;
  * `await permission(command)`: asks for a command as Claude's hook does; whether it was allowed;
  * `cosmo(args)`: the `cosmo` command, as an agent calls it; `ran(args)`: the same, for its `code`, `out` and `err`;
+ * `starts(name, args, options)`: another program of `programs`, as `spawn` does;
  * `endTurn()`: the turn is over; `heard(async text => …)`: every message typed into its terminal, the first one too; for a task the whole brief.
  * With `heard(…, text => true)` a message is lost on the way: the agent shows nothing of it.
  */
@@ -39,6 +40,9 @@ const run = async (argv, input) => {
 const hook = (event) => run(['hook', 'claude'], JSON.stringify({ session_id: session, transcript_path: file, cwd: process.cwd(), ...event }))
 const wait = (ms) => new Promise((done) => setTimeout(done, ms))
 const cosmo = (argv) => run(argv)
+const starts = (name, argv = [], options = {}) => process.platform === 'win32'
+  ? spawn('node', [path.join(process.env.COSMO_HOME_DIR, 'bin', name + '.cjs'), ...argv], options)
+  : spawn(name, argv, options)
 const say = (text) => record('assistant', [{ type: 'text', text }], { model: 'claude-opus-5-6', usage: { input_tokens: 1200, output_tokens: 300, cache_read_input_tokens: 24000, cache_creation_input_tokens: 0 } })
 const used = (name, input, output) => {
   const id = 'toolu_' + randomUUID()

@@ -11,7 +11,7 @@ let n = 0
 setInterval(() => { const until = Date.now() + (Math.sin(n++ / 6) + 1) * 45; while (Date.now() < until) Math.sqrt(held[0]) }, 100)`
 const AGENT = claude(`heard(async (text) => {
   say('On it.')
-  if (text.includes('BUNDLE')) return void spawn('bundler', [], { stdio: 'ignore' })
+  if (text.includes('BUNDLE')) return void starts('bundler', [], { stdio: 'ignore' })
   await endTurn()
 })`)
 
@@ -20,7 +20,7 @@ const openResources = async (t: TestApp): Promise<void> => {
   const { page } = t
   await toFront(t)
   await page.keyboard.press(`${MOD}+k`)
-  await page.keyboard.type('resources')
+  await page.getByTestId('palette-search').fill('resources')
   await page.getByRole('option', { name: /^Resources/ }).first().click()
   await page.getByTestId('resources').waitFor()
 }

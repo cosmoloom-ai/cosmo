@@ -7,7 +7,7 @@ import type { Tree } from '../../src/shared/worktrees'
 
 const LANES = BUILT_IN.map((lane) => ({ ...lane, usual: true }))
 const tree = (path: string, over: Partial<Tree> = {}): Tree => ({
-  path, name: path.split('/').at(-1)!, branch: null, is_main: false, locked: false, gone: false, status: null, comment: '', card: null, pinned: false, muted: false, parent: null, pull: null, clashes: [], links: [], members: null, ...over
+  path, name: path.split('/').at(-1)!, branch: null, is_main: false, locked: false, gone: false, status: null, reading: false, comment: '', card: null, pinned: false, muted: false, parent: null, pull: null, clashes: [], links: [], members: null, ...over
 })
 const work = (cwd: string, over: Partial<Work> = {}): Work => ({
   root: '/shop', id: cwd, title: `In ${cwd}`, agent: 'codex', role: null, status: 'working', group: 'working', now: '', asks: [], branch: null, cwd, since: 0, live: true, helpers: [], ...over

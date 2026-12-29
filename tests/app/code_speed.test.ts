@@ -4,8 +4,8 @@ import { expect, it } from 'vitest'
 import { git, repository } from './git_tools'
 import { launch, MOD, type TestApp } from './harness'
 
-/** One picture of a screen that shows 60 a second. */
-const FRAME_MS = 1000 / 60 + 0.1
+/** One picture of a screen that shows 60 a second. Windows' clock for them is less exact. */
+const FRAME_MS = 1000 / 60 + (process.platform === 'win32' ? 0.5 : 0.1)
 
 /** Times here are those of the machine the tests run on; the limits leave room for a busy one, the numbers are printed. */
 const said: string[] = []
@@ -145,7 +145,8 @@ it('has 50,000 files in the tree at once, and finds one by its name while typing
   await page.keyboard.type('part_249/module_99')
   await page.locator('[data-testid="quick-open-row"][data-tip="deep/part_249/module_99.ts"]').waitFor()
   tell('Quick Open: 18 letters until the file is there', performance.now() - started)
-  expect(tree).toBeLessThan(300)
+  // Windows reads folders more slowly.
+  expect(tree).toBeLessThan(process.platform === 'win32' ? 500 : 300)
   expect(folder).toBeLessThan(300)
   expect(step.usual).toBeLessThan(FRAME_MS)
   expect(t.errors).toEqual([])

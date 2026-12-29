@@ -4,7 +4,7 @@ import type { TreeFacts } from '../../src/shared/trees'
 import type { Tree } from '../../src/shared/worktrees'
 
 const tree = (path: string, over: Partial<Tree> = {}): Tree => ({
-  path, name: path, branch: null, is_main: false, locked: false, gone: false, status: null, comment: '', card: null, pinned: false, muted: false, parent: null, pull: null, clashes: [], links: [], members: null, ...over
+  path, name: path, branch: null, is_main: false, locked: false, gone: false, status: null, reading: false, comment: '', card: null, pinned: false, muted: false, parent: null, pull: null, clashes: [], links: [], members: null, ...over
 })
 const said = (rows: readonly Row[]): string[] => rows.map(({ tree: { path }, depth, inside }) => `${'-'.repeat(depth)}${path} ${inside}`)
 const paths = (trees: readonly Tree[]): string => trees.map(({ path }) => path).join(' ')

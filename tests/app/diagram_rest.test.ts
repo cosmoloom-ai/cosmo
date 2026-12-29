@@ -1,8 +1,7 @@
-import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { at, box, canvas, click, drag, file, FILES, isSelected, middle, open, place, pull, read, SIZE, start, until, viewOf } from './diagram_kit'
-import { MOD } from './harness'
+import { locked, MOD } from './harness'
 
 // What seldom happens to a diagram: its file cannot be written, a box with very many lines, and the keys nobody thinks of first.
 
@@ -18,16 +17,14 @@ it('says when the file cannot be written, keeps what was drawn, and writes it at
   const { page } = t
   await open(t)
   const folder = path.dirname(place(t, 'ideas'))
-  fs.chmodSync(folder, 0o555)
-  try {
+  {
+    using _ = locked(folder)
     await drag(t, middle(0, 0), middle(40, 90))
     await page.getByText('The last change is not saved').waitFor()
     await t.shot('diagram-not-saved')
     expect(box(t, 'a')?.position).toEqual({ x: 0, y: 0 })
     await page.getByRole('button', { name: 'Try again' }).click()
     await page.getByText('The last change is not saved').waitFor()
-  } finally {
-    fs.chmodSync(folder, 0o755)
   }
   await page.getByRole('button', { name: 'Try again' }).click()
   await page.getByText('The last change is not saved').waitFor({ state: 'detached' })
@@ -39,15 +36,13 @@ it('says it on another page too, where the canvas is not to be seen', async () =
   const { page } = t
   await open(t)
   const folder = path.dirname(place(t, 'ideas'))
-  fs.chmodSync(folder, 0o555)
-  try {
+  {
+    using _ = locked(folder)
     await drag(t, middle(0, 0), middle(40, 90))
     await page.getByTestId('place-home').click()
     await page.getByText('The last change is not saved').waitFor()
     // It names the diagram's own file and says why.
-    await page.getByText('could not write diagrams/ideas.json: Permission denied').waitFor()
-  } finally {
-    fs.chmodSync(folder, 0o755)
+    await page.getByText(/could not write diagrams[\\/]ideas\.json: (Permission denied|Operation not permitted)/).waitFor()
   }
   await page.waitForTimeout(700)
   await page.getByRole('button', { name: 'Try again' }).click()

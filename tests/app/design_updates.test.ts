@@ -3,7 +3,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { afterEach, beforeEach, expect, it } from 'vitest'
 import { claude } from './agents'
-import { launch, MOD, type TestApp } from './harness'
+import { cosmoCommand, launch, MOD, type TestApp } from './harness'
 import { soon } from './menu_kit'
 
 // Diagrams, screens and contracts that follow the code: turned on for one project in its settings, and what the user sees of it.
@@ -83,12 +83,13 @@ it('is off at first, is turned on for this project, and then follows the code', 
   expect(t.errors).toEqual([])
 })
 
-it.skipIf(process.platform === 'win32')('is turned on and off by a command too, which agents have as well', async () => {
+it('is turned on and off by a command too, which agents have as well', async () => {
   await using t = await launch(shop)
   const { page, home } = t
   await page.getByTestId('project').waitFor()
   const cosmo = (...args: string[]): Promise<string> => new Promise((done) => {
-    execFile(path.join(home, 'config/bin/cosmo'), args, { cwd: path.join(home, 'shop'), env: { PATH: '/usr/bin:/bin', HOME: home, COSMO_HOME_DIR: home, COSMO_CONFIG_DIR: path.join(home, 'config') }, timeout: 20_000 }, (_error, out, err) => done((out || err).trim()))
+    const [program, words, options] = cosmoCommand(home, args)
+    execFile(program, words, { ...options, encoding: 'utf8', timeout: 20_000 }, (_error, out, err) => done((out || err).trim()))
   })
   expect(await cosmo('auto-update')).toBe('diagrams   off\nscreens    off\ncontracts  off')
   expect(await cosmo('auto-update', 'screens', 'on')).toBe('diagrams   off\nscreens    on\ncontracts  off')

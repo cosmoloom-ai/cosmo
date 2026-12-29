@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
-import { launch, MOD } from './harness'
+import { launch, MOD, shownFolder } from './harness'
 
 const saved = (home: string) => JSON.parse(fs.readFileSync(path.join(home, 'config/app.json'), 'utf8'))
 
@@ -11,7 +11,8 @@ it('opens a project, asks once whether to trust it, and shows its places', async
   const question = page.locator('dialog[data-question]')
   await question.waitFor()
   await t.shot('trust')
-  expect(await question.innerText()).toMatch(/Trust shop\?[^]*~\/shop[^]*npm ci --ignore-scripts/)
+  expect(await question.innerText()).toMatch(/Trust shop\?[^]*npm ci --ignore-scripts/)
+  expect(await question.innerText()).toContain(shownFolder(t, 'shop'))
   // It came by itself: a key meant for something else must not trust the project.
   await page.keyboard.press('Enter')
   await question.waitFor({ state: 'detached' })
@@ -21,7 +22,7 @@ it('opens a project, asks once whether to trust it, and shows its places', async
   await page.getByRole('button', { name: 'Trust…' }).click()
   await question.getByRole('button', { name: 'Trust project' }).click()
   await page.getByText('Not trusted').waitFor({ state: 'detached' })
-  expect(fs.readFileSync(path.join(t.home, 'config/workspace-trust.json'), 'utf8')).toContain(path.join(t.home, 'shop'))
+  expect(JSON.parse(fs.readFileSync(path.join(t.home, 'config/workspace-trust.json'), 'utf8'))).toMatchObject({ trusted: [path.join(t.home, 'shop')] })
   await t.shot('home')
 
   await page.getByTestId('place-git').click()
@@ -56,7 +57,7 @@ it('keeps the projects that were open, in their order, and the one that was on s
   await page.getByRole('menuitem', { name: 'Close two' }).click()
   await expect.poll(() => project.innerText()).toContain('three')
   await project.click()
-  await page.getByRole('menuitem', { name: '~/two' }).click()
+  await page.getByRole('menuitem', { name: shownFolder(t, 'two') }).click()
   await expect.poll(() => project.innerText()).toContain('two')
   expect(t.errors).toEqual([])
 })
@@ -71,6 +72,9 @@ it('says what it cannot open, and opens the rest', async () => {
   expect(t.errors).toEqual([])
 })
 
+/** A folder every computer has. */
+const SYSTEM = process.platform === 'win32' ? process.env.SystemRoot! : '/usr'
+
 /** Claude worked in these folders of the home folder, the first one last. */
 const worked = (home: string, ...names: string[]): void => names.forEach((name, i) => {
   const [cwd, file] = [path.join(home, name), path.join(home, '.claude/projects', name.replaceAll('/', '-'), 's.jsonl')]
@@ -80,14 +84,14 @@ const worked = (home: string, ...names: string[]): void => names.forEach((name, 
 })
 
 it('starts with a welcome when nothing is open: the projects opened before, and those where agents worked', async () => {
-  await using t = await launch({ config: { recent: ['/usr', '/no/such/folder'] }, prefs: { open_workspaces: [] }, prepare: (home) => worked(home, 'code/shop', 'code/payments') })
+  await using t = await launch({ config: { recent: [SYSTEM, '/no/such/folder'] }, prefs: { open_workspaces: [] }, prepare: (home) => worked(home, 'code/shop', 'code/payments') })
   const { page, home } = t
   await page.getByTestId('open-folder').waitFor()
   const before = page.getByRole('region', { name: 'Opened before' }).getByRole('button')
   const agents = page.getByRole('region', { name: 'Where your agents worked before' }).getByRole('button')
   await agents.first().waitFor()
-  expect(await before.allInnerTexts()).toEqual([expect.stringContaining('/usr')])
-  expect(await agents.allInnerTexts()).toEqual([expect.stringContaining('~/code/shop'), expect.stringContaining('~/code/payments')])
+  expect(await before.allInnerTexts()).toEqual([expect.stringContaining(SYSTEM)])
+  expect(await agents.allInnerTexts()).toEqual([expect.stringContaining(shownFolder(t, 'code/shop')), expect.stringContaining(shownFolder(t, 'code/payments'))])
   await t.shot('welcome')
   await t.shotOther('welcome')
 
@@ -99,7 +103,7 @@ it('starts with a welcome when nothing is open: the projects opened before, and 
 
 it('keeps the welcome whole with many projects in the smallest window', async () => {
   const names = Array.from({ length: 12 }, (_, i) => `code/a-project-with-quite-a-long-name-for-a-list-${i}`)
-  await using t = await launch({ config: { locale: 'tr', recent: ['/usr', '/usr/lib'] }, prefs: { open_workspaces: [] }, size: [1000, 680], prepare: (home) => worked(home, ...names) })
+  await using t = await launch({ config: { locale: 'tr', recent: [SYSTEM, path.join(SYSTEM, process.platform === 'win32' ? 'System32' : 'lib')] }, prefs: { open_workspaces: [] }, size: [1000, 680], prepare: (home) => worked(home, ...names) })
   const { page } = t
   const agents = page.getByRole('region', { name: 'Ajanlarınızın daha önce çalıştığı yerler' }).getByRole('button')
   await agents.first().waitFor()
