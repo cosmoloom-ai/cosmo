@@ -63,7 +63,8 @@ it('steers projects, tabs and terminals: made, placed, named, read and closed', 
   expect(await cosmo('pane', 'rename', two, 'logs')).toMatchObject({ name: 'logs' })
 
   // Typed by hand, letter by letter and key by key.
-  await cosmo('pane', 'send-text', one, 'echo typed-$((40 + 2))')
+  // Git Bash loses the first letter after its size changed (see `typeLine`): that is a space.
+  await cosmo('pane', 'send-text', one, ' echo typed-$((40 + 2))')
   await cosmo('pane', 'send-keys', one, 'enter')
   expect(await cosmo('pane', 'wait-output', one, '--regex', '^typed-\\d+$', '--timeout', '8000')).toMatchObject({ line: 'typed-42' })
   expect(await cosmo('pane', 'read', one, '--source', 'recent', '--lines', '4')).toContain('typed-42')
@@ -134,7 +135,7 @@ it('does all the rest a script may ask of the open app', async () => {
   // Terminals by their id: made, typed into, waited for, read, split, named, shown and closed.
   const { id: one } = await json('terminal', 'create', '--focus')
   await page.getByTestId('terminal').waitFor()
-  await cosmo('terminal', 'send', one, 'echo "sum $((20 + 3))"', '--enter')
+  await cosmo('terminal', 'send', one, ' echo "sum $((20 + 3))"', '--enter')
   await cosmo('terminal', 'wait', one, '--for', 'idle', '--quiet-ms', '500', '--timeout-ms', '8000')
   await soon(() => cosmo('terminal', 'read', one, '--limit', '20')).toContain('sum 23')
   const { id: two } = await json('terminal', 'split', one, '--direction', 'down')
@@ -144,7 +145,7 @@ it('does all the rest a script may ask of the open app', async () => {
   await cosmo('terminal', 'rename', two, '--clear')
   expect((await json('terminal', 'list')).map(({ id }: { id: string }) => id)).toEqual([one, two])
   await cosmo('terminal', 'focus', one)
-  await cosmo('terminal', 'send', two, 'exit', '--enter')
+  await cosmo('terminal', 'send', two, ' exit', '--enter')
   await cosmo('terminal', 'wait', two, '--for', 'exit', '--timeout-ms', '8000')
   await cosmo('terminal', 'close', one)
   await soon(async () => (await json('terminal', 'list')).length).toBe(0)

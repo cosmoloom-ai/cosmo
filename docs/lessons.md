@@ -225,6 +225,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **L10** Animations can be turned off, come to an end by themselves unless an agent works, stop out of sight, and never move the whole window at the screen's rate. Those that go on while an agent works change only `transform` and `opacity`, of boxes and not of an `svg`, and go in steps: the pet alone took 17 % of a core. Seconds of the processor mislead here, an idle Mac runs slowly: count how often the page is made anew. (dceb063, c77bbe9; they were off by default until the user asked for them on 2026-12-23)
 - **L11** Italics slant on Linux: ship the italic face. (3e37707)
 - **L12** An empty state offers what to do and no useless controls. (7c4d254)
+- **L13** `showPopover` and `showModal` throw for an element that is in no page any more, and what throws while React draws took the whole window with it: a dialog closed in the moment it opened left it empty until the next start. Look at `isConnected` first; and the window as a whole stands in a `Boundary`, which offers to try again. (kit/toasts, window.tsx)
 
 ## S · Speed
 

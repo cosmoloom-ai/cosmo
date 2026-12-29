@@ -97,9 +97,11 @@ export function Toasts({ place }: { place: ToastPlace }) {
   const dialog = useTopDialog()
   const [stack] = useState(() => Object.assign(document.createElement('div'), { popover: 'manual', className: styles.stack }))
   useLayoutEffect(() => {
-    ;(dialog ?? document.body).append(stack)
+    // One that closes right after it opened is gone by now, and the browser shows nothing that is in no page. It is told next.
+    const top = dialog?.isConnected ? dialog : undefined
+    ;(top ?? document.body).append(stack)
     stack.showPopover()
-    liftOver(dialog)
+    liftOver(top)
     return () => stack.remove()
   }, [dialog, stack])
   useLayoutEffect(() => {

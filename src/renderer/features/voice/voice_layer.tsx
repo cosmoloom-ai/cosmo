@@ -27,7 +27,8 @@ function Pill({ field, writing }: { field: HTMLElement; writing: boolean }) {
   const pill = useRef<HTMLDivElement>(null)
   useEffect(() => {
     field.style.setProperty('anchor-name', '--dictation')
-    pill.current?.showPopover()
+    // The dialog the field is in may have closed meanwhile.
+    if (pill.current?.isConnected) pill.current.showPopover()
     return () => void field.style.removeProperty('anchor-name')
   }, [field])
   return (

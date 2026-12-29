@@ -73,3 +73,25 @@ it('shows a hover label, and none after a press or under a dialog', async () => 
   expect(await shown()).toBe(false)
   expect(t.errors).toEqual([])
 })
+
+it('stays whole when a dialog closes in the moment it opens (L13)', async () => {
+  await using t = await launch()
+  const { page } = t
+  await page.getByTestId('open-folder').waitFor()
+  await page.addInitScript((mac) => {
+    const press = (): void => void (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: '/', code: 'Slash', metaKey: mac, ctrlKey: !mac, bubbles: true, cancelable: true }))
+    const early = setInterval(() => document.body && press())
+    const watch = new MutationObserver(() => {
+      if (!document.querySelector('dialog')) return
+      clearInterval(early)
+      watch.disconnect()
+      press()
+    })
+    watch.observe(document, { childList: true, subtree: true })
+  }, MOD === 'Meta')
+  for (let n = 0; n < 8; n++) {
+    await page.reload()
+    await page.getByTestId('open-folder').waitFor()
+  }
+  expect(t.errors).toEqual([])
+})

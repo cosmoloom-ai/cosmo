@@ -181,6 +181,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **L10** `app/still_speed` 'needs next to nothing of the processor while agents work, and draws only what changes (L10)'; `core/source_rules` 'the user can turn animations off, and what moves without end asks for that (L10)'; `renderer/animations` 'moves only with keyframes that are there: a module sees its own, and those of all with `global(…)`'; `app/motion` 'nothing moves once the user has turned animations off, from the moment they do'
 - **L11** `renderer/fonts` 'come with the app, with a face for italics (L11)'
 - **L12** `app/code_small` 'says what can be done in a project without files (L12)'
+- **L13** `keys` 'stays whole when a dialog closes in the moment it opens (L13)'
 - **S1** `app/code_speed` 'opens a file of 5 MB at once and types in it without a stop (S1, S5)', 'has 50,000 files in the tree at once, and finds one by its name while typing (S1, S5)'; `app/start_speed` 'opens at once and finds as fast as one types, in a big project'
 - **S2** `main/live` 'reads once for changes that come together'; `renderer/reuse` 'keeps every part that did not change'; `core/worktrees` 'are read again only where something may have changed'
 - **S3** `main/live` 'sends nothing once closed'; `main/background` '%s: read again and again while Cosmo is in front, not behind other windows, and at once or soon when it comes back'; `core/shell_agents` 'are not looked at while nothing is printed'. That lists draw only the rows in view is read (`kit/list.tsx`)

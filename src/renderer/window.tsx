@@ -5,6 +5,7 @@ import { Alone } from './app/alone'
 import { App } from './app/app'
 import { ComputerSign } from './features/computer/computer_sign'
 import { shareDrafts } from './features/pop_outs/pop_outs'
+import { Boundary } from './kit/boundary'
 import { installRipples } from './kit/ripple'
 import { installTooltips } from './kit/tooltip'
 import { ALONE, IS_SIGN } from './lib/alone'
@@ -51,6 +52,6 @@ async function start(): Promise<void> {
     if (FROM_OUTSIDE.has(id)) whenFree(run)
     else run()
   })
-  createRoot(document.getElementById('root')!).render(IS_SIGN ? <ComputerSign /> : ALONE ? <Alone {...ALONE} /> : <App />)
+  createRoot(document.getElementById('root')!).render(IS_SIGN ? <ComputerSign /> : <Boundary part="window">{ALONE ? <Alone {...ALONE} /> : <App />}</Boundary>)
 }
 void start()
