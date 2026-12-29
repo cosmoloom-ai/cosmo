@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process'
-import { expect, it } from 'vitest'
-import { commandLines, parseCim, parsePs, parseStat, processTable, ProcessTable, usedPages, variables, type Process } from '../../src/core/process_table'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { PowerShellError, system } from '../../src/core/powershell'
+import { askWindows, commandLines, parseCim, parsePs, parseStat, processTable, ProcessTable, usedPages, variables, type Process } from '../../src/core/process_table'
 import { Sampler } from '../../src/core/resources'
 
 const row = (pid: number, ppid: number, started = 0): Process => ({ pid, ppid, pgid: 0, tpgid: 0, name: '', started, cpu: 0, memory: 0 })
@@ -27,6 +28,17 @@ it('ps, /proc and CIM tell the same things', () => {
   for (const thread of ['node-MainThread', 'MainThread']) expect(parseStat(stat.replace('a (b) c', thread), 0, 4096)?.name).toBe('node')
   expect(parseStat('', 0, 4096)).toBeNull()
   expect(parseCim('4 0 0 1234 5678 System\n100 4 1766000000000 20 4096 My App.exe\n')[1]).toMatchObject({ pid: 100, ppid: 4, started: 1766000000000, cpu: 20, memory: 4096, name: 'My App.exe' })
+})
+
+it('asks Windows again after a general error, and not when PowerShell is missing (P23)', async () => {
+  const run = vi.spyOn(system, 'run')
+  onTestFinished(() => run.mockRestore())
+  const general = new PowerShellError('failed', 'A general error occurred that is not covered by a more specific error code.')
+  run.mockRejectedValueOnce(general).mockRejectedValueOnce(general).mockResolvedValueOnce('4 0 0 0 0 System')
+  expect(await askWindows('')).toBe('4 0 0 0 0 System')
+  run.mockRejectedValue(new PowerShellError('not_started', 'PowerShell ended'))
+  await expect(askWindows('')).rejects.toThrow('PowerShell ended')
+  expect(run).toHaveBeenCalledTimes(4)
 })
 
 it('vm_stat counts what programs hold', () => {

@@ -3,8 +3,9 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { attribute, type Listener, listeners, namesFolder, onePerProcess, parseLsof, parseNetstat, parseProcNet, stop } from '../../src/core/ports'
+import { attribute, type Listener, listeners, namesFolder, onePerProcess, opener, parseLsof, parseNetstat, parseProcNet, stop } from '../../src/core/ports'
 import { processAlive } from '../../src/core/pid'
+import { ProcessTable } from '../../src/core/process_table'
 import { sleep } from '../../src/core/util/async'
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-ports-')))
@@ -50,6 +51,17 @@ Active Connections
 })
 
 describe('whose port it is', () => {
+  it('is that of the program that opened it, not of one that got the socket from it (P24)', () => {
+    const table = new ProcessTable([[20, 1], [30, 20], [40, 30], [50, 1]].map(([pid, ppid]) => ({ pid: pid!, ppid: ppid!, pgid: 0, tpgid: 0, name: '', started: 0, cpu: 0, memory: 0 })))
+    expect(opener([40, 20, 30], table)).toBe(20)
+    // The one between them closed it.
+    expect(opener([40, 20], table)).toBe(20)
+    // Who opened it has ended.
+    expect(opener([50, 40, 30], table)).toBe(30)
+    expect(opener([40], table)).toBe(40)
+    expect(opener([], table)).toBeNull()
+  })
+
   it('the deepest folder the process runs in, else the one its command names', () => {
     const repo = path.join(root, 'repo')
     const tree = path.join(repo, 'trees', 'one')
@@ -110,6 +122,20 @@ describe('a real server', () => {
       while (processAlive(worker)) await sleep(10)
     } finally {
       child.kill('SIGKILL')
+    }
+  })
+
+  it.runIf(process.platform === 'linux')('is listed once, as the one that opened it, when what it started holds its socket, too (P24)', async () => {
+    const script = `
+      const server = require('node:net').createServer().listen(0, '127.0.0.1', () => {
+        require('node:child_process').spawn(process.execPath, ['-e', 'console.log(process.argv[1]); setInterval(() => {}, 1000)', server.address().port], { stdio: ['ignore', 'inherit', 'ignore', server._handle.fd] })
+      })`
+    const child = spawn(process.execPath, ['-e', script], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] })
+    try {
+      const port = Number(await new Promise<Buffer>((go) => child.stdout.once('data', go)))
+      expect((await listeners()).filter((one) => one.port === port).map(({ pid }) => pid)).toEqual([child.pid])
+    } finally {
+      await stop(child.pid!, true)
     }
   })
 

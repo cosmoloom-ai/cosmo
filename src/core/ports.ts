@@ -1,5 +1,5 @@
 import fsp from 'node:fs/promises'
-import { commandLines, processTable } from './process_table'
+import { commandLines, processTable, type ProcessTable } from './process_table'
 import { capture, run } from './process'
 import { mapLimit, SharedCalls } from './util/async'
 import { canonical, comparable, reason } from './util/paths'
@@ -97,8 +97,19 @@ function splitAddress(text: string): Pick<Listener, 'address' | 'port'> | null {
 async function linuxSockets(): Promise<Socket[]> {
   const tables = await Promise.all(['tcp', 'tcp6'].map((name) => fsp.readFile(`/proc/net/${name}`, 'utf8').catch(() => '')))
   const sockets = tables.flatMap(parseProcNet)
-  const owners = await socketOwners(new Set(sockets.map((s) => s.inode)))
-  return sockets.map(({ address, port, inode }) => ({ address, port, pid: owners.get(inode) ?? null }))
+  const holders = await socketHolders(new Set(sockets.map((s) => s.inode)))
+  // Read after them: it has to know every one.
+  const table = [...holders.values()].some((pids) => pids.length > 1) ? await processTable(0) : null
+  return sockets.map(({ address, port, inode }) => {
+    const pids = holders.get(inode) ?? []
+    return { address, port, pid: table ? opener(pids, table) : pids[0] ?? null }
+  })
+}
+
+/** Of the programs that hold one socket the one that opened it: what it starts may get the socket from it without using it. */
+export function opener(holders: readonly number[], table: ProcessTable): number | null {
+  const started = new Set(holders.flatMap((pid) => table.tree(pid).slice(1)))
+  return holders.filter((pid) => !started.has(pid)).sort((a, b) => a - b)[0] ?? null
 }
 
 /** The listening rows (state `0A`) of `/proc/net/tcp` or `tcp6`, with their socket's number. */
@@ -119,10 +130,10 @@ function hexAddress(hex: string): string {
   return new URL(`http://[${groups.join(':')}]`).hostname.slice(1, -1)
 }
 
-/** Which process has each of these sockets open. */
-async function socketOwners(wanted: ReadonlySet<string>): Promise<Map<string, number>> {
-  const owners = new Map<string, number>()
-  if (!wanted.size) return owners
+/** Which processes have each of these sockets open. */
+async function socketHolders(wanted: ReadonlySet<string>): Promise<Map<string, number[]>> {
+  const holders = new Map<string, number[]>()
+  if (!wanted.size) return holders
   const pids = (await fsp.readdir('/proc')).filter((name) => /^\d+$/.test(name))
   await mapLimit(pids, 16, async (pid) => {
     // Another user's process does not show its files.
@@ -130,10 +141,10 @@ async function socketOwners(wanted: ReadonlySet<string>): Promise<Map<string, nu
     for (const file of files) {
       const target = await fsp.readlink(`/proc/${pid}/fd/${file}`).catch(() => '')
       const inode = /^socket:\[(\d+)\]$/.exec(target)?.[1]
-      if (inode && wanted.has(inode)) owners.set(inode, Number(pid))
+      if (inode && wanted.has(inode)) holders.set(inode, [...(holders.get(inode) ?? []), Number(pid)])
     }
   })
-  return owners
+  return holders
 }
 
 /** The folders processes run in. Windows does not tell. */

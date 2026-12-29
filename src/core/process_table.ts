@@ -3,7 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import * as powershell from './powershell'
 import { capture, run } from './process'
-import { mapLimit, SharedCalls } from './util/async'
+import { mapLimit, SharedCalls, sleep } from './util/async'
 
 /**
  * Every process of this computer, read once for all who look: the resources, the ports, which agent runs in a terminal.
@@ -82,7 +82,7 @@ export async function commandLines(pids: readonly number[]): Promise<Map<number,
   if (process.platform === 'win32') {
     const filter = pids.map((pid) => `ProcessId=${pid}`).join(' OR ')
     const script = `Get-CimInstance Win32_Process -Filter '${filter}' -Property ProcessId,CommandLine | ForEach-Object { "$($_.ProcessId) $($_.CommandLine -replace '\\s+', ' ')" }`
-    return numbered(await powershell.system.run(script, LIMIT_MS))
+    return numbered(await askWindows(script).catch(() => ''))
   }
   // `ps` fails when one of them has ended, and still lists the others.
   return numbered((await capture('ps', ['-ww', '-o', 'pid=,args=', '-p', pids.join(',')], { cwd: '/', limit: LIMIT_MS })).stdout)
@@ -166,14 +166,26 @@ async function linuxCommands(pids: readonly number[]): Promise<Map<number, strin
   return new Map(pids.map((pid, i) => [pid, lines[i]!.replaceAll('\0', ' ').trim()] as const).filter(([, line]) => line))
 }
 
+/** On a busy computer Windows' service for this now and then answers with "a general error", and rightly a moment later. */
+export async function askWindows(script: string): Promise<string> {
+  for (const pause of [100, 1000]) {
+    try {
+      return await powershell.system.run(script, LIMIT_MS)
+    } catch (e) {
+      if (!(e instanceof powershell.PowerShellError) || e.kind !== 'failed') throw e
+    }
+    await sleep(pause)
+  }
+  return powershell.system.run(script, LIMIT_MS)
+}
+
 async function readWindows(): Promise<Process[]> {
   const properties = 'ProcessId,ParentProcessId,CreationDate,KernelModeTime,UserModeTime,WorkingSetSize,Name'
   const script = `Get-CimInstance Win32_Process -Property ${properties} | ForEach-Object {
     $started = if ($_.CreationDate) { ([DateTimeOffset]$_.CreationDate).ToUnixTimeMilliseconds() } else { 0 }
     "$($_.ProcessId) $($_.ParentProcessId) $started $([long](($_.KernelModeTime + $_.UserModeTime) / 10000)) $($_.WorkingSetSize) $($_.Name)"
   }`
-  // On a busy computer Windows sometimes answers with "a general error", and rightly the next time.
-  return parseCim(await powershell.system.run(script, LIMIT_MS).catch(() => powershell.system.run(script, LIMIT_MS)))
+  return parseCim(await askWindows(script))
 }
 
 export function parseCim(text: string): Process[] {

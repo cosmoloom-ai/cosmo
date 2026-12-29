@@ -146,7 +146,8 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **P20** Computer use says "done" only of what the system let through. macOS 27.3 lets the user allow single apps and drops keys and clicks without a word, Wayland gives an empty picture: both are asked before, and refused with the reason. A page made with web technology tells what is in it some seconds after it was asked, once. (desktops)
 - **P21** Windows does not tell in which folder a program runs, and `node server.js` names none. What listens under a terminal or an agent of Cosmo belongs to the folder of that one; before, the browser waited for ever for the server it had started itself. (programs)
 - **P22** Windows calls a program `node.exe`. What is asked by its name (whether it runs others, for one) is asked without that ending: every server of a project was called `node.exe` in Ports, not `vite`. (ports)
-- **P23** One folder of PATH that the system does not let Cosmo read hides no program of the others: the search threw there, and with it all that starts a program. Windows' list of programs is asked for a second time when it answers with "a general error". (process.ts, process_table)
+- **P23** One folder of PATH that the system does not let Cosmo read hides no program of the others: the search threw there, and with it all that starts a program. Windows' list of programs is asked for again, after a pause, when it answers with "a general error" as it now and then does on a busy computer; Ports showed that error in red. (process.ts, process_table)
+- **P24** On Linux a program can hold the listening socket of the one that started it without using it. A port belongs to the one that opened it: taking any of them, the browser of a task opened a port of Cosmo itself as the page of its agent, and Stop in Ports could reach the wrong program. (ports)
 
 ## U · Updates, start, quit, packages
 
