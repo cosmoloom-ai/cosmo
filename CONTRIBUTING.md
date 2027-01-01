@@ -10,11 +10,15 @@ Cosmo is alpha software: it works, parts of it still change, and some of it was 
 - **Use an agent that nobody tried.** Claude Code, Codex, Antigravity and OpenCode were tried. Copilot, Cursor, Kimi, Qwen, Kiro, Goose and others are connected as their documentation says, and no more is known.
 - **Connect a real service**: GitLab, Azure, Linear, Jira, a machine over SSH. The tests only have stand-ins for them.
 
-"It works" is news too. Say it in an issue, or send a pull request that takes the line out of the list.
+"It works" is news too. Say it in an issue ("I tried it"), or send a pull request that takes the line out of the list.
+
+Do you want to write code? Issues with [good first issue](https://github.com/cosmoloom-ai/cosmo/labels/good%20first%20issue) are small and say where to begin. Those with [help wanted](https://github.com/cosmoloom-ai/cosmo/labels/help%20wanted) are larger. Write in the issue that you take it, so that no two people do the same.
+
+How we treat each other is in the [code of conduct](CODE_OF_CONDUCT.md).
 
 ## Report a bug
 
-Open an [issue](https://github.com/cosmoloom-ai/cosmo/issues): what you did, what you expected, what happened. Add what fits:
+Open an [issue](https://github.com/cosmoloom-ai/cosmo/issues/new/choose): what you did, what you expected, what happened. Add what fits:
 
 | What | Where it is |
 | --- | --- |
@@ -28,7 +32,7 @@ When Cosmo does not start, look for `cosmo.log` and `crash-report.txt` in its se
 
 Cosmo sends none of this by itself. **Read it before you paste it**: the log and the report can name your folders and projects, and quote an agent. Take out keys, tokens and private code.
 
-**Security problems do not belong in a public issue.** There is no private way to report one yet. Open an issue that says only that you found one, without what it is or how it works, and ask for a way to send the rest.
+**Security problems do not belong in a public issue.** [Report them in private](SECURITY.md).
 
 ## Before a larger change
 

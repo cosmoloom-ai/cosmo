@@ -1,0 +1,27 @@
+name: An idea
+description: Something Cosmo should do, or do in another way.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What do you want to get done, and what is in the way?
+      description: The need helps more than the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How could it work?
+      description: Words, a sketch or a picture.
+  - type: textarea
+    id: now
+    attributes:
+      label: How do you do it now?
+  - type: checkboxes
+    id: looked
+    attributes:
+      label: Before you send it
+      options:
+        - label: I looked at [what is known to be missing](https://github.com/cosmoloom-ai/cosmo/blob/main/docs/known_gaps.md) and at [what was decided, and why](https://github.com/cosmoloom-ai/cosmo/blob/main/docs/architecture.md#what-was-decided-and-why).
+        - label: I would like to build it myself.

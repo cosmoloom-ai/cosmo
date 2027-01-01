@@ -1,0 +1,35 @@
+name: I tried it
+description: An agent, a system or a service that nobody had tried. "It works" is news too.
+labels: [tried it]
+body:
+  - type: input
+    id: what
+    attributes:
+      label: What did you try?
+      placeholder: Goose 1.9, connected
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How did it go?
+      options:
+        - It works
+        - It works in part
+        - It does not work
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: What did you do, and what did you see?
+      description: For an agent, for example an answer, a permission, a stop, and going on after Cosmo was started again.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Cosmo, and your system
+      placeholder: 0.1.0, Fedora 44 with KDE
+    validations:
+      required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security problem
+    url: https://github.com/cosmoloom-ai/cosmo/security/advisories/new
+    about: Report it in private, not in an issue.
+  - name: What is known to be missing
+    url: https://github.com/cosmoloom-ai/cosmo/blob/main/docs/known_gaps.md
+    about: Look here first. Perhaps it is on the list already.

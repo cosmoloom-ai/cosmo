@@ -173,6 +173,7 @@ Agents run as their own programs. Cosmo is connected to them directly: over the 
 | Read | About |
 | --- | --- |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | how to report a bug, and how to send a change |
+| [`SECURITY.md`](SECURITY.md) | how to report a security problem in private |
 | [`architecture.md`](docs/architecture.md) | what Cosmo is made of, and why so |
 | [`orchestration.md`](docs/orchestration.md) | how agents work together |
 | [`harness.md`](docs/harness.md) | how Cosmo drives agents, and what it only believes |

@@ -1,0 +1,66 @@
+name: Something is wrong
+description: Cosmo does not do what it should, or it ended by itself.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. **Everybody can read this.** Take out keys, tokens, private code and names of folders you want to keep to yourself.
+        A security problem belongs in a [private report](https://github.com/cosmoloom-ai/cosmo/security/advisories/new).
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can one see it again?
+      placeholder: |
+        1. Open …
+        2. Click …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version of Cosmo
+      description: "*Settings › About*, the copy button beside it."
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options:
+        - macOS (Apple silicon)
+        - Windows (x64)
+        - Windows (Arm64)
+        - Linux (x64)
+        - Linux (Arm64)
+    validations:
+      required: true
+  - type: input
+    id: system_version
+    attributes:
+      label: Version of the system
+      description: On Linux also the desktop, and whether it runs on X11 or Wayland.
+      placeholder: Ubuntu 26.04, GNOME, Wayland
+  - type: input
+    id: agent
+    attributes:
+      label: Agent
+      description: Its name and version, and whether Cosmo is connected to it or runs it in its terminal. Leave it empty when no agent has to do with it.
+  - type: textarea
+    id: log
+    attributes:
+      label: Log or crash report
+      description: "*Settings › About › Log*. After a crash Cosmo offers a report by itself. Read it before you paste it."
+      render: text
+  - type: textarea
+    id: pictures
+    attributes:
+      label: Pictures
+      description: Drop them here when one can see it.
