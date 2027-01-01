@@ -33,7 +33,7 @@ function running(): ChildProcess {
   return child
 }
 /** What the app that was opened wrote down. */
-const wasOpened = (): Promise<{ version: string; args: string[]; env: Record<string, string> }> => vi.waitFor(() => readJson(opened), { timeout: 20_000, interval: 50 })
+const wasOpened = (): Promise<{ version: string; args: string[]; env: Record<string, string> }> => vi.waitFor(() => readJson(opened), { interval: 50 })
 const beside = (): string[] => fs.readdirSync(path.dirname(install.root)).sort()
 
 describe('the swap', () => {

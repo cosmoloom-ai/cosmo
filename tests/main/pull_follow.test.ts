@@ -59,8 +59,8 @@ function ends(files: Record<string, string>, text = 'Done.\nCommit: Repair the t
 }
 /** GitHub has the commit that was pushed now. */
 const arrives = (more: Partial<Standing>): void => void Object.assign(hub, { head: run(origin, 'rev-parse', 'gift') }, more)
-const asked = (n: number): Promise<void> => vi.waitFor(() => expect(prompts).toHaveLength(n), 5000)
-const says = (word: string): Promise<void> => vi.waitFor(() => expect(state().word).toBe(word), 5000)
+const asked = (n: number): Promise<void> => vi.waitFor(() => expect(prompts).toHaveLength(n))
+const says = (word: string): Promise<void> => vi.waitFor(() => expect(state().word).toBe(word))
 
 beforeEach(async () => {
   follows?.end(key())
@@ -101,7 +101,7 @@ it('has an agent repair what failed, commits and pushes that, and says when all 
   await says('working')
   expect(state()).toMatchObject({ on: true, tries: 1, run: 'r1' })
   ends({ 'cart.js': 'let total = 12\n' })
-  await vi.waitFor(() => expect(pushed()).toBe('Repair the total'), 5000)
+  await vi.waitFor(() => expect(pushed()).toBe('Repair the total'))
   // As long as GitHub still shows the old commit nobody is asked again.
   await new Promise((done) => setTimeout(done, 200))
   expect([state().word, prompts.length]).toEqual(['checks', 1])
@@ -111,7 +111,7 @@ it('has an agent repair what failed, commits and pushes that, and says when all 
   await says('quiet')
   expect(told).toMatchObject([{ title: 'PR #7: all checks passed' }])
   hub.state = 'merged'
-  await vi.waitFor(() => expect(state()).toMatchObject({ on: false, word: null }), 5000)
+  await vi.waitFor(() => expect(state()).toMatchObject({ on: false, word: null }))
   expect([prompts.length, told.length]).toEqual([1, 1])
 })
 
@@ -121,7 +121,7 @@ it('goes to the same session again, stops after three tries, and begins anew whe
     await asked(n)
     await says('working')
     ends({ 'cart.js': `let total = ${n}\n` }, `Commit: Try ${n}`)
-    await vi.waitFor(() => expect(pushed()).toBe(`Try ${n}`), 5000)
+    await vi.waitFor(() => expect(pushed()).toBe(`Try ${n}`))
     arrives({})
   }
   await says('tries')

@@ -8,6 +8,7 @@ import { type Found, type Options, search, splitGlobs } from '../../src/core/sea
 import { searchBuiltIn } from '../../src/core/search/builtin'
 import { matchesOf, MAX_LINE, Results } from '../../src/core/search/found'
 import { rgArgs, searchWithRipgrep } from '../../src/core/search/ripgrep'
+import { clear, within } from '../limits'
 
 let root: string
 
@@ -35,7 +36,7 @@ beforeAll(() => {
     fs.writeFileSync(path.join(root, rel), text)
   }
 })
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+afterAll(() => clear(root))
 
 const hits = (f: Found): string[] => f.files.flatMap((file) => file.matches.map((m) => `${file.path}:${m.line}:${m.text.slice(m.start, m.end)}`))
 
@@ -104,7 +105,7 @@ describe('search', () => {
     try {
       const stop = new AbortController()
       const running = search(root, '', 'x', options(), { signal: stop.signal })
-      await vi.waitFor(() => expect(fs.existsSync(pid)).toBe(true), { timeout: 10_000 })
+      await vi.waitFor(() => expect(fs.existsSync(pid)).toBe(true))
       stop.abort()
       expect(await running).toMatchObject({ total: 1, truncated: true })
       expect(processAlive(Number(fs.readFileSync(pid, 'utf8')))).toBe(false)
@@ -123,7 +124,7 @@ describe('search', () => {
     const running = searchBuiltIn(root, 'slow', '(a|a)*$', options({ regex: true }), results, stop.signal)
     const from = performance.now()
     await new Promise((r) => setTimeout(r, 100))
-    expect(performance.now() - from).toBeLessThan(1000)
+    expect(performance.now() - from).toBeLessThan(within(1000))
     stop.abort()
     await running
     expect(results.finish().total).toBe(0)

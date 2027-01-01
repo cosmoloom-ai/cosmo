@@ -54,7 +54,7 @@ let control: Control
 let said: { title: string; sound: string | null }[]
 let [shop, docs] = ['', '']
 
-const wait = <T,>(check: () => T): Promise<T> => vi.waitFor(check, { timeout: 15_000, interval: 20 })
+const wait = <T,>(check: () => T): Promise<T> => vi.waitFor(check, { interval: 20 })
 const alive = new AbortController().signal
 /** One call, as the `cosmo` command in `workspace` makes it. */
 const ask = async (method: string, params: object = {}, workspace: string | null = shop, gone = alive): Promise<any> => control.answer({ id: '1', method, params, workspace }, gone)
@@ -180,7 +180,7 @@ describe('the control API', () => {
     const { status } = await ask('agent.wait', { agent: agent.id, until: ['idle', 'done'], timeout_ms: 10_000 })
     expect(status).toMatch(/idle|done/)
     expect(await refused('agent.get', { agent: 'helper' })).toBe('agent_not_found')
-  }, 40_000)
+  })
 
   it.skipIf(process.platform === 'win32')('hands work of a session to others, and lets only that one ask about it', async () => {
     const { agent: lead } = await ask('agent.start', { name: 'lead', kind: 'amp', timeout_ms: 15_000 })
@@ -198,7 +198,7 @@ describe('the control API', () => {
     await ask('task.stop', { from: 'lead', id: task.id })
     await wait(async () => expect(await ask('task.read', { from: 'lead', id: task.id })).toMatchObject({ state: 'stopped', answer: 'The user stopped it.' }))
     app.sessions.of(shop).stop(lead.id)
-  }, 40_000)
+  })
 
   it('ends a wait when nobody waits any more', async () => {
     const left = new AbortController()
@@ -286,7 +286,7 @@ describe('the control API', () => {
 
     control.close()
     expect(await api.instances()).toEqual([])
-  }, 30_000)
+  })
 })
 
 describe('events', () => {

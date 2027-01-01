@@ -6,6 +6,7 @@ import { Kernel, type KernelEvent, interpreters } from '../../src/core/notebook'
 import { changeCell, clearOutputs, deleteCell, insertCell, type JsonObject, languageOf, moveCell, newCell, parse, serialize, setKind } from '../../src/core/notebook/document'
 import { readEvent } from '../../src/core/notebook/kernel'
 import { forFile, shown, textOfHtml, withMessage, withoutCodes } from '../../src/core/notebook/output'
+import { clear } from '../limits'
 
 const NOTEBOOK = `${JSON.stringify({
   cells: [
@@ -25,7 +26,7 @@ const NOTEBOOK = `${JSON.stringify({
 }, null, 1)}\n`
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-notebook-'))
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+afterAll(() => clear(root))
 
 describe('the file', () => {
   it('is written as it was read, byte for byte', () => {

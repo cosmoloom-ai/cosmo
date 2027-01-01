@@ -4,6 +4,7 @@ import { byReference, parseSchematic } from '../../src/core/diagrams/import/kica
 import { busOfNet, isPassive, packageOf, partKind, partNumberOf, pinDir } from '../../src/core/diagrams/import/part_names'
 import type { Draft } from '../../src/core/diagrams/import/types'
 import type { Pin } from '../../src/core/diagrams/model'
+import { within } from '../limits'
 
 const pins = (d: Draft, id: string): Pin[] => d.diagram.nodes.find((n) => n.id === id)!.data.pins ?? []
 const nets = (d: Draft): string[] => d.diagram.edges.map((e) => `${e.data.net}: ${e.source}.${e.data.sourcePin} > ${e.target}.${e.data.targetPin}`)
@@ -155,6 +156,6 @@ describe('KiCad schematics', () => {
     const start = performance.now()
     const d = await schematic(...parts, ...wires)
     expect([d.items, d.diagram.edges.length, d.warnings]).toEqual([3000, 2999, []])
-    expect(performance.now() - start).toBeLessThan(2000)
+    expect(performance.now() - start).toBeLessThan(within(2000))
   })
 })

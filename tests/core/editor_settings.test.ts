@@ -6,9 +6,10 @@ import * as editorSettings from '../../src/core/editor_settings'
 import { parseBlame } from '../../src/core/editor_settings/blame'
 import { formatterArgv, includes, tokenize } from '../../src/core/editor_settings/formatter'
 import { configDir } from '../../src/core/config/dir'
+import { clear } from '../limits'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-editor-'))
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+afterAll(() => clear(root))
 
 describe('the command of a formatter', () => {
   it('is split into words', () => {

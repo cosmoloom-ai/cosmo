@@ -3,6 +3,7 @@ import { parseIoc, readProperties, splitSignal } from '../../src/core/diagrams/i
 import { parseDevicetree, partNumberOf } from '../../src/core/diagrams/import/devicetree'
 import type { Draft } from '../../src/core/diagrams/import/types'
 import type { Node, Pin } from '../../src/core/diagrams/model'
+import { within } from '../limits'
 
 const labels = { inputs: 'In', outputs: 'Out', unknown_device: (bus: string) => `? (${bus})` }
 const nets = (d: Draft): string[] =>
@@ -129,7 +130,7 @@ describe('devicetrees', () => {
     const overlays = Array.from({ length: 20_000 }, (_, i) => `&l${i} { p = <${i}>; l${i + 1}: n${i} { }; };`)
     await parseDevicetree(`/ { l0: x { }; };${overlays.join('\n')}`)
     for (const text of ['{', '/ {', 'a = <', '&a {', '"', '/* ', '&{', '#', '\n#define A \\', '/delete-node/ &a;', 'a:', '(', '/a']) await parseDevicetree(`/ { ${text.repeat(100_000)}`)
-    expect(performance.now() - start).toBeLessThan(6000)
+    expect(performance.now() - start).toBeLessThan(within(6000))
   })
 
   it.each([['bosch,bme280', 'BME280'], ['jedec,spi-nor', null], ['nordic,nrf-twim', null], ['fixed-regulator', null], [undefined, null]])('part number of %s is %s', (compatible, number) =>

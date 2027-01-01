@@ -3,6 +3,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { parse } from 'smol-toml'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { clear } from '../limits'
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-')))
 process.env.COSMO_CONFIG_DIR = path.join(root, 'config')
@@ -14,7 +15,7 @@ const { tooBroad } = await import('../../src/core/trust/paths')
 const { isTrusted, setTrusted } = await import('../../src/core/config/workspace_trust')
 const { mayRead } = await import('../../src/core/git_trust')
 
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+afterAll(() => clear(root))
 
 const FLAG = 'hasTrustDialogAccepted'
 let made = 0

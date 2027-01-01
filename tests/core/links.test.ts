@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import { linksIn, resolve, type Target } from '../../src/core/links'
 import { scan, withoutPlace } from '../../src/core/links/scan'
 import { useTemp } from './util/temp'
+import { within } from '../limits'
 
 const temp = useTemp()
 const found = (text: string): string[] => scan(text).map(({ start, end }) => text.slice(start, end))
@@ -45,7 +46,7 @@ describe('in a line of text', () => {
     scan('a.b/c('.repeat(20_000))
     scan('(['.repeat(20_000))
     scan(`/a${')'.repeat(40_000)}`)
-    expect(performance.now() - start).toBeLessThan(500)
+    expect(performance.now() - start).toBeLessThan(within(500))
   })
 })
 

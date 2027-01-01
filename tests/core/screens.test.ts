@@ -301,5 +301,5 @@ describe('pictures', () => {
     const png = PNG.sync.read(fs.readFileSync((await screens.renderThumb(store, s))!))
     const at = (x: number): number[] => [...png.data.subarray((400 * png.width + x) * 4, (400 * png.width + x) * 4 + 3)]
     expect([png.width, png.height, at(10), at(385)]).toEqual([390, 844, [0, 0, 255], [255, 0, 0]])
-  }, 40_000)
+  })
 })

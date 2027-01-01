@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { parseDiff } from '../../src/core/git/diff'
 import { buildRows, type Opened, pickedIn, type Row, widest } from '../../src/renderer/features/diff/rows'
 import { changedWords } from '../../src/renderer/features/diff/words'
+import { within } from '../limits'
 
 const DIFF = `diff --git a/a.ts b/a.ts
 --- a/a.ts
@@ -92,6 +93,6 @@ describe('the words that changed', () => {
     const long = Array.from({ length: 20_000 }, (_, i) => `w${i}`).join(' ')
     const start = performance.now()
     expect(changedWords(`${long} a ${long}`, `${long} b ${long}`)?.[0]).toHaveLength(1)
-    expect(performance.now() - start).toBeLessThan(500)
+    expect(performance.now() - start).toBeLessThan(within(500))
   })
 })

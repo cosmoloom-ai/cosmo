@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { describe, expect, it, onTestFinished } from 'vitest'
+import { within } from '../limits'
 import { folder, write } from './util/session'
 import * as i18n from '../../src/core/i18n'
 import {
@@ -42,7 +43,7 @@ describe('mentions', () => {
     const began = performance.now()
     const entries = mentionEntries(files)
     for (const query of ['m', 'mo', 'module4', 'pkgmod']) rankMentions(query, entries, 20)
-    expect(performance.now() - began).toBeLessThan(2000)
+    expect(performance.now() - began).toBeLessThan(within(2000))
   })
 })
 

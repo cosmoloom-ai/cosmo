@@ -100,7 +100,7 @@ describe('the Claude Code hook', () => {
     const reply = hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash' })
     const lines = (): Record<string, unknown>[] => read('runs', 'run_1.hooks.jsonl').trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>)
     const file = path.join(place.root, '.cosmo', 'runs', 'run_1.hooks.jsonl')
-    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true)
+    await expect.poll(() => fs.existsSync(file)).toBe(true)
     const request = String(lines()[0]!.cosmo_request)
     bus.writeDecision(new Store(place.root), 'run_1', request, false)
     expect(await reply).toContain('"deny"')

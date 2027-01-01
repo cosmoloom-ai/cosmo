@@ -7,6 +7,7 @@ import type { Machine } from '../../../src/core/remote'
 import * as forwards from '../../../src/core/remote/forwards'
 import { commandLine, remoteCommand, shPath, shQuote, terminalScript, throughLogin } from '../../../src/core/remote/shell'
 import * as ssh from '../../../src/core/remote/ssh'
+import { clear } from '../../limits'
 
 const machine = (target: string, port: number | null = null): Machine => ({ id: `m-${target}`, label: target, kind: 'ssh', target, port, distro: '', enabled: true, forwards: [] })
 const optionsOf = (args: string[]): string[] => args.filter((_, i) => args[i - 1] === '-o')
@@ -16,7 +17,7 @@ const posix = process.platform !== 'win32'
 /** Short enough for the sockets, which would go to a folder in `/tmp` that stays otherwise. */
 const settings = posix ? fs.mkdtempSync('/tmp/cosmo-') : folder('settings')
 process.env.COSMO_CONFIG_DIR = settings
-afterAll(() => fs.rmSync(settings, { recursive: true, force: true }))
+afterAll(() => clear(settings))
 
 /** Stands for `ssh`: what a "machine" does depends on its name. */
 beforeAll(() => {
@@ -215,7 +216,7 @@ describe('a port forward', () => {
     // Windows has one of its own in there.
     vi.stubEnv('SystemRoot', root)
     forwards.start(machine('up'), 5001, 80)
-    await vi.waitFor(() => expect(forwards.state(5001)).toEqual({ kind: 'failed', value: expect.stringContaining('could not be started') }), 10_000)
+    await vi.waitFor(() => expect(forwards.state(5001)).toEqual({ kind: 'failed', value: expect.stringContaining('could not be started') }))
     forwards.stopAll()
     vi.unstubAllEnvs()
   })

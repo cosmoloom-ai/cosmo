@@ -16,7 +16,7 @@ import { FLOATING, type TerminalInfo } from '../../src/shared/terminals'
 const electron = vi.hoisted(() => ({ copied: [] as string[] }))
 vi.mock('electron', () => ({ clipboard: { writeText: (text: string) => void electron.copied.push(text) }, nativeTheme: { on: () => {}, shouldUseDarkColors: true } }))
 
-const wait = <T,>(check: () => T): Promise<T> => vi.waitFor(check, { timeout: 15_000, interval: 20 })
+const wait = <T,>(check: () => T): Promise<T> => vi.waitFor(check, { interval: 20 })
 
 /** Real terminals; the shell is a plain `sh`, never the user's own with their settings. */
 describe.skipIf(process.platform === 'win32')('the terminals of open workspaces', () => {

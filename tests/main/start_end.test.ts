@@ -8,6 +8,7 @@ import { desktopEntry } from '../../src/main/login_item'
 import { Quitting } from '../../src/main/quitting'
 import { titleOf } from '../../src/main/window_title'
 import { Emitter } from '../../src/core/util/emitter'
+import { within } from '../limits'
 
 const system = vi.hoisted(() => ({ app: null as unknown as EventEmitter & { quit: () => void }, ended: 0, ask: vi.fn(async () => ({ response: 1 })), kept: [] as unknown[] | Promise<unknown[]>, local: 0, windows: [] as { destroy(): void }[] }))
 vi.mock('electron', async () => {
@@ -115,7 +116,7 @@ describe('the end of Cosmo', () => {
     const since = performance.now()
     await silent.quitting.request(true)
     expect(silent.quitting.question).toMatchObject({ completely: true })
-    expect(performance.now() - since).toBeLessThan(1500)
+    expect(performance.now() - since).toBeLessThan(within(1500))
   })
 
   it('asks with a window of the system when the page is gone', async () => {

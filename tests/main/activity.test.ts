@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import type { Entry } from '../../src/core/activity'
 import { fold, headOf } from '../../src/main/features/activity'
+import { within } from '../limits'
 
 const NOON = new Date(2026, 11, 23, 12).getTime()
 const MINUTE = 60_000
@@ -39,5 +40,5 @@ it('makes the log of a long day fast', () => {
   const entries = Array.from({ length: 20_000 }, (_, i) => line(i / 20, i % 3 ? 'tool' : 'replied', `line ${i}`, `r${i % 40}`))
   const start = performance.now()
   expect(fold(entries)).toHaveLength(1500)
-  expect(performance.now() - start).toBeLessThan(100)
+  expect(performance.now() - start).toBeLessThan(within(100))
 })

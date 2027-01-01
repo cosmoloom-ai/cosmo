@@ -7,9 +7,10 @@ import path from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { clean, isInstalled, keep, modelsDir, remove, transcribe } from '../../src/core/voice'
 import { heardIn, SAMPLE_RATE, spaced, VOICE_MODELS } from '../../src/shared/voice'
+import { clear } from '../limits'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-voice-test-'))
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+afterAll(() => clear(root))
 
 describe('downloading a model', () => {
   const data = Buffer.from('a model of a few words')

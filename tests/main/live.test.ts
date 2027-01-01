@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { snapshot } from '../../src/main/ipc/live'
 
 /** A value that is read slowly, with what was sent. */
@@ -28,32 +28,29 @@ describe('live values', () => {
   it('reads once for changes that come together', async () => {
     const { state, sent, open, set } = setup()
     const close = open()
-    await sleep(5)
+    await vi.waitFor(() => expect(sent).toEqual([{ set: 0 }]))
     for (let n = 1; n <= 50; n++) set(n)
-    await sleep(40)
-    expect(sent).toEqual([{ set: 0 }, { set: 50 }])
+    await vi.waitFor(() => expect(sent).toEqual([{ set: 0 }, { set: 50 }]))
     expect(state.reads).toBe(2)
     close()
     expect(state.watching).toBe(0)
   })
   it('never sends an old value after a change during the read', async () => {
-    const { sent, open, set } = setup(40)
+    const { state, sent, open, set } = setup(40)
     const close = open()
-    await sleep(5)
+    await vi.waitFor(() => expect(state.reads).toBe(1))
     set(7)
-    await sleep(140)
-    expect(sent).toEqual([{ set: 7 }])
+    await vi.waitFor(() => expect(sent).toEqual([{ set: 7 }]))
     close()
   })
   it('sends the error with its kind, and recovers', async () => {
     const { sent, open, set } = setup()
     const close = open()
-    await sleep(5)
+    await vi.waitFor(() => expect(sent).toHaveLength(1))
     set(-1)
-    await sleep(30)
+    await vi.waitFor(() => expect(sent).toHaveLength(2))
     set(3)
-    await sleep(30)
-    expect(sent).toEqual([{ set: 0 }, { error: { message: 'bad k', kind: 'bad', data: null } }, { set: 3 }])
+    await vi.waitFor(() => expect(sent).toEqual([{ set: 0 }, { error: { message: 'bad k', kind: 'bad', data: null } }, { set: 3 }]))
     close()
   })
   it('sends nothing once closed', async () => {

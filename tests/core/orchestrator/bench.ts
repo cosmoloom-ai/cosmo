@@ -142,7 +142,7 @@ export function withTranscript(run: Run, lines: readonly object[] = [{ type: 'su
 }
 
 /** Wait until `read` gives what is expected; the time is only there to end a test that fails. */
-export const eventually = <T>(read: () => T) => expect.poll(read, { timeout: 15_000, interval: 10 })
+export const eventually = <T>(read: () => T) => expect.poll(read, { interval: 10 })
 
 export const itemsOf = (o: Orchestrator, id: string): ChatItem[] => o.chat(id)!.entries.map(({ item }) => item)
 export const stateOf = (o: Orchestrator, id: string): RunState => o.run(id)!.state

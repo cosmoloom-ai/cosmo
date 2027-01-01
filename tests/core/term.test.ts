@@ -12,6 +12,7 @@ import { allToldOf } from '../../src/core/term/pty'
 import { sleep } from '../../src/core/util/async'
 import { processAlive } from '../../src/core/util/process_alive'
 import { Theme } from '../../src/core/vt'
+import { within } from '../limits'
 
 /** Resolves when none of `pids` runs. */
 async function gone(pids: number[]): Promise<void> {
@@ -79,7 +80,7 @@ describe('input', () => {
     const input = crypto.randomBytes(size / 2).toString('hex')
     const before = performance.now()
     for (let at = 0; at < input.length; at += 1000) session.write(input.slice(at, at + 1000))
-    expect(performance.now() - before).toBeLessThan(200)
+    expect(performance.now() - before).toBeLessThan(within(200))
     fs.writeFileSync(go, '')
     await shows(session, crypto.createHash('sha1').update(input).digest('hex'))
   })
@@ -93,6 +94,14 @@ describe('input', () => {
     expect(text(session).replace(/\s+/g, ' ')).toBe('ready ^[[200~one more^[[201~^M^[[200~two^[[201~^M')
   })
 })
+
+/**
+ * A program that prints the id of one it leaves behind, and ends. No shell: git's on Windows now and then never ends itself while
+ * something of it is left (7 in 600, on GitHub's computers).
+ */
+const leavesOne = (): TermSession => endLater(TermSession.spawn(program('leaves', `
+  const left = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'inherit' })
+  left.on('spawn', () => { console.log(left.pid + '\\nbye'); process.exit() })`), [], root, [], 80, 24))
 
 describe('ending', () => {
   it('takes everything along that the program started', async () => {
@@ -108,20 +117,18 @@ describe('ending', () => {
   })
 
   it('is heard of also when something of the program stays behind, which goes too', async () => {
-    const file = path.join(root, 'stays')
-    const stays = program('stays', `fs.writeFileSync(${JSON.stringify(file)}, String(process.pid)); setInterval(() => {}, 1000)`)
-    const session = sh(`'${stays}' & while [ ! -s "$FILE" ]; do sleep 0.05; done; echo bye`, [['FILE', file]])
+    const session = leavesOne()
     await ended(session)
     expect([session.tryWait(), session.lines().at(-1)]).toEqual([true, 'bye'])
-    await gone([Number(fs.readFileSync(file, 'utf8'))])
+    await gone(printed(session))
   })
 
   it.runIf(WINDOWS)('leaves no console behind, nor what is still in it', async () => {
-    const scripts = ['echo 1', 'read line; echo "still $line"', `sleep 300 & echo ${idOf('$!')}`, 'read line; echo "still $line"', 'exit 3']
-    const sessions = scripts.map((script) => sh(script))
-    const stay = [sessions[1]!, sessions[3]!]
-    await Promise.all(sessions.filter((one) => !stay.includes(one)).map(ended))
-    await gone(printed(sessions[2]!))
+    const waits = 'read line; echo "still $line"'
+    const [one, stays, left, stays2, other] = [sh('echo 1'), sh(waits), leavesOne(), sh(waits), sh('exit 3')]
+    const stay = [stays, stays2]
+    await Promise.all([one, left, other].map(ended))
+    await gone(printed(left))
     // Those of the others are not touched.
     for (const one of stay) one.input('here\r')
     await Promise.all(stay.map((one) => shows(one, 'still here')))
@@ -130,7 +137,7 @@ describe('ending', () => {
       const table = await processTable(0)
       return table.children(process.pid).map(table.get).filter((one) => /^(conhost|OpenConsole)/i.test(one!.name))
     }
-    await vi.waitFor(async () => expect(await consoles()).toEqual([]), { timeout: 20_000, interval: 200 })
+    await vi.waitFor(async () => expect(await consoles()).toEqual([]), { interval: 200 })
   })
 
   // Windows has no hangup.
@@ -149,7 +156,7 @@ describe('ending', () => {
     expect(liveCount()).toBe(0)
   })
 
-  it('of many at once, as they start and at rest, takes nothing else down (T21)', { timeout: 30_000 }, async () => {
+  it('of many at once, as they start and at rest, takes nothing else down (T21)', async () => {
     const [shell, args]: [string, string[]] = WINDOWS ? ['cmd.exe', []] : ['/bin/sh', []]
     for (const age of [0, 150, 600]) {
       const all = Array.from({ length: 15 }, () => endLater(TermSession.spawn(shell, args, root, [], 80, 24)))

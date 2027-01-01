@@ -46,7 +46,7 @@ function make(on: Install = install, keys = () => [key.publicKey]): Updater {
 const publish = (version = '9.0.0', more = {}): unknown => server.stable({ version, ...more }, pack(writeCopy(path.join(folder('build'), `cosmo-${version}`), version)))
 /** The seconds of the timer that was set last for a check; the network's own timers are shorter. */
 const nextCheck = (): number => timers.mock.calls.map(([, ms]) => ms! / 1000).filter((secs) => secs >= 10).at(-1)!
-const settled = (updater: Updater, ...kinds: string[]): Promise<void> => vi.waitFor(() => expect(kinds).toContain(updater.phase.kind), { timeout: 10_000, interval: 10 })
+const settled = (updater: Updater, ...kinds: string[]): Promise<void> => vi.waitFor(() => expect(kinds).toContain(updater.phase.kind), { interval: 10 })
 
 describe('in the background', () => {
   it('a new version is told of once; asked for, always', async () => {
@@ -212,7 +212,7 @@ describe('at quit', () => {
     expect(await updater.wantRestart()).toBe(true)
     await updater.quit()
     expect(versionIn(install.root)).toBe('9.0.0')
-    await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(opened, 'utf8')).version).toBe('9.0.0'), { timeout: 20_000 })
+    await vi.waitFor(() => expect(JSON.parse(fs.readFileSync(opened, 'utf8')).version).toBe('9.0.0'))
   })
 
   it('nothing goes in when the user stayed after all', async () => {

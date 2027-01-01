@@ -208,7 +208,6 @@ describe('the parts of a divided task, when all are done', () => {
     return o
   }
   const changes = (o: Orchestrator, { writes }: Agent, file: string): void => writes({ kind: 'upsert', key: file, item: { type: 'diff', file: path.join(o.workspace.root, file), hunks: [] } })
-  const longer = { timeout: 4000 }
 
   it('are tested together by Cosmo; the lead gets only what fails, with the answers', async () => {
     const o = await project("test('is well', () => new Promise((done) => setTimeout(done, 300)))\ntest('adds up', () => assert.equal(3, 4, 'three is not four'))")
@@ -220,8 +219,8 @@ describe('the parts of a divided task, when all are done', () => {
     await settle()
     expect(lead.screen.typed).toEqual([])
     answers(two, 'Written.')
-    await expect.poll(() => o.run(lead.id)!.waiting_for, longer).toEqual(['node --test tests/*.test.mjs'])
-    await expect.poll(() => lead.screen.typed.length, longer).toBe(1)
+    await expect.poll(() => o.run(lead.id)!.waiting_for).toEqual(['node --test tests/*.test.mjs'])
+    await expect.poll(() => lead.screen.typed.length).toBe(1)
     const [told] = lead.screen.typed
     expect(told).toMatch(/^<cosmo from="Cosmo" kind="done">\nChecked with all parts in place:\n`node --test tests\/\*\.test\.mjs` failed \(1 passed, 1 failed, [\d.]+ s\):\n/)
     expect(told).toContain('three is not four')
@@ -230,7 +229,7 @@ describe('the parts of a divided task, when all are done', () => {
     expect(told).toContain('Written.')
     expect(itemsOf(o, lead.id).map((item) => item.type === 'message' && item.from).sort()).toEqual(['Cart', 'Cosmo', 'Docs'])
     const { root } = o.workspace
-    await expect.poll(() => knowledge.checks(root, root), longer).toMatchObject([{ ok: false, counts: '1 passed, 1 failed' }])
+    await expect.poll(() => knowledge.checks(root, root)).toMatchObject([{ ok: false, counts: '1 passed, 1 failed' }])
   })
 
   it('are tested again when one of them went on meanwhile', async () => {
@@ -241,13 +240,13 @@ describe('the parts of a divided task, when all are done', () => {
     changes(o, helper, 'src/cart.ts')
     answers(helper, 'It adds up.')
     lead.says({ kind: 'turn_ended' })
-    await expect.poll(began, longer).toBe('x')
+    await expect.poll(began).toBe('x')
     helper.says({ kind: 'turn_started' })
     await settle()
     expect(lead.screen.typed).toEqual([])
     changes(o, helper, 'src/price.ts')
     helper.says({ kind: 'turn_ended' })
-    await expect.poll(() => lead.screen.typed.length, longer).toBe(1)
+    await expect.poll(() => lead.screen.typed.length).toBe(1)
     expect(began()).toBe('xx')
     expect(lead.screen.typed[0]).toMatch(/passed \(1 passed, [\d.]+ s\)\n<\/cosmo>/)
   })
@@ -411,23 +410,23 @@ describe('work that stops on a usage limit', () => {
     const { o, id, task } = await limited()
     o.sendToSession(task, 'and in euros')
     later(o, task)
-    await expect.poll(() => others(o, id, task), { timeout: 5000 }).toMatchObject([{ title: 'Cart', agent: 'claude_code', parent: id }])
+    await expect.poll(() => others(o, id, task)).toMatchObject([{ title: 'Cart', agent: 'claude_code', parent: id }])
     const [next] = others(o, id, task)
     expect(texts(o, task, 'status').at(-1)).toBe('Claude Code goes on with this work: the usage limit is reached.')
     // It does not go on as well when its limit resets.
     expect(o.run(task)!.limit_reset).toBeNull()
     expect(runOf(o, task).owes).toBe(false)
-    await expect.poll(() => sent(o, 'limit the cart to ten things\n'), { timeout: 5000 }).toMatch(/<work_so_far>\nCodex began this and stopped on its usage limit\. .*\nIt changed no files yet\.\nAll it said, if you need it: \S+\.carry\.md\n<\/work_so_far>/)
+    await expect.poll(() => sent(o, 'limit the cart to ten things\n')).toMatch(/<work_so_far>\nCodex began this and stopped on its usage limit\. .*\nIt changed no files yet\.\nAll it said, if you need it: \S+\.carry\.md\n<\/work_so_far>/)
     // The lead knows it by the id it was given.
     expect(o.readDelegated(id, task).id).toBe(next!.id)
     expect(itemsOf(o, id)).toContainEqual({ type: 'task', id: next!.id, title: 'Cart', agent: 'claude_code' })
     // The stand-in of the other agent is on its limit as well, and so there is nobody left but the third.
-    await expect.poll(() => o.run(next!.id)!.limited, { timeout: 5000 }).toBe(true)
+    await expect.poll(() => o.run(next!.id)!.limited).toBe(true)
     // Once its limit is over it goes on with what waited; the lead hears who began the work and who finished it.
     runOf(o, next!.id).limit = null
     runOf(o, next!.id).info.limit_reset = null
     o.sendToSession(next!.id, 'and test it')
-    await expect.poll(() => texts(o, id, 'message').join('\n'), { timeout: 5000 }).toContain(`Codex began this (task ${task}) and stopped on its usage limit; Cosmo had Claude Code finish it (task ${next!.id}).\n\nheard and in euros`)
+    await expect.poll(() => texts(o, id, 'message').join('\n')).toContain(`Codex began this (task ${task}) and stopped on its usage limit; Cosmo had Claude Code finish it (task ${next!.id}).\n\nheard and in euros`)
   })
 
   it.each([
@@ -456,7 +455,7 @@ describe('work with a limit of tokens', () => {
     await resting(o, id)
     const { id: task } = await o.delegate(id, order(work, { title: 'Cart' }))
     await eventually(() => stateOf(o, task)).toBe('working')
-    await expect.poll(() => recordOf(runOf(o, task), path.join(home, '.claude')), { timeout: 3000 }).not.toBeNull()
+    await expect.poll(() => recordOf(runOf(o, task), path.join(home, '.claude'))).not.toBeNull()
     const record = (await recordOf(runOf(o, task), path.join(home, '.claude')))!
     let requests = 0
     /** Its record says so, and Cosmo looks at it. */
@@ -474,11 +473,11 @@ describe('work with a limit of tokens', () => {
     const { o, id, task, uses } = await limited(1_000_000, 'talk')
     expect(runOf(o, task).spec.max_tokens).toBe(1_000_000)
     await uses(850_000)
-    await expect.poll(() => sent(o, 'You have used'), { timeout: 3000 }).toMatch(/^You have used 850K of the 1M tokens there are for this part\./)
+    await expect.poll(() => sent(o, 'You have used')).toMatch(/^You have used 850K of the 1M tokens there are for this part\./)
     expect(stateOf(o, task)).toBe('working')
     await uses(200_000)
     // It goes on using tools.
-    await expect.poll(async () => (await uses(0), stateOf(o, task)), { timeout: 5000 }).toBe('idle')
+    await expect.poll(async () => (await uses(0), stateOf(o, task))).toBe('idle')
     expect(texts(o, task, 'status')).toContain('Stopped at its limit of 1M tokens.')
     await eventually(() => texts(o, id, 'message').join()).toContain('Cosmo ended its turn at its limit of 1M tokens: it is not finished.')
     // More work gets as many again.
@@ -494,7 +493,7 @@ describe('work with a limit of tokens', () => {
     const { o, id, task, uses } = await limited(1_000_000)
     // One request took it from below the mark to above the limit: it is told first.
     await uses(1_200_000)
-    await expect.poll(() => sent(o, 'You have used'), { timeout: 3000 }).toMatch(/^You have used 1\.2M of the 1M tokens/)
+    await expect.poll(() => sent(o, 'You have used')).toMatch(/^You have used 1\.2M of the 1M tokens/)
     await uses(100_000)
     await settle()
     expect(stateOf(o, task)).toBe('working')

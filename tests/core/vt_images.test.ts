@@ -11,6 +11,7 @@ import { Vt } from '../../src/core/vt'
 import { type KittyImages, placeholderPart, placeholders, placementCells, placementOrigin } from '../../src/core/vt/kitty'
 import { TerminalView, type ViewTerminal } from '../../src/core/vt/view'
 import type { Line } from '../../src/core/vt/xterm'
+import { within } from '../limits'
 
 const { Terminal } = createRequire(import.meta.url)('@xterm/headless') as typeof import('@xterm/headless')
 
@@ -116,7 +117,7 @@ describe('sizes', () => {
     // The same rows painted over and over need no memory, but time.
     const start = performance.now()
     expect(size(`Pq${'!9999~$'.repeat(200_000)}`)).toBeNull()
-    expect(performance.now() - start).toBeLessThan(100)
+    expect(performance.now() - start).toBeLessThan(within(100))
   })
 })
 

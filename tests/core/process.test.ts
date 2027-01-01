@@ -51,14 +51,13 @@ describe('run', () => {
     const e = await failure(proc.run('sh', ['-c', `sleep 30 & echo $$ $! > '${pids}'; wait`], { cwd: dir, signal: stop.signal, limit: how === 'limit' ? 300 : 60_000 }))
     expect(e.kind).toBe(how === 'limit' ? 'timed_out' : 'cancelled')
     const ids = fs.readFileSync(pids, 'utf8').trim().split(' ').map(Number)
-    for (let i = 0; i < 100 && ids.some(processAlive); i++) await sleep(20)
-    expect(ids.map(processAlive)).toEqual([false, false])
+    await expect.poll(() => ids.map(processAlive)).toEqual([false, false])
   })
 
   it.runIf(unix)('is not held up by what the program leaves running', async () => {
     const from = performance.now()
-    expect(await proc.run('sh', ['-c', 'sleep 3 & echo done'], dir)).toBe('done\n')
-    expect(performance.now() - from).toBeLessThan(1500)
+    expect(await proc.run('sh', ['-c', 'sleep 30 & echo done'], dir)).toBe('done\n')
+    expect(performance.now() - from).toBeLessThan(15_000)
   })
 })
 
@@ -82,7 +81,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   let said = ''
   cosmo.stdout.on('data', (data: Buffer) => (said += data.toString()))
   const has = async (file: string): Promise<string> => {
-    await expect.poll(() => fs.existsSync(path.join(at, file)) && fs.readFileSync(path.join(at, file), 'utf8').trim(), { timeout: 5000 }).toBeTruthy()
+    await expect.poll(() => fs.existsSync(path.join(at, file)) && fs.readFileSync(path.join(at, file), 'utf8').trim()).toBeTruthy()
     return fs.readFileSync(path.join(at, file), 'utf8').trim()
   }
   const start = async (name: string, before: string): Promise<number[]> => {
@@ -110,7 +109,7 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   await expect.poll(() => said).toBe('0\n')
 
   cosmo.kill('SIGKILL')
-  await expect.poll(() => [...polite, ...stubborn].filter(processAlive), { timeout: 5000 }).toEqual([])
+  await expect.poll(() => [...polite, ...stubborn].filter(processAlive)).toEqual([])
   expect(await has('asked')).toBe('yes')
   expect(free.map(processAlive)).toEqual([true, true])
   process.kill(-free[0]!, 'SIGKILL')
