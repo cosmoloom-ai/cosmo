@@ -129,7 +129,7 @@ npm run dist         # the package for this computer, in dist/
 
 Download the newest one from the [releases](https://github.com/cosmoloom-ai/cosmo/releases). The macOS app is signed and notarised. The Windows setup is not signed, so Windows warns of an unknown publisher.
 
-[`ci.yml`](.github/workflows/ci.yml) tests and packs every push to `main` and every pull request on these systems. The packages of a run that passed are at the bottom of its page, unsigned.
+[`ci.yml`](.github/workflows/ci.yml) tests every pull request and every change of `main`, and packs Cosmo on each of these systems. The packages of a run that passed are at the bottom of its page, unsigned.
 
 Agents are not included: Cosmo shows how to install the ones you do not have.
 

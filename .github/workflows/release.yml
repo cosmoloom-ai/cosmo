@@ -41,9 +41,13 @@ jobs:
             exit 1
           fi
 
+  tests:
+    needs: version
+    uses: ./.github/workflows/tests.yml
+
   pack:
     name: pack ${{ matrix.system }}
-    needs: version
+    needs: [version, tests]
     runs-on: ${{ matrix.runner }}
     environment: release
     timeout-minutes: 60
@@ -65,7 +69,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 26, package-manager-cache: false }
       - run: npm ci
-      - run: npm test
       - if: runner.os != 'macOS'
         run: npm run dist
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
@@ -83,6 +86,7 @@ jobs:
           (umask 077 && printf '%s' "$KEY" | base64 --decode > "$APPLE_API_KEY")
           unset KEY
           npm run dist
+      - run: node scripts/try-package.mjs
       # Without its keys electron-builder leaves the signature or the notarisation out, and says so in passing only. The
       # archive is looked at too: updates come from it.
       - if: runner.os == 'macOS'

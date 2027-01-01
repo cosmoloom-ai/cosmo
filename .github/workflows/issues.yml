@@ -1,0 +1,19 @@
+# A report that was made with the form says its system, and gets that label.
+name: issues
+
+on: { issues: { types: [opened] } }
+
+permissions: { issues: write }
+
+defaults: { run: { shell: bash } }
+
+jobs:
+  system:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env: { GH_TOKEN: '${{ github.token }}', BODY: '${{ github.event.issue.body }}', NUMBER: '${{ github.event.issue.number }}' }
+        run: |
+          said=$(tr -d '\r' <<< "$BODY" | awk '/^### System$/ { getline; getline; print; exit }')
+          case "$said" in macOS*) label=macos ;; Windows*) label=windows ;; Linux*) label=linux ;; *) exit 0 ;; esac
+          gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" -f "labels[]=os: $label" --silent

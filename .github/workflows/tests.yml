@@ -1,0 +1,41 @@
+# The tests that a pull request and a release have in common. All of them run on one system; on the others only those that ask which
+# system they are on, or start a terminal (`vitest.config.ts`): the rest cannot go another way there. All of them on all: nightly.yml.
+name: tests
+
+on: { workflow_call: }
+
+permissions: { contents: read }
+
+defaults: { run: { shell: bash } }
+
+jobs:
+  code:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  system:
+    name: system ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: windows-x64, runner: windows-2022 }
+          - { system: windows-arm64, runner: windows-11-arm }
+          - { system: macos-arm64, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26, cache: npm }
+      - run: npm ci
+      - run: npm run test:system

@@ -102,10 +102,11 @@ For the window read [`window.md`](docs/window.md) and [`design.md`](docs/design.
 npm run typecheck
 npm test                                    # the code, without a window: about a minute
 npm test -- tests/core/i18n.test.ts         # one file of it
+npm run test:system                         # only what can go another way on another system
 npm run test:screen -- chat.test.ts         # the window: one file of tests/app
 ```
 
-`npm run test:screen` builds the app and uses it in real Electron windows. All of it takes several minutes, and GitHub does not run it. So run the files that belong to your change, and say in the pull request which ones.
+`npm run test:screen` builds the app and uses it in real Electron windows. All of it takes several minutes, and GitHub runs it only at night. So run the files that belong to your change, and say in the pull request which ones.
 
 No test starts a real agent or touches your home folder, settings or keychain. Keep it so: `tests/core/util/sandbox.ts` and `tests/app/harness.ts` give a test folders of its own, and `tests/app/agents.ts` has a stand-in for agents. [More about tests](docs/code.md#tests).
 
@@ -121,7 +122,13 @@ Push a branch to your fork and open a pull request against `main`.
 - Say what the user notices, and how you tested it: on which system, with which agent.
 - Add pictures of what one can see, dark and light. With `COSMO_SHOTS=<folder>` the window's tests leave some there. What to look at is in [`design.md`](docs/design.md#before-a-view-is-done).
 
-[`ci.yml`](.github/workflows/ci.yml) then runs the type check and `npm test`, and makes the packages, on Windows and Linux (x64 and Arm64) and on macOS (Apple silicon). For your first pull request it waits until we allow it.
+GitHub then checks it, and *CI passed* has to be green. For your first pull request it waits until we allow it.
+
+| | when | what |
+|---|---|---|
+| [`ci.yml`](.github/workflows/ci.yml) | every pull request and every change of `main` | the type check and `npm test` on Linux, `npm run test:system` on Windows and macOS. Where the change could matter for it, also the package of every system, which is started once |
+| [`nightly.yml`](.github/workflows/nightly.yml) | at night, after a day with changes | `npm test` on every system, and the tests in the window on Linux. It holds nothing up |
+| [`release.yml`](.github/workflows/release.yml) | by hand | the tests of `ci.yml`, then the signed packages in a draft |
 
 ## Licence
 
