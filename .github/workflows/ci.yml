@@ -1,5 +1,5 @@
-# Tests Cosmo on every system and packs it there, so that nobody needs a computer of each kind.
-# The packages of a run are at the bottom of its page. They are not signed, and nothing is published.
+# Checks a change: the tests (tests.yml), and where it could matter the package of every system, each made there. The packages are at
+# the bottom of the run's page. They are not signed, and nothing is published.
 name: ci
 
 on:
@@ -17,15 +17,39 @@ concurrency:
 defaults: { run: { shell: bash } }
 
 jobs:
-  cosmo:
-    name: ${{ matrix.what }} ${{ matrix.system }}
+  # What a pull request touches says what runs for it. On `main` everything does.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: { pull-requests: read }
+    outputs: { code: '${{ steps.look.outputs.code }}', package: '${{ steps.look.outputs.package }}' }
+    steps:
+      - id: look
+        env: { GH_TOKEN: '${{ github.token }}', PR: '${{ github.event.pull_request.number }}' }
+        run: |
+          code=true package=true
+          if [ -n "$PR" ]; then
+            files=$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files" --jq '.[].filename')
+            grep -qvE '^(docs/|[^/]+\.md$|\.github/(ISSUE_TEMPLATE/|[^/]+\.md$))' <<< "$files" || code=false
+            grep -qE '^(package(-lock)?\.json|electron[^/]*$|build/|scripts/|\.github/workflows/|src/core/(term|ptyd|voice|update)/)' <<< "$files" || package=false
+          fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "package=$package" >> "$GITHUB_OUTPUT"
+
+  tests:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: ./.github/workflows/tests.yml
+
+  package:
+    name: package ${{ matrix.system }}
+    needs: changes
+    if: needs.changes.outputs.package == 'true'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        what: [test, pack]
-        system: [windows-x64, windows-arm64, linux-x64, linux-arm64, macos-arm64]
         include:
           - { system: windows-x64, runner: windows-2022 }
           - { system: windows-arm64, runner: windows-11-arm }
@@ -40,16 +64,10 @@ jobs:
         with: { node-version: 26, cache: npm }
       # On Linux this compiles the terminal library; the runner has the tools for it.
       - run: npm ci
-      - if: matrix.what == 'test'
-        run: npm run typecheck
-      # Not the ones in the app's window: they take long, and run where somebody can look (`npm run test:screen`).
-      - if: matrix.what == 'test'
-        run: npm test
-      - if: matrix.what == 'pack'
-        run: npm run dist
+      - run: npm run dist
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
-      - if: matrix.what == 'pack'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - run: node scripts/try-package.mjs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: cosmo-${{ matrix.system }}
           path: |
@@ -59,3 +77,16 @@ jobs:
             dist/*.deb
             dist/*.tar.gz
           if-no-files-found: error
+
+  # The one check a pull request has to pass: which of the others run depends on the change.
+  passed:
+    name: CI passed
+    if: always()
+    needs: [changes, tests, package]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - env: { RESULTS: "${{ join(needs.*.result, ' ') }}" }
+        run: |
+          echo "$RESULTS"
+          ! grep -qE 'failure|cancelled' <<< "$RESULTS"

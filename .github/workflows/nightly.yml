@@ -1,0 +1,67 @@
+# What takes too long for every change: all tests of the code on every system, and those in the app's window. Runs at night when
+# something changed that day, and by hand (`gh workflow run nightly.yml`). It holds no pull request up.
+name: nightly
+
+on:
+  schedule: [{ cron: '17 1 * * *' }]
+  workflow_dispatch:
+
+permissions: { contents: read }
+
+concurrency: { group: nightly, cancel-in-progress: true }
+
+defaults: { run: { shell: bash } }
+
+jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs: { any: '${{ steps.look.outputs.any }}' }
+    steps:
+      - id: look
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          any=true
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            any=$(gh api "repos/$GITHUB_REPOSITORY/commits?per_page=1&since=$(date -u -d '24 hours ago' +%FT%TZ)" --jq 'length > 0')
+          fi
+          echo "any=$any" >> "$GITHUB_OUTPUT"
+
+  code:
+    name: code ${{ matrix.system }}
+    needs: changes
+    if: needs.changes.outputs.any == 'true'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: windows-x64, runner: windows-2022 }
+          - { system: windows-arm64, runner: windows-11-arm }
+          - { system: linux-arm64, runner: ubuntu-24.04-arm }
+          - { system: macos-arm64, runner: macos-15 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26, cache: npm }
+      - run: npm ci
+      - run: npm test
+
+  window:
+    name: window ${{ matrix.part }}/4
+    needs: changes
+    if: needs.changes.outputs.any == 'true'
+    # Ubuntu 24.04 does not let Chromium make its sandbox.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 45
+    strategy: { fail-fast: false, matrix: { part: [1, 2, 3, 4] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: 26, cache: npm }
+      - run: npm ci
+      # How fast something is cannot be told on a shared computer without a graphics card.
+      - run: xvfb-run -a -s '-screen 0 1920x1200x24' npm run test:screen -- --shard=${{ matrix.part }}/4 --exclude '**/*_speed.test.ts'
