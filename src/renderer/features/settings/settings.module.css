@@ -1,5 +1,5 @@
 .dialog.dialog { width: fit-content; border-radius: 16px; background: var(--sheet) }
-.frame { position: relative; display: flex; width: min(var(--w), 100vw - 32px); height: min(var(--h), 100vh - 48px) }
+.frame { position: relative; display: flex; width: min(var(--w), 100vw - 32px); height: min(var(--h), 100vh - 2 * var(--around)) }
 
 .nav { flex: none; display: flex; flex-direction: column; width: 216px; padding: 12px 0 0; background: var(--side) }
 .nav > span { width: auto; margin: 0 12px }

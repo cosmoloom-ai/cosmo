@@ -28,6 +28,9 @@
   --slow: 200ms;
   --ease: cubic-bezier(0.215, 0.61, 0.355, 1);
 
+  /* The top of the window above the sheet. Where the system draws its buttons into the page (Windows, Linux) it is as high as they are, and only the gap when there are none: on macOS, and in full screen. */
+  --strip: max(8px, env(titlebar-area-height, 0px));
+
   --ring: 0 0 0 1px var(--line-strong);
   --ring-focus: 0 0 0 3px var(--focus), 0 0 0 1px var(--accent);
 }

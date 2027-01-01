@@ -1,12 +1,14 @@
 .dialog {
-  position: fixed; inset: 0; margin: auto; padding: 0; border: 0; display: flex; flex-direction: column; width: var(--width); max-width: calc(100vw - 32px); max-height: calc(100vh - 48px);
+  /* Never under the system's buttons. */
+  --around: max(24px, calc(var(--strip) + 4px));
+  position: fixed; inset: 0; margin: auto; padding: 0; border: 0; display: flex; flex-direction: column; width: var(--width); max-width: calc(100vw - 32px); max-height: calc(100vh - 2 * var(--around));
   border-radius: 12px; background: var(--raised); color: var(--fg); box-shadow: var(--shadow-modal); overflow: hidden; animation: global(rise) var(--slow) var(--ease);
   /* The browser makes all text of an open dialog selectable; what is worth selecting says so itself. */
   pointer-events: auto; cursor: default; user-select: none;
 }
 .dialog:focus-visible { box-shadow: var(--shadow-modal) }
 /* Hung from the top: lifted in a short window, and never past its bottom. */
-.dialog[data-top] { --y: max(24px, min(var(--top), (100vh - 560px) / 2)); margin-top: var(--y); max-height: calc(100vh - var(--y) - 16px) }
+.dialog[data-top] { --y: max(var(--around), min(var(--top), (100vh - 560px) / 2)); margin-top: var(--y); max-height: calc(100vh - var(--y) - 16px) }
 .dialog::backdrop { background: var(--scrim); animation: global(appear) var(--quick) }
 .header { display: flex; align-items: center; flex: none; gap: 12px; height: 52px; padding: 0 12px 0 20px; border-bottom: 1px solid var(--line) }
 .header > svg { color: var(--fg3) }

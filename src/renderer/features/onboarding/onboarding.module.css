@@ -1,5 +1,5 @@
 /* One height for every step: the buttons stay where they are. */
-.dialog { height: min(600px, calc(100vh - 48px)); border-radius: 18px }
+.dialog { height: min(600px, calc(100vh - 2 * var(--around))); border-radius: 18px }
 .head { flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 28px 40px 20px; text-align: center }
 .head h2 { margin-top: 12px; font-size: var(--hero); font-weight: 600; line-height: 28px }
 .head p { max-width: 460px; color: var(--fg2) }

@@ -10,12 +10,14 @@ import { forwardKeys } from './screens/keys'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const MAC = process.platform === 'darwin'
-const STRIP_HEIGHT = 40
+/** How high the system draws its buttons on Windows and Linux: the strip above the sheet, and in a window with one page alone that page's head. */
+const BUTTONS = { main: 36, page: 52 }
 /** Tests look at the window without taking the keyboard from whoever is at the computer. */
 const TESTING = Boolean(process.env.COSMO_TEST)
 
 const opened = new Set<WebContents>()
-const bare = new WeakSet<BrowserWindow>()
+/** The windows with buttons of the system, and how high those are. */
+const buttons = new WeakMap<BrowserWindow, number>()
 const BARE: BrowserWindowConstructorOptions = { frame: false, transparent: true, titleBarStyle: 'default', titleBarOverlay: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, focusable: false, skipTaskbar: true }
 /** Is this one of our own pages? Anything else gets no answer. */
 export const isOurs = (contents: WebContents): boolean => opened.has(contents)
@@ -43,20 +45,20 @@ interface WindowOptions extends BrowserWindowConstructorOptions {
 export function openWindow({ view, look, blur, root, page, quietly = false, ...options }: WindowOptions): BrowserWindow {
   const dark = nativeTheme.shouldUseDarkColors
   const colors = palette(dark, look)
-  const isBare = view === 'sign'
+  const height = view === 'sign' ? null : BUTTONS[view]
   const window = new BrowserWindow({
     width: 1440, height: 900, minWidth: 1000, minHeight: 680, show: false, title: 'Cosmo',
     // Painted before the page is there, so nothing flashes.
     backgroundColor: blur ? '#00000000' : colors.backdrop,
     titleBarStyle: 'hidden', trafficLightPosition: { x: 14, y: 16 },
-    ...(MAC ? (blur ? { vibrancy: 'under-window' as const, visualEffectState: 'active' as const } : {}) : { titleBarOverlay: overlay(colors.fg2), icon: trayIcon, ...(blur && { backgroundMaterial: 'acrylic' as const }) }),
-    ...(isBare && { ...BARE, backgroundColor: '#00000000' }),
+    ...(MAC ? (blur ? { vibrancy: 'under-window' as const, visualEffectState: 'active' as const } : {}) : { titleBarOverlay: overlay(colors.fg2, height ?? 0), icon: trayIcon, ...(blur && { backgroundMaterial: 'acrylic' as const }) }),
+    ...(height === null && { ...BARE, backgroundColor: '#00000000' }),
     ...options,
     webPreferences: { preload: path.join(here, '../preload/window.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false, spellcheck: false, webviewTag: false }
   })
   const { webContents } = window
   opened.add(webContents)
-  if (isBare) bare.add(window)
+  if (height !== null) buttons.set(window, height)
   webContents.once('destroyed', () => opened.delete(webContents))
   webContents.setWindowOpenHandler(({ url }) => {
     openOutside(url)
@@ -81,16 +83,17 @@ export function openWindow({ view, look, blur, root, page, quietly = false, ...o
   return window
 }
 
-const overlay = (symbolColor: string) => ({ color: '#00000000', symbolColor, height: STRIP_HEIGHT })
+const overlay = (symbolColor: string, height: number) => ({ color: '#00000000', symbolColor, height })
 
 /** The theme changed: the parts of the windows the system draws follow. */
 export function paintWindows(look: Look, blur: boolean): void {
   const colors = palette(nativeTheme.shouldUseDarkColors, look)
   for (const window of ourWindows()) {
-    if (bare.has(window)) continue
+    const height = buttons.get(window)
+    if (height === undefined) continue
     window.setBackgroundColor(blur ? '#00000000' : colors.backdrop)
     if (MAC) window.setVibrancy(blur ? 'under-window' : null)
-    else window.setTitleBarOverlay(overlay(colors.fg2))
+    else window.setTitleBarOverlay(overlay(colors.fg2, height))
   }
 }
 

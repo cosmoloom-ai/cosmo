@@ -60,6 +60,16 @@ it.skipIf(process.platform !== 'darwin' || process.env.COSMO_PACKAGED)('moves th
   expect(t.errors).toEqual([])
 })
 
+it.skipIf(process.platform !== 'darwin' || process.env.COSMO_PACKAGED)('moves the window by all of the strip where the system has its buttons (U14)', async () => {
+  await using t = await launch({ trusted: true, projects: { shop: { 'src/cart.ts': 'export const total = 0\n' } } })
+  const { page } = t
+  await page.getByTestId('new-task').waitFor()
+  // As on Windows and Linux: the strip, and the head of the page below it.
+  await page.evaluate(() => document.documentElement.style.setProperty('--strip', '36px'))
+  await expect.poll(taken).toBe('0,0 1440x88')
+  expect(t.errors).toEqual([])
+})
+
 it.skipIf(process.platform !== 'darwin' || process.env.COSMO_PACKAGED)('moves the window also without a project', async () => {
   await using t = await launch()
   await t.page.getByRole('main').waitFor()

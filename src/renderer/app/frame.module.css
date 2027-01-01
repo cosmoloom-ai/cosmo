@@ -1,12 +1,14 @@
 .app { display: flex; height: 100%; background: var(--backdrop) }
-/* The window can be taken at its very edge too, above the sheet. */
-.app::before { content: ''; position: fixed; inset: 0 0 auto; height: 8px; -webkit-app-region: drag }
+/* The window is taken by all of the strip above the sheet; the system's buttons lie in it. The sidebar's own are under it and take their clicks. */
+.app::before { content: ''; position: fixed; inset: 0 0 auto; height: var(--strip); pointer-events: none; -webkit-app-region: drag }
 :global([data-blur]) .app { background: color-mix(in srgb, var(--backdrop) var(--blur-tint), transparent) }
 
 .side { flex: none; width: var(--side-width); overflow: hidden; transition: width var(--slow) var(--ease), opacity var(--slow) var(--ease) }
 .side[data-hidden] { width: 0; opacity: 0; visibility: hidden }
 .side > aside { display: flex; flex-direction: column; width: var(--side-width); height: 100%; padding: 0 8px }
 .sideTop { flex: none; display: flex; align-items: center; justify-content: flex-end; height: 52px; padding-right: 2px; -webkit-app-region: drag }
+/* In a line with the system's buttons at the other end (`BUTTONS` in main/windows.ts). */
+:global(:root:not([data-platform='darwin'])) .sideTop { height: 36px }
 .newTask { flex: none; display: flex; align-items: center; gap: 10px; height: 36px; margin: 8px 0 12px; padding: 0 8px 0 11px; border-radius: 9px; background: var(--card); box-shadow: var(--shadow-card); font-weight: 500 }
 .newTask:hover { background: var(--raised) }
 .newTask kbd { margin-left: auto; background: none; box-shadow: none }
@@ -31,17 +33,18 @@ button.update:hover { background: var(--raised) }
 .edge { position: relative; z-index: 2; flex: none; width: 0; display: flex; opacity: 0 }
 .edge:hover, .edge:focus-within, .edge:has([data-dragging]) { opacity: 1 }
 
-.sheet { container-type: inline-size; position: relative; flex: 1; display: flex; flex-direction: column; margin: 8px 8px 8px 0; border-radius: 12px; background: var(--sheet); box-shadow: var(--shadow-sheet); overflow: hidden }
+.sheet { container-type: inline-size; position: relative; flex: 1; display: flex; flex-direction: column; margin: var(--strip) 8px 8px 0; border-radius: 12px; background: var(--sheet); box-shadow: var(--shadow-sheet); overflow: hidden }
 .app[data-wide] .sheet { margin-left: 8px }
 /* Another view comes in softly; its head stays where it is. */
 :where(.sheet > :not(.head)) { animation: global(arrive) var(--slow) var(--ease) }
 
-/* A page's head is the window's title bar: beside it are the buttons the system draws, left on macOS, right elsewhere. */
-.head { flex: none; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px 0 20px; padding-right: max(12px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))); -webkit-app-region: drag }
+/* The window is taken by a page's head too. */
+.head { flex: none; display: flex; align-items: center; gap: 10px; height: 52px; padding: 0 12px 0 20px; -webkit-app-region: drag }
 .head[data-lead] { padding-left: 12px }
 :global([data-platform='darwin']) .head[data-lead] { padding-left: 76px }
-/* The system's buttons are at the left on macOS. */
+/* In a window of its own the head is the title bar: the system's buttons are in it, left on macOS, right elsewhere. */
 :global([data-platform='darwin']) .head[data-alone] { padding-left: 84px }
+:global(:root:not([data-platform='darwin'])) .head[data-alone] { padding-right: max(12px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))) }
 .head h1 { flex: 0 1 auto; font-size: var(--title); font-weight: 600 }
 .head > :global(.grow) { min-width: 8px }
 .head :is(button, a, input), .sideTop button { -webkit-app-region: no-drag }

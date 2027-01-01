@@ -1,7 +1,7 @@
 .stack { position: fixed; inset: auto; display: flex; flex-direction: column; gap: 8px; width: 340px; max-width: calc(100% - 32px); margin: 0; padding: 0; border: 0; overflow: visible; background: none; color: inherit; pointer-events: none }
 /* A page with buttons at its foot lifts it over them. */
 .stack[data-at^='bottom'] { bottom: calc(16px + var(--toast-lift, 0px)) }
-.stack[data-at^='top'] { top: 16px }
+.stack[data-at^='top'] { top: calc(var(--strip) + 8px) }
 .stack[data-at$='right'] { right: 16px }
 .stack[data-at$='left'] { left: 16px }
 .toast { display: flex; align-items: flex-start; gap: 10px; padding: 12px; border-radius: 10px; background: var(--raised); box-shadow: var(--shadow-pop); pointer-events: auto; animation: global(rise) var(--normal) var(--ease) }
