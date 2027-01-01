@@ -164,7 +164,7 @@ function runGitsShell(file: string): void {
 /**
  * The environment of the app in a test. It must never start an agent of whoever runs the tests, nor touch their sign-ins and keychain:
  * PATH has only the stand-ins and the system's own programs, and the shell that is asked for the user's PATH says nothing. Their editor
- * stays out too: Cosmo opens files in it.
+ * stays out too: Cosmo opens files in it. So do the Android tools, which GitHub's computers have.
  */
 function environment(home: string, programs: Record<string, string>): Record<string, string> {
   const bin = path.join(home, 'bin')
@@ -178,7 +178,7 @@ function environment(home: string, programs: Record<string, string>): Record<str
   fs.writeFileSync(path.join(home, 'inputrc'), 'set enable-bracketed-paste off\n')
   // Nor the user's git settings: their name, a signing key, a helper that knows their passwords. Git for Windows comes with its cache turned on.
   fs.writeFileSync(path.join(home, 'gitconfig'), `[user]\n\tname = Ada\n\temail = ada@example.com\n[init]\n\tdefaultBranch = main\n${WINDOWS ? '[core]\n\tfscache = true\n' : ''}`)
-  const kept = Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !AGENT_VARIABLES.test(entry[0]) && !['PATH', 'EDITOR', 'VISUAL'].includes(entry[0].toUpperCase()))
+  const kept = Object.entries(process.env).filter((entry): entry is [string, string] => entry[1] !== undefined && !AGENT_VARIABLES.test(entry[0]) && !['PATH', 'EDITOR', 'VISUAL', 'ANDROID_HOME', 'ANDROID_SDK_ROOT'].includes(entry[0].toUpperCase()))
   return {
     ...Object.fromEntries(kept),
     // A packaged Cosmo listens to no variable of ours about the home folder: without this it would write into the one of whoever runs the tests.
@@ -273,10 +273,11 @@ export async function launch({ prefs = {}, config = {}, projects = {}, programs 
     throw new Error(`the app opened no window\n${words}`, { cause: error })
   })
   page.setDefaultTimeout(5000)
-  // Nothing pops up on the desktop of whoever runs the tests; what was told is in `cosmoNotices`.
+  // Nothing pops up on the desktop of whoever runs the tests, nor is one needed; what was told is in `cosmoNotices`.
   await app.evaluate(({ Notification }) => {
     const told: string[] = []
     Object.assign(globalThis, { cosmoNotices: told })
+    Notification.isSupported = () => true
     Notification.prototype.show = function () { told.push(this.title) }
   })
   await app.evaluate(({ clipboard, BrowserWindow }) => {

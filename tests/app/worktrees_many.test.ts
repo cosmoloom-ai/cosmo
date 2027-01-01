@@ -4,6 +4,7 @@ import path from 'node:path'
 import { expect, it } from 'vitest'
 import { claude } from './agents'
 import { isWide, launch, MOD, type TestApp } from './harness'
+import { pressOver } from './menu_kit'
 
 const git = (cwd: string, ...args: string[]): string => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, encoding: 'utf8' })
 function project(home: string, trees: readonly string[]): void {
@@ -36,8 +37,7 @@ it('sets the status of several worktrees, silences and deletes them with one que
   await window.getByRole('button', { name: 'Last used' }).click()
   await page.getByRole('menuitemradio', { name: 'Name' }).click()
 
-  await row('cart').hover()
-  await row('cart').getByRole('checkbox', { name: 'Choose cart' }).click()
+  await pressOver(row('cart'), row('cart').getByRole('checkbox', { name: 'Choose cart' }))
   await row('login').locator('[data-go]').click({ modifiers: ['Shift'], position: { x: 300, y: 10 } })
   await window.getByText('3 selected').waitFor()
   await t.shot('worktrees-chosen')

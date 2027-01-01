@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { launch, writePython } from './harness'
-import { item, soon } from './menu_kit'
+import { item, pressOver, soon } from './menu_kit'
 
 const code = (id: string, source: string) => ({ cell_type: 'code', id, metadata: {}, execution_count: null, outputs: [], source: [source] })
 const NOTEBOOK = {
@@ -43,10 +43,7 @@ it('changes the Python of a notebook, lets a cell clear what it wrote, and goes 
   await page.getByTestId('place-code').click()
   await page.getByText('orders.ipynb').first().click()
   const cells = page.getByTestId('cell')
-  const run = async (n: number): Promise<void> => {
-    await cells.nth(n).hover()
-    await cells.nth(n).getByTestId('run-cell').click()
-  }
+  const run = (n: number): Promise<unknown> => pressOver(cells.nth(n), cells.nth(n).getByTestId('run-cell'))
   const notice = page.getByTestId('notebook-notice')
   await run(0)
   await notice.getByRole('button', { name: 'Dismiss' }).click()

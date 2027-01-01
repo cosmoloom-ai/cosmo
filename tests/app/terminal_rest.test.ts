@@ -4,7 +4,7 @@ import type { Pane } from '../../src/core/panes'
 import { claude } from './agents'
 import { call, git, repository } from './git_tools'
 import { launch as launchApp, type TestApp } from './harness'
-import { item, soon } from './menu_kit'
+import { item, pressOver, soon } from './menu_kit'
 
 const launch = (options: Parameters<typeof launchApp>[0]): Promise<TestApp> => launchApp({ unixShell: true, ...options })
 
@@ -39,14 +39,12 @@ it('starts one in a worktree, and shows the terminal of an agent from the same m
   await ready(t)
   const menu = page.getByRole('button', { name: 'New terminal or quick command' })
   await menu.first().click()
-  await item(t, 'In worktree').hover()
-  await item(t, 'fix-cart').click()
+  await pressOver(item(t, 'In worktree'), item(t, 'fix-cart'))
   await soon(async () => (await list(t)).terminals.map(({ folder }) => path.basename(folder))).toEqual(['shop', 'fix-cart'])
   // Its tab moves the button, and an open menu with it: away from the pointer.
   await page.getByTestId('terminals').getByRole('tab').nth(1).waitFor()
   await menu.first().click()
-  await item(t, 'Show an agent').hover()
-  await item(t, 'Count letters').click()
+  await pressOver(item(t, 'Show an agent'), item(t, 'Count letters'))
   await page.getByRole('tab', { name: /Count letters/ }).waitFor()
   await t.shot('terminal-agent-shown')
   expect(t.errors).toEqual([])

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { expect, it } from 'vitest'
 import { isWide, launch, writePython } from './harness'
+import { pressOver } from './menu_kit'
 
 const NOTEBOOK = {
   cells: [
@@ -48,10 +49,7 @@ it('shows, changes and runs the cells of a notebook', async () => {
   const cells = page.getByTestId('cell')
   await cells.nth(0).getByRole('heading', { name: 'Orders' }).waitFor()
   expect(await cells.count()).toBe(3)
-  const run = async (n: number): Promise<void> => {
-    await cells.nth(n).hover()
-    await cells.nth(n).getByTestId('run-cell').click()
-  }
+  const run = (n: number): Promise<unknown> => pressOver(cells.nth(n), cells.nth(n).getByTestId('run-cell'))
 
   // It is code from a file: the user is asked before the first cell runs.
   await run(1)
