@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { folder } from './util/sandbox'
 import * as store from '../../src/core/store'
 import { fields, listOf, num, str } from '../../src/core/util/fields'
+import { within } from '../limits'
 
 const unix = process.platform !== 'win32'
 let dir: string
@@ -185,7 +186,7 @@ describe('lock', () => {
     fs.utimesSync(at('n.json.lock'), then, then)
     const from = performance.now()
     const inside = store.withLock(at('n.json'), () => fs.readFileSync(at('n.json.lock'), 'utf8'))
-    expect(performance.now() - from).toBeLessThan(1000)
+    expect(performance.now() - from).toBeLessThan(within(1000))
     expect(inside).toMatch(new RegExp(`^${process.pid} `))
     expect(fs.existsSync(at('n.json.lock'))).toBe(false)
   })

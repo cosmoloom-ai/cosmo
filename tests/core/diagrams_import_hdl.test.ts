@@ -4,6 +4,7 @@ import { parseVerilog } from '../../src/core/diagrams/import/verilog'
 import { parseVhdl } from '../../src/core/diagrams/import/vhdl'
 import type { Edge, Node, Port } from '../../src/core/diagrams/model'
 import { turnsDuring } from './util/turns'
+import { within } from '../limits'
 
 const labels = { inputs: 'Inputs', outputs: 'Outputs', unknown_device: (bus: string) => bus }
 
@@ -208,6 +209,6 @@ describe('big and broken texts', () => {
     const start = performance.now()
     await parseVerilog(text, labels)
     await parseVhdl(text, labels)
-    expect(performance.now() - start).toBeLessThan(3000)
+    expect(performance.now() - start).toBeLessThan(within(3000))
   })
 })

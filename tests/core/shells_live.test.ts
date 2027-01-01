@@ -23,7 +23,7 @@ describe.skipIf(process.platform === 'win32')('terminals with real shells', () =
   afterEach(() => shells.shutdown())
   afterAll(() => vi.unstubAllEnvs())
 
-  const wait = (check: () => void): Promise<void> => vi.waitFor(check, { timeout: 15_000, interval: 20 })
+  const wait = (check: () => void): Promise<void> => vi.waitFor(check, { interval: 20 })
   const screen = (id: string): string => shells.get(id)?.session?.lines().join('\n') ?? ''
 
   /** Runs `line`, which writes process ids to `$OUT`, and gives them. */

@@ -153,7 +153,7 @@ describe('a wire of the background core', () => {
     wire.send('tick gap')
     running['apps'].forEach((one) => one.link.destroy())
     wire.send('meanwhile')
-    await vi.waitUntil(() => all.includes('<MEANWHILE') && all.includes('<tock gap'), { timeout: 5000 })
+    await vi.waitUntil(() => all.includes('<MEANWHILE') && all.includes('<tock gap'))
     expect(all.filter((line) => line === '<MEANWHILE')).toHaveLength(1)
     expect(all.filter((line) => line.startsWith('>'))).toEqual([])
   })

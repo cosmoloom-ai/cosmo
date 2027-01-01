@@ -28,7 +28,7 @@ export function useCli(): void {
       fs.writeFileSync(path.join(folder, 'cosmo'), `#!/bin/sh\nexec "${process.execPath}" "${main}" "$@"\n`, { mode: 0o755 })
     }
     process.env.COSMO_CLI_DIR = folder
-  }, 60_000)
+  })
 }
 
 /** Runs the agents of this test file in a background core of its own, in `dir`; it ends with the file. */
@@ -39,7 +39,7 @@ export function useCore(dir: string): void {
     fs.symlinkSync(path.resolve('node_modules'), path.join(path.dirname(main), 'node_modules'), 'junction')
     term.setBackgroundDir(dir)
     term.setBackground(true, main)
-  }, 60_000)
+  })
   afterAll(() => term.quitCompletely())
 }
 

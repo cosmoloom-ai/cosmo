@@ -49,7 +49,7 @@ describe('an agent in the background core', () => {
     await eventually(() => stateOf(next, id)).toBe('done')
     expect((await next.log(id)).join('\n')).toContain('got hello')
     // What has ended leaves the core.
-    await expect.poll(() => kept(id), { timeout: 15_000 }).toBe(false)
+    await expect.poll(() => kept(id)).toBe(false)
   })
 
   it('has said and asked meanwhile what the next window shows, once', async () => {
@@ -81,7 +81,7 @@ describe('an agent in the background core', () => {
     const { o, id, root, config } = await started(`console.log('agent is up'); hold('closed')`)
     await o.detach()
     fs.writeFileSync(path.join(root, 'closed'), '')
-    await expect.poll(async () => (await term.keptSessions()).find((one) => one.key === id)?.exited, { timeout: 15_000 }).toBe(true)
+    await expect.poll(async () => (await term.keptSessions()).find((one) => one.key === id)?.exited).toBe(true)
     const next = await open(root, config)
     await eventually(() => stateOf(next, id)).toBe('done')
     expect(next.resumeInterrupted()).toBe(0)

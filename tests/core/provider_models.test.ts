@@ -16,7 +16,7 @@ const settings = (kind: AgentKind, more: Partial<ProviderSettings> = {}): Provid
 const listing = (found: Entry[], at = 1): models.ListedModels => ({ at, models: found, with_levels: true })
 const ids = (found: Entry[]): string[] => found.map((model) => model.id)
 const pairs = (found: Entry[]): [string, string][] => found.map((model) => [model.id, model.label])
-const until = (done: () => boolean) => vi.waitFor(() => expect(done()).toBe(true), { timeout: 10_000, interval: 10 })
+const until = (done: () => boolean) => vi.waitFor(() => expect(done()).toBe(true), { interval: 10 })
 
 const AGY = `Fetching available models...
 gemini-4-neon-high\tGemini 4 Neon (High)

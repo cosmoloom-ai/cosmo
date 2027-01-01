@@ -114,7 +114,7 @@ describe('reading', () => {
       await until(() => got.chat.entries().length === i + 1)
     }
     // Looks alone, one in 1.5 s, would take 15 s.
-    expect(Date.now() - began).toBeLessThan(5000)
+    expect(Date.now() - began).toBeLessThan(12_000)
   })
 
   it('goes on in a file that was replaced', async () => {

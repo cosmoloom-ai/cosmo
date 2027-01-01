@@ -6,6 +6,7 @@ import { linksOf } from '../../src/core/knowledge/code/links'
 import { CodeIndex } from '../../src/core/knowledge/code'
 import { driftOf } from '../../src/main/diagram_drift'
 import { folder, write } from './util/sandbox'
+import { within } from '../limits'
 
 type Boxes = Record<string, { code?: string[]; contains?: string[] }>
 const diagram = (boxes: Boxes, lines: [string, string][] = [], kind = 'c4-component'): Diagram =>
@@ -84,7 +85,7 @@ describe('what the code says about boxes', () => {
     const boxes = Array.from({ length: 40 }, (_, i) => [i % 2 ? `src/part${i}/**` : `src/part${i}/*.ts`])
     const start = performance.now()
     expect(linksOf(boxes, many, imports, () => true).joined.length).toBeGreaterThan(30)
-    expect(performance.now() - start).toBeLessThan(1500)
+    expect(performance.now() - start).toBeLessThan(within(1500))
     const index = new CodeIndex(root, path.join(root, 'index.db'))
     expect(index.links([['src/**']])).toEqual({ joined: [], outside: [] })
     index.close()

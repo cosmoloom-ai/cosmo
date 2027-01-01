@@ -3,6 +3,7 @@ import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { folder, write } from './util/session'
 import { carriedMessage, carryText, claudePromptParent, copyClaudeThrough, parseCommand, recordUuid, rekey } from '../../src/core/session/fork'
+import { within } from '../limits'
 
 const LINES = [
   '{"type":"user","uuid":"u1","parentUuid":null,"sessionId":"s0","message":{"role":"user","content":"first"}}',
@@ -59,7 +60,7 @@ describe('fork', () => {
     const began = performance.now()
     const { path: copy, renamed } = await copyClaudeThrough(file, `r${count - 1}`, 's1')
     // Looking each link up in all the others would take minutes.
-    expect(performance.now() - began).toBeLessThan(8000)
+    expect(performance.now() - began).toBeLessThan(within(8000))
     expect(renamed.size).toBe(count)
     const out = read(copy)
     expect(out).toHaveLength(count)

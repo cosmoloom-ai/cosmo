@@ -4,6 +4,7 @@ import { PassThrough } from 'node:stream'
 import { text } from 'node:stream/consumers'
 import { afterEach, expect, it } from 'vitest'
 import { bridge } from '../../src/core/mcp/http_bridge'
+import { within } from '../limits'
 
 interface Call {
   method: string
@@ -129,7 +130,7 @@ it('ends with its input also when the server never answers', async () => {
   const { url } = await server(() => {})
   const began = performance.now()
   expect(await talk(url, [HELLO])).toEqual([])
-  expect(performance.now() - began).toBeLessThan(3000)
+  expect(performance.now() - began).toBeLessThan(within(3000))
 })
 
 it('asks for the rest of an answer whose stream was let go, and listens again when that line ends', async () => {

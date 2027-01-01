@@ -5,10 +5,11 @@ import { afterAll, expect, it, vi } from 'vitest'
 import { configDir } from '../../src/core/config/dir'
 import * as termSettings from '../../src/core/term_settings'
 import { TerminalSettings } from '../../src/core/term_settings'
+import { clear } from '../limits'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-term-settings-'))
 vi.stubEnv('COSMO_HOME_DIR', root)
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+afterAll(() => clear(root))
 
 const file = path.join(configDir(), 'terminal.json')
 

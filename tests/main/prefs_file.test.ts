@@ -4,12 +4,13 @@ import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { PrefsFile } from '../../src/main/prefs_file'
 import { DEFAULT_PREFS } from '../../src/shared/prefs'
+import { clear } from '../limits'
 
 let file: string
 beforeEach(() => {
   file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-prefs-')), 'app.json')
 })
-afterEach(() => fs.rmSync(path.dirname(file), { recursive: true, force: true }))
+afterEach(() => clear(path.dirname(file)))
 const open = (content: unknown): PrefsFile => {
   fs.writeFileSync(file, JSON.stringify(content))
   return new PrefsFile(file)

@@ -3,6 +3,7 @@ import './util/session'
 import { Chat, MAX_ENTRIES } from '../../src/core/session/chat'
 import { askItem } from '../../src/core/session/messages'
 import type { ChatItem, ChatOp, ContextUsage } from '../../src/core/session/types'
+import { within } from '../limits'
 
 const reply = (key: string | null, text: string): ChatOp => ({ kind: 'upsert', key, item: { type: 'agent_text', text } })
 const seen = (key: string, text: string): ChatOp => ({ kind: 'user_seen', key, text })
@@ -151,7 +152,7 @@ describe('changes', () => {
     const began = performance.now()
     for (let i = 0; i < 100_000; i++) chat.apply([reply(`k${i}`, 'text')])
     // A trim or an index built anew with every message would take minutes.
-    expect(performance.now() - began).toBeLessThan(3000)
+    expect(performance.now() - began).toBeLessThan(within(3000))
   })
 })
 

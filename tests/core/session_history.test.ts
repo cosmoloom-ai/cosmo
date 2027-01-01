@@ -6,6 +6,7 @@ import { HistoryAgent, handoffPrompt, Roots, scan, SessionSummary, subagentChat,
 import { scanLines } from '../../src/core/session/scan_lines'
 import { sessionFiles } from '../../src/core/session/session_files'
 import { workedIn } from '../../src/core/session/worked_in'
+import { within } from '../limits'
 
 const rootsIn = (base: string): Roots => ({ claude_projects: path.join(base, 'claude'), codex_sessions: path.join(base, 'codex') })
 
@@ -122,7 +123,7 @@ describe('list', () => {
     for (let i = 0; i < 2000; i++) write(path.join(base, `claude/q${i % 50}/${i}.jsonl`), [prompt(`talk ${i}`)])
     const began = performance.now()
     const all = await scan(rootsIn(base), 30, 5000)
-    expect(performance.now() - began).toBeLessThan(process.platform === 'win32' ? 10_000 : 5000)
+    expect(performance.now() - began).toBeLessThan(within(process.platform === 'win32' ? 10_000 : 5000))
     expect(all).toHaveLength(2006)
     expect(all.find((s) => s.path === files[0])).toMatchObject({ first_prompt: 'start', last_prompt: 'end' })
     // A file with the time and size it had is not opened again: what it says now is not noticed.

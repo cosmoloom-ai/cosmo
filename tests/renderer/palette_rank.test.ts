@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { fit, rank } from '../../src/renderer/features/palette/rank'
+import { within } from '../limits'
 
 const never = (_id: string): number => 0
 
@@ -43,6 +44,6 @@ describe('rank', () => {
     const many = Array.from({ length: 5000 }, (_, i) => ({ id: `${i}`, group: 'sessions', name: `Fix lane ${i} of the checkout`, about: 'feature/checkout-lanes' }))
     const from = performance.now()
     expect(rank(many, 'chkout', never, 200)).toHaveLength(200)
-    expect(performance.now() - from).toBeLessThan(100)
+    expect(performance.now() - from).toBeLessThan(within(100))
   })
 })

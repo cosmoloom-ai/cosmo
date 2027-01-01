@@ -3,9 +3,10 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterAll, expect, it } from 'vitest'
 import { TextDocument } from '../../src/core/files'
+import { clear } from '../limits'
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-document-'))
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+afterAll(() => clear(root))
 
 let n = 0
 function file(content: string | Uint8Array): string {

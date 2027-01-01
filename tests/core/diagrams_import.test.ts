@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { Format, MAX_IMPORT_CHARS, detect, import_ } from '../../src/core/diagrams/import'
 import { parseModelSummary } from '../../src/core/diagrams/import/summary'
 import type { Draft } from '../../src/core/diagrams/import/types'
+import { within } from '../limits'
 
 const labels = { inputs: 'In', outputs: 'Out', unknown_device: (bus: string) => bus }
 
@@ -134,6 +135,6 @@ Total params: 1,056
     for (const part of ['\n', ' ', '[1, ', '(None, ', '├─', '│', '--', 'a[0][0', 'Total mult-adds (', ' (', 'Layer (type']) await parseModelSummary(`Layer (type) Output Shape Param #\n(None ${part.repeat(200_000)}`)
     const rows = Array.from({ length: 100_000 }, (_, i) => `├─Linear: 1-${i}   [1, 10]   110`)
     expect((await summary(rows.join('\n'))).items).toBe(100_000)
-    expect(performance.now() - start).toBeLessThan(5000)
+    expect(performance.now() - start).toBeLessThan(within(5000))
   })
 })

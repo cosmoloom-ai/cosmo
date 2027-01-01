@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { AgentLines, exportJson, fileKey } from '../../src/core/attribution'
 import type { DiffLine } from '../../src/core/git'
 import type { ChatEntry, DiffHunk } from '../../src/core/session/types'
+import { within } from '../limits'
 
 const ROOT = path.resolve('/w/repo')
 const hunk = (...added: string[]): DiffHunk[] => [{ header: '@@', lines: added.map((text) => ({ kind: 'added', text })) }]
@@ -38,7 +39,7 @@ describe('the lines of a diff', () => {
     const agents = written('big.json', 'Codex', '{', '"a": 1')
     const start = performance.now()
     agents.mark('big.json', added(...Array(100_000).fill('{')))
-    expect(performance.now() - start).toBeLessThan(2000)
+    expect(performance.now() - start).toBeLessThan(within(2000))
   })
 })
 

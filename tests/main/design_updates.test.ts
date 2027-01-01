@@ -84,7 +84,7 @@ it('does nothing while it is off, which it is at first', async () => {
 it('brings a contract up to date after the code changed, says so, and does not go round in circles', async () => {
   await updates.choose(root, 'contracts', true)
   edit('src/orders.ts', NEW)
-  await vi.waitFor(() => expect(contract()).toContain('summary: All orders'), 5000)
+  await vi.waitFor(() => expect(contract()).toContain('summary: All orders'))
   await vi.waitFor(() => expect(told).toMatchObject([{ detail: 'Shop', tone: 'ok', on: { root, page: { place: 'design', view: 'contracts', item: 'contracts/shop.yaml' } } }]))
   expect(undoOf(ws.store, 'contracts/shop.yaml', contract())).toBe(CONTRACT)
   const [request] = asked()
@@ -104,7 +104,7 @@ it('waits until no agent is in the middle of a turn in the folder; one in a work
   expect(asked()).toEqual([])
   runs[0]!.state = 'idle'
   heard({ root, id: 'a' })
-  await vi.waitFor(() => expect(contract()).toContain('summary'), 5000)
+  await vi.waitFor(() => expect(contract()).toContain('summary'))
 })
 
 it('counts from the moment it was turned on, and forgets when it is turned off', async () => {
@@ -124,15 +124,15 @@ it('tells once when the agent fails, and asks again about all of it after the ne
   answers('Not logged in', 1)
   await updates.choose(root, 'contracts', true)
   edit('src/orders.ts', NEW)
-  await vi.waitFor(() => expect(told).toMatchObject([{ tone: 'err' }]), 5000)
+  await vi.waitFor(() => expect(told).toMatchObject([{ tone: 'err' }]))
   expect(told[0]!.detail).toContain('Not logged in')
   edit('src/orders.ts', `${NEW}app.post('/orders', add)\n`)
-  await vi.waitFor(() => expect(asked()).toHaveLength(2), 5000)
+  await vi.waitFor(() => expect(asked()).toHaveLength(2))
   await rest()
   expect(told).toHaveLength(1)
   answers(ANSWER)
   edit('src/other.ts', "app.get('/stock', stock)\n")
-  await vi.waitFor(() => expect(contract()).toContain('summary'), 5000)
+  await vi.waitFor(() => expect(contract()).toContain('summary'))
   expect(asked().at(-1)).toContain("+app.post('/orders', add)")
 })
 

@@ -71,7 +71,6 @@ async function setup() {
   return { root, sessions, notices, sent, ask, answer }
 }
 
-const seconds = { timeout: 5000 }
 
 beforeAll(() => void (system.shown.length = 0))
 
@@ -104,14 +103,14 @@ describe('the notices of the app', () => {
     sessions.setFocused(false)
     const item = { ...InboxItem.new_('question', 'Release script', 'Ship it?', 'Ship it?'), run_id: null }
     ask(item)
-    await vi.waitFor(() => expect(notices.all()).toMatchObject([{ kind: 'needs_you', title: 'Release script', text: 'Ship it?', root, run_id: null, unread: true }]), seconds)
+    await vi.waitFor(() => expect(notices.all()).toMatchObject([{ kind: 'needs_you', title: 'Release script', text: 'Ship it?', root, run_id: null, unread: true }]))
     const [card] = system.shown
     expect(card).toMatchObject({ title: 'Release script', body: 'Ship it?', closed: false })
     card!.click()
     expect(sent).toMatchObject([['notifications.open', { run_id: null, root }]])
     answer(item.id, 'yes')
-    await vi.waitFor(() => expect(notices.unread()).toBe(0), seconds)
+    await vi.waitFor(() => expect(notices.unread()).toBe(0))
     expect(card!.closed).toBe(true)
-    await vi.waitFor(() => expect(system.badge).toBe(0), seconds)
+    await vi.waitFor(() => expect(system.badge).toBe(0))
   })
 })

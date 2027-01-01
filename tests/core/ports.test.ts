@@ -7,9 +7,10 @@ import { attribute, type Listener, listeners, namesFolder, onePerProcess, opener
 import { processAlive } from '../../src/core/pid'
 import { ProcessTable } from '../../src/core/process_table'
 import { sleep } from '../../src/core/util/async'
+import { clear } from '../limits'
 
 const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-ports-')))
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+afterAll(() => clear(root))
 const WINDOWS = process.platform === 'win32'
 
 const listener = (cwd: string | null, command = ''): Listener => ({ port: 3000, address: '127.0.0.1', pid: 1, process: 'node', command, cwd })

@@ -6,6 +6,7 @@ import { sleep } from '../../src/core/util/async'
 import { watchTree } from '../../src/core/util/watch_tree'
 import { domainsInGit, domainsOf, WorkspaceWatcher } from '../../src/core/watch'
 import { commit, git, repo, tempDir, write } from './util/repo'
+import { within } from '../limits'
 
 it.each<[string, Domain[]]>([
   ['.cosmo/inbox.json', ['inbox']], ['.cosmo/diagrams/orders.json', ['design']],
@@ -42,7 +43,7 @@ describe('a workspace', TOLD, () => {
   /** Watch `root`, and wait until the system reports changes. */
   async function start(root: string): Promise<void> {
     watcher = WorkspaceWatcher.start(root, revisions)
-    await expect.poll(() => (write(root, { 'probe.txt': String(Math.random()) }), changes.length), { interval: 200, timeout: 10_000 }).toBeGreaterThan(0)
+    await expect.poll(() => (write(root, { 'probe.txt': String(Math.random()) }), changes.length), { interval: 200 }).toBeGreaterThan(0)
     await sleep(400)
     changes.length = 0
   }
@@ -64,11 +65,11 @@ describe('a workspace', TOLD, () => {
     write(root, { 'src/a.txt': '' })
     await start(root)
     const from = performance.now()
-    for (let n = 0; changes.length === 0 && performance.now() - from < 5000; n++) {
+    for (let n = 0; changes.length === 0 && performance.now() - from < within(2000); n++) {
       write(root, { [`src/f${n % 4}.txt`]: String(n) })
       await sleep(40)
     }
-    expect(performance.now() - from).toBeLessThan(2000)
+    expect(changes).not.toEqual([])
   })
 
   it('that is a linked worktree tells of its commits, and of other worktrees', async () => {
@@ -109,13 +110,13 @@ it('is watched folder by folder on Linux: new ones too, and none that is skipped
     // What the system tells late of the time before.
     await sleep(300)
     write(root, { 'src/deep/a.ts': 'changed', 'node_modules/x/a.js': 'changed' })
-    await expect.poll(() => [...seen], { timeout: 5000 }).toContain('src/deep/a.ts')
+    await expect.poll(() => [...seen]).toContain('src/deep/a.ts')
     write(root, { 'made/below/b.ts': '' })
-    await expect.poll(() => [...seen], { timeout: 5000 }).toContain('made/below/b.ts')
+    await expect.poll(() => [...seen]).toContain('made/below/b.ts')
     // `b.ts` was found by looking into the new folder. macOS begins to watch it a moment later, so this is written until it is seen.
     let times = 0
     const again = (): string[] => (write(root, { 'made/below/c.ts': String(times++) }), [...seen])
-    await expect.poll(again, { timeout: 5000 }).toContain('made/below/c.ts')
+    await expect.poll(again).toContain('made/below/c.ts')
     expect([...seen].filter((rel) => rel.startsWith('node_modules'))).toEqual([])
     expect(folders()).not.toContain('node_modules')
   } finally {

@@ -3,6 +3,7 @@ import { parseQsys } from '../../src/core/diagrams/import/qsys'
 import type { Draft } from '../../src/core/diagrams/import/types'
 import { parseVivado } from '../../src/core/diagrams/import/vivado'
 import type { Edge, Node } from '../../src/core/diagrams/model'
+import { within } from '../limits'
 
 const labels = { inputs: 'Inputs', outputs: 'Outputs', unknown_device: (bus: string) => bus }
 const node = (d: Draft, id: string): Node => d.diagram.nodes.find((n) => n.id === id)!
@@ -119,7 +120,7 @@ describe('Platform Designer systems', () => {
     const start = performance.now()
     for (const part of ['<!-- ', '<a "', '<module ', '<![CDATA[', '&#', '<a b="']) await parseQsys(`<system ${part.repeat(200_000)}`, labels)
     await parseQsys(`<system ${'a'.repeat(1_000_000)}>`, labels)
-    expect(performance.now() - start).toBeLessThan(3000)
+    expect(performance.now() - start).toBeLessThan(within(3000))
   })
 })
 

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll } from 'vitest'
+import { clear } from '../../limits'
 import { launcher } from './windows'
 
 /**
@@ -18,17 +19,7 @@ const AGENT_VARIABLES = /^(CLAUDE|CODEX|OPENAI|ANTHROPIC|GEMINI|GOOGLE|COPILOT|G
 for (const name of Object.keys(process.env)) if (AGENT_VARIABLES.test(name)) delete process.env[name]
 Object.assign(process.env, { COSMO_CONFIG_DIR: path.join(root, 'config'), COSMO_HOME_DIR: home, TMPDIR: temp, TEMP: temp, TMP: temp })
 
-afterAll(async () => {
-  for (let tries = 0; ; tries++) {
-    try {
-      return fs.rmSync(root, { recursive: true, force: true })
-    } catch (e) {
-      // Windows deletes no folder that a program still runs in, and ends programs a moment late.
-      if (process.platform !== 'win32' || tries === 100) throw e
-      await new Promise((resolve) => setTimeout(resolve, 100))
-    }
-  }
-})
+afterAll(() => clear(root))
 
 let folders = 0
 /** A new empty folder. */

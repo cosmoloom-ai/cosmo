@@ -68,13 +68,13 @@ describe('a quiet terminal', () => {
     const before = buffers()
     const terminals = Array.from({ length: 10 }, () => new Fed(120, 36))
     for (const terminal of terminals) terminal.print(HISTORY)
-    await vi.waitUntil(() => terminals.every((terminal) => terminal.vt.screenRows() >= 4000), 10_000)
+    await vi.waitUntil(() => terminals.every((terminal) => terminal.vt.screenRows() >= 4000))
     const full = buffers() - before
     expect(full).toBeGreaterThan(40)
     vi.advanceTimersByTime(REST_AFTER_MS + 10)
-    await vi.waitUntil(() => terminals.every((terminal) => terminal.packed), 10_000)
+    await vi.waitUntil(() => terminals.every((terminal) => terminal.packed))
     vi.advanceTimersByTime(10_000)
-    await vi.waitUntil(() => buffers() - before < full / 10, 10_000)
+    await vi.waitUntil(() => buffers() - before < full / 10)
   })
 
   it('takes a new theme', async () => {

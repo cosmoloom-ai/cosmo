@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { deleteColumn, deleteRow, delimiterOf, insertColumn, insertRow, parse, serialize, serializeCell, setCell, sorted, swapColumns, type Table } from '../../src/core/csv'
 import { naturalCmp } from '../../src/core/files'
+import { within } from '../limits'
 
 const read = (text: string): Table => parse(text, delimiterOf(text, 'x.csv'))
 const cells = (table: Table): string[][] => table.rows.map((row) => [...row.cells])
@@ -64,12 +65,12 @@ it('reads a megabyte in a moment', () => {
   const text = 'id,name,"a, quoted one",12.5,x\n'.repeat(35_000)
   const start = performance.now()
   expect(read(text).rows).toHaveLength(35_000)
-  expect(performance.now() - start).toBeLessThan(500)
+  expect(performance.now() - start).toBeLessThan(within(500))
 })
 
 it('stops after the rows it was asked for, however long the rest is (E6)', () => {
   const line = 'one,"two, three",3\n'
   const from = performance.now()
   expect(parse(line.repeat(1_000_000), ',', 5001).rows).toHaveLength(5001)
-  expect(performance.now() - from).toBeLessThan(300)
+  expect(performance.now() - from).toBeLessThan(within(300))
 })

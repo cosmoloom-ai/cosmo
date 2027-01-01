@@ -135,7 +135,7 @@ describe('what was done', () => {
     cart.writes({ kind: 'upsert', key: 'd', item: { type: 'diff', file: path.join(o.workspace.root, 'src/cart.ts'), hunks: [] } })
     answers(cart, 'The totals include tax.')
     const { root } = o.workspace
-    await expect.poll(() => knowledge.lookUp(root, root, 'tax of the totals'), { timeout: 10_000 }).toContain('Done earlier: Totals\n  The totals include tax.\n  (files: src/cart.ts)')
+    await expect.poll(() => knowledge.lookUp(root, root, 'tax of the totals')).toContain('Done earlier: Totals\n  The totals include tax.\n  (files: src/cart.ts)')
     // One that changed nothing leaves nothing.
     answers(helperOf(o, lead, 'Question'), 'Tax is a percentage of totals.')
     await settle()
@@ -156,7 +156,7 @@ describe('the checks an agent ran', () => {
     ran('2', 'npm test 2>&1 | tail -5', '\u2139 pass 4\n\u2139 fail 0', true)
     ran('3', 'npm run dev', 'listening', true)
     says({ kind: 'turn_ended' })
-    await expect.poll(() => knowledge.checks(root, root), { timeout: 10_000 }).toMatchObject([
+    await expect.poll(() => knowledge.checks(root, root)).toMatchObject([
       { command: 'npm test', ok: true, counts: '4 passed' }, { command: 'npx tsc --noEmit', ok: false, failures: 'src/cart.ts(2,1): error TS2304: Cannot find name.' }
     ])
   })

@@ -11,6 +11,7 @@ import { logPath } from '../../src/core/store/log'
 import * as term from '../../src/core/term'
 import { processAlive } from '../../src/core/util/process_alive'
 import { Theme } from '../../src/core/vt'
+import { within } from '../limits'
 
 // The background core as a process of its own, started as the app starts it.
 let main: string
@@ -86,11 +87,11 @@ it.skipIf(WINDOWS)('that hangs holds nobody up', async () => {
   const from = performance.now()
   term.setTheme(Theme.light())
   session.input('x'.repeat(1_000_000))
-  expect(performance.now() - from).toBeLessThan(200)
+  expect(performance.now() - from).toBeLessThan(within(200))
   expect(session.with((vt) => vt.theme().bg)).toBe(Theme.light().bg)
   term.setTheme(Theme.dark())
   await term.quitCompletely()
-  expect(performance.now() - from).toBeLessThan(2_000)
+  expect(performance.now() - from).toBeLessThan(within(2_000))
 })
 
 describe('when it cannot be had', () => {

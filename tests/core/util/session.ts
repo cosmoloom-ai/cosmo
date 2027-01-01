@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterAll } from 'vitest'
+import { clear } from '../../limits'
 
 /** A folder of its own for each test file, which is also the home and the settings folder. Import this before any core module. */
 export const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'cosmo-')))
@@ -10,7 +11,7 @@ process.env.COSMO_HOME_DIR = path.join(root, 'home')
 // Whatever moves an agent's own folder would lead to the user's real one.
 for (const name of ['CLAUDE_CONFIG_DIR', 'CODEX_HOME', 'COPILOT_HOME', 'KIMI_CODE_HOME', 'XDG_DATA_HOME']) delete process.env[name]
 
-afterAll(() => fs.rmSync(root, { recursive: true, force: true }))
+afterAll(() => clear(root))
 
 let made = 0
 

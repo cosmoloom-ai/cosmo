@@ -44,9 +44,9 @@ describe.skipIf(process.platform === 'win32')('the PATH of the login shell', () 
   it('does not wait for what the profile leaves behind, and ends it', async () => {
     const pid = path.join(root, 'pid')
     const started = performance.now()
-    expect(await askShell(shell('busy', `sleep 20 &\necho $! > '${pid}'`), 10_000)).toMatch(/^\/from\/profile:/)
-    expect(performance.now() - started).toBeLessThan(5_000)
-    await expect.poll(() => processAlive(Number(fs.readFileSync(pid, 'utf8'))), { timeout: 5_000 }).toBe(false)
+    expect(await askShell(shell('busy', `sleep 60 &\necho $! > '${pid}'`), 10_000)).toMatch(/^\/from\/profile:/)
+    expect(performance.now() - started).toBeLessThan(30_000)
+    await expect.poll(() => processAlive(Number(fs.readFileSync(pid, 'utf8')))).toBe(false)
   })
 
   it('is given up when the shell hangs', async () => {

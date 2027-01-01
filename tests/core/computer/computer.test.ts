@@ -325,4 +325,4 @@ it('a computer without a way says so', async () => {
 it.runIf(process.platform === 'win32')('Windows answers', async () => {
   vi.stubEnv('COSMO_TEST_DESKTOP', 'win32')
   expect(await execute('list-apps', {})).toHaveProperty('apps')
-}, 60_000)
+})

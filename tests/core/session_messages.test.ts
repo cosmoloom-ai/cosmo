@@ -11,6 +11,7 @@ import { permissionDetail, planSteps, summarizeTool, toolDiff } from '../../src/
 import type { Json } from '../../src/core/session/json'
 import { clip, clipMiddle, ContextUsage, oneLine, plainLine } from '../../src/core/session/types'
 import { newUuid } from '../../src/core/session/uuid'
+import { within } from '../limits'
 
 const json = (v: unknown): Json => v as Json
 
@@ -55,7 +56,7 @@ describe('diffs', () => {
     const file = (tag: string): string => Array.from({ length: 20_000 }, (_, i) => `${tag}${i}`).join('\n')
     const began = performance.now()
     expect(hunks(file('a'), file('b'))[0]!.lines).toHaveLength(40_000)
-    expect(performance.now() - began).toBeLessThan(1000)
+    expect(performance.now() - began).toBeLessThan(within(1000))
   })
 
   it('read a Codex patch file by file', () => {

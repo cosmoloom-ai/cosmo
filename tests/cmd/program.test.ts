@@ -9,6 +9,7 @@ import * as bus from '../../src/core/bus'
 import { processAlive } from '../../src/core/pid'
 import { Store } from '../../src/core/store'
 import { usePlace } from './run'
+import { clear } from '../limits'
 
 // The command as the app ships it: a program of its own, started with plain Node.
 
@@ -23,8 +24,8 @@ beforeAll(async () => {
     build: { ssr: 'src/cmd/main.ts', outDir: folder, rollupOptions: { output: { format: 'es', entryFileNames: 'cosmo.mjs', chunkFileNames: '[name]-[hash].mjs' } } }
   })
   program = path.join(folder, 'cosmo.mjs')
-}, 60_000)
-afterAll(() => fs.rmSync(folder, { recursive: true, force: true }))
+})
+afterAll(() => clear(folder))
 
 const place = usePlace()
 const run = (...args: string[]): Promise<{ stdout: string; stderr: string }> => promisify(execFile)(process.execPath, [program, ...args], { env: process.env })
@@ -65,10 +66,10 @@ test.skipIf(process.platform === 'win32')('a wait whose shell was stopped takes 
   const shell = spawn('/bin/sh', ['-c', `"${process.execPath}" "${program}" wait --timeout 60 & echo $!; wait`], { env: process.env, stdio: ['ignore', 'pipe', 'ignore'] })
   const waiting = await new Promise<number>((resolve) => shell.stdout.once('data', (text) => resolve(Number(text))))
   // It says that it waits before it looks.
-  await expect.poll(() => bus.outboxLen(store), { timeout: 10_000 }).toBeGreaterThan(0)
+  await expect.poll(() => bus.outboxLen(store)).toBeGreaterThan(0)
   shell.kill('SIGKILL')
   await new Promise((resolve) => shell.once('exit', resolve))
   bus.deliver(store, 'run_1', bus.Envelope.new_('send', 'user', 'hello'))
-  await expect.poll(() => processAlive(waiting), { timeout: 10_000 }).toBe(false)
+  await expect.poll(() => processAlive(waiting)).toBe(false)
   expect(bus.takeMailbox(store, 'run_1').map((message) => message.body)).toEqual(['hello'])
 })
