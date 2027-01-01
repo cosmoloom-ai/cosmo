@@ -2,7 +2,7 @@
   "name": "cosmo",
   "productName": "Cosmo",
   "desktopName": "ai.cosmoloom.cosmo.desktop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Cosmo desktop app in TypeScript and Electron: one window for all your coding agents.",
   "author": "Cosmoloom AI",
   "license": "Apache-2.0",
