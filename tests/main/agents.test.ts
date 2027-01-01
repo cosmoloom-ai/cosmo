@@ -5,6 +5,7 @@ import { beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import * as accounts from '../../src/core/accounts'
 import { Accounts } from '../../src/core/accounts'
 import { secrets } from '../../src/core/config'
+import * as models from '../../src/core/providers/models'
 import { keepAgent } from '../../src/core/providers/own_agents'
 import { Agents } from '../../src/main/agents'
 import { Settings } from '../../src/main/settings'
@@ -190,6 +191,9 @@ describe('accounts', () => {
   })
 
   test('an account chosen while the agent is being asked for its models has it asked once more (A21)', async () => {
+    // The test before chose an account too, and its question may still be under way: on a slow computer it would be taken for the first one here.
+    await models.settled('codex')
+    fs.rmSync(log, { force: true })
     const agents = new Agents(new Settings())
     const id = await agents.addAccount('codex', 'Second')
     const before = agents.listModels('codex', 'forced').catch(() => {})
