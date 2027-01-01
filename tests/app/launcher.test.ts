@@ -47,7 +47,7 @@ it('starts a task in a worktree of its own, with what was written and chosen', a
   await t.shot('launcher-files')
   await t.shotOther('launcher-files')
   await page.keyboard.press('Enter')
-  expect(await window.getByTestId('brief').inputValue()).toContain('@src/cart.ts')
+  await expect.poll(() => window.getByTestId('brief').inputValue()).toContain('@src/cart.ts')
 
   // What was written stays when the window is closed.
   await page.keyboard.press('Escape')

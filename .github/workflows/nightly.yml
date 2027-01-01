@@ -63,5 +63,9 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 26, cache: npm }
       - run: npm ci
+      # Tests see what Cosmo says where there is no gh. And the pointer waits in a corner: a window that opens under it takes it from the one beside it. (Without `-noreset` it goes back to the middle.)
+      - run: |
+          sudo rm -f "$(command -v gh)"
+          sudo apt-get update -qq && sudo apt-get install -y -qq xdotool
       # How fast something is cannot be told on a shared computer without a graphics card.
-      - run: xvfb-run -a -s '-screen 0 1920x1200x24' npm run test:screen -- --shard=${{ matrix.part }}/4 --exclude '**/*_speed.test.ts'
+      - run: xvfb-run -a -s '-screen 0 1920x1200x24 -noreset' sh -c 'xdotool mousemove 1919 1199 && exec npm run test:screen -- --shard=${{ matrix.part }}/4 --exclude "**/*_speed.test.ts"'

@@ -1,3 +1,4 @@
+import type { Locator } from 'playwright'
 import { expect, vi } from 'vitest'
 import type { TestApp } from './harness'
 
@@ -7,6 +8,11 @@ export const soon = <T>(ask: () => T | Promise<T>) => expect.poll(ask, { timeout
 export const until = (check: () => unknown): Promise<unknown> => vi.waitFor(check, { timeout: 8000, interval: 50 })
 /** An entry of the open menu; its shortcut stands in its text. */
 export const item = ({ page }: TestApp, name: string | RegExp) => page.locator('[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]').filter({ hasText: name }).first()
+/** Presses what shows only while the pointer is over `row`. A row can still be on its way, or what is above it grow: then the pointer has to follow. */
+export const pressOver = (row: Locator, button: Locator): Promise<unknown> => until(async () => {
+  await row.hover()
+  await button.click({ timeout: 1000 })
+})
 /** Chooses in a list that opens from a button. */
 export async function choose(t: TestApp, name: string, value: string | RegExp): Promise<void> {
   await t.page.getByRole('button', { name, exact: true }).click()

@@ -76,7 +76,8 @@ it('commits with the keys, says why a commit is refused, and goes back to the li
   fs.writeFileSync(path.join(dir, 'allow'), '')
   await box.press(`${MOD}+Enter`)
   await until(() => expect(git(dir, 'log', '-1', '--format=%s')).toBe('Raise a'))
-  await soon(() => box.inputValue()).toBe('')
+  // Nothing is left to commit: the box goes with the last file.
+  await box.waitFor({ state: 'detached' })
   expect(t.errors).toEqual([])
 })
 

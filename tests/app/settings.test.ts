@@ -120,7 +120,7 @@ it('keeps its size, and gets its own back with a double click', async () => {
   await page.mouse.down()
   await page.mouse.move(x + width / 2 + 60, y + height / 2 - 40, { steps: 4 })
   await page.mouse.up()
-  expect(await size()).toEqual([1100, 620])
+  await expect.poll(size).toEqual([1100, 620])
   await expect.poll(() => prefs(t).settings_size).toEqual([1100, 620])
   await page.keyboard.press('Escape')
   await openSettings(page)

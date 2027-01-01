@@ -51,4 +51,5 @@ macOS, Linux and Windows, told apart while the program runs (`process.platform`)
 * Test what a user or another part relies on, not how it is done.
 * The app's tests start and end the app only through the harness.
 * Wait for what should happen (`vi.waitFor`, `expect.poll`), never for a time, and give no limit of your own: `tests/limits.ts` has one for all. GitHub's computers are now and then ten times slower than yours. What measures how fast something is asks for `within(…)`, and a folder is removed with `clear(…)`.
+* In the window, what a drag or a key changed is asked for until it is there. What shows only under the pointer is pressed with `pressOver(…)` (`tests/app/menu_kit.ts`): the row may still be moving.
 * A test that asks which system it is on, or starts a terminal, runs on Windows and macOS for every change. The others do so only at night.
