@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline'
 import { spawn, type Env } from '../process'
 import { reason } from '../util/paths'
-import { ProcessTree } from './tree'
+import { childEnded, ProcessTree } from './tree'
 
 export type RunFailure = 'not_started' | 'timed_out' | 'cancelled' | 'too_large' | 'failed'
 
@@ -69,7 +69,7 @@ function collect(program: string, args: readonly string[], o: RunOptions): Promi
   return new Promise((done, fail) => {
     if (o.signal?.aborted) return fail(new RunError('cancelled', 'cancelled'))
     const child = spawn(program, args, { cwd: o.cwd, env: o.env, stdio: [o.input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe'] })
-    const tree = child.pid === undefined ? null : ProcessTree.contain(child.pid)
+    const tree = child.pid === undefined ? null : ProcessTree.contain(child.pid, childEnded(child))
     let stopped: RunError | null = null
     let closing: NodeJS.Timeout | undefined
 

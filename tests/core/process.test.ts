@@ -5,8 +5,10 @@ import { folder, write } from './util/sandbox'
 import { spawn } from 'node:child_process'
 import { built } from './util/core_program'
 import * as proc from '../../src/core/process'
+import { leftBy } from '../../src/core/process/tree'
 import { batchCommandLine, parseCmdShim, pathForCmd } from '../../src/core/process/windows'
 import { processAlive, processStarted, startedBy } from '../../src/core/pid'
+import { ProcessTable, type Process } from '../../src/core/process_table'
 import { sleep } from '../../src/core/util/async'
 
 const unix = process.platform !== 'win32'
@@ -65,14 +67,17 @@ it.runIf(unix)('leaves nothing behind that works on by itself, also when it is k
   const at = folder()
   const main = write(path.join(at, 'main.ts'), `
 import { createInterface } from 'node:readline'
-import { spawn, ProcessTree } from ${JSON.stringify(path.resolve('src/core/process'))}
+import { childEnded, spawn, ProcessTree } from ${JSON.stringify(path.resolve('src/core/process'))}
 import { logWarn } from ${JSON.stringify(path.resolve('src/core/store'))}
 let errors = 0
 process.on('uncaughtException', (e) => (errors++, logWarn(e.message)))
 const trees = new Map()
 createInterface({ input: process.stdin }).on('line', (line) => {
   const [word, name, script] = line.split('|')
-  if (word === 'start') trees.set(name, ProcessTree.guard(spawn('sh', ['-c', script], { cwd: ${JSON.stringify(at)}, stdio: 'ignore' }).pid))
+  if (word === 'start') {
+    const child = spawn('sh', ['-c', script], { cwd: ${JSON.stringify(at)}, stdio: 'ignore' })
+    trees.set(name, ProcessTree.guard(child.pid, childEnded(child)))
+  }
   if (word === 'release') trees.get(name).release()
   if (word === 'warn') logWarn('something')
   if (word === 'errors') console.log(errors)
@@ -113,6 +118,25 @@ createInterface({ input: process.stdin }).on('line', (line) => {
   expect(await has('asked')).toBe('yes')
   expect(free.map(processAlive)).toEqual([true, true])
   process.kill(-free[0]!, 'SIGKILL')
+})
+
+describe('a program that ended on Windows, whose id another one has now (P25)', () => {
+  it.skipIf(unix)('leaves that one alone', async () => {
+    const other = spawn(...node('setInterval(() => {}, 1000)'), { stdio: 'ignore' })
+    await proc.ProcessTree.contain(other.pid!, () => true).kill()
+    await sleep(300)
+    expect(other.exitCode).toBeNull()
+    await proc.ProcessTree.contain(other.pid!, proc.childEnded(other)).kill()
+    await expect.poll(() => other.exitCode).not.toBeNull()
+  })
+
+  it('takes along only what it started itself', () => {
+    const one = (pid: number, ppid: number, started: number): Process => ({ pid, ppid, started, pgid: 0, tpgid: 0, name: 'x', cpu: 0, memory: 0 })
+    const left = [one(20, 8, 6000), one(21, 20, 6500)]
+    const others = [one(10, 8, 1000), one(30, 8, 9500), one(31, 30, 9600)]
+    expect(leftBy(8, 5000, new ProcessTable([...left, ...others, one(8, 1, 9000)]))).toEqual([20, 21])
+    expect(leftBy(8, 5000, new ProcessTable(left))).toEqual([20, 21])
+  })
 })
 
 it('gives children a clean environment', async () => {

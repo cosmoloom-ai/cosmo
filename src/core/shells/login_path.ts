@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import os from 'node:os'
 import path from 'node:path'
 import * as home from '../home'
-import { ProcessTree, spawn } from '../process'
+import { childEnded, ProcessTree, spawn } from '../process'
 
 /**
  * A desktop app started from Finder, the Dock or a Linux launcher gets the session's minimal PATH, without the folders where
@@ -41,7 +41,7 @@ export function askShell(shell: string, limit: number): Promise<string | null> {
   const script = `printf '%s' '${begin}'; /usr/bin/env -0; printf '%s' '${end}'`
   return new Promise((resolve) => {
     const child = spawn(shell, ['-i', '-l', '-c', script], { cwd: home.dir(), env: { COSMO_SHELL_ENV_PROBE: '1' }, stdio: ['ignore', 'pipe', 'ignore'] })
-    const tree = child.pid ? ProcessTree.contain(child.pid) : null
+    const tree = child.pid ? ProcessTree.contain(child.pid, childEnded(child)) : null
     const seen: Buffer[] = []
     const done = (): void => {
       clearTimeout(timer)

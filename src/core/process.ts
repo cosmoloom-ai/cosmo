@@ -6,7 +6,7 @@ import { timed } from './perf'
 import { batchCommandLine, envValue, pathForCmd, resolveShim } from './process/windows'
 
 export { capture, run, runBytes, RunError, type Captured, type RunFailure, type RunOptions } from './process/run'
-export { ProcessTree } from './process/tree'
+export { childEnded, ProcessTree } from './process/tree'
 export { batchArgSafe, unsafeBatchArg } from './process/windows'
 
 /**

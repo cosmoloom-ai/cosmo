@@ -1,4 +1,4 @@
-import { childEnv, ProcessTree, spawn, which } from '../process'
+import { childEnded, childEnv, ProcessTree, spawn, which } from '../process'
 import type { Env } from '../providers'
 import { reason } from '../util/paths'
 import { type Bridged, bridge } from './http_bridge'
@@ -45,7 +45,7 @@ export async function run(store: McpStore, id: string): Promise<number> {
   if (program === null) throw new Error(`${command} isn't installed on this computer`)
   if (process.platform !== 'win32') process.execve!(program, [command, ...args], childEnv(env))
   const child = spawn(command, args, { env, stdio: 'inherit' })
-  if (child.pid !== undefined) ProcessTree.contain(child.pid)
+  if (child.pid !== undefined) ProcessTree.contain(child.pid, childEnded(child))
   return new Promise((done, fail) => {
     child.on('error', (e) => fail(new Error(`could not start ${command}: ${reason(e)}`)))
     child.on('exit', (code) => done(code ?? 1))

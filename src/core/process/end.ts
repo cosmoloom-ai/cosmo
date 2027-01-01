@@ -19,7 +19,7 @@ export async function endProgram({ pid, tree, ask, hasEnded }: Ending): Promise<
   if (process.platform === 'win32') {
     // There is no way to ask there.
     await tree.kill()
-    for (let waited = 0; waited < ENDS_ON_WINDOWS_MS && processAlive(pid); waited += 5) await sleep(5)
+    for (let waited = 0; waited < ENDS_ON_WINDOWS_MS && !hasEnded() && processAlive(pid); waited += 5) await sleep(5)
     return
   }
   // Read first: what a shell started belongs to it no longer once it ended.

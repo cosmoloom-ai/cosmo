@@ -1,6 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process'
 import { now } from '../model'
-import { childEnv, ProcessTree, type Env } from '../process'
+import { childEnded, childEnv, ProcessTree, type Env } from '../process'
 import { reason } from '../util/paths'
 import type { PrecheckResult } from './types'
 
@@ -43,7 +43,7 @@ export async function run(command: string, cwd: string, env: Env, timeoutSecs: n
 function ending(child: ChildProcess, limit: number): Promise<{ timed_out: boolean; error: string | null }> {
   return new Promise((done) => {
     if (child.pid === undefined) return void child.once('error', (e) => done({ timed_out: false, error: reason(e) }))
-    const tree = ProcessTree.contain(child.pid)
+    const tree = ProcessTree.contain(child.pid, childEnded(child))
     let timed_out = false
     const stop = setTimeout(() => {
       timed_out = true

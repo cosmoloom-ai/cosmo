@@ -2,7 +2,7 @@ import type { ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import * as home from '../core/home'
 import { type McpServer, vault } from '../core/mcp'
-import { ProcessTree, spawn } from '../core/process'
+import { childEnded, ProcessTree, spawn } from '../core/process'
 import { VERSION } from '../core/version'
 import type { McpCheck } from '../shared/mcp'
 import { why } from './text'
@@ -36,7 +36,7 @@ async function checkUrl(url: string, headers: Record<string, string>): Promise<M
 
 async function checkCommand(command: string, args: string[], env: Record<string, string>): Promise<McpCheck> {
   const child = spawn(command, args, { cwd: home.dir(), env })
-  const tree = child.pid === undefined ? null : ProcessTree.contain(child.pid)
+  const tree = child.pid === undefined ? null : ProcessTree.contain(child.pid, childEnded(child))
   try {
     return await greet(child)
   } finally {

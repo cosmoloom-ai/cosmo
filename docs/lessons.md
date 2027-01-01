@@ -148,6 +148,7 @@ The rules are those of `docs/harness.md`. These were broken in this app's first 
 - **P22** Windows calls a program `node.exe`. What is asked by its name (whether it runs others, for one) is asked without that ending: every server of a project was called `node.exe` in Ports, not `vite`. (ports)
 - **P23** One folder of PATH that the system does not let Cosmo read hides no program of the others: the search threw there, and with it all that starts a program. The list of all programs comes from Windows' kernel, never from WMI: that needed 200 ms for it instead of 7, and its client in PowerShell sometimes answered with nothing but "a general error", which Ports showed in red and asking again did not help. (process.ts, processes.cs)
 - **P24** On Linux a program can hold the listening socket of the one that started it without using it. A port belongs to the one that opened it: taking any of them, the browser of a task opened a port of Cosmo itself as the page of its agent, and Stop in Ports could reach the wrong program. (ports)
+- **P25** Windows gives the id of a program that ended to the next one, so nothing is ended by the id of a program that is known to be over. After an agent or a terminal had ended by itself, `taskkill` was still sent its id to find what it left: that could end a program of somebody else, with all it had started. What was left is found by its parent and its time. (process/tree)
 
 ## U · Updates, start, quit, packages
 

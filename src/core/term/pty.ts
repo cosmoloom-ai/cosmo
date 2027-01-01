@@ -81,7 +81,7 @@ export class Pty {
     running.add(this)
     this.pid = this.pty.pid
     this.grid = `${cols}x${rows}`
-    this.tree = ProcessTree.guard(this.pid)
+    this.tree = ProcessTree.guard(this.pid, () => this.isTold())
     this.input = WINDOWS ? null : new Input(this.pty)
     this.over = (success) => {
       if (this.ended) return

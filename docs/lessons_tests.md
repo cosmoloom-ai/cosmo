@@ -123,6 +123,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **P22** `main/ports` 'a server is called by what it runs, on Windows too (P22)'
 - **P23** `core/process` 'finds programs behind a folder of PATH that lets nobody in (P23)'; `core/resources` 'Windows lists its programs, their parents and commands (P23)', on Windows
 - **P24** `core/ports` 'is that of the program that opened it, not of one that got the socket from it (P24)', on Linux 'is listed once, as the one that opened it, when what it started holds its socket, too (P24)'
+- **P25** `core/process` 'a program that ended on Windows, whose id another one has now (P25)'
 - **U1** `core/update/apply` 'puts the new version in place and keeps the old one aside', 'brings the old version back when the new one cannot go in', 'the old one opens again when it failed, and the next start says why, once'
 - **U2** `core/update/apply` 'waits until the version before has ended (%s)'; `core/update/updater` 'a download is broken off, and nothing goes in: not even what was staged before'
 - **U3** `core/update/signature` 'by any of the keys will do, also while a key is being replaced'; `core/update/release_script` 'is not made without the key the app asks for'; `core/update/stage` 'names the team that signed it', 'must be intact'. That another team is refused needs two real certificates: read in `src/core/update/stage.ts`

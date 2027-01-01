@@ -1,5 +1,5 @@
 import { type ChildProcess, spawn } from 'node:child_process'
-import { ProcessTree } from '../process'
+import { childEnded, ProcessTree } from '../process'
 import { endProgram, signal } from '../process/end'
 import type { Command } from '../term/command'
 import { sleep } from '../util/async'
@@ -51,7 +51,7 @@ export class LocalWire extends Wire {
     super()
     this.child = child
     this.pid = child.pid!
-    this.tree = ProcessTree.guard(this.pid)
+    this.tree = ProcessTree.guard(this.pid, childEnded(child))
     const lines = new Lines((text) => this.heard(text))
     child.stdout!.on('data', (chunk: Buffer) => lines.add(chunk))
     child.stderr!.on('data', (chunk: Buffer) => (this.said = (this.said + chunk.toString()).slice(-SAID)))
