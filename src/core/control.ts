@@ -89,6 +89,8 @@ export const socketPath = (): string | null => ownSocket
 /** Answer files nobody came for and half-written requests go after this long. */
 const STALE_MESSAGE = 5 * 60_000
 const SWEEP_EVERY = 60_000
+/** By then the system tells of every new request (milliseconds). */
+const WATCHED_AFTER = 1000
 /** How often request files are looked for where the system cannot tell. */
 const POLL_EVERY = 250
 
@@ -161,6 +163,8 @@ export class Server {
       poll()
     }
     this.takeFiles()
+    // macOS begins to watch a moment late, and tells nothing of the time before.
+    this.timers.push(setTimeout(() => this.takeFiles(), WATCHED_AFTER).unref())
   }
 
   /** Answer the requests left as files, oldest first; each is taken once. */
