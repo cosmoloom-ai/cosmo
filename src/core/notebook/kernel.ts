@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { ProcessTree, spawn } from '../process'
+import { childEnded, ProcessTree, spawn } from '../process'
 import { sleep } from '../util/async'
 import { isObject, type JsonObject } from './document'
 import { HELPER } from './helper'
@@ -57,7 +57,7 @@ export class Kernel {
   private readonly ended: Promise<void>
 
   private constructor(private readonly helper: ChildProcess, onEvent: (event: KernelEvent) => void) {
-    this.tree = helper.pid === undefined ? null : ProcessTree.guard(helper.pid)
+    this.tree = helper.pid === undefined ? null : ProcessTree.guard(helper.pid, childEnded(helper))
     // A helper that is gone tells so with its exit.
     helper.stdin!.on('error', () => {})
     helper.stderr!.setEncoding('utf8').on('data', (text: string) => (this.said = (this.said + text).slice(-KEPT)))

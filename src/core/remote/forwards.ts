@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import os from 'node:os'
 import * as process_ from '../process'
-import { ProcessTree } from '../process'
+import { childEnded, ProcessTree } from '../process'
 import { logWarn } from '../store'
 import { Emitter } from '../util/emitter'
 import { reason } from '../util/paths'
@@ -37,7 +37,7 @@ export const on = (name: 'change', listener: (change: Change) => void): (() => v
 export function start(machine: Machine, local: number, remote: number): void {
   stop(local)
   const child = process_.spawn(program(), forwardArgs(machine, local, remote), { cwd: os.tmpdir(), stdio: ['ignore', 'ignore', 'pipe'] })
-  const tunnel: Tunnel = { machine: machine.id, tree: child.pid === undefined ? null : ProcessTree.guard(child.pid), running: true, said: '' }
+  const tunnel: Tunnel = { machine: machine.id, tree: child.pid === undefined ? null : ProcessTree.guard(child.pid, childEnded(child)), running: true, said: '' }
   tunnels.set(local, tunnel)
   watch(child, tunnel, local)
   events.emit('change', { local })

@@ -1,5 +1,5 @@
 import { createInterface } from 'node:readline'
-import { ProcessTree, spawn } from '../process'
+import { childEnded, ProcessTree, spawn } from '../process'
 import { reason } from '../util/paths'
 import { VERSION } from '../version'
 import { Effort } from './choices'
@@ -29,7 +29,7 @@ async function converse<T>(
   ask: (call: Call, notify: (method: string) => void) => Promise<T>
 ): Promise<T> {
   const child = spawn(program, args, { cwd, env, stdio: ['pipe', 'pipe', 'ignore'] })
-  const tree = child.pid === undefined ? null : ProcessTree.contain(child.pid)
+  const tree = child.pid === undefined ? null : ProcessTree.contain(child.pid, childEnded(child))
   const waiting = new Map<number, { method: string; resolve: (result: Json) => void; reject: (error: Error) => void }>()
   let over: ((method: string) => Error) | null = null
   let calls = 0
