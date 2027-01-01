@@ -44,7 +44,7 @@ button.update:hover { background: var(--raised) }
 :global([data-platform='darwin']) .head[data-lead] { padding-left: 76px }
 /* In a window of its own the head is the title bar: the system's buttons are in it, left on macOS, right elsewhere. */
 :global([data-platform='darwin']) .head[data-alone] { padding-left: 84px }
-:global(:root:not([data-platform='darwin'])) .head[data-alone] { padding-right: max(12px, calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw))) }
+:global(:root:not([data-platform='darwin'])) .head[data-alone] { padding-right: max(12px, calc(var(--strip-end) + 8px)) }
 .head h1 { flex: 0 1 auto; font-size: var(--title); font-weight: 600 }
 .head > :global(.grow) { min-width: 8px }
 .head :is(button, a, input), .sideTop button { -webkit-app-region: no-drag }

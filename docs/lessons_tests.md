@@ -136,7 +136,7 @@ is broken, or why there is none. When you rename a test, change its name here.
 - **U11** `app/motion` 'a page chosen in a list at the left is there at once: neither the list nor the page moves' (seen on a busy PC)
 - **U12** seen on Windows; `app/resources` waits through it
 - **U13** `start` 'the window is on screen (U13)', 'the window is on screen on Wayland (U13)'
-- **U14** `window_buttons` 'keeps what the system draws at the top of the window free…', `drag` 'moves the window by all of the strip…'
+- **U14** `window_buttons` 'keeps what the system draws at the top of the window free…', 'keeps them free in a window with one page alone…', `drag` 'moves the window by all of the strip…'
 - **E1** `main/files` 'a file that is gone is not made again by itself; its text is kept as a copy when the editor goes (E1)', 'unsaved text survives the editor, the workspace and Cosmo closing (E1)', 'a copy that was made as Cosmo ended is told at the next start (E1)'; `app/code` 'saves what is written, and never over what somebody else wrote (E1, E2)'
 - **E2** `main/files` 'saves by itself a moment after the last edit, with its line ends and mark (E2)', 'brings a change of someone else together with the user's, and writes over neither (E2)', 'waits for the user when both changed the same lines, and does what they choose (E2)'
 - **E3** `main/files` 'formats when the user saves, as one more edit, and never when it saves by itself (E3)'; `core/editor_settings` 'never empties a file'
